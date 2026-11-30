@@ -87,6 +87,9 @@ import {
   type PackingStickerHeader,
 } from "./fibre-sticker-set";
 import { SendOrderNotificationDialog } from "./components/SendOrderNotificationDialog";
+import { PltUploadButton } from "./components/PltUploadDialog";
+import { groupForCutting, groupMarkers, layoutFor, type CutLayout, type CutMarkerLike } from "./cut-groups";
+import { exportReportXlsx } from "@/lib/export-report";
 import {
   BatchActionToolbar,
   ApplyBatchDateDialog,
@@ -1951,13 +1954,23 @@ export default function ProductionPage({
   // per PO/JC). "total" → handlePrintTotalListing (rows merged on
   // model+spec so the floor sees "make N of X").
   const [printMode, setPrintMode] = useState<"detailed" | "total">("detailed");
+  // HK-0036: Fab Cut Print Schedule / Excel in nesting-job blocks (bedframe by
+  // colour, sofa by model + colour). Starts OFF so today's print is unchanged.
+  const [cutGroupByColour, setCutGroupByColour] = useState(false);
+  // HK-0036: Layout / Metres column data (sofa .plt templates + attached
+  // bedframe .plt files), loaded on the Fab Cut tab only.
+  const [cutLookups, setCutLookups] = useState<{
+    layouts: CutLayout[];
+    markers: (CutMarkerLike & { sentAt: string | null; colour: string })[];
+  }>({ layouts: [], markers: [] });
+  const [cutLookupsTick, setCutLookupsTick] = useState(0);
   // Replaces the native browser window.confirm "Mark all as Sent?" prompt shown
   // at print time with a system-styled dialog. When set, the dialog renders; its
   // buttons re-invoke the print handler with the decision (true = mark + print,
   // false = print only) — crucially from the button-click gesture, so the
   // window.open print popup the handler opens is not pop-up-blocked.
   const [printSentPrompt, setPrintSentPrompt] = useState<
-    { count: number; which: "schedule" | "total" } | null
+    { count: number; which: "schedule" | "total" | "excel" } | null
   >(null);
 
   // Refetch the sheet and the overdue chips. It used to also call
@@ -3676,8 +3689,14 @@ export default function ProductionPage({
     // source of duplicate-row, qty-mismatch and mixed-status filter bugs
     // (Wei Siang Apr 26 2026). FAB_CUT now behaves identically to every
     // other dept — one row per matching JobCard, no merge.
-    return rows;
-  }, [baseRows, activeTab, filteredOrders, workers]);
+    if (activeTab !== "FAB_CUT" || (cutLookups.layouts.length === 0 && cutLookups.markers.length === 0)) return rows;
+    // HK-0036 Layout / Metres columns: sofa → library .plt, bedframe → the
+    // .plt attached to this card (its metres print on the block heading).
+    return rows.map((r) => {
+      const lay = layoutFor(r, cutLookups.layouts, cutLookups.markers);
+      return { ...r, layout: lay?.name ?? "", layoutMetres: lay?.metres ?? "" };
+    });
+  }, [baseRows, activeTab, filteredOrders, workers, cutLookups]);
 
   // Force-show allowlist passed to the dept <DataGrid>. Two sources unioned:
   //   1. forceShowCompletedIds — rows the operator just flipped to COMPLETED
@@ -4270,6 +4289,11 @@ export default function ProductionPage({
         );
       },
     },
+    // HK-0036: the .plt layout for this card and its metres (sofa: library
+    // template, metres as written in the file name; bedframe: the attached
+    // cut file, metres on the Group-by-colour block). Hidden by default.
+    { key: "layout",        label: "Layout (.plt)",  type: "text",   width: "160px", sortable: true, hidden: activeTab !== "FAB_CUT", defaultHidden: true },
+    { key: "layoutMetres",  label: "Metres",         type: "number", width: "80px",  sortable: true, align: "right", hidden: activeTab !== "FAB_CUT", defaultHidden: true },
     // Per-row production minutes — supervisors use this as a capacity /
     // time-budget read. On FAB_CUT the merged row sums across all
     // components (Base + Cushion + Arm cut together) so the number
@@ -6432,7 +6456,19 @@ export default function ProductionPage({
     return () => { cancelled = true; };
   }, [activeTab]);
 
-  const handlePrintSchedule = useCallback((markDecision: boolean | null = null) => {
+  useEffect(() => {
+    if (activeTab !== "FAB_CUT") return;
+    let cancelled = false;
+    fetch("/api/cnc-cut-list/layouts", { credentials: "include" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ success?: boolean; data?: typeof cutLookups }>) : null))
+      .then((j) => {
+        if (!cancelled && j?.success && j.data) setCutLookups(j.data);
+      })
+      .catch(() => { /* columns stay blank; the schedule still prints */ });
+    return () => { cancelled = true; };
+  }, [activeTab, cutLookupsTick]);
+
+  const handlePrintSchedule = useCallback((markDecision: boolean | null = null, asExcel = false) => {
     const today = new Date().toLocaleDateString("en-MY", {
       year: "numeric", month: "short", day: "numeric",
     });
@@ -6575,7 +6611,7 @@ export default function ProductionPage({
       const unsentPrintRows = printRows.filter((r) => !r.distributedAt && r.jobCardId);
       if (unsentPrintRows.length > 0) {
         if (markDecision === null) {
-          setPrintSentPrompt({ count: unsentPrintRows.length, which: "schedule" });
+          setPrintSentPrompt({ count: unsentPrintRows.length, which: asExcel ? "excel" : "schedule" });
           return;
         }
         if (markDecision === true) {
@@ -6696,6 +6732,42 @@ export default function ProductionPage({
       // phone marks that WIP complete — the same scan as the sticker QR for the
       // no-sticker depts. Off by default; when hidden the schedule is
       // byte-identical to before this feature.
+      // HK-0036 "Group by colour": one block = one nesting job (bedframe by
+      // colour, sofa by model + colour), rows earliest due first. Off → one block
+      // with no heading, so the printout is byte-identical to before.
+      const blocks =
+        activeTab === "FAB_CUT" && cutGroupByColour
+          ? groupForCutting(printRows).map((g) => {
+              const mk = groupMarkers(g.rows, cutLookups.markers);
+              const head = [
+                `${g.label} (${g.rows.length})`,
+                ...(mk.names.length ? [mk.names.join(", ")] : []),
+                ...(mk.metres != null ? [`${mk.metres} m`] : []),
+              ].join(" · ");
+              return { head, rows: g.rows };
+            })
+          : [{ head: "", rows: printRows }];
+      if (asExcel) {
+        // Same rows, columns and blocks as the printout; cells are the raw
+        // values (ISO dates, plain text), only the dept pills are re-worded.
+        const xCols = orderedColumns.filter((c) => c.key !== "scanCode");
+        const plain = (c: Column<DeptRow>, r: DeptRow): string | number => {
+          if (/^sched_[A-Z_]+\.sortKey$/.test(c.key)) {
+            return renderPillFor(r, c.key.slice(6, -8)).replace(/<[^>]+>/g, "");
+          }
+          const v = (r as unknown as Record<string, unknown>)[c.key];
+          if (typeof v === "number") return v;
+          return v == null ? "" : String(v);
+        };
+        const aoa: (string | number)[][] = [xCols.map((c) => c.label)];
+        for (const b of blocks) {
+          if (b.head) aoa.push([b.head]);
+          for (const r of b.rows) aoa.push(xCols.map((c) => plain(c, r)));
+        }
+        const stamp = todayYmdMY();
+        void exportReportXlsx(`production-schedule-${activeTab.toLowerCase()}-${stamp}.xlsx`, "Schedule", aoa);
+        return;
+      }
       const showScan = orderedColumns.some((c) => c.key === "scanCode");
       const barcodeByJc = new Map<string, string>();
       if (showScan) {
@@ -6751,16 +6823,21 @@ export default function ProductionPage({
       const headerCellsHtml = orderedColumns
         .map((c) => `<th${cellClassFor(c) ? ` class="${cellClassFor(c)}"` : ""}>${escapeHtml(c.label)}</th>`)
         .join("");
-      const rowsHtml = printRows
-        .map((r) => {
-          const cells = orderedColumns
-            .map((c) => {
-              const cls = cellClassFor(c);
-              return `<td${cls ? ` class="${cls}"` : ""}>${renderCell(c, r)}</td>`;
+      const rowsHtml = blocks
+        .map((b) =>
+          (b.head ? `<tr class="grp"><td colspan="${orderedColumns.length}">${escapeHtml(b.head)}</td></tr>` : "") +
+          b.rows
+            .map((r) => {
+              const cells = orderedColumns
+                .map((c) => {
+                  const cls = cellClassFor(c);
+                  return `<td${cls ? ` class="${cls}"` : ""}>${renderCell(c, r)}</td>`;
+                })
+                .join("");
+              return `<tr>${cells}</tr>`;
             })
-            .join("");
-          return `<tr>${cells}</tr>`;
-        })
+            .join(""),
+        )
         .join("");
       body = `
         <table class="schedule">
@@ -6869,6 +6946,7 @@ export default function ProductionPage({
        code matches the piece. Wraps on word breaks (it's a readable name). */
     table.schedule td.bc .bccode { display: block; font-family: Arial, sans-serif; font-size: 9px; line-height: 1.1; color: #000; margin-top: 1px; word-break: normal; overflow-wrap: anywhere; }
     table.schedule td.so { font-weight: 700; white-space: nowrap; }
+    table.schedule tr.grp td { font-weight: 700; border-top: 1.5px solid #000; padding-top: ${sizes.padY + 3}px; }
     table.schedule td.prod small,
     table.schedule tbody small { color: #555; font-size: ${sizes.small}px; }
     td.m.done    { background: #fff; color: #000; font-weight: 700; }
@@ -6943,7 +7021,7 @@ export default function ProductionPage({
     filteredOrders.length,
     fltSearch, fltCustomer, fltState, fltCategory, fltDueFrom, fltDueTo, incompleteOnly,
     gridFilterIdSet, gridFilteredDeptRows,
-    saveAllNow, toast,
+    saveAllNow, toast, cutGroupByColour, cutLookups.markers,
   ]);
 
   // "Total Listing" — sibling to handlePrintSchedule. Same filter inputs,
@@ -7754,6 +7832,23 @@ export default function ProductionPage({
           >
             Print Schedule
           </Button>
+          {/* HK-0036: nesting-job blocks + the same view as Excel for the
+              ETMark operator. Detailed mode only; both start OFF/unused. */}
+          {activeTab === "FAB_CUT" && printMode === "detailed" && (
+            <>
+              <label className="flex items-center gap-1.5 text-xs text-[#6B7280]" title="Bedframe by colour, sofa by model + colour; earliest due first">
+                <input
+                  type="checkbox"
+                  checked={cutGroupByColour}
+                  onChange={(e) => setCutGroupByColour(e.target.checked)}
+                />
+                Group by colour
+              </label>
+              <Button variant="outline" onClick={() => handlePrintSchedule(null, true)}>
+                Download Excel
+              </Button>
+            </>
+          )}
           {/* UPHOLSTERY & PACKING scan the finished good, not job cards. Keep
               the FG sticker entry point for those depts only; the QR Stickers
               section below handles job-card printing for all others via its
@@ -9027,6 +9122,11 @@ export default function ProductionPage({
                   >
                     {printingFabSew ? "Generating…" : "Print Fab Sew Stickers"}
                   </Button>
+                  <PltUploadButton
+                    rows={deptRows}
+                    markers={cutLookups.markers}
+                    onChanged={() => setCutLookupsTick((n) => n + 1)}
+                  />
                 </>
               );
             })()}
@@ -10138,10 +10238,10 @@ export default function ProductionPage({
                   const which = printSentPrompt.which;
                   setPrintSentPrompt(null);
                   if (which === "total") handlePrintTotalListing(false);
-                  else handlePrintSchedule(false);
+                  else handlePrintSchedule(false, which === "excel");
                 }}
               >
-                Print only
+                {printSentPrompt.which === "excel" ? "Download only" : "Print only"}
               </Button>
               <Button
                 size="sm"
@@ -10149,10 +10249,10 @@ export default function ProductionPage({
                   const which = printSentPrompt.which;
                   setPrintSentPrompt(null);
                   if (which === "total") handlePrintTotalListing(true);
-                  else handlePrintSchedule(true);
+                  else handlePrintSchedule(true, which === "excel");
                 }}
               >
-                Mark all &amp; print
+                {printSentPrompt.which === "excel" ? "Mark all & download" : "Mark all & print"}
               </Button>
             </div>
           </div>
