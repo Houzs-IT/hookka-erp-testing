@@ -25,7 +25,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 
 ## Entry points
 - Pages
-  - `/customers` → `src/pages/customers.tsx:3448` (`CustomersPage` — list/KPI/CRUD + nested pricing/maintenance/combo panels)
+  - `/customers` → `src/pages/customers.tsx:3472` (`CustomersPage` — list/KPI/CRUD + nested pricing/maintenance/combo panels)
   - Users/Org/Mailbox → `src/pages/settings/Users.tsx:226` (`UsersPage`; SUPER_ADMIN-gated account admin)
   - `src/pages/settings/index.tsx` (settings shell) · `src/pages/settings/organisations.tsx` (sister-company config)
   - Mail Center → `src/pages/mail-center/index.tsx` (Gmail-style shell) + `detail.tsx` / `compose.tsx`; client view prefs in `src/pages/mail-center/mail-prefs.ts`
@@ -59,20 +59,20 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `CustomersPage` | `src/pages/customers.tsx:3448` | List/KPI/columns/CRUD/context menu (default export) |
-| `CustomerProductsPanel` | `src/pages/customers.tsx:202` | Per-customer pricing (mirrors Products bulk-edit) |
-| `CustomerMaintenancePanel` | `src/pages/customers.tsx:1671` | Per-customer config snapshot tabs |
-| `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2437` | Per-customer combo pricing (config editor) |
-| `CustomerPriceHistoryDialog` | `src/pages/customers.tsx:2727` | Price-history viewer |
-| `AssignSkuModal` | `src/pages/customers.tsx:3255` | SKU assignment modal |
+| `CustomersPage` | `src/pages/customers.tsx:3472` | List/KPI/columns/CRUD/context menu (default export) |
+| `CustomerProductsPanel` | `src/pages/customers.tsx:204` | Per-customer pricing (mirrors Products bulk-edit) |
+| `CustomerMaintenancePanel` | `src/pages/customers.tsx:1690` | Per-customer config snapshot tabs |
+| `CustomerSofaCombosPanel` | `src/pages/customers.tsx:2456` | Per-customer combo pricing (config editor) |
+| `CustomerPriceHistoryDialog` | `src/pages/customers.tsx:2746` | Price-history viewer |
+| `AssignSkuModal` | `src/pages/customers.tsx:3279` | SKU assignment modal |
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |
 | `validateDebtorCode` | `src/api/routes/customers.ts:93` | Debtor-code validation on create/edit |
 | `rowToCustomer` | `src/api/routes/customers.ts:294` | Dual-key row → customer, buckets hubs |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:379 / 540` | Customer create / edit (+ column self-apply) |
-| `resolvePrices` | `src/api/routes/customer-products.ts:95` | Merge master + per-customer prices |
-| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:833` | Seed per-customer prices from master |
-| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:743` | Bulk-assign SKUs to a customer |
-| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1004` | Effective-dated price lookup |
+| `resolvePrices` | `src/api/routes/customer-products.ts:99` | Merge master + per-customer prices |
+| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1027` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
+| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:945` | Bulk-assign SKUs to a customer |
+| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1195` | Effective-dated price lookup |
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
 | `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
