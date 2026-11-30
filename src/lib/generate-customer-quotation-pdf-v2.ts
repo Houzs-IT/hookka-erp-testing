@@ -20,7 +20,7 @@
 // it — they did not; it had zero importers and was deleted in
 // chore/dead-code-sweep.
 // ---------------------------------------------------------------------------
-import jsPDF from "jspdf";
+import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { COMPANY } from "@/lib/constants";
 import { fmtRM, fmtDate, drawLetterhead } from "@/lib/pdf-utils";
@@ -369,7 +369,10 @@ export default function generateCustomerQuotationPdfV2(
 
       // SOFA gets its own page with a fresh letterhead so the bedframe
       // pages can be detached and the SOFA pages handed out standalone.
-      if (cat === "SOFA") {
+      // Only when BEDFRAME rows came first: a sofa-only customer would
+      // otherwise get a page 1 holding just the letterhead + Bill To
+      // (bug 2026-11-30, quotation 300-2 for 2990 HOME).
+      if (cat === "SOFA" && grouped.BEDFRAME.length > 0) {
         doc.addPage();
         y = renderLetterhead();
       }
@@ -764,7 +767,21 @@ export default function generateCustomerQuotationPdfV2(
       },
     ];
 
-    for (const block of blocks) {
+    // Only print the surcharge blocks for the categories this quotation
+    // actually covers: a sofa-only pick (Export with chosen models, or a
+    // sofa-only customer) should not carry the bedframe divan / leg tables
+    // (owner 2026-11-30, quotation 300-2). With no products at all, keep both.
+    const cats = groupByCategory(products);
+    const hasBed = cats.BEDFRAME.length > 0;
+    const hasSofa = cats.SOFA.length > 0 || sofaCombos.length > 0;
+    const showAll = !hasBed && !hasSofa;
+    const shownBlocks = blocks.filter(
+      (bl) =>
+        showAll ||
+        (bl.title === "Bedframe" ? hasBed : bl.title === "Sofa" ? hasSofa : true),
+    );
+
+    for (const block of shownBlocks) {
       ensureRoom(15);
       doc.setFontSize(10);
       doc.setFont("helvetica", "bold");
