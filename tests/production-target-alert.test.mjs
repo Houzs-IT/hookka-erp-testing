@@ -50,11 +50,11 @@ test("the average uses only the missed day's own month, up to that day", () => {
 test("the read window starts on the 1st of the month a month back (a long holiday still reaches the last working day's month)", () => {
   assert.equal(m.missedTargetFrom("2026-11-30"), "2026-10-01");
   assert.equal(m.missedTargetFrom("2026-12-02"), "2026-11-01");
+});
 
 test("compares with the rounded average, so a fraction of a sen never alerts", () => {
-  const rows = [up("2026-11-02", "SOFA", 100), up("2026-11-03", "SOFA", 100), up("2026-11-04", "SOFA", 101)];
-  assert.equal(m.missedTargetDay(rows, "2026-11-05"), null, "average 100.33 sen rounds to 100");
-});
+  const rows = [up("2026-11-02", "SOFA", 100), up("2026-11-03", "SOFA", 101), up("2026-11-04", "SOFA", 100)];
+  assert.equal(m.missedTargetDay(rows, "2026-11-05"), null, "day 100 sen vs average 100.33 sen: rounds to 100, so no alert");
 });
 
 test("routes share the card's gate, record seen per user, and the modal is in both shells", () => {
