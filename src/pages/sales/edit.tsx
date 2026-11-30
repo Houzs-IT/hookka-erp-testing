@@ -11,6 +11,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
 import { calculateUnitPrice, formatOrderLineUnit } from "@/lib/pricing";
+import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { deriveTotalHeightSurchargeSen } from "@/lib/total-height-surcharge";
 import type { CfgHeight } from "@/lib/height-surcharge";
 import {
@@ -210,7 +211,7 @@ export default function EditSalesOrderPage() {
   // POs with orphan fabricCodes. We map the tracking shape back to the
   // legacy FabricItem at the boundary so downstream picker logic is
   // unchanged.
-  const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string }[] }>("/api/fabric-tracking", 300, CAT_OPTS);
+  const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string; priceTier?: string | null; sofaPriceTier?: string | null; bedframePriceTier?: string | null }[] }>("/api/fabric-tracking", 300, CAT_OPTS);
   // Same CONFIRMED-only rule as sales/create.tsx - an edit must not be able to
   // re-point an order at an unbillable account either.
   const customers: Customer[] = useMemo(
@@ -387,12 +388,28 @@ export default function EditSalesOrderPage() {
   // customer price whenever one exists (BUG-35), so the screen seeds from it
   // too; the master product is only the fallback for unassigned SKUs.
   const { data: customerProductsResp } = useCachedJson<{
-    data?: { productId: string; basePriceSen: number | null; seatHeightPrices: { height: string; priceSen: number }[] | null }[];
+    data?: { productId: string; basePriceSen: number | null; price1Sen?: number | null; seatHeightPrices: { height: string; priceSen: number; tier?: string | null }[] | null }[];
   }>(customerId ? `/api/customer-products?customerId=${encodeURIComponent(customerId)}` : null);
   const customerPriceByProduct = useMemo(
     () => new Map((customerProductsResp?.data ?? []).map((cp) => [cp.productId, cp])),
     [customerProductsResp],
   );
+
+  // Tier-aware base price for a line (BUG-2026-11-30-648) — the same rule the
+  // PUT bills with: fabric tier picks the (height, tier) seat cell / bedframe
+  // Price 1/2/3; customer price first, master product as fallback. null =
+  // nothing to seed (keep the line's current price).
+  const tierBaseFor = (productId: string, fabricCode: string, seatHeight: string): number | null => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return null;
+    return tieredLineBasePriceSen({
+      category: prod.category,
+      fabric: (fabricsTrackingForPickerResp?.data ?? []).find((t) => t.fabricCode === fabricCode) ?? null,
+      seatHeight,
+      customer: customerPriceByProduct.get(prod.id) ?? null,
+      master: prod,
+    });
+  };
 
   // Surcharge lookup from maintenance config
   const getConfigSurcharge = (key: string, value: string, fallback: number): number => {
@@ -759,7 +776,7 @@ export default function EditSalesOrderPage() {
       // product after a price was carried in via clone / draft restore.
       basePriceSen: isServiceOrderMode
         ? 0
-        : (customerPriceByProduct.get(prod.id)?.basePriceSen || prod.costPriceSen || 0),
+        : (customerPriceByProduct.get(prod.id)?.basePriceSen || prod.basePriceSen || 0), // never cost (BUG-2026-11-30-648)
       seatHeight: "",
       gapInches: isSofa ? null : items[idx].gapInches,
       divanHeightInches: isSofa ? null : items[idx].divanHeightInches,
@@ -779,9 +796,15 @@ export default function EditSalesOrderPage() {
   // fabricId is a UI-only artifact deprecated 2026-05-09.
   const selectFabric = (idx: number, fabricCode: string) => {
     const fab = fabrics.find(f => f.code === fabricCode);
-    if (fab) {
-      updateItem(idx, { fabricCode: fab.code });
-    }
+    if (!fab) return;
+    const item = items[idx];
+    // Re-price on fabric change (BUG-2026-11-30-648): the fabric's tier
+    // decides the price the PUT bills, so the screen must follow it. Service
+    // Orders keep the operator's typed price.
+    const next = !isServiceOrderMode && item?.productId
+      ? tierBaseFor(item.productId, fab.code, item.seatHeight || item.sizeCode || "")
+      : null;
+    updateItem(idx, { fabricCode: fab.code, ...(next ? { basePriceSen: next } : {}) });
   };
 
   // For sofa, propagate seat-height into sizeLabel + sizeCode so the "Size"
@@ -804,7 +827,8 @@ export default function EditSalesOrderPage() {
       updateItem(idx, { seatHeight: value, sizeLabel: value, sizeCode });
       return;
     }
-    const tier = seats.find(t => t.height === value);
+    // Tier-aware (BUG-2026-11-30-648) — was the height's first cell.
+    const seatPriceSen = tierBaseFor(item.productId, item.fabricCode, value);
     const sizeCode = value.replace(/"/g, "").trim();
     updateItem(idx, {
       seatHeight: value,
@@ -812,7 +836,7 @@ export default function EditSalesOrderPage() {
       sizeCode,
       // 0134 — Service Order mode: don't seed basePriceSen from the tier
       // matrix on size change; operator types Base Price directly.
-      basePriceSen: isServiceOrderMode ? 0 : (tier?.priceSen || 0),
+      basePriceSen: isServiceOrderMode ? 0 : (seatPriceSen || 0),
     });
   };
 
