@@ -12,6 +12,7 @@ import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { emitAudit } from "../lib/audit";
+import { memoizeSelfApply } from "../lib/self-apply";
 import {
   SupabaseStorageNotConfiguredError,
   DEFAULT_BUCKET,
@@ -32,11 +33,11 @@ const app = new Hono<Env>();
 
 let tablesReady: Promise<void> | null = null;
 app.use("*", async (c, next) => {
-  tablesReady ??= ensureCutListTables(c.var.DB).catch((e) => {
-    tablesReady = null; // retry on the next request
-    throw e;
-  });
-  await tablesReady;
+  await memoizeSelfApply(
+    () => tablesReady,
+    (p) => { tablesReady = p; },
+    () => ensureCutListTables(c.var.DB),
+  );
   await next();
 });
 

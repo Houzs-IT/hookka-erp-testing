@@ -155,17 +155,16 @@ async function ensureMaterialColumn(db: DbLike): Promise<void> {
   // SELECT_COLS lists both, so a failed ALTER is retried on the next request
   // instead of being cached as done.
   let pltOk = true;
-  for (const ddl of [
-    "ALTER TABLE cnc_templates ADD COLUMN IF NOT EXISTS plt_key TEXT",
-    "ALTER TABLE cnc_templates ADD COLUMN IF NOT EXISTS plt_metres DOUBLE PRECISION",
-  ]) {
+  const addPltColumn = async (ddl: string) => {
     try {
       await db.prepare(ddl).bind().run();
     } catch (e) {
       pltOk = false;
       console.warn("[cnc-templates] plt column self-apply failed, will retry:", e);
     }
-  }
+  };
+  await addPltColumn("ALTER TABLE cnc_templates ADD COLUMN IF NOT EXISTS plt_key TEXT");
+  await addPltColumn("ALTER TABLE cnc_templates ADD COLUMN IF NOT EXISTS plt_metres DOUBLE PRECISION");
   materialColEnsured = pltOk;
 }
 

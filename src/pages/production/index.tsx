@@ -6647,7 +6647,7 @@ export default function ProductionPage({
           if (b.head) aoa.push([b.head]);
           for (const r of b.rows) aoa.push(xCols.map((c) => plain(c, r)));
         }
-        const stamp = new Date().toISOString().slice(0, 10);
+        const stamp = todayYmdMY();
         void exportReportXlsx(`production-schedule-${activeTab.toLowerCase()}-${stamp}.xlsx`, "Schedule", aoa);
         return;
       }
