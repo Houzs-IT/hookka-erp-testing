@@ -1,0 +1,196 @@
+// Scan-complete slot fill + job-card rollup, shared by the three scan handlers
+// (/scan-complete, /scan-complete-dept, /scan-complete-shared).
+//
+// BUG-2026-11-30-621. Each handler read piece_pics, checked
+// `!slot.pic1Id` in memory, then wrote `UPDATE piece_pics … WHERE id = ?`. Two
+// workers scanning the last open piece in the same second both saw it open:
+// the later write replaced the first worker's PIC (and the minutes the payslip
+// splits by PIC), and both requests ran the completion cascade. Every write
+// below carries its precondition in the WHERE clause, so the database decides
+// the race and a loser can never overwrite a winner.
+import {
+  ensureJobCardCompletedAt,
+  observedCompletionAt,
+  readCompletedAt,
+} from "./job-card-completed-at";
+import type { JobCardRow, PiecePicRow } from "../routes/production-orders/_helpers";
+
+const TERMINAL_SQL = "('COMPLETED','TRANSFERRED')";
+export const changed = (res: { meta?: { changes?: number } } | null | undefined): boolean =>
+  Number(res?.meta?.changes ?? 0) > 0;
+
+/**
+ * Take an open PIC place on one piece for this worker: PIC1 if it is still
+ * empty, else PIC2 when PIC1 is a different worker and PIC2 is empty.
+ * Returns the place this scan took, or 0 when it took none (the piece is
+ * already this worker's, or both places belong to other people).
+ */
+export async function claimPieceSlot(
+  db: D1Database,
+  slotId: PiecePicRow["id"],
+  worker: { id: string; name: string },
+  nowIso: string,
+): Promise<0 | 1 | 2> {
+  const pic1 = await db
+    .prepare(
+      `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
+        WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
+    )
+    .bind(worker.id, worker.name, nowIso, nowIso, slotId)
+    .run();
+  if (changed(pic1)) return 1;
+  const pic2 = await db
+    .prepare(
+      `UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ?
+        WHERE id = ? AND (pic2Id IS NULL OR pic2Id = '')
+          AND pic1Id IS NOT NULL AND pic1Id <> '' AND pic1Id <> ?`,
+    )
+    .bind(worker.id, worker.name, nowIso, slotId, worker.id)
+    .run();
+  return changed(pic2) ? 2 : 0;
+}
+
+export type ScanRollup = {
+  /** The card as it now stands, for scan events / sheet sync / the reply. */
+  mergedJc: JobCardRow;
+  /**
+   * The card as it stood before THIS scan's write, for recordScanEvents. A
+   * loser of the completion race gets the winner's row here, so its events
+   * show only its own PIC change, not a second completion.
+   */
+  eventsBefore: JobCardRow;
+  /** True only for the ONE request whose write moved the card to COMPLETED. */
+  jcJustCompleted: boolean;
+  slotList: PiecePicRow[];
+  /** Distinct people on the card's pieces, in slot order. */
+  piecePeople: { id: string; name: string }[];
+};
+
+// Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
+// 2026-06-07), recomputed every scan so the card shows who did the work.
+async function readPiecePeople(db: D1Database, jcId: string) {
+  const allSlots = await db
+    .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
+    .bind(jcId)
+    .all<PiecePicRow>();
+  const slotList = allSlots.results ?? [];
+  const piecePeople: { id: string; name: string }[] = [];
+  for (const s of slotList) {
+    for (const person of [
+      { id: s.pic1Id, name: s.pic1Name },
+      { id: s.pic2Id, name: s.pic2Name },
+    ]) {
+      if (person.id && !piecePeople.some((p) => p.id === person.id)) {
+        piecePeople.push({ id: person.id, name: person.name ?? "" });
+      }
+    }
+  }
+  return { slotList, piecePeople };
+}
+
+function withPeople(jc: JobCardRow, slotCount: number, piecePeople: { id: string; name: string }[]): JobCardRow {
+  if (slotCount === 0) return { ...jc };
+  return {
+    ...jc,
+    pic1Id: piecePeople[0]?.id ?? null,
+    pic1Name: piecePeople[0]?.name ?? "",
+    pic2Id: piecePeople[1]?.id ?? null,
+    pic2Name: piecePeople[1]?.name ?? "",
+  };
+}
+
+/**
+ * Re-read the card's slots, roll them up onto the job card and write it.
+ * `startCard` says whether this scan moves a WAITING card to IN_PROGRESS (the
+ * three handlers decide that differently). `write: false` (a scan that filled
+ * nothing) leaves the card untouched unless every piece is done. A card is
+ * COMPLETED when every piece has a PIC1; the status write is guarded on the
+ * card not being done yet, so of two racing scans only one sees
+ * jcJustCompleted and runs the completion cascade. The other still records
+ * its PIC on the card.
+ */
+export async function rollupScannedCard(
+  db: D1Database,
+  jc: JobCardRow,
+  opts: { nowIso: string; today: string; startCard: boolean; write?: boolean },
+): Promise<ScanRollup> {
+  // completed_at reaches prod only through this self-apply (memoised).
+  await ensureJobCardCompletedAt(db);
+  let { slotList, piecePeople } = await readPiecePeople(db, jc.id);
+  const allPiecesDone = slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
+  const wasDone = jc.status === "COMPLETED" || jc.status === "TRANSFERRED";
+
+  let mergedJc: JobCardRow = withPeople(jc, slotList.length, piecePeople);
+  let eventsBefore: JobCardRow = jc;
+  let jcJustCompleted = false;
+  if (allPiecesDone && !wasDone) {
+    mergedJc.status = "COMPLETED";
+    mergedJc.completedDate = opts.today;
+    // The scan IS the observation: keep the whole instant beside the date.
+    mergedJc.completedAt = observedCompletionAt(opts.nowIso);
+    mergedJc.overdue = "COMPLETED";
+    jcJustCompleted = true;
+  } else if (jc.status === "WAITING" && opts.startCard) {
+    mergedJc.status = "IN_PROGRESS";
+  }
+  if (opts.write === false && !jcJustCompleted) {
+    return { mergedJc: jc, eventsBefore, jcJustCompleted, slotList, piecePeople };
+  }
+
+  let wroteStatus = false;
+  if (!wasDone) {
+    const res = await db
+      .prepare(
+        // completedAt travels with completedDate in every statement that writes
+        // the date — the two must never be able to disagree.
+        `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
+           pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW()
+         WHERE id = ? AND status NOT IN ${TERMINAL_SQL}`,
+      )
+      .bind(
+        mergedJc.status,
+        mergedJc.completedDate,
+        // Dual-keyed read: binding the bare field would erase a stored instant.
+        readCompletedAt(mergedJc),
+        mergedJc.overdue,
+        mergedJc.pic1Id,
+        mergedJc.pic1Name ?? "",
+        mergedJc.pic2Id,
+        mergedJc.pic2Name ?? "",
+        mergedJc.id,
+      )
+      .run();
+    wroteStatus = changed(res);
+  }
+  if (!wroteStatus) {
+    // The card was already done (before this scan, or by a racing scan just
+    // now): leave its status alone and only refresh who is on it.
+    jcJustCompleted = false;
+    if (!wasDone) {
+      // Lost the race. The winner's write is committed, and so is every slot
+      // claim before it, so re-read both: our first slot read may predate a
+      // co-signer's claim, and writing it would drop their PIC from the card.
+      ({ slotList, piecePeople } = await readPiecePeople(db, jc.id));
+      const fresh = await db
+        .prepare("SELECT * FROM job_cards WHERE id = ?")
+        .bind(jc.id)
+        .first<JobCardRow>();
+      if (fresh) eventsBefore = fresh;
+      mergedJc = withPeople(fresh ?? jc, slotList.length, piecePeople);
+    }
+    await db
+      .prepare(
+        `UPDATE job_cards SET pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW()
+         WHERE id = ?`,
+      )
+      .bind(
+        mergedJc.pic1Id,
+        mergedJc.pic1Name ?? "",
+        mergedJc.pic2Id,
+        mergedJc.pic2Name ?? "",
+        mergedJc.id,
+      )
+      .run();
+  }
+  return { mergedJc, eventsBefore, jcJustCompleted, slotList, piecePeople };
+}

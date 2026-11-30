@@ -61,6 +61,7 @@ const read = (rel) => readFileSync(join(ROOT, rel), "utf8").replace(/\r\n/g, "\n
 
 const HELPERS = "src/api/routes/production-orders/_helpers.ts";
 const ROUTES = "src/api/routes/production-orders.ts";
+const SCAN_ROLLUP = "src/api/lib/scan-piece-claim.ts";
 const MIGRATION = "migrations-postgres/0228_job_cards_completed_at.sql";
 
 // ---------------------------------------------------------------------------
@@ -276,21 +277,21 @@ test("the self-apply DDL is idempotent, additive, and indexes the column", () =>
 // ---------------------------------------------------------------------------
 
 test("the three scan endpoints stamp the full nowIso, not the truncated day", () => {
-  const src = read(ROUTES);
-  const dateStamps = src.match(/mergedJc\.completedDate = today;/g) ?? [];
-  const instantStamps =
-    src.match(/mergedJc\.completedAt = observedCompletionAt\(nowIso\);/g) ?? [];
-  assert.equal(
-    dateStamps.length,
-    3,
-    "expected the three scan-completion sites (/scan-complete, /scan-complete-dept, " +
-      "/scan-complete-shared) to still stamp the date-only completedDate",
+  // The three scan endpoints (/scan-complete, -dept, -shared) share ONE rollup
+  // since BUG-2026-11-30-621; it stamps both the date and the instant.
+  const src = read(ROUTES) + "\n" + read(SCAN_ROLLUP);
+  const roll = read(SCAN_ROLLUP);
+  assert.match(roll, /mergedJc\.completedDate = opts\.today;/, "the shared rollup stamps the date-only completedDate");
+  assert.match(
+    roll,
+    /mergedJc\.completedAt = observedCompletionAt\(opts\.nowIso\);/,
+    "the shared rollup must stamp the full instant beside the date",
   );
-  assert.equal(
-    instantStamps.length,
-    3,
-    "every scan-completion site must stamp the full instant beside the date",
-  );
+  for (const route of ["scan-complete", "scan-complete-dept", "scan-complete-shared"]) {
+    const start = src.indexOf(`app.post("/:id/${route}"`);
+    const next = src.indexOf("\napp.", start + 10);
+    assert.match(src.slice(start, next), /rollupScannedCard\(/, `${route} completes through the shared rollup`);
+  }
   // The bug in one line: passing `today` here would re-truncate.
   assert.ok(
     !/observedCompletionAt\(today\)/.test(src),

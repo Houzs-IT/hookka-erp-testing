@@ -133,8 +133,13 @@ test("every scan handler that updates a job card also records its events", () =>
     resolve(process.cwd(), "src/api/routes/production-orders.ts"),
     "utf8",
   );
-  const cardUpdates = source.split("UPDATE job_cards SET status = ?, completedDate = ?").slice(1);
-  // 3 scan endpoints + the pillow-carton fan-out (completeCartonPillows, 2026-11-20).
+  // The 3 scan endpoints write the card through the shared rollupScannedCard
+  // (BUG-2026-11-30-621); the pillow-carton fan-out
+  // (completeCartonPillows, 2026-11-20) still writes it inline.
+  const cardUpdates = [
+    ...source.split("UPDATE job_cards SET status = ?, completedDate = ?").slice(1),
+    ...source.split("await rollupScannedCard(").slice(1),
+  ];
   assert.equal(cardUpdates.length, 4);
   for (const afterUpdate of cardUpdates) {
     const untilNextStatement = afterUpdate.slice(0, afterUpdate.indexOf("scheduleFireAndForget"));

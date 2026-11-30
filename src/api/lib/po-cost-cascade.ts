@@ -65,6 +65,7 @@ import {
 import { deriveTopLevelWipKey } from "./bom-wip-breakdown";
 import { explodeKits, loadAllKits } from "./component-bom";
 import { DEPT_ORDER } from "./lead-times";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
 
 type RMBatchRow = {
   id: string;
@@ -1307,6 +1308,49 @@ export async function consumeRawMaterialsForPO(
   return consumeSlices(db, poId, () => true, null, opts);
 }
 
+// Labour-post marks: one row per job card, inserted in the SAME transaction as
+// that card's LABOR_POSTED rows, so the mark exists only if the rows do. Two
+// concurrent completions both pass the COUNT(*) check below (a read-then-
+// write); the second one's mark insert then hits the primary key, its whole
+// batch rolls back, and it reports skipped. Cards posted before this table
+// existed have ledger rows but no mark; the COUNT check still skips them.
+let laborPostMarksMigration: Promise<void> | null = null;
+function ensureLaborPostMarksTable(db: D1Database): Promise<void> {
+  return memoizeSelfApply(
+    () => laborPostMarksMigration,
+    (p) => {
+      laborPostMarksMigration = p;
+    },
+    () =>
+      runSelfApply(db as Parameters<typeof runSelfApply>[0], "labor-post-marks", [
+        `CREATE TABLE IF NOT EXISTS labor_post_marks (
+           job_card_id TEXT PRIMARY KEY,
+           created_at TEXT
+         )`,
+      ]),
+  );
+}
+
+// Returns false when another request already posted this card.
+async function postLaborWithMark(
+  db: D1Database,
+  jobCardId: string,
+  rows: D1PreparedStatement[],
+): Promise<boolean> {
+  await ensureLaborPostMarksTable(db);
+  const mark = db
+    .prepare("INSERT INTO labor_post_marks (job_card_id, created_at) VALUES (?, ?)")
+    .bind(jobCardId, new Date().toISOString());
+  try {
+    await db.batch([mark, ...rows]);
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/duplicate key/i.test(msg) && /labor_post_marks/i.test(msg)) return false;
+    throw err;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // F2 — Labor posting for a single job card on COMPLETED transition.
 // Called from production-orders.ts whenever a job_card status moves to
@@ -1434,24 +1478,26 @@ export async function postJobCardLabor(
     if (laborSen <= 0) {
       return { skipped: false, laborSen: 0, minutes, workerCount: 0 };
     }
-    await db
-      .prepare(
-        `INSERT INTO cost_ledger
-           (id, date, type, itemType, itemId, batchId, qty, direction,
-            unitCostSen, totalCostSen, refType, refId, notes, workerId)
-         VALUES (?, ?, 'LABOR_POSTED', 'WIP', ?, NULL, ?, 'IN', ?, ?, 'JOB_CARD', ?, ?, NULL)`,
-      )
-      .bind(
-        genLedgerId("lab"),
-        dateIso,
-        productionOrderId,
-        minutes,
-        Math.round(defaultRatePerMin),
-        laborSen,
-        jobCardId,
-        `Labor posted for ${jc.departmentCode ?? "?"} (${minutes} min) — no worker attributed`,
-      )
-      .run();
+    const posted = await postLaborWithMark(db, jobCardId, [
+      db
+        .prepare(
+          `INSERT INTO cost_ledger
+             (id, date, type, itemType, itemId, batchId, qty, direction,
+              unitCostSen, totalCostSen, refType, refId, notes, workerId)
+           VALUES (?, ?, 'LABOR_POSTED', 'WIP', ?, NULL, ?, 'IN', ?, ?, 'JOB_CARD', ?, ?, NULL)`,
+        )
+        .bind(
+          genLedgerId("lab"),
+          dateIso,
+          productionOrderId,
+          minutes,
+          Math.round(defaultRatePerMin),
+          laborSen,
+          jobCardId,
+          `Labor posted for ${jc.departmentCode ?? "?"} (${minutes} min) — no worker attributed`,
+        ),
+    ]);
+    if (!posted) return { skipped: true, laborSen: 0, minutes: 0, workerCount: 0 };
     return { skipped: false, laborSen, minutes, workerCount: 0 };
   }
 
@@ -1516,7 +1562,8 @@ export async function postJobCardLabor(
     );
   }
   if (statements.length > 0) {
-    await db.batch(statements);
+    const posted = await postLaborWithMark(db, jobCardId, statements);
+    if (!posted) return { skipped: true, laborSen: 0, minutes: 0, workerCount: 0 };
   }
 
   return { skipped: false, laborSen: totalLaborSen, minutes, workerCount: n };
