@@ -641,7 +641,9 @@ export default function PurchaseOrderDetailPage() {
   // 2.2 — Cancel-with-reason gate: SUBMITTED / CONFIRMED / PARTIAL_RECEIVED.
   // DRAFT keeps its existing one-click Cancel (no reason needed for a PO
   // that never left the office). RECEIVED / CLOSED / CANCELLED are terminal.
-  const canCancelWithReason = ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"].includes(po.status);
+  // Not once a GRN is posted: the server refuses it (stock + cost would stay); Close PO instead.
+  const canCancelWithReason =
+    ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"].includes(po.status) && !hasPostedGrn;
   // HK-0119 — short-close: the office bills from the PO without a GRN, so a
   // PO the supplier under-delivered never reaches RECEIVED and its Close PO.
   const canCloseShort = ["CONFIRMED", "PARTIAL_RECEIVED"].includes(po.status);

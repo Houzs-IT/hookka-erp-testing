@@ -428,7 +428,8 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
   // The one PO edit rule (src/lib/po-editable.ts) — same as desktop list + detail.
   const editable = isPoEditable({ status: st, items: [{ receivedQty: received }] }, posted);
   const canEmail = ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"].includes(st);
-  const canCancel = OPEN_PO.includes(st);
+  // Not once a GRN is posted: the server refuses it; Close PO instead.
+  const canCancel = OPEN_PO.includes(st) && !posted;
   const receivable = st === "CONFIRMED" || st === "PARTIAL_RECEIVED";
   let primary: PoActionKey | null = null;
   let secondary: PoActionKey | null = null;
@@ -444,6 +445,7 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
     // BUG-2026-11-28-611: never offered before a GRN is posted (it flipped the
     // status with nothing received); the server refuses it too.
     if (posted && st === "CONFIRMED") menu.push("MARK_PARTIAL");
+    if (posted) menu.push("CLOSE"); // replaces Cancel once a GRN is posted
     if (editable) menu.push("EDIT");
   } else if (st === "RECEIVED") primary = "CLOSE";
 
