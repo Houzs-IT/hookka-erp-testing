@@ -20,6 +20,7 @@
 // see src/pages/m/config/modules.ts). L2 detail routes (/m/<slug>/:id) land on
 // a ComingSoon detail until Phase 3 supplies the real detail screen.
 // ===========================================================================
+import { MissedTargetAlert } from "../dashboards/MissedTargetAlert";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { BottomTabBar, LeftRail, NavDrawer } from "./components";
@@ -505,6 +506,7 @@ export default function MobileLayout() {
   return (
     <ResponsiveLayoutProvider value={layout}>
       <NavDrawerProvider value={drawer}>
+      <MissedTargetAlert />
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
           which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE. */}

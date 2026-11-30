@@ -2388,4 +2388,52 @@ app.get("/revenue-split", async (c) => {
   return c.json({ success: true, ...data });
 });
 
+// GET /missed-target — the last working day, if it ended under the Daily
+// production revenue card's average line and this user has not closed its
+// alert yet (lib/production-target-alert.ts). Same gate as /revenue-split, so
+// only people who see the card get the alert.
+app.get("/missed-target", async (c) => {
+  const denied = await requireReadOrDashboardTab(c, "dashboard", "operations");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const orgId = getOrgId(c);
+  const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
+  const { cached } = await import("../lib/kv-cache");
+  const { loadDeptRevenue } = await import("../lib/dept-revenue");
+  const { ensureTargetAlertSeenTable, missedTargetDay, missedTargetFrom } = await import("../lib/production-target-alert");
+  const today = myTodayISO();
+  const missed = await cached(c, `dashboard:missed-target:${orgId}:${today}`, 300, async () => {
+    const yesterday = new Date(`${today}T00:00:00Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const rows = await loadDeptRevenue(db, orgId, missedTargetFrom(today), yesterday.toISOString().slice(0, 10));
+    return missedTargetDay(rows, today);
+  });
+  if (!missed || !userId) return c.json({ success: true, alert: null });
+  await ensureTargetAlertSeenTable(db);
+  const seen = await db
+    .prepare("SELECT 1 AS x FROM production_target_alert_seen WHERE org_id = ? AND user_id = ? AND day = ?")
+    .bind(orgId, userId, missed.day)
+    .first();
+  return c.json({ success: true, alert: seen ? null : missed });
+});
+
+// POST /missed-target/seen { day } — the user closed the alert for that day.
+app.post("/missed-target/seen", async (c) => {
+  const denied = await requireReadOrDashboardTab(c, "dashboard", "operations");
+  if (denied) return denied;
+  const body = await c.req.json<{ day?: unknown }>().catch(() => ({}) as { day?: unknown });
+  const day = String(body.day ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return c.json({ success: false, error: "day must be YYYY-MM-DD" }, 400);
+  const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
+  if (!userId) return c.json({ success: false, error: "No user" }, 401);
+  const db = c.var.DB;
+  const { ensureTargetAlertSeenTable } = await import("../lib/production-target-alert");
+  await ensureTargetAlertSeenTable(db);
+  await db
+    .prepare("INSERT INTO production_target_alert_seen (org_id, user_id, day) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(getOrgId(c), userId, day)
+    .run();
+  return c.json({ success: true });
+});
+
 export default app;

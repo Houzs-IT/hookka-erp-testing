@@ -8,12 +8,14 @@ import { M } from "../../theme";
 import { dayLabel, widgetPeriodLabel, type Period } from "../../../dashboards/dashboard-shared-lib";
 import { TNUM } from "./home-style";
 import type { OpsData } from "./ops-data";
-import { prodRevenueView } from "./ops-lib";
+import { n0, prodRevenueView } from "./ops-lib";
 import { StatusBlock } from "./ops-ui";
 import { OGCard, ONote, StatTile } from "./ops-glass";
 import { panelStyle } from "./ops-glass-style";
 
 const rm = (sen: number) => formatCurrency(Math.round(sen));
+// Tiles show whole ringgit: "RM 497,208.09" was cut to "RM 497,208…." on a phone. The exact sen show when a bar is tapped.
+const rm0 = (sen: number) => `RM ${n0(sen / 100)}`;
 const SERIES = [
   { key: "bedframe", label: "Bedframe", color: "#2B5797" },
   { key: "sofa", label: "Sofa", color: "#D19A32" },
@@ -45,10 +47,10 @@ export function DailyProductionRevenueCard({ d, period, today, onPeriod }: { d: 
       ) : (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8 }}>
-            <StatTile icon={Wallet} label="Total" value={rm(v.total)} sub={`${v.workDays} working day${v.workDays === 1 ? "" : "s"}`} color="#6B5C32" />
-            <StatTile icon={ChartLine} label={`Avg / working ${unit}`} value={rm(v.avg)} sub="idle days left out" color="#3E6570" />
-            <StatTile icon={Trophy} label={`Best ${unit}`} value={v.best ? rm(v.best[1]) : "—"} sub={v.best ? (v.byMonth ? v.best[0] : dayLabel(v.best[0])) : ""} color="#4F7C3A" valueColor="#4F7C3A" />
-            <StatTile icon={ChartPie} label="Bedframe / Sofa" value={v.bfShare == null ? "—" : `${v.bfShare}% / ${100 - v.bfShare}%`} sub="share of value" color="#2B5797" />
+            <StatTile icon={Wallet} label="Total" value={rm0(v.total)} sub={`${v.workDays} working day${v.workDays === 1 ? "" : "s"}`} color="#6B5C32" />
+            <StatTile icon={ChartLine} label={`Avg / ${unit}`} value={rm0(v.avg)} sub={`working ${unit}s only`} color="#3E6570" />
+            <StatTile icon={Trophy} label={`Best ${unit}`} value={v.best ? rm0(v.best[1]) : "—"} sub={v.best ? (v.byMonth ? v.best[0] : dayLabel(v.best[0])) : ""} color="#4F7C3A" valueColor="#4F7C3A" />
+            <StatTile icon={ChartPie} label="Mix" value={v.bfShare == null ? "—" : `${v.bfShare}% / ${100 - v.bfShare}%`} sub="Bedframe / Sofa" color="#2B5797" />
           </div>
 
           <div style={{ ...panelStyle({ padding: 12 }), marginTop: 12 }}>
@@ -95,13 +97,12 @@ export function DailyProductionRevenueCard({ d, period, today, onPeriod }: { d: 
                   <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.5, color: M.taupe }}>TOTAL</span>
                   <span style={{ fontSize: 17, fontWeight: 800, color: M.raisin, whiteSpace: "nowrap", ...TNUM }}>{rm(selRow.total)}</span>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 6, marginTop: 8 }}>
+                <div style={{ marginTop: 6 }}>
                   {SERIES.map((s) => (
-                    <div key={s.key} style={{ minWidth: 0, padding: "7px 9px", borderRadius: 10, background: M.card, boxShadow: "inset 0 0 0 1px rgba(31,29,27,.07)" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10.5, fontWeight: 600, color: M.muted, whiteSpace: "nowrap" }}>
-                        <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 2, background: s.color }} />{s.label}
-                      </div>
-                      <div style={{ fontSize: 12.5, fontWeight: 700, color: M.raisin, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...TNUM }}>{rm(selRow[s.key])}</div>
+                    <div key={s.key} style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 0", fontSize: 12.5 }}>
+                      <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 2, background: s.color }} />
+                      <span style={{ flex: 1, color: M.muted, fontWeight: 600 }}>{s.label}</span>
+                      <span style={{ fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", ...TNUM }}>{rm(selRow[s.key])}</span>
                     </div>
                   ))}
                 </div>
