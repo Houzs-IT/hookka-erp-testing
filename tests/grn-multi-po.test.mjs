@@ -123,7 +123,8 @@ test("a PO-linked line falls back to the header PO line when the caller omits it
   // An older client that still posts only poItemIndex must keep producing
   // resolvable rows rather than NULLs that silently stop drawing down.
   assert.match(SRC, /poId: \(item\.poId \?\? ""\)\.trim\(\) \|\| grnPoId/);
-  assert.match(SRC, /poItemId: \(item\.poItemId \?\? ""\)\.trim\(\) \|\| poItem\?\.id \|\| null/);
+  // The resolved line wins over a sent id (BUG-2026-11-30-631).
+  assert.match(SRC, /poItemId: poItem\?\.id \?\? \(\(item\.poItemId \?\? ""\)\.trim\(\) \|\| null\)/);
 });
 
 // ── A second PO's lines must be read off the SECOND PO ──────────────────────

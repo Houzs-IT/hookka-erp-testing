@@ -777,9 +777,9 @@ export function grnReceiveBody(
 ): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
   if (!receivedBy.trim()) return { ok: false, error: RECEIVED_BY_ERROR };
   const lines = rows(po.items)
-    .map((_it, i) => ({ poItemIndex: i, q: qtyByIndex(i) }))
+    .map((it, i) => ({ poItemIndex: i, poItemId: it.id ? String(it.id) : null, q: qtyByIndex(i) }))
     .filter((x) => x.q > 0)
-    .map(({ poItemIndex, q }) => ({ poItemIndex, receivedQty: q, acceptedQty: q, rejectedQty: 0, rejectionReason: "" }));
+    .map(({ poItemIndex, poItemId, q }) => ({ poItemIndex, poItemId, receivedQty: q, acceptedQty: q, rejectedQty: 0, rejectionReason: "" }));
   if (lines.length === 0) return { ok: false, error: RECEIVE_QTY_ERROR };
   return {
     ok: true,

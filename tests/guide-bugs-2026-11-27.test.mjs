@@ -60,8 +60,8 @@ test("592: the plan lists each PO's outstanding lines; fully received lines and 
   ]);
   // What is posted is exactly what was shown.
   assert.deepEqual(bulkGrnItems(plan[0]), [
-    { poItemIndex: 0, receivedQty: 6, acceptedQty: 6, rejectedQty: 0, rejectionReason: null },
-    { poItemIndex: 2, receivedQty: 3, acceptedQty: 3, rejectedQty: 0, rejectionReason: null },
+    { poItemIndex: 0, poItemId: null, receivedQty: 6, acceptedQty: 6, rejectedQty: 0, rejectionReason: null },
+    { poItemIndex: 2, poItemId: null, receivedQty: 3, acceptedQty: 3, rejectedQty: 0, rejectionReason: null },
   ]);
 });
 

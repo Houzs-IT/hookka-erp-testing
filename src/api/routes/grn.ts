@@ -1576,6 +1576,9 @@ app.post("/", idempotent(), async (c) => {
 
     if (poId) {
       // ── PO mode ─────────────────────────────────────────────────────────
+      // poItemIndex is a position: read it against the same PO_ITEMS_ORDER the
+      // PO GET uses (BUG-2026-11-30-631). line_no is self-applied.
+      await ensurePoItemLineNo(c.var.DB);
       const [po, poItemsRes] = await Promise.all([
         c.var.DB.prepare(
           "SELECT id, poNo, supplierId, supplierName, purchase_org_code FROM purchase_orders WHERE id = ?",
@@ -1583,7 +1586,7 @@ app.post("/", idempotent(), async (c) => {
           .bind(poId)
           .first<PurchaseOrderRow & { purchase_org_code?: string | null; purchaseOrgCode?: string | null }>(),
         c.var.DB.prepare(
-          "SELECT * FROM purchase_order_items WHERE purchaseOrderId = ?",
+          `SELECT * FROM purchase_order_items WHERE purchaseOrderId = ? ${PO_ITEMS_ORDER}`,
         )
           .bind(poId)
           .all<PurchaseOrderItemRow>(),
@@ -1640,7 +1643,7 @@ app.post("/", idempotent(), async (c) => {
           );
         }
         const extraItems = await c.var.DB.prepare(
-          `SELECT * FROM purchase_order_items WHERE purchaseOrderId IN (${extraPoIds.map(() => "?").join(",")})`,
+          `SELECT * FROM purchase_order_items WHERE purchaseOrderId IN (${extraPoIds.map(() => "?").join(",")}) ${PO_ITEMS_ORDER}`,
         )
           .bind(...extraPoIds)
           .all<PurchaseOrderItemRow>();
@@ -1719,7 +1722,9 @@ app.post("/", idempotent(), async (c) => {
           // Prefer what the caller named; fall back to the header PO line at
           // this index so an older client still writes a resolvable row.
           poId: (item.poId ?? "").trim() || grnPoId,
-          poItemId: (item.poItemId ?? "").trim() || poItem?.id || null,
+          // The line actually resolved wins: a stale client id that fell back to
+          // the index must not be saved beside another line's material.
+          poItemId: poItem?.id ?? ((item.poItemId ?? "").trim() || null),
           materialCode: poItem?.material_code || poItem?.supplierSKU || "",
           materialName: poItem?.materialName ?? "",
           orderedQty: poItem?.quantity ?? 0,
