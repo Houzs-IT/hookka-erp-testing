@@ -47,9 +47,14 @@ test("the average uses only the missed day's own month, up to that day", () => {
   assert.equal(a.avgSen, 750_000, "31 Oct is not in November's average");
 });
 
-test("the read window starts on the 1st of the month a week back", () => {
-  assert.equal(m.missedTargetFrom("2026-11-30"), "2026-11-01");
+test("the read window starts on the 1st of the month a month back (a long holiday still reaches the last working day's month)", () => {
+  assert.equal(m.missedTargetFrom("2026-11-30"), "2026-10-01");
   assert.equal(m.missedTargetFrom("2026-12-02"), "2026-11-01");
+
+test("compares with the rounded average, so a fraction of a sen never alerts", () => {
+  const rows = [up("2026-11-02", "SOFA", 100), up("2026-11-03", "SOFA", 100), up("2026-11-04", "SOFA", 101)];
+  assert.equal(m.missedTargetDay(rows, "2026-11-05"), null, "average 100.33 sen rounds to 100");
+});
 });
 
 test("routes share the card's gate, record seen per user, and the modal is in both shells", () => {
@@ -59,6 +64,9 @@ test("routes share the card's gate, record seen per user, and the modal is in bo
   for (const r of [get, post]) assert.match(r, /requireReadOrDashboardTab\(c, "dashboard", "operations"\)/);
   assert.match(get, /production_target_alert_seen WHERE org_id = \? AND user_id = \? AND day = \?/);
   assert.match(post, /ensureTargetAlertSeenTable\(db\);\n\s+await db/, "table self-applied before the write");
+  assert.match(post, /day >= myTodayISO\(\)/, "only a past day can be marked seen");
+  const ui = read("src/pages/dashboards/MissedTargetAlert.tsx");
+  assert.match(ui, /pushEscape\(/, "Esc goes through the shared stack");
   assert.match(read("src/layouts/DashboardLayout.tsx"), /<MissedTargetAlert \/>/);
   assert.match(read("src/pages/m/MobileLayout.tsx"), /<MissedTargetAlert \/>/);
 });

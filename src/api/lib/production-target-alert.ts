@@ -37,16 +37,17 @@ export function missedTargetDay(rows: readonly DeptRevenueRow[], today: string):
   const day = [...active].sort().pop();
   if (!day) return null;
   const month = [...active].filter((d) => d.slice(0, 7) === day.slice(0, 7) && d <= day);
-  const avg = month.reduce((a, d) => a + (prod.get(d)?.total ?? 0), 0) / month.length;
+  // Rounded before comparing, so an alert never reads "short by RM 0.00".
+  const avg = Math.round(month.reduce((a, d) => a + (prod.get(d)?.total ?? 0), 0) / month.length);
   const p = prod.get(day) ?? { total: 0, bedframe: 0, sofa: 0 };
   if (p.total >= avg) return null;
-  return { day, totalSen: p.total, avgSen: Math.round(avg), bedframeSen: p.bedframe, sofaSen: p.sofa, otherSen: p.total - p.bedframe - p.sofa };
+  return { day, totalSen: p.total, avgSen: avg, bedframeSen: p.bedframe, sofaSen: p.sofa, otherSen: p.total - p.bedframe - p.sofa };
 }
 
-/** First day of the month a week before `today`: enough history for the last working day and its month's average. */
+/** First day of the month a month before `today`: the last working day's whole month, even after a long holiday. */
 export function missedTargetFrom(today: string): string {
   const d = new Date(`${today}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 7);
+  d.setUTCDate(d.getUTCDate() - 31);
   return `${d.toISOString().slice(0, 7)}-01`;
 }
 

@@ -2423,7 +2423,10 @@ app.post("/missed-target/seen", async (c) => {
   if (denied) return denied;
   const body = await c.req.json<{ day?: unknown }>().catch(() => ({}) as { day?: unknown });
   const day = String(body.day ?? "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return c.json({ success: false, error: "day must be YYYY-MM-DD" }, 400);
+  // Only a real past day can be marked seen (no junk or future rows).
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) || day >= myTodayISO()) {
+    return c.json({ success: false, error: "day must be a past YYYY-MM-DD" }, 400);
+  }
   const userId = String((c as unknown as { get: (k: string) => unknown }).get("userId") ?? "");
   if (!userId) return c.json({ success: false, error: "No user" }, 401);
   const db = c.var.DB;
