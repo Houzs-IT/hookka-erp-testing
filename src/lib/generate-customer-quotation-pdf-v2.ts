@@ -95,11 +95,47 @@ export type QuotationEnvelope = {
 // Helpers
 // ---------------------------------------------------------------------------
 const DASH = "—";
-// Follows Maintenance -> Sofa -> Sizes, read from the shared kv-config cache
-// at render time. It used to be a five-entry literal missing 26", so a
-// customer priced at 26" simply had no column on their quotation.
-// Owner 2026-08-21. Not a hook: this runs outside React.
-const SEAT_HEIGHTS = sofaSeatHeights(getVariantsConfigSync());
+// Seat-height columns follow Maintenance -> Sofa -> Sizes (owner 2026-08-21),
+// read from the shared kv-config cache EACH TIME a PDF is generated — see
+// seatHeightColumns below. It used to be computed once at module import, so a
+// size added (or a config that hydrated) after the first import never reached
+// the quotation (BUG-2026-11-30-634).
+
+/** Normalise a seat-height key the way nthTierForHeight compares it. */
+function normHeight(v: unknown): string {
+  return String(v ?? "").replace(/"/g, "").trim();
+}
+
+function sortHeights(list: string[]): string[] {
+  const isNum = (s: string) => /^\d+(?:\.\d+)?$/.test(s);
+  return [...list].sort((a, b) => {
+    const an = isNum(a);
+    const bn = isNum(b);
+    if (an && bn) return Number(a) - Number(b);
+    if (an) return -1;
+    if (bn) return 1;
+    return a.localeCompare(b);
+  });
+}
+
+/**
+ * The sofa seat-height columns for one PDF: the Maintenance Sizes list read
+ * NOW, plus any height the customer is actually priced at that isn't in that
+ * list (appended, sorted). A priced height missing from Maintenance used to be
+ * dropped silently — a charged price the customer never saw (BUG-634).
+ */
+export function seatHeightColumns(products: QuotationProductRow[]): string[] {
+  const configured = sofaSeatHeights(getVariantsConfigSync());
+  const known = new Set(configured);
+  const extra = new Set<string>();
+  for (const p of products) {
+    for (const s of p.seatHeightPrices ?? []) {
+      const h = normHeight(s.height);
+      if (h && !known.has(h) && typeof s.priceSen === "number" && s.priceSen > 0) extra.add(h);
+    }
+  }
+  return [...configured, ...sortHeights([...extra])];
+}
 const TIERS_ORDER = ["PRICE_1", "PRICE_2", "PRICE_3"] as const;
 const TIER_LABEL: Record<string, string> = {
   PRICE_1: "P1",
@@ -119,9 +155,8 @@ function nthTierForHeight(
   tier: string,
 ): number | null {
   if (!rows || rows.length === 0) return null;
-  const norm = (v: unknown) => String(v ?? "").replace('"', "").trim();
   const hit = rows.find(
-    (s) => norm(s.height) === height && (s.tier ?? "PRICE_2") === tier,
+    (s) => normHeight(s.height) === height && (s.tier ?? "PRICE_2") === tier,
   );
   return hit?.priceSen ?? null;
 }
@@ -226,6 +261,7 @@ export default function generateCustomerQuotationPdfV2(
 ): jsPDF {
   const { customer, asOf, products, sofaCombos, maintenanceConfig } = env;
   const letterhead = resolveLetterhead(env.letterhead ?? null);
+  const SEAT_HEIGHTS = seatHeightColumns(products);
 
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const pageW = doc.internal.pageSize.getWidth();
@@ -424,7 +460,12 @@ export default function generateCustomerQuotationPdfV2(
             if (!m) { singletons.push(p); continue; }
             const baseSuffix = m[1];
             const side = m[2] as "LHF" | "RHF";
-            const key = `${baseSuffix}::${seatKey(p.seatHeightPrices)}`;
+            // A base-price-only SKU (no seat prices) prints its base price,
+            // so LHF/RHF may only merge when those base prices agree too.
+            const priceKey = (p.seatHeightPrices ?? []).length > 0
+              ? seatKey(p.seatHeightPrices)
+              : `base:${p.basePriceSen ?? ""}`;
+            const key = `${baseSuffix}::${priceKey}`;
             if (!byKey.has(key)) byKey.set(key, {});
             byKey.get(key)![side === "LHF" ? "lhf" : "rhf"] = p;
           }
@@ -469,9 +510,25 @@ export default function generateCustomerQuotationPdfV2(
           // contains the same info ("SOFA 5531 1A (LHF/RHF)" carries the
           // model + suffix). Indices 0/1 are Description/Tier; 2..6 are seat
           // heights.
+          // The last column is "Base Price": a sofa SKU priced only by its
+          // base price (no seat-height prices) used to be skipped here yet
+          // still counted in the "(n)" header — a priced SKU missing from
+          // the quotation (BUG-2026-11-30-636). It now prints one row with
+          // its base price; the column hides when no SKU needs it.
           const fullBody: string[][] = [];
+          const printed = new Set<string>();
           for (const p of modelRows) {
-            if (!p.seatHeightPrices || p.seatHeightPrices.length === 0) continue;
+            if (!p.seatHeightPrices || p.seatHeightPrices.length === 0) {
+              if (p.basePriceSen != null && p.basePriceSen > 0) {
+                fullBody.push([
+                  p.name, DASH,
+                  ...SEAT_HEIGHTS.map(() => DASH),
+                  fmtRM(p.basePriceSen),
+                ]);
+                printed.add(p.code);
+              }
+              continue;
+            }
             for (const tier of TIERS_ORDER) {
               const row: string[] = [p.name, TIER_LABEL[tier] ?? tier];
               let any = false;
@@ -480,26 +537,31 @@ export default function generateCustomerQuotationPdfV2(
                 if (sen != null && sen > 0) any = true;
                 row.push(sen != null && sen > 0 ? fmtRM(sen) : DASH);
               }
-              if (any) fullBody.push(row);
+              row.push(DASH); // Base Price column
+              if (any) {
+                fullBody.push(row);
+                printed.add(p.code);
+              }
             }
           }
           if (fullBody.length === 0) continue;
 
-          // Drop seat-height columns whose every body cell is DASH. Indices
-          // 0/1 are Description/Tier — always kept.
-          const heightColUsed = SEAT_HEIGHTS.map((_, i) => {
-            const colIdx = 2 + i;
-            return fullBody.some((r) => r[colIdx] !== DASH);
-          });
-          const visibleHeights = SEAT_HEIGHTS.filter((_, i) => heightColUsed[i]);
+          // Drop seat-height (and Base Price) columns whose every body cell
+          // is DASH. Indices 0/1 are Description/Tier — always kept.
+          const valueCols = [...SEAT_HEIGHTS.map(sofaSeatLabel), "Base Price"];
+          const colUsed = valueCols.map((_, i) =>
+            fullBody.some((r) => r[2 + i] !== DASH),
+          );
           const matrixBody = fullBody.map((r) => [
             r[0], r[1],
-            ...SEAT_HEIGHTS.map((_, i) => r[2 + i]).filter((_, i) => heightColUsed[i]),
+            ...valueCols.map((_, i) => r[2 + i]).filter((_, i) => colUsed[i]),
           ]);
           const matrixHead = [
             "Description", "Tier",
-            ...visibleHeights.map(sofaSeatLabel),
+            ...valueCols.filter((_, i) => colUsed[i]),
           ];
+          const rightAligned: Record<number, { halign: "right" }> = {};
+          for (let i = 2; i < matrixHead.length; i++) rightAligned[i] = { halign: "right" };
 
           // Sub-header for this model + a small gap before the table.
           ensureRoom(14);
@@ -507,7 +569,7 @@ export default function generateCustomerQuotationPdfV2(
           doc.setFontSize(8);
           doc.setFont("helvetica", "bold");
           doc.setTextColor(80, 80, 80);
-          doc.text(`${model}  (${modelRows.length})`, margin, y);
+          doc.text(`${model}  (${printed.size})`, margin, y);
           y += 1.5;
 
           autoTable(doc, {
@@ -519,13 +581,9 @@ export default function generateCustomerQuotationPdfV2(
             headStyles: sharedHead,
             alternateRowStyles: sharedAlt,
             columnStyles: {
+              ...rightAligned,          // seat heights + Base Price
               0: { cellWidth: "auto" }, // Description
               1: { cellWidth: 14 },     // Tier
-              2: { halign: "right" },   // seat heights
-              3: { halign: "right" },
-              4: { halign: "right" },
-              5: { halign: "right" },
-              6: { halign: "right" },
             },
           });
           advanceYAfterTable();

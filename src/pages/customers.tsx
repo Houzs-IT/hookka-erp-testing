@@ -73,6 +73,7 @@ import {
   SofaComboHistoryDialog,
   type SofaComboHistoryRule,
 } from "./maintenance/SofaComboHistoryDialog";
+import { isMasterComboShadowed } from "@/api/lib/sofa-combo";
 import { moneyFieldToSen } from "@/lib/money-field";
 import { PartyFinanceFields } from "@/components/party/party-finance-fields";
 import { uploadConsentForm } from "@/lib/customer-consent";
@@ -699,6 +700,12 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         "_",
       );
       doc.save(`Quotation-${safeCode}-${quotationAsOf}.pdf`);
+    } catch (err) {
+      // No catch here used to mean a network drop or a generator throw left
+      // the button spinning back to idle with nothing downloaded and no
+      // message (BUG-2026-11-30-637).
+      console.error("[Quotation PDF]", err);
+      toast.error("Failed to generate the quotation PDF. Please try again.");
     } finally {
       setExportingQuotation(false);
     }
@@ -832,6 +839,9 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
         return;
       }
       toast.success(`Quotation emailed to ${recipient}.`);
+    } catch (err) {
+      console.error("[Quotation email]", err);
+      toast.error("Failed to email the quotation. Please try again.");
     } finally {
       setEmailingQuotation(false);
     }
@@ -2455,6 +2465,7 @@ function renderCustComponentSizes(sizes: CustSofaComboSizes): string {
 
 function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: string; customerName: string }) {
   const seatHeights = useSofaSeatHeights();
+  const { toast } = useToast();
   const { confirm } = useConfirm();
   const [rules, setRules] = useState<CustSofaComboRule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2545,20 +2556,52 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
     }
   };
 
-  const handleDelete = async (rule: CustSofaComboRule) => {
-    if (!(await confirm({
-      title: "Delete combo?",
-      message: `Delete combo "${rule.baseModel} — ${renderCustComponentSizes(rule.componentSizes)}"?`,
-      danger: true,
-    }))) return;
-    const res = await fetch(`/api/sofa-combos/${rule.id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      setErrorMsg(humanizeError({ status: res.status, message: (j as { error?: string })?.error }, "Delete failed. Please try again."));
+  // Customer-scoped rule ids that would be removed by deleting this group.
+  // BUG-2026-11-30-630: the panel lists company-wide (Master) rules too, and
+  // Delete used to hit whatever row it was given — deleting a Master rule
+  // removed that combo price for EVERY customer. Master groups are now
+  // refused here (they're managed on Maintenance → Sofa Combos), and a
+  // customer group deletes ALL of its dated versions: deleting only the
+  // newest one silently re-activated the previous price, which nobody
+  // reading "Delete combo" expects.
+  const handleDelete = async (g: CustComboGroup) => {
+    const r = g.representative;
+    if (!r.customerId) {
+      toast.error("This is a company-wide (Master) combo. Change it on Maintenance → Sofa Combos.");
       return;
     }
-    reload();
-    invalidateCachePrefix("/api/sofa-combos");
+    const ids = g.rules.filter((x) => x.customerId === customerId).map((x) => x.id);
+    if (ids.length === 0) return;
+    const hasMaster = rules.some(
+      (x) =>
+        !x.customerId &&
+        x.baseModel === r.baseModel &&
+        JSON.stringify(x.componentSizes) === JSON.stringify(r.componentSizes),
+    );
+    if (!(await confirm({
+      title: "Delete customer combo?",
+      message:
+        `Delete ${customerName}'s own combo "${r.baseModel} — ${renderCustComponentSizes(r.componentSizes)} (${r.fabricTier})"` +
+        (ids.length > 1 ? ` and all ${ids.length} of its dated price versions` : "") +
+        `?\n\nOnly this customer is affected. ` +
+        (hasMaster
+          ? `Afterwards the company-wide (Master) combo for this set applies to ${customerName} again.`
+          : `Afterwards no combo price applies to this set for ${customerName}.`),
+      danger: true,
+    }))) return;
+    try {
+      for (const id of ids) {
+        const res = await fetch(`/api/sofa-combos/${id}`, { method: "DELETE" });
+        if (!res.ok && res.status !== 404) {
+          const j = await res.json().catch(() => ({}));
+          setErrorMsg(humanizeError({ status: res.status, message: (j as { error?: string })?.error }, "Delete failed. Please try again."));
+          return;
+        }
+      }
+    } finally {
+      reload();
+      invalidateCachePrefix("/api/sofa-combos");
+    }
   };
 
   return (
@@ -2629,6 +2672,7 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                     <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Base</th>
                     <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Components</th>
                     <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Tier</th>
+                    <th className="px-3 py-2 text-left font-semibold text-[#6B7280]">Scope</th>
                     {seatHeights.map((h) => (
                       <th key={h} className="px-3 py-2 text-right font-semibold text-[#6B7280]">
                         {sofaSeatLabel(h)}
@@ -2642,6 +2686,11 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                   {comboGroups.map((g) => {
                     const r = g.representative;
                     const isPending = r.effectiveFrom > todayYmdMY();
+                    const isMaster = !r.customerId;
+                    // Same ranking SO pricing uses (shared helper, not a copy):
+                    // a Master row this customer's own rules always outrank.
+                    const overridden =
+                      isMaster && isMasterComboShadowed(r, rules, customerId);
                     return (
                       <tr key={g.key} className="hover:bg-[#FAF9F7]">
                         <td className="px-3 py-2 font-mono text-[#1F1D1B]">{r.baseModel}</td>
@@ -2652,6 +2701,24 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                           <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#F0ECE9] text-[#4B5563] border border-[#E2DDD8]">
                             {r.fabricTier}
                           </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          {isMaster ? (
+                            <span
+                              className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#EEF1F6] text-[#3E5A7E] border border-[#C9D4E3]"
+                              title={
+                                overridden
+                                  ? "Company-wide rule. This customer's own combo for the same set takes priority, so it is not used for this customer."
+                                  : "Company-wide rule shared by every customer. Edit here creates a customer-specific price instead."
+                              }
+                            >
+                              Master{overridden ? " · overridden" : ""}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium bg-[#EEF3E4] text-[#4F7C3A] border border-[#C6DBA8]">
+                              Customer
+                            </span>
+                          )}
                         </td>
                         {seatHeights.map((h) => (
                           <td key={h} className="px-3 py-2 text-right text-[#374151]">
@@ -2671,7 +2738,11 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                             <button
                               onClick={() => setHistoryKey(g.key)}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#6B5C32] text-white hover:bg-[#5A4E2A] transition-colors"
-                              title="Schedule a new effective-dated price (or view full history)"
+                              title={
+                                isMaster
+                                  ? "Set a customer-specific price for this combo (the company-wide rule is not changed)"
+                                  : "Schedule a new effective-dated price (or view full history)"
+                              }
                             >
                               <Pencil className="h-3 w-3" />
                               Edit
@@ -2707,13 +2778,23 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
                                 }
                                 )
                             </button>
-                            <button
-                              onClick={() => handleDelete(r)}
-                              className="p-1 rounded hover:bg-[#FBE0DC] text-[#9A3A2D]"
-                              title="Delete combo"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            {isMaster ? (
+                              <span
+                                className="p-1 text-[#D1D5DB] cursor-not-allowed"
+                                title="Company-wide (Master) combo — delete it on Maintenance → Sofa Combos"
+                                aria-label="Master combo cannot be deleted here"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleDelete(g)}
+                                className="p-1 rounded hover:bg-[#FBE0DC] text-[#9A3A2D]"
+                                title="Delete this customer's combo (all dated versions)"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2731,6 +2812,7 @@ function CustomerSofaCombosPanel({ customerId, customerName }: { customerId: str
           rules={historyRules as unknown as SofaComboHistoryRule[]}
           onClose={() => setHistoryKey(null)}
           refresh={reload}
+          scopeCustomer={{ id: customerId, name: customerName }}
         />
       )}
     </Card>
@@ -4476,7 +4558,10 @@ export default function CustomersPage() {
               (SKUs, maintenance, combos, quotations). Wishlist was retired
               outright in the same pass; assigning SKUs covers that need. */}
           <KycPanel customerId={cust.id} />
-          <CustomerProductsPanel customerId={cust.id} customerName={cust.name} customer={cust} />
+          {/* key: switching customer must remount — otherwise the quotation
+              model picker / Effective date / unsaved edits of the previous
+              customer carried over (BUG-2026-11-30-633). */}
+          <CustomerProductsPanel key={cust.id} customerId={cust.id} customerName={cust.name} customer={cust} />
           <CustomerMaintenancePanel customerId={cust.id} customerName={cust.name} />
           <CustomerSofaCombosPanel customerId={cust.id} customerName={cust.name} />
           </>
