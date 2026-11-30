@@ -271,7 +271,8 @@ test("every INSERT INTO invoice_items that carries production_order_id also carr
       assert.equal(placeholders, cols, `${name}: column/placeholder count disagree on an invoice_items INSERT`);
     }
   }
-  assert.ok(checked >= 5, `expected to check at least 5 PO-linked INSERTs, checked ${checked}`);
+  // 3 since BUG-2026-11-30-622 deleted the two DO backfill reissue INSERTs.
+  assert.ok(checked >= 3, `expected to check at least 3 PO-linked INSERTs, checked ${checked}`);
 });
 
 test("nothing joins production_orders.lineNo to sales_order_items — the counters are different", () => {
