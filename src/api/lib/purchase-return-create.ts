@@ -259,9 +259,10 @@ export async function applyPurchaseReturnStockOut(
     const materialCode = String((it.material_code ?? it.materialCode) ?? "").trim();
     const qty = Number(it.quantity ?? 0);
     if (!materialCode || !(qty > 0)) continue;
+    // Item codes are not unique across orgs (the unique index is dropped in raw-materials.ts), so scope by org.
     const rm = await db
-      .prepare("SELECT id FROM raw_materials WHERE itemCode = ? LIMIT 1")
-      .bind(materialCode)
+      .prepare("SELECT id FROM raw_materials WHERE itemCode = ? AND orgId = ? LIMIT 1")
+      .bind(materialCode, orgId)
       .first<{ id: string }>();
     if (!rm) continue; // unresolvable material — skip (never guess which stock to move)
 
