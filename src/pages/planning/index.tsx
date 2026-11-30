@@ -468,9 +468,7 @@ export default function PlanningPage() {
   // POs don't need scheduling. Cuts wire payload ~60% + parse cost on
   // the page-load spinner. Mirrors the Phase 4 fix on the Production
   // dept page. Server-side snapshot cache (Phase 6) also applies for
-  // free since this hits the same /api/production-orders endpoint; the
-  // excludeCompleted=true + jobCards-lite variant is warmed by the
-  // warm-lists cron (warmPoListPlanningVariant) so it never cold-blocks.
+  // free since this hits the same /api/production-orders endpoint.
   const { data: ordersResp, loading: ordersLoading, refresh: refreshOrders } = useCachedJson<{ data?: ProductionOrder[] }>("/api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true");
   const { data: workersResp, loading: workersLoading, refresh: refreshWorkers } = useCachedJson<{ data?: Worker[] }>("/api/workers");
   const { data: schedResp, refresh: refreshSched } = useCachedJson<{ data?: ScheduleEntry[] }>("/api/scheduling");

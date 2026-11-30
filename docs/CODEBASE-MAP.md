@@ -1,4 +1,5 @@
 # Hookka ERP — Codebase Map (the single authoritative map)
+> **Last verified: 2026-11-30 on branch `fix/job-card-egress` (to `staging`)**: the job-card assembly note (dept sheets) only, read from `fetchFilteredPOs` in `_helpers.ts`. Nothing else re-checked.
 > **Last verified: 2026-11-20 on branch `fix/ready-before-packing-pillow-only` (to `staging`)**: the Delivery "ready for a DO" gotcha (pillows only). Nothing else re-checked.
 > **Last verified: 2026-11-20 on branch `fix/ready-before-packing` (to `staging`)**: the Delivery "ready for DO" gotcha (cards before PACKING). Nothing else re-checked.
 > **Last verified: 2026-11-16 on branch `feat/bom-group-draft-count` (to `staging`)**: the `src/pages/bom.tsx` row (line count), the CollapsibleGroup entry (group header N DRAFT count) and the ranges from CollapsibleGroup onward in its line-range index, re-measured from the file. Nothing else re-checked.
@@ -1072,6 +1073,7 @@ authoritative current detail.** New here? Start with [ONBOARDING-PATH.md](ONBOAR
 
 - **`MinimalPOOut`'s key set is now pinned by a test** (`tests/minimal-po-stocked-in.test.mjs`) — dropping a field from `rowToMinimalPO` fails CI with the full list. That guard exists because `stockedIn` was dropped by the 2026-05-23 slim-down and `warehouse.tsx`'s `!po.stockedIn` guard silently became a no-op, letting one delivery be racked twice and write a second `STOCK_IN` (BUG-2026-08-13-050, BUG-CLASS **C16**). The projection still drops `notes` / `rackingNumber` / `createdAt` / `startDate` / `updatedAt`; four consumers read three of those and render `-`, enumerated in C16. **Do not "complete" the projection by adding them all** — `actualMinutes` on the sibling `jobCards-lite` projection must stay dropped (see the ⚠️ OPEN note below).
 - PO→job-card assembly on the MINIMAL path is O(N+M) and must stay that way (BUG-2026-08-13-001). `rowToMinimalPO` takes an optional pre-grouped `jcByPoId` map (`groupJobCardsByPoId`); without it, it falls back to a per-PO `jobCards.filter(...)` full scan — 957 POs × 36,796 job cards ≈ 35 M comparisons, measured at **6,473 ms of a 9,587 ms `/planning` cold call**. The non-minimal path was batched back in 2026-05-21 (`rowsToPOsBatch`); the minimal path — which is what `/planning` and `/delivery` use — was not, until now. Keep passing the map at every multi-PO call site; the fallback exists only for single-PO callers (worker scan lookup). Its sibling fix: the no-dept/no-status job-card fetch is scoped by `jcNarrowWhere`, which **reuses the PO query's own `poWhereSql` as a sub-select** (36,796 rows / 30.8 MB → 13,418 / 10.8 MB). Never hand-write a second PO predicate there — a JC fetch scoped to a different PO set than the PO fetch silently drops job cards. Tests: `production-orders-jobcard-grouping.test.mjs`.
+- **Dept sheets load only the listed POs' job cards (BUG-2026-11-30-617).** `jcWhereDept` ends with the same `poWhereSql` sub-select, and `jcWhereBinds` ends with `poWhereBinds`. Narrow by PO, never by `departmentCode` alone: the other departments' cards fill the sheet's columns. `warm-lists` must not rebuild production order lists. Test: `tests/job-card-egress.test.mjs`.
 - `dueFrom` / `dueTo` do **NOT** filter `targetEndDate`, whatever the comment above them at `src/api/routes/production-orders.ts:822` says (it still reads "Server-side targetEndDate window"; the vars are at `:809`). Since 2026-06-10 the OVERVIEW branch (no `dept`) windows the PO's SO `hookkaExpectedDD` (`ddExpr` in `_helpers.ts`) and the DEPT branch windows that dept's `job_cards.dueDate`. Undated rows pass on both sides deliberately. Also note there is no far-future tail to trim on this dataset — every active PO's expected DD sits inside ~7 months, so a `dueTo` horizon removes ~0.2 % of rows and is not a perf lever (measured 2026-08-13).
 
 **Start here:** Open `src/pages/production/index.tsx` (jump to the activeTab section ranges) for UI and `src/api/routes/production-orders.ts` for the PO/job-card/WIP backend; for BOM tasks start in `src/pages/bom.tsx` + `src/api/routes/bom.ts`.
@@ -2706,8 +2708,8 @@ and gets it right — cite it in the fix.
 **All eight routers are LIVE** (mounted in `src/api/worker.ts`). Every mount below sits
 *after* the global gate `app.use("/api/*", authMiddleware)` (`src/api/worker.ts:921`), so a
 route is public only when its path is listed in `PUBLIC_PATHS` / `PUBLIC_PREFIXES` inside
-`src/api/lib/auth-middleware.ts`. `customerScopeMiddleware` (`src/api/worker.ts:1007`),
-`tenantMiddleware` (`src/api/worker.ts:1014`) and `apiRateLimit` (`src/api/worker.ts:1029`)
+`src/api/lib/auth-middleware.ts`. `customerScopeMiddleware` (`src/api/worker.ts:971`),
+`tenantMiddleware` (`src/api/worker.ts:978`) and `apiRateLimit` (`src/api/worker.ts:993`)
 run after it, so **public routes still pass through the rate limiter** but reach the
 handler with no `userId`, no `userRole` and no orgId on the context.
 
