@@ -214,6 +214,9 @@ export type DeptRow = {
   // every other dept. Drives the FAB_CUT dept page's Fabric Usage
   // column.
   fabricUsage: number;
+  // HK-0036 Fab Cut Layout / Metres columns (set on the Fab Cut tab only).
+  layout?: string;
+  layoutMetres?: number | "";
   pic1: string;
   pic2: string;
   status: string;        // job_card status
