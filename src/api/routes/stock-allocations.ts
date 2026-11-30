@@ -34,7 +34,11 @@ import {
   loadAllocatedPOsForOrder,
   loadAvailability,
   loadOpenAllocationsForOrder,
+  specMatches,
+  loadStockMatches,
   type AllocationActor,
+  type LineSpec,
+  type StockMatchLine,
 } from "../lib/stock-allocations";
 import { ensureStockOrderSchema } from "../lib/stock-orders";
 
@@ -70,6 +74,43 @@ app.get("/availability", async (c) => {
 
   const map = await loadAvailability(c.var.DB, getOrgId(c), codes);
   return c.json({ success: true, data: [...map.values()] });
+});
+
+// ---------------------------------------------------------------------------
+// GET /matches?salesOrderId=… — per order line, the free stock whose spec
+// matches it exactly. Feeds the confirm modal (owner 2026-11-30). Read-only.
+// ---------------------------------------------------------------------------
+app.get("/matches", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
+  const salesOrderId = c.req.query("salesOrderId");
+  if (!salesOrderId) {
+    return c.json({ success: false, error: "salesOrderId is required" }, 400);
+  }
+  await ensureStockOrderSchema(c.var.DB);
+  await ensureStockAllocationSchema(c.var.DB);
+  const so = await c.var.DB
+    .prepare(`SELECT id, isStock FROM sales_orders WHERE id = ?`)
+    .bind(salesOrderId)
+    .first<{ id: string; isStock: boolean | null }>();
+  if (!so) return c.json({ success: false, error: "Sales order not found" }, 404);
+  // A stock order IS the stock.
+  if (so.isStock === true) return c.json({ success: true, data: [] });
+  const items = await c.var.DB
+    .prepare(`SELECT * FROM sales_order_items WHERE salesOrderId = ? ORDER BY lineNo`)
+    .bind(salesOrderId)
+    .all<StockMatchLine>();
+  // Confirm leaves a product this order already holds from stock alone
+  // (planAutoAllocation, "a manual decision wins"), so do not offer it here:
+  // a tick on it would be dropped without a word.
+  const held = new Set(
+    (await loadAllocatedPOsForOrder(c.var.DB, salesOrderId)).map((p) => p.productCode),
+  );
+  const data = await loadStockMatches(
+    c.var.DB,
+    (items.results ?? []).filter((it) => !held.has(it.productCode ?? "")),
+  );
+  return c.json({ success: true, data });
 });
 
 // ---------------------------------------------------------------------------
@@ -163,7 +204,21 @@ app.post("/", async (c) => {
   // Whole production orders only — one is never split to top up a line. Taking
   // a 3-piece sofa set to satisfy a line that wants 1 would hand the customer
   // two pieces nobody ordered, so a set that overshoots is simply not taken.
-  const candidates = await loadAllocatablePOs(db, productCode);
+  // Owner 2026-11-30: stock goes only to a line whose spec matches exactly.
+  // With a line named, the line's own spec decides; without one there is no
+  // spec to check, which is how the card worked before.
+  const line = soItemId
+    ? await db
+        .prepare(`SELECT * FROM sales_order_items WHERE id = ? AND salesOrderId = ?`)
+        .bind(soItemId, salesOrderId)
+        .first<LineSpec>()
+    : null;
+  if (soItemId && !line) {
+    return c.json({ success: false, error: "Order line not found" }, 404);
+  }
+  const candidates = (await loadAllocatablePOs(db, productCode)).filter(
+    (p) => !line || specMatches(line, p.spec ?? {}),
+  );
   const taken: typeof candidates = [];
   let got = 0;
   for (const po of candidates) {

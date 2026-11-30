@@ -32,6 +32,7 @@ import { LockBanner } from "@/components/ui/lock-banner";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
+import { StockMatchDialog, type StockMatch, type StockPicks } from "./StockMatchDialog";
 import { getCurrentUser } from "@/lib/auth";
 import type { SalesOrder, SOStatus, Customer } from "@/types";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
@@ -627,6 +628,9 @@ export default function SalesOrderDetailPage() {
     incompleteProducts: Array<{ productCode: string; productName: string; reason: string }>;
   }>({ open: false, incompleteProducts: [] });
 
+  // Confirm-time stock match modal (owner 2026-11-30). Non-null = open.
+  const [stockMatches, setStockMatches] = useState<StockMatch[] | null>(null);
+
   // Blocked-cancel modal — shown when PUT /:id (status=CANCELLED) returns 409
   // because some job_card under this SO has a completedDate stamped. The
   // server returns up to 5 blocking items so the operator can locate them
@@ -1043,9 +1047,25 @@ export default function SalesOrderDetailPage() {
     setModal(prev => ({ ...prev, open: false }));
   }, [order, id, fetchOrder, toast]);
 
-  const confirmOrder = useCallback(async () => {
+  const confirmOrder = useCallback(async (picks?: StockPicks) => {
     if (!order) return;
     setUpdating(true);
+    // First pass: is there exact-spec stock for any line? Then ask first.
+    if (!picks) {
+      const m = await fetch(
+        `/api/stock-allocations/matches?salesOrderId=${encodeURIComponent(id ?? "")}`,
+      )
+        .then((r) => (r.ok ? (r.json() as Promise<{ data?: StockMatch[] }>) : null))
+        .catch(() => null);
+      if (!m) toast.warning("Could not check existing stock — confirming without it.");
+      if (m?.data?.length) {
+        setUpdating(false);
+        setModal(prev => ({ ...prev, open: false }));
+        setStockMatches(m.data);
+        return;
+      }
+    }
+    setStockMatches(null);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let res: Response; let data: any;
     try {
@@ -1055,7 +1075,7 @@ export default function SalesOrderDetailPage() {
           "Content-Type": "application/json",
           "Idempotency-Key": crypto.randomUUID(),
         },
-        body: JSON.stringify({ changedBy: "Admin" }),
+        body: JSON.stringify({ changedBy: "Admin", stockPicks: picks ?? {} }),
       });
       data = await res.json().catch(() => ({}));
     } catch (e) {
@@ -1274,6 +1294,15 @@ export default function SalesOrderDetailPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {stockMatches && (
+        <StockMatchDialog
+          matches={stockMatches}
+          busy={updating}
+          onCancel={() => setStockMatches(null)}
+          onConfirm={(picks) => { void confirmOrder(picks); }}
+        />
       )}
 
       {/* BOM Incomplete Modal — shown on 422 from /confirm. */}
@@ -1565,7 +1594,7 @@ export default function SalesOrderDetailPage() {
                   "Confirm Sales Order",
                   "This will create Production Orders for all line items and change the status to CONFIRMED. Proceed?",
                   "Confirm & Create POs",
-                  confirmOrder,
+                  () => { void confirmOrder(); },
                 )}
               >
                 <CheckCircle2 className="h-4 w-4" /> Confirm Order

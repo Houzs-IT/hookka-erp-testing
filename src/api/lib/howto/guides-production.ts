@@ -58,8 +58,8 @@ export const GUIDES: HowToGuide[] = [
         page: "/sales/:id",
         highlight: "Confirm & Create POs",
         check: `Read the dialog once more — confirming is the lock-in moment.`,
-        // src/api/routes/sales-orders.ts:2780 — free stock auto-allocated first; :2831 — SO set to IN_PRODUCTION
-        then: `The system first allocates any free finished stock to the order, then creates production orders only for what stock could not cover, each with its job cards. The Sales Order moves to IN_PRODUCTION. If a BOM is incomplete you get "Cannot Confirm — BOM Incomplete" with the product list and the order stays DRAFT.`,
+        // src/pages/sales/StockMatchDialog.tsx — stock the user ticked is allocated first (src/api/routes/sales-orders.ts, stockPicks); :2831 — SO set to IN_PRODUCTION
+        then: `If free stock matches a line exactly (model, size, fabric, divan, leg, gap, special order), an "Existing stock matches this order" dialog opens first: tick the pieces you checked as usable and press "Confirm order". Ticked stock goes to the order; production orders are created only for the rest, each with its job cards. The Sales Order moves to IN_PRODUCTION. If a BOM is incomplete you get "Cannot Confirm — BOM Incomplete" with the product list and the order stays DRAFT.`,
       },
       {
         do: `Scroll down to "Linked Production Orders" on the same page to see the new orders, their current department, progress and status.`,
