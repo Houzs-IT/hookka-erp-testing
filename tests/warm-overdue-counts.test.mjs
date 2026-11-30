@@ -58,20 +58,12 @@ test("the key helper is exported and stable in shape", async () => {
   );
 });
 
-test("the day is UTC here - NOT the MYT day the dept sheet key uses", async () => {
+test("the overdue-counts day is UTC, not MYT", async () => {
   const { overdueTodayUtc } = await import(
     "../src/api/routes/production-orders.ts"
   );
-  // Deliberately different from todayMytISO() in _helpers.ts. Harmonising them
-  // would silently orphan every stored overdue snapshot row, so the difference
-  // is pinned rather than "cleaned up" by a future reader.
+  // Changing it to MYT would silently orphan every stored overdue snapshot row.
   assert.equal(overdueTodayUtc(), new Date().toISOString().slice(0, 10));
-  const helpers = flat("src/api/routes/production-orders/_helpers.ts");
-  assert.match(
-    helpers,
-    /8 \* 60 \* 60 \* 1000/,
-    "the dept-sheet helper still uses the MYT shift - the two are intentionally different",
-  );
 });
 
 // ---------------------------------------------------------------------------

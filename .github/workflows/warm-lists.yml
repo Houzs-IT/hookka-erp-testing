@@ -1,10 +1,8 @@
 name: Warm heavy list snapshots
 
-# perf 2026-07-13 — fires POST /api/internal/warm-lists every 5 min so the
-# Delivery + Production pages never hit the empty-snapshot cold recompute
-# (~25s, 20MB) after a deploy busts the caches. The endpoint recomputes+stores
-# the SAME payload the live handler would (same compute, same snapshot keys) —
-# only the timing of the recompute moves off the request path, no data changes.
+# Fires POST /api/internal/warm-lists every 5 min to keep overdue counts, the
+# delivery-order value map and the Daily Report ready. It does not warm
+# production order lists (BUG-2026-11-30-617).
 #
 # Auth: x-cron-secret header (shared CRON_SECRET, same as the other internal
 # crons). The scheduled run warms PROD. To warm/verify STAGING, dispatch
