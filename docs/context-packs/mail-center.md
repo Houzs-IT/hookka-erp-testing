@@ -1,5 +1,7 @@
 # Mail Center — Module Guide
 
+> **Last verified: 2026-11-30** (branch `fix/mail-badge-clears-on-read`): the Waiting badge rule only, against `src/api/lib/mail-reply-guard.ts` `waitingCount`. Nothing else re-checked.
+>
 > **Last verified: 2026-11-26** (branch `feat/mail-center-parity`): written for the Houzs
 > parity work (owner 2026-11-26: every system's Mail Center works like Houzs ERP's). Covers the
 > sending, delivery, reply-guard and disable rules in full; for everything older (inbound, access
@@ -84,7 +86,9 @@ the answer has gone. The 5-minute GitHub tick runs the delivery refresh too.
 - **Auto-assign.** Whoever replies to an unassigned thread (assignee NULL or empty) becomes its
   assignee; an assigned thread keeps its assignee.
 - **Waiting badge.** `GET /waiting-count`: open, not trashed threads whose last message is inbound,
-  assigned to me, or unassigned in a mailbox assigned to me. Shown on the **Mail Center** menu item.
+  assigned to me, or unassigned in a mailbox assigned to me, and that I have not read since that
+  last message (same per-person rule as the list, `myUnreadSql`). Shown on the **Mail Center** menu
+  item. Reading a thread clears it from the badge (BUG-2026-11-30-615).
 
 ## Disabling a member (Houzs row 25)
 
