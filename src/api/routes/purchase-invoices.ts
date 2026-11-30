@@ -20,8 +20,6 @@ import { textCapError, PI_HEADER_CAPS, PI_ITEM_CAPS } from "../lib/text-caps";
 import { idempotent } from "../lib/idempotency";
 import { emitAudit } from "../lib/audit";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
-import { getFxSettings } from "../lib/fx-settings";
-import { fxLegAccount } from "../../lib/fx";
 import { getOrgId } from "../lib/tenant";
 import {
   buildJournalEntryStatements,
@@ -49,6 +47,7 @@ import { autoReceivePiStock, backfillAutoGrnLinks, previewPiAutoGrn } from "../l
 import { resolvePiLineUoms } from "../lib/pi-line-uom";
 import { rmUnitMap } from "../../lib/material-variants";
 import { todayYmdMY } from "../../lib/utils";
+import { buildSupplierPaymentCreate } from "./supplier-payments";
 
 // ---------------------------------------------------------------------------
 // Runtime schema self-apply — convert-chain columns (PO→GRN→PI). All
@@ -2765,116 +2764,83 @@ app.put("/:id", async (c) => {
           { docDate: [existing.invoiceDate ?? null, body.invoiceDate ?? null] },
         );
         statements.push(...ls);
-      } else if (
-        merged.status === "PAID" &&
-        !(await ledgerHasSource(db, orgId, "supplier_payment", id))
-      ) {
+      } else if (merged.status === "PAID") {
+        // Mark Paid = a one-allocation, full-settlement supplier payment from
+        // the ONE shared builder, so its rows and GL legs are keyed by the
+        // payment no. exactly like Supplier Payments (whose Void reverses by
+        // payment no.). BUG-2026-11-30-622: the old inline copy keyed
+        // the legs by the PI id, so a Void reversed nothing.
+        // Phase 3.6 / #1646 — a FOREIGN PI needs the payment-day rate: AP
+        // clears at the BOOKED MYR, the bank pays foreign × payFxRate, the
+        // difference posts as realised FX (all inside the builder).
         const bookedSen = Math.round(Number(merged.amountSen) || 0);
-        // Phase 3.6 — realised FX on settling a FOREIGN PI: the payment-day
-        // rate may differ from the booking rate. AP is cleared at the
-        // BOOKED MYR, the bank pays the ACTUAL MYR, and the difference
-        // posts to 530-0000 GAIN ON FOREIGN EXCHANGE (debit when a loss).
         const piCurrency = String(
           (existing as unknown as { currency?: string | null }).currency ?? "MYR",
         ).toUpperCase();
         const foreignSen =
           Number((existing as unknown as { foreignAmountSen?: number | null }).foreignAmountSen) || 0;
-        let paidSen = bookedSen;
-        if (piCurrency !== "MYR" && foreignSen > 0) {
-          const payRate = Number((body as { payFxRate?: number }).payFxRate) || 0;
+        // Same test as the builder: any non-MYR currency is foreign.
+        const isForeign = piCurrency !== "MYR";
+        const payRate = Number((body as { payFxRate?: number }).payFxRate) || 0;
+        if (isForeign) {
+          if (!(foreignSen > 0)) {
+            return c.json(
+              { success: false, error: `This ${piCurrency} invoice has no ${piCurrency} amount recorded, so it cannot be marked PAID. Pay it from Supplier Payments instead.` },
+              400,
+            );
+          }
           if (!(payRate > 0)) {
             return c.json(
               { success: false, error: `This is a ${piCurrency} invoice — provide payFxRate (MYR per 1 ${piCurrency}, the payment-day rate) when marking it PAID` },
               400,
             );
           }
-          paidSen = Math.round(foreignSen * payRate);
           statements.push(
             db.prepare("UPDATE purchase_invoices SET payFxRate = ? WHERE id = ?").bind(payRate, id),
           );
         }
-        const spId = `sp-${crypto.randomUUID().slice(0, 8)}`;
-        const today = todayYmdMY();
-        const payNo = await issueDocNumber(db, {
-          bankAccountCode: apBankAcct("BANK_TRANSFER"),
-          direction: "out",
-          dateIso: today,
-        });
-        statements.push(
-          db
-            .prepare(
-              `INSERT INTO supplier_payments (
-                 id, paymentNo, supplierId, supplierName, purchaseInvoiceId,
-                 date, amountSen, bookedSen, method, reference, notes, orgId
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              spId,
-              payNo,
-              existing.supplierId,
-              existing.supplierName ?? "",
-              id,
-              today,
-              paidSen,
-              bookedSen,
-              "BANK_TRANSFER",
-              piNo,
-              `Auto on PI ${piNo} PAID`,
-              orgId,
-            ),
-        );
-        statements.push(
-          db.prepare("UPDATE purchase_invoices SET paid_amount_sen = amount_sen WHERE id = ?").bind(id),
-        );
-        if (bookedSen > 0) {
-          const legs: Parameters<typeof buildJournalEntryStatements>[2] = [
-            {
-              id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-              sourceType: "supplier_payment",
-              sourceId: id,
-              legNo: 1,
-              accountCode: AP_CONTROL,
-              debitSen: bookedSen,
-              creditSen: 0,
-              description: `AP settle · PI ${piNo}`,
-              actorUserId,
-              orgId,
-            },
-            {
-              id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-              sourceType: "supplier_payment",
-              sourceId: id,
-              legNo: 2,
-              accountCode: apBankAcct("BANK_TRANSFER"),
-              debitSen: 0,
-              creditSen: paidSen,
-              description: `AP settle · PI ${piNo}${paidSen !== bookedSen ? ` · paid ${piCurrency} at payment-day rate` : ""}`,
-              actorUserId,
-              orgId,
-            },
-          ];
-          const fxDiff = bookedSen - paidSen; // +ve → paid less → GAIN
-          if (fxDiff !== 0) {
-            legs.push({
-              id: `lje-${crypto.randomUUID().slice(0, 12)}`,
-              sourceType: "supplier_payment",
-              sourceId: id,
-              legNo: 3,
-              accountCode: fxLegAccount(fxDiff, await getFxSettings(db)),
-              debitSen: fxDiff < 0 ? -fxDiff : 0,
-              creditSen: fxDiff > 0 ? fxDiff : 0,
-              description: `Realised FX ${fxDiff > 0 ? "gain" : "loss"} · PI ${piNo}`,
-              actorUserId,
-              orgId,
-            });
-          }
-          const { statements: ls } = await buildJournalEntryStatements(
-            db,
-            orgId,
-            legs,
-            { docDate: [existing.invoiceDate ?? null, body.invoiceDate ?? null] },
+        // A PI paid by the old Mark Paid and then voided still has live
+        // settle legs keyed by its own id (the void could not find them).
+        // Paying it again would post AP + bank a second time.
+        // Net of the LIVE AP legs, so a repair (hiding or reversing them) clears it.
+        const legacyAp = await db
+          .prepare(
+            `SELECT COALESCE(SUM(debitSen - creditSen), 0) AS s FROM ledger_journal_entries
+              WHERE orgId = ? AND sourceType = 'supplier_payment' AND sourceId = ? AND hidden = 0 AND accountCode = ?`,
+          )
+          .bind(orgId, id, AP_CONTROL)
+          .first<{ s: number | null }>();
+        if ((Number(legacyAp?.s) || 0) !== 0) {
+          return c.json(
+            { success: false, error: "This invoice still has settlement entries from an earlier Mark Paid that were not reversed. Ask an admin to repair the ledger before marking it paid again." },
+            409,
           );
-          statements.push(...ls);
+        }
+        if (bookedSen > 0) {
+          const payFrom = apBankAcct("BANK_TRANSFER");
+          const today = todayYmdMY();
+          const payNo = await issueDocNumber(db, {
+            bankAccountCode: payFrom,
+            direction: "out",
+            dateIso: today,
+          });
+          const built = await buildSupplierPaymentCreate(db, {
+            orgId,
+            actorUserId,
+            supplierId: String(existing.supplierId ?? ""),
+            payFrom,
+            date: today,
+            reference: piNo,
+            allocations: [
+              isForeign
+                ? { piId: id, foreignSen, payRate, full: true }
+                : { piId: id, payMyrSen: bookedSen, full: true },
+            ],
+            advanceSen: 0,
+            paymentNo: payNo,
+          });
+          if (!built.ok) return c.json({ success: false, error: built.error }, 400);
+          statements.push(...built.statements);
         }
       }
     } catch (e) {
