@@ -265,9 +265,10 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     customerProductId: string;
     basePriceSen?: number;
     price1Sen?: number | null;
-    // Full updated seatHeightPrices snapshot; the bulk POST sends this
-    // so the new history row carries the complete picture and doesn't
-    // accidentally clear cells that were never touched.
+    // ONLY the (height, tier) cells the user edited. The bulk POST sends
+    // them with seatHeightPricesMode "merge", so the server lays them over
+    // the price in force on the SAVE date and every other cell is kept
+    // (BUG-2026-11-30-620).
     seatHeightPrices?: SeatHeightEntry[];
   };
   const [dirtyEdits, setDirtyEdits] = useState<Map<string, DirtyCustomerEdit>>(new Map());
@@ -325,40 +326,54 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     if (dirtyEdits.size === 0) return;
     setBulkSaving(true);
     try {
+      // Send ONLY the fields the user edited. The server carries every
+      // omitted field forward from the price in force on the SAVE date
+      // (BUG-2026-11-30-620): filling them from `rows` used the grid's
+      // "Effective" view date instead, so saving with a different date
+      // reverted the untouched fields to the viewed date's prices.
       const requests = Array.from(dirtyEdits.values()).map((d) => {
-        const cur = rows.find((r) => r.id === d.customerProductId);
-        // Compose a complete snapshot — fields the user didn't edit get
-        // current values so the history row is self-contained.
         const body: Record<string, unknown> = {
           effectiveFrom: bulkEffectiveFrom,
           notes: bulkNotes || null,
-          basePriceSen:
-            d.basePriceSen !== undefined ? d.basePriceSen : (cur?.basePriceSen ?? null),
-          price1Sen:
-            d.price1Sen !== undefined ? d.price1Sen : (cur?.price1Sen ?? null),
-          seatHeightPrices:
-            d.seatHeightPrices !== undefined
-              ? d.seatHeightPrices
-              : (cur?.seatHeightPrices ?? null),
         };
+        if (d.basePriceSen !== undefined) body.basePriceSen = d.basePriceSen;
+        if (d.price1Sen !== undefined) body.price1Sen = d.price1Sen;
+        if (d.seatHeightPrices !== undefined) {
+          body.seatHeightPrices = d.seatHeightPrices;
+          body.seatHeightPricesMode = "merge";
+        }
         return fetch(`/api/customer-products/${d.customerProductId}/prices`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
-        }).then((r) => ({ ok: r.ok, status: r.status, cpId: d.customerProductId }));
+        })
+          .then((r) => ({ ok: r.ok, cpId: d.customerProductId }))
+          .catch(() => ({ ok: false, cpId: d.customerProductId }));
       });
       const results = await Promise.all(requests);
-      const failed = results.filter((r) => !r.ok);
-      if (failed.length > 0) {
-        toast.error(
-          `${failed.length} of ${results.length} updates failed. The successful ones were saved.`,
+      const failedIds = new Set(results.filter((r) => !r.ok).map((r) => r.cpId));
+      invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
+      if (failedIds.size > 0) {
+        // Keep the failed rows' edits and stay in edit mode so they can be
+        // retried; name the SKUs that did not save (BUG-2026-11-30-621).
+        const codes = Array.from(failedIds).map(
+          (id) => rows.find((r) => r.id === id)?.productCode ?? id,
         );
+        setDirtyEdits((prev) => {
+          const next = new Map<string, DirtyCustomerEdit>();
+          for (const [id, edit] of prev) if (failedIds.has(id)) next.set(id, edit);
+          return next;
+        });
+        setShowBulkSaveDialog(false);
+        toast.error(
+          `${failedIds.size} of ${results.length} updates failed: ${codes.join(", ")}. The others were saved. Your edits to the failed ones are kept; press Save to retry.`,
+        );
+        return;
       }
       setDirtyEdits(new Map());
       setShowBulkSaveDialog(false);
       setEditMode(false);
       setBulkNotes("");
-      invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
       refresh();
     } finally {
       setBulkSaving(false);
@@ -438,18 +453,16 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
     }
   };
 
-  // Two-phase sync: assign every unassigned master SKU AND mirror every
-  // master product_prices history row into customer_product_prices.
-  // Idempotent — re-clicking on a customer with all SKUs already
-  // assigned still backfills missing historical rows, so the customer's
-  // history dialog reflects the master timeline (baseline + scheduled
-  // changes) instead of just a single snapshot.
+  // Adds only the active master SKUs this customer does not have yet (each
+  // with the master price history). SKUs already assigned are not touched:
+  // their negotiated prices stay as they are (owner decision 2026-11-30,
+  // BUG-2026-11-30-624).
   const handleCopyFromMaster = async () => {
     const unassignedCount = allProducts.filter((p) => !assignedIds.has(p.id)).length;
     const confirmMsg =
       unassignedCount === 0
-        ? `All master SKUs already assigned to ${customerName}. Re-syncing the price HISTORY from Master will add any missing rows (idempotent — won't duplicate). Continue?`
-        : `Copy ${unassignedCount} unassigned SKU${unassignedCount === 1 ? "" : "s"} to ${customerName} AND mirror the full master price history (every effective-dated row). Continue?`;
+        ? `${customerName} already has every active master SKU, so nothing will be added. Prices of SKUs ${customerName} already has are never changed. Continue?`
+        : `Add the ${unassignedCount} SKU${unassignedCount === 1 ? "" : "s"} that ${customerName} does not have yet, at the master price. SKUs ${customerName} already has are not changed; their prices stay as they are. Continue?`;
     if (!(await confirm({ title: "Copy from Master?", message: confirmMsg }))) {
       return;
     }
@@ -472,7 +485,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       const a = j.data?.assigned ?? 0;
       const h = j.data?.historyRowsAdded ?? 0;
       toast.success(
-        `Sync done — assigned ${a} new SKU${a === 1 ? "" : "s"}, mirrored ${h} master price-history row${h === 1 ? "" : "s"}.`,
+        `Done: added ${a} new SKU${a === 1 ? "" : "s"} (${h} master price row${h === 1 ? "" : "s"} copied). Existing SKUs were not changed.`,
       );
       invalidateCachePrefix(`/api/customer-products?customerId=${customerId}`);
       refresh();
@@ -1252,7 +1265,13 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                                 r.id === row.id ? { ...r, seatHeightPrices: updated } : r,
                                               ),
                                             );
-                                            recordDirty(row.id, { seatHeightPrices: updated });
+                                            // Dirty keeps ONLY the edited cells (merged on save).
+                                            const prevCells = (dirtyEdits.get(row.id)?.seatHeightPrices ?? []).filter(
+                                              (s) => !matches(s),
+                                            );
+                                            recordDirty(row.id, {
+                                              seatHeightPrices: [...prevCells, { height: hNum, priceSen: val, tier: sofaTier }],
+                                            });
                                           }}
                                           onKeyDown={(e) => {
                                             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -1273,7 +1292,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                               : "text-[#111827]"
                                           } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                         >
-                                          {sh && sh.priceSen > 0 ? formatCurrency(sh.priceSen) : <span className="text-[#9CA3AF]">-</span>}
+                                          {sh && sh.priceSen != null ? formatCurrency(sh.priceSen) : <span className="text-[#9CA3AF]">-</span>}
                                         </button>
                                       )}
                                     </div>
@@ -1309,7 +1328,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                       onClick={() => {
                                         if (!editMode) return;
                                         setEditingBaseId(row.id);
-                                        setBaseInput((row.basePriceSen / 100).toFixed(2));
+                                        setBaseInput(row.basePriceSen != null ? (row.basePriceSen / 100).toFixed(2) : "");
                                       }}
                                       className={`text-sm font-medium ${
                                         baseDirty
@@ -1317,7 +1336,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                           : "text-[#111827]"
                                       } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                     >
-                                      {row.basePriceSen > 0 ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
+                                      {row.basePriceSen != null ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
                                     </button>
                                   )}
                                 </div>
@@ -1365,7 +1384,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                       onClick={() => {
                                         if (!editMode) return;
                                         setEditingBaseId(row.id);
-                                        setBaseInput((row.basePriceSen / 100).toFixed(2));
+                                        setBaseInput(row.basePriceSen != null ? (row.basePriceSen / 100).toFixed(2) : "");
                                       }}
                                       className={`text-sm font-medium ${
                                         baseDirty
@@ -1373,7 +1392,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                           : "text-[#111827]"
                                       } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                     >
-                                      {row.basePriceSen > 0 ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
+                                      {row.basePriceSen != null ? formatRM(row.basePriceSen) : <span className="text-[#9CA3AF]">Set price</span>}
                                     </button>
                                   )}
                                 </div>
@@ -1416,7 +1435,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
                                           : "text-[#111827]"
                                       } ${editMode ? "hover:text-[#6B5C32] hover:underline cursor-pointer" : "cursor-default"}`}
                                     >
-                                      {row.price1Sen != null && row.price1Sen > 0
+                                      {row.price1Sen != null
                                         ? formatRM(row.price1Sen)
                                         : <span className="text-[#9CA3AF]">-</span>}
                                     </button>
@@ -2746,7 +2765,7 @@ function CustomerPriceHistoryDialog({
     return Math.round((d - t) / 86400000);
   };
   const [effectiveFrom, setEffectiveFrom] = useState(todayIso());
-  const [baseRm, setBaseRm] = useState((cp.basePriceSen / 100).toFixed(2));
+  const [baseRm, setBaseRm] = useState(cp.basePriceSen != null ? (cp.basePriceSen / 100).toFixed(2) : "");
   const [price1Rm, setPrice1Rm] = useState(
     cp.price1Sen != null ? (cp.price1Sen / 100).toFixed(2) : "",
   );
@@ -2835,10 +2854,13 @@ function CustomerPriceHistoryDialog({
       body.basePriceSen = baseRm.trim() === "" ? null : Math.round(Number(baseRm) * 100);
       body.price1Sen = price1Rm.trim() === "" ? null : Math.round(Number(price1Rm) * 100);
       if (isSofa) {
-        // Build sparse seatHeightPrices from the grid. Each non-blank cell
-        // becomes one entry; blank cells are omitted so the resolver
-        // falls back to whatever was previously effective for that
-        // (height, tier) pair.
+        // Send the non-blank cells with seatHeightPricesMode "merge": the
+        // server lays them over the price in force on `effectiveFrom`, so a
+        // blank cell keeps that previous price for its (height, tier), and
+        // heights no longer listed in Maintenance > Sizes keep theirs too
+        // (BUG-2026-11-30-622: they used to be dropped on every save, and
+        // blank cells were dropped although this comment said otherwise).
+        // A cell cannot be cleared back to "no price" from here.
         const rows: { height: string; priceSen: number; tier: CustSofaTier }[] = [];
         for (const h of SOFA_HEIGHTS) {
           for (const t of SOFA_TIERS) {
@@ -2853,9 +2875,11 @@ function CustomerPriceHistoryDialog({
             rows.push({ height: h, priceSen: Math.round(num * 100), tier: t });
           }
         }
-        body.seatHeightPrices = rows.length > 0 ? rows : null;
-      } else {
-        body.seatHeightPrices = null;
+        if (rows.length > 0) {
+          body.seatHeightPrices = rows;
+          body.seatHeightPricesMode = "merge";
+        }
+        // No filled cell: field omitted, the server carries the seat prices forward.
       }
       body.notes = notes || null;
       const res = await fetch(`/api/customer-products/${cp.id}/prices`, {

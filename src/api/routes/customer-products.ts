@@ -21,8 +21,10 @@
 // so Sales Create can hit a stable URL.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, hasPermission } from "../lib/rbac";
+import { getOrgId } from "../lib/tenant";
 import { resolveProductPriceAsOf } from "./products";
 import { todayYmdMY } from "../../lib/utils";
 import { actorName } from "../lib/actor-name";
@@ -107,6 +109,121 @@ function resolvePrices(
   const seatRaw = overrideSeat !== null ? overrideSeat : productSeat;
   const seatHeightPrices = parseJson<SeatHeightPrice[]>(seatRaw, []);
   return { basePriceSen, price1Sen, seatHeightPrices };
+}
+
+type PriceTriple = {
+  basePriceSen: number | null;
+  price1Sen: number | null;
+  seatHeightPrices: string | null;
+};
+
+// The ONE customer-price coalesce chain, shared by every reader that has
+// already loaded its rows (batch quotation resolver, /by-product):
+//   customer history row (newest effectiveFrom <= asOf, tie → newest save)
+//   wins over the legacy customer_products columns; the master baseline is
+//   the newest dated product_prices row, falling back per field to the raw
+//   products column. Same semantics as GET / and resolveCustomerPriceAsOf.
+function coalesceCustomerPrice(
+  prod: PriceTriple,
+  masterHist: PriceTriple | undefined,
+  cp: PriceTriple | undefined,
+  cpHist: PriceTriple | undefined,
+) {
+  const masterBase = masterHist?.basePriceSen ?? prod.basePriceSen;
+  const masterP1 = masterHist?.price1Sen ?? prod.price1Sen;
+  const masterSeatRaw = masterHist?.seatHeightPrices ?? prod.seatHeightPrices;
+  const override = cpHist ?? cp;
+  return resolvePrices(
+    override?.basePriceSen ?? null,
+    override?.price1Sen ?? null,
+    override?.seatHeightPrices ?? null,
+    masterBase,
+    masterP1,
+    masterSeatRaw,
+  );
+}
+
+// Selling-price fields a caller without `product-pricing:read` must not
+// receive (owner 2026-08-05: R&D gets the catalogue, not the selling price).
+// Same field list + rule as stripSellingPrice in products.ts — the rows stay
+// (Assign SKU still lists SKUs), only the price fields are removed.
+const CUSTOMER_SELLING_PRICE_FIELDS = [
+  "basePriceSen",
+  "price1Sen",
+  "seatHeightPrices",
+];
+
+export async function stripCustomerSellingPrice<T>(
+  c: Context<Env>,
+  rows: T[],
+): Promise<T[]> {
+  if (await hasPermission(c, "product-pricing", "read")) return rows;
+  return rows.map((row) => {
+    if (!row || typeof row !== "object") return row;
+    const out = { ...(row as Record<string, unknown>) };
+    for (const f of CUSTOMER_SELLING_PRICE_FIELDS) delete out[f];
+    return out as T;
+  });
+}
+
+// The customer override (raw, un-coalesced with master) that is in force on
+// `isoDate`: newest customer_product_prices row with effectiveFrom <= isoDate
+// (tie → newest save), else the legacy customer_products columns. Used by
+// POST /:id/prices to carry forward fields the caller did not send.
+async function activeCustomerOverrideAsOf(
+  db: D1Database,
+  cpId: string,
+  isoDate: string,
+): Promise<PriceTriple> {
+  const hist = await db
+    .prepare(
+      `SELECT basePriceSen, price1Sen, seatHeightPrices
+         FROM customer_product_prices
+        WHERE customerProductId = ?
+          AND effectiveFrom <= ?
+        ORDER BY effectiveFrom DESC, created_at DESC
+        LIMIT 1`,
+    )
+    .bind(cpId, isoDate)
+    .first<PriceTriple>();
+  if (hist) {
+    return {
+      basePriceSen: hist.basePriceSen ?? null,
+      price1Sen: hist.price1Sen ?? null,
+      seatHeightPrices: hist.seatHeightPrices ?? null,
+    };
+  }
+  const cp = await db
+    .prepare(
+      "SELECT basePriceSen, price1Sen, seatHeightPrices FROM customer_products WHERE id = ?",
+    )
+    .bind(cpId)
+    .first<PriceTriple>();
+  return {
+    basePriceSen: cp?.basePriceSen ?? null,
+    price1Sen: cp?.price1Sen ?? null,
+    seatHeightPrices: cp?.seatHeightPrices ?? null,
+  };
+}
+
+// Merge seat-height entries over a base list, keyed by (height, tier).
+// Legacy entries without a tier are PRICE_2. Entries in `base` that the patch
+// does not mention (including heights no longer in Maintenance → Sizes) are
+// kept untouched.
+export function mergeSeatHeightPrices(
+  base: { height: string; priceSen: number; tier?: string }[],
+  patch: { height: string; priceSen: number; tier?: string }[],
+): { height: string; priceSen: number; tier?: string }[] {
+  const norm = (h: unknown) => String(h ?? "").replace(/"/g, "").trim();
+  const key = (e: { height: string; tier?: string }) =>
+    `${norm(e.height)}|${e.tier ?? "PRICE_2"}`;
+  const out = base.map((e) => ({ ...e }));
+  for (const p of patch) {
+    const i = out.findIndex((e) => key(e) === key(p));
+    if (i >= 0) out[i] = { ...p };
+    else out.push({ ...p });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -266,7 +383,7 @@ app.get("/", async (c) => {
     };
   });
 
-  return c.json({ success: true, data });
+  return c.json({ success: true, data: await stripCustomerSellingPrice(c, data) });
 });
 
 // ---------------------------------------------------------------------------
@@ -274,6 +391,13 @@ app.get("/", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/by-product/:productId", async (c) => {
   const productId = c.req.param("productId");
+  // Resolved as of TODAY with the same chain as GET / and the quotation
+  // batch resolver (BUG-2026-11-30-616): a dated customer_product_prices row
+  // beats the legacy cp columns, and the master baseline is the dated
+  // product_prices row. It used to read only the legacy cp columns + raw
+  // products columns, so Products → Customers "Change price" showed the old
+  // price straight after saving.
+  const today = todayIso();
   const res = await c.var.DB.prepare(
     `SELECT cp.*,
             cu.name AS "customerName",
@@ -288,15 +412,53 @@ app.get("/by-product/:productId", async (c) => {
   )
     .bind(productId)
     .all<JoinedByProductRow>();
+  const cpRows = res.results ?? [];
 
-  const data = (res.results ?? []).map((r) => {
-    const prices = resolvePrices(
-      r.basePriceSen,
-      r.price1Sen,
-      r.seatHeightPrices,
-      r.productBasePriceSen,
-      r.productPrice1Sen,
-      r.productSeatHeightPrices,
+  // Newest master dated row on/before today (first row wins).
+  const masterHist =
+    cpRows.length > 0
+      ? await c.var.DB.prepare(
+          `SELECT basePriceSen, price1Sen, seatHeightPrices
+             FROM product_prices
+            WHERE productId = ? AND effectiveFrom <= ?
+            ORDER BY effectiveFrom DESC, created_at DESC
+            LIMIT 1`,
+        )
+          .bind(productId, today)
+          .first<PriceTriple>()
+      : null;
+
+  // Newest customer dated row per cp on/before today, one bulk query.
+  const cppNewestByCp = new Map<string, PriceTriple>();
+  if (cpRows.length > 0) {
+    const cph = cpRows.map(() => "?").join(",");
+    const cppRes = await c.var.DB.prepare(
+      `SELECT customerProductId, basePriceSen, price1Sen, seatHeightPrices
+         FROM customer_product_prices
+        WHERE customerProductId IN (${cph}) AND effectiveFrom <= ?
+        ORDER BY customerProductId, effectiveFrom DESC, created_at DESC`,
+    )
+      .bind(...cpRows.map((r) => r.id), today)
+      .all<PriceTriple & { customerProductId: string }>();
+    for (const h of cppRes.results ?? []) {
+      if (!cppNewestByCp.has(h.customerProductId)) cppNewestByCp.set(h.customerProductId, h);
+    }
+  }
+
+  const data = cpRows.map((r) => {
+    const prices = coalesceCustomerPrice(
+      {
+        basePriceSen: r.productBasePriceSen,
+        price1Sen: r.productPrice1Sen,
+        seatHeightPrices: r.productSeatHeightPrices,
+      },
+      masterHist ?? undefined,
+      {
+        basePriceSen: r.basePriceSen,
+        price1Sen: r.price1Sen,
+        seatHeightPrices: r.seatHeightPrices,
+      },
+      cppNewestByCp.get(r.id),
     );
     return {
       id: r.id,
@@ -309,7 +471,7 @@ app.get("/by-product/:productId", async (c) => {
     };
   });
 
-  return c.json({ success: true, data });
+  return c.json({ success: true, data: await stripCustomerSellingPrice(c, data) });
 });
 
 // ---------------------------------------------------------------------------
@@ -429,7 +591,7 @@ app.get("/:customerProductId/price-history", async (c) => {
     notes: r.notes ?? "",
     createdAt: r.createdAt,
   }));
-  return c.json({ success: true, data });
+  return c.json({ success: true, data: await stripCustomerSellingPrice(c, data) });
 });
 
 // POST /:customerProductId/prices — append a new history row
@@ -528,12 +690,50 @@ app.post("/:customerProductId/prices", async (c) => {
       }
     }
 
-    const id = genPriceRowId();
-    const seatJson =
-      body.seatHeightPrices === undefined || body.seatHeightPrices === null
-        ? null
-        : JSON.stringify(body.seatHeightPrices);
+    // Carry-forward (BUG-2026-11-30-617). A field OMITTED from the body
+    // (undefined) keeps the customer value in force on the new row's
+    // effectiveFrom — Products → Customers "Change price" sends only
+    // Price 2 / Price 1 and used to wipe a sofa customer's seat-height
+    // prices to NULL (= inherit master). An explicit `null` still means
+    // inherit master. `seatHeightPricesMode: "merge"` merges the sent
+    // (height, tier) entries over the value in force (or, when the customer
+    // inherits, over the master list as of effectiveFrom) so editing one
+    // cell never drops the others — including heights no longer listed in
+    // Maintenance → Sizes.
+    const carried = await activeCustomerOverrideAsOf(c.var.DB, cpId, effectiveFrom);
+    const basePriceSen =
+      body.basePriceSen === undefined ? carried.basePriceSen : body.basePriceSen;
+    const price1Sen =
+      body.price1Sen === undefined ? carried.price1Sen : body.price1Sen;
+    let seatJson: string | null;
+    if (body.seatHeightPrices === undefined) {
+      seatJson = carried.seatHeightPrices;
+    } else if (body.seatHeightPrices === null) {
+      seatJson = null;
+    } else if (
+      body.seatHeightPricesMode === "merge" &&
+      Array.isArray(body.seatHeightPrices)
+    ) {
+      let base = parseJson<SeatHeightPrice[]>(carried.seatHeightPrices, []);
+      if (carried.seatHeightPrices === null) {
+        const pidRow = await c.var.DB.prepare(
+          "SELECT productId FROM customer_products WHERE id = ?",
+        )
+          .bind(cpId)
+          .first<{ productId: string }>();
+        const master = pidRow
+          ? await resolveProductPriceAsOf(c.var.DB, pidRow.productId, effectiveFrom)
+          : null;
+        base = master?.seatHeightPrices ?? [];
+      }
+      seatJson = JSON.stringify(
+        mergeSeatHeightPrices(base, body.seatHeightPrices as SeatHeightPrice[]),
+      );
+    } else {
+      seatJson = JSON.stringify(body.seatHeightPrices);
+    }
 
+    const id = genPriceRowId();
     await c.var.DB.prepare(
       `INSERT INTO customer_product_prices
          (id, customerProductId, basePriceSen, price1Sen, seatHeightPrices,
@@ -543,8 +743,8 @@ app.post("/:customerProductId/prices", async (c) => {
       .bind(
         id,
         cpId,
-        body.basePriceSen ?? null,
-        body.price1Sen ?? null,
+        basePriceSen ?? null,
+        price1Sen ?? null,
         seatJson,
         effectiveFrom,
         body.notes ?? null,
@@ -810,31 +1010,24 @@ app.post("/bulk-assign", async (c) => {
 // POST /api/customer-products/copy-from-master
 //   body: { customerId, productIds?: string[], effectiveFrom?: string }
 //
-// Two-phase sync:
-//   1. Assignment — ensure every master product (or every productId in
-//      `productIds`) has a customer_products row for this customer.
-//      Idempotent: existing assignments are kept.
-//   2. History mirror — for every cp row of this customer, copy EVERY
-//      master product_prices row into customer_product_prices using the
-//      same effectiveFrom date, so the customer's history dialog
-//      reflects the full master timeline (2020-01-01 baseline + every
-//      scheduled change).
-//      Idempotent: skips rows that already exist (matching cpId +
-//      effectiveFrom + basePriceSen). The frontend "Copy from Master
-//      Listing" button always runs this path so re-clicking it on a
-//      customer with no new SKUs still backfills missing historical
-//      rows — fixing the previous behaviour where customers ended up
-//      with a single "Snapshot from Master" row instead of the full
-//      master history.
+// Adds the master products this customer does NOT have yet, and gives each
+// newly added one the master's price history (every product_prices row,
+// mirrored into customer_product_prices with the same effectiveFrom).
 //
-// Result: the customer's price list MIRRORS the master's full history.
-// Subsequent customer-side scheduled changes still take effect via
-// customer_product_prices INSERT — the mirror runs only for rows that
-// don't already exist on the customer side.
+// Products the customer ALREADY has are left completely alone — no
+// customer_product_prices row is inserted or changed for them, so a
+// negotiated price is never overwritten (owner decision 2026-11-30,
+// BUG-2026-11-30-624). It used to re-mirror the whole master history into
+// every existing assignment, which put master prices on top of the
+// customer's own.
+//
+// Candidates are ACTIVE products of the caller's org only (BUG-2026-11-30-623):
+// it used to assign every row of `products`, discontinued SKUs included.
 // ---------------------------------------------------------------------------
 app.post("/copy-from-master", async (c) => {
   const denied = await requirePermission(c, "customer-products", "create");
   if (denied) return denied;
+  const orgId = getOrgId(c);
   try {
     const body = await c.req.json();
     const customerId = String(body.customerId ?? "").trim();
@@ -851,28 +1044,36 @@ app.post("/copy-from-master", async (c) => {
         400,
       );
     }
-
-    // Resolve the candidate set. When productIds is missing we consider
-    // every product (assigned + unassigned) so the history-mirror step
-    // can backfill rows for cps that already exist.
+    // Candidate set: ACTIVE products in this org (optionally narrowed to the
+    // productIds the caller sent).
     let productIds: string[];
     if (Array.isArray(body.productIds) && body.productIds.length > 0) {
-      productIds = body.productIds.map(String);
+      const wanted = body.productIds.map(String);
+      const res = await c.var.DB.prepare(
+        `SELECT id FROM products
+          WHERE orgId = ? AND status = 'ACTIVE'
+            AND id IN (${wanted.map(() => "?").join(",")})`,
+      )
+        .bind(orgId, ...wanted)
+        .all<{ id: string }>();
+      productIds = (res.results ?? []).map((r) => r.id);
     } else {
       const allRes = await c.var.DB.prepare(
-        "SELECT id FROM products",
-      ).all<{ id: string }>();
+        "SELECT id FROM products WHERE orgId = ? AND status = 'ACTIVE'",
+      )
+        .bind(orgId)
+        .all<{ id: string }>();
       productIds = (allRes.results ?? []).map((r) => r.id);
     }
 
     if (productIds.length === 0) {
       return c.json({
         success: true,
-        data: { assigned: 0, historyRowsAdded: 0 },
+        data: { assigned: 0, historyRowsAdded: 0, skippedDuplicates: 0 },
       });
     }
 
-    // Step 1: ensure assignment rows exist for every productId.
+    // Step 1: which of them does the customer already have?
     const placeholders = productIds.map(() => "?").join(",");
     const existingRes = await c.var.DB.prepare(
       `SELECT id, productId FROM customer_products
@@ -881,80 +1082,69 @@ app.post("/copy-from-master", async (c) => {
     )
       .bind(customerId, ...productIds)
       .all<{ id: string; productId: string }>();
-    const cpIdByProduct = new Map<string, string>();
-    for (const r of existingRes.results ?? []) {
-      cpIdByProduct.set(r.productId, r.id);
-    }
-    const toInsert = productIds.filter((pid) => !cpIdByProduct.has(pid));
-    if (toInsert.length > 0) {
-      const insertStatements = toInsert.map((pid) => {
-        const newCpId = genId();
-        cpIdByProduct.set(pid, newCpId);
-        return c.var.DB.prepare(
-          `INSERT OR IGNORE INTO customer_products
-             (id, customerId, productId)
-           VALUES (?, ?, ?)`,
-        ).bind(newCpId, customerId, pid);
+    const existingSet = new Set(
+      (existingRes.results ?? []).map((r) => r.productId),
+    );
+    const toInsert = productIds.filter((pid) => !existingSet.has(pid));
+    if (toInsert.length === 0) {
+      return c.json({
+        success: true,
+        data: { assigned: 0, historyRowsAdded: 0, skippedDuplicates: existingSet.size },
       });
-      await c.var.DB.batch(insertStatements);
-      // Some INSERTs may have hit the OR IGNORE branch (race vs concurrent
-      // assigns). Re-read the cp ids for everything in toInsert so the
-      // mirror loop below uses the persisted ids, not the locally
-      // generated ones that never landed.
-      const reread = await c.var.DB.prepare(
-        `SELECT id, productId FROM customer_products
-          WHERE customerId = ?
-            AND productId IN (${toInsert.map(() => "?").join(",")})`,
-      )
-        .bind(customerId, ...toInsert)
-        .all<{ id: string; productId: string }>();
-      for (const r of reread.results ?? []) {
-        cpIdByProduct.set(r.productId, r.id);
-      }
     }
 
-    // Step 2: mirror EVERY master product_prices row into
-    // customer_product_prices for every cp. Idempotent — skip rows that
-    // already exist with the same effectiveFrom + basePriceSen.
+    const generated = new Map<string, string>(); // productId -> cp id we generated
+    const insertStatements = toInsert.map((pid) => {
+      const newCpId = genId();
+      generated.set(pid, newCpId);
+      return c.var.DB.prepare(
+        `INSERT OR IGNORE INTO customer_products
+           (id, customerId, productId)
+         VALUES (?, ?, ?)`,
+      ).bind(newCpId, customerId, pid);
+    });
+    await c.var.DB.batch(insertStatements);
+    // An INSERT can hit OR IGNORE (a concurrent assign got there first).
+    // Only rows whose persisted id is the one WE generated are new — a row
+    // somebody else created is an existing assignment and is not touched.
+    const reread = await c.var.DB.prepare(
+      `SELECT id, productId FROM customer_products
+        WHERE customerId = ?
+          AND productId IN (${toInsert.map(() => "?").join(",")})`,
+    )
+      .bind(customerId, ...toInsert)
+      .all<{ id: string; productId: string }>();
+    const newCpByProduct = new Map<string, string>();
+    for (const r of reread.results ?? []) {
+      if (generated.get(r.productId) === r.id) newCpByProduct.set(r.productId, r.id);
+    }
+
+    // Step 2: master price history for the NEW assignments only, one bulk read.
     let historyRowsAdded = 0;
     const mirrorStmts: D1PreparedStatement[] = [];
-    for (const pid of productIds) {
-      const cpId = cpIdByProduct.get(pid);
-      if (!cpId) continue;
-      // Pull ALL master history rows for this product.
+    const newPids = Array.from(newCpByProduct.keys());
+    if (newPids.length > 0) {
       const masterRowsRes = await c.var.DB.prepare(
-        `SELECT basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes
+        `SELECT productId, basePriceSen, price1Sen, seatHeightPrices, effectiveFrom, notes
            FROM product_prices
-          WHERE productId = ?`,
+          WHERE productId IN (${newPids.map(() => "?").join(",")})`,
       )
-        .bind(pid)
+        .bind(...newPids)
         .all<{
+          productId: string;
           basePriceSen: number | null;
           price1Sen: number | null;
           seatHeightPrices: string | null;
           effectiveFrom: string;
           notes: string | null;
         }>();
-      const masterRows = masterRowsRes.results ?? [];
-      if (masterRows.length === 0) continue;
-
-      // Pull existing cp rows so we can dedup.
-      const existingCpRowsRes = await c.var.DB.prepare(
-        `SELECT effectiveFrom, basePriceSen
-           FROM customer_product_prices
-          WHERE customerProductId = ?`,
-      )
-        .bind(cpId)
-        .all<{ effectiveFrom: string; basePriceSen: number | null }>();
-      const existingKeys = new Set(
-        (existingCpRowsRes.results ?? []).map(
-          (r) => `${r.effectiveFrom}|${r.basePriceSen ?? "null"}`,
-        ),
-      );
-
-      for (const mr of masterRows) {
-        const key = `${mr.effectiveFrom}|${mr.basePriceSen ?? "null"}`;
-        if (existingKeys.has(key)) continue;
+      const seen = new Set<string>();
+      for (const mr of masterRowsRes.results ?? []) {
+        const cpId = newCpByProduct.get(mr.productId);
+        if (!cpId) continue;
+        const key = `${cpId}|${mr.effectiveFrom}|${mr.basePriceSen ?? "null"}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         mirrorStmts.push(
           c.var.DB.prepare(
             `INSERT INTO customer_product_prices
@@ -974,7 +1164,6 @@ app.post("/copy-from-master", async (c) => {
             null,
           ),
         );
-        existingKeys.add(key);
         historyRowsAdded += 1;
       }
     }
@@ -986,9 +1175,9 @@ app.post("/copy-from-master", async (c) => {
     return c.json({
       success: true,
       data: {
-        assigned: toInsert.length,
+        assigned: newCpByProduct.size,
         historyRowsAdded,
-        skippedDuplicates: existingRes.results?.length ?? 0,
+        skippedDuplicates: existingSet.size,
       },
     });
   } catch {
@@ -1205,19 +1394,16 @@ export async function resolveCustomerPricesAsOfBatch(
     const prod = prodById.get(pid);
     if (!prod) continue; // product missing → per-product version returns null (skipped)
 
-    const mHist = masterHistById.get(pid);
-    const masterBase = mHist?.basePriceSen ?? prod.basePriceSen;
-    const masterP1 = mHist?.price1Sen ?? prod.price1Sen;
-    const masterSeatRaw = mHist?.seatHeightPrices ?? prod.seatHeightPrices;
-
     const cp = cpByProduct.get(pid);
     const cpHist = cp?.cpId ? cppNewestByCp.get(cp.cpId) : undefined;
-    const hasHistory = !!cpHist;
-    const baseOverride = hasHistory ? (cpHist as { basePriceSen: number | null }).basePriceSen : (cp?.cpBasePriceSen ?? null);
-    const price1Override = hasHistory ? (cpHist as { price1Sen: number | null }).price1Sen : (cp?.cpPrice1Sen ?? null);
-    const seatOverride = hasHistory ? (cpHist as { seatHeightPrices: string | null }).seatHeightPrices : (cp?.cpSeatHeightPrices ?? null);
-
-    const prices = resolvePrices(baseOverride, price1Override, seatOverride, masterBase, masterP1, masterSeatRaw);
+    const prices = coalesceCustomerPrice(
+      prod,
+      masterHistById.get(pid),
+      cp
+        ? { basePriceSen: cp.cpBasePriceSen, price1Sen: cp.cpPrice1Sen, seatHeightPrices: cp.cpSeatHeightPrices }
+        : undefined,
+      cpHist,
+    );
     out.set(pid, { ...prices, hasCustomerOverride: cp?.cpId != null });
   }
   return out;
@@ -1230,7 +1416,8 @@ app.get("/price-for/:productId/:customerId", async (c) => {
   if (!data) {
     return c.json({ success: false, error: "Product not found" }, 404);
   }
-  return c.json({ success: true, data });
+  const [shown] = await stripCustomerSellingPrice(c, [data]);
+  return c.json({ success: true, data: shown });
 });
 
 export default app;
