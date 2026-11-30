@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { Invoice } from "@/types";
 import { fetchJson } from "@/lib/fetch-json";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { InvoiceSchema } from "@/lib/schemas/invoice";
 import { useToast } from "@/components/ui/toast";
@@ -62,6 +63,7 @@ const INVOICE_SEARCH_KEYS = [
 ];
 
 export default function InvoicesPage() {
+  const invoiceIdem = useIdempotencyKey();
   const [showPriceImport, setShowPriceImport] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -337,12 +339,13 @@ export default function InvoicesPage() {
     try {
       // Sprint 3 #4 — idempotency. A retry of the create-invoice POST
       // could fan out two invoice rows for the same DO. Send a UUID so
-      // the server returns the cached response on retry.
-      const data = await fetchJson("/api/invoices", InvoiceMutationSchema, {
+      // the server returns the cached response on retry. The key is held
+      // across a lost response, so it must not be minted per click.
+      const data = await invoiceIdem.withKey((key) => fetchJson("/api/invoices", InvoiceMutationSchema, {
         method: "POST",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Idempotency-Key": key },
         body: { deliveryOrderId: selectedDOId },
-      });
+      }));
       if (data.success && data.data?.id) {
         setShowCreateModal(false);
         setSelectedDOId("");
