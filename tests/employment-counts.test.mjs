@@ -38,5 +38,7 @@ test("batch 2b: capacity, Command Center today, Floor Live, Attendance cards, ph
   assert.match(read("src/api/lib/floor-live-data.ts"), /const testIds = new Set\(workers\.filter\(\(w\) => isTestWorker\(w\)\)/);
   assert.match(read("src/pages/employees.tsx"), /monthFrom,\s*\n\s*monthTo,\s*\n\s*\),\s*\n\s*\);/);
   assert.match(read("src/pages/m/screens/employees/overview-model.ts"), /if \(range\) return workers\.filter\(\(w\) => employedDuring\(w, range\.from, range\.to\)\);/);
-  assert.match(read("src/api/routes/dashboard-prototype.ts"), /const protoV = "v13";/);
+  // The v13 cache bump carried this change; a later bump keeps it.
+  assert.match(read("src/api/routes/dashboard-prototype.ts"), /\/\/ v13 \(2026-11-21\): workers carry joinDate/);
+  assert.match(read("src/api/routes/dashboard-prototype.ts"), /const protoV = "v(1[3-9]|[2-9]\d)";/);
 });

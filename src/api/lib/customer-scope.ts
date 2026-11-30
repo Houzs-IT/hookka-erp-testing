@@ -401,3 +401,54 @@ export function forcedSalespersonOnCreate(c: Context<Env>): string | null {
   if (!SCOPED_ROLES.has(role)) return null;
   return get.call(c, "userId") ?? null;
 }
+
+/**
+ * Document tables a write under each prefix acts on. The first path segment is
+ * the document (its id, or its number — the handlers accept both).
+ */
+const WRITE_SCOPED: Array<{ prefix: string; sql: string }> = [
+  { prefix: "/api/sales-orders/", sql: "SELECT customer_id FROM sales_orders WHERE id = ? OR company_so_id ILIKE ?" },
+  { prefix: "/api/delivery-orders/", sql: "SELECT customer_id FROM delivery_orders WHERE id = ? OR do_no ILIKE ?" },
+];
+
+/**
+ * Write middleware: refuse a non-GET on another salesperson's Sales Order or
+ * Delivery Order. Owner 2026-08-04: "他只是不能操作其他人的顾客".
+ *
+ * Gated on the path like the read filter, so every `/:id/...` write under
+ * these routes (PUT, DELETE, confirm, hub, dates, prices, POD photos …) is
+ * covered without each handler remembering. A segment that is not a document
+ * (`/batch-company`, `/check-customer-pos`) finds no row and passes through.
+ * Creates carry their customer in the body and are checked in the handler.
+ */
+export async function customerScopeWriteGuard(
+  c: Context<Env>,
+  next: Next,
+): Promise<Response | void> {
+  if (c.req.method === "GET" || c.req.method === "HEAD" || !isCustomerScoped(c)) return next();
+  const path = new URL(c.req.url).pathname;
+  const hit = WRITE_SCOPED.find((w) => path.startsWith(w.prefix));
+  if (hit) {
+    const raw = path.slice(hit.prefix.length).split("/")[0] ?? "";
+    let key = raw;
+    try {
+      key = decodeURIComponent(raw);
+    } catch {
+      // A bad escape stays raw, as Hono keeps it; never a 500 from here.
+    }
+    if (key) {
+      // Every match, not the first: an ILIKE key with % or _ can match several
+      // documents, and the handler may pick a different one than we did.
+      const res = await c.var.DB.prepare(hit.sql)
+        .bind(key, key)
+        .all<{ customerId?: string | null; customer_id?: string | null }>();
+      for (const row of res.results ?? []) {
+        const cid = row.customerId ?? row.customer_id;
+        if (!cid) continue;
+        const deny = await denyForeignCustomerWrite(c, String(cid));
+        if (deny) return deny;
+      }
+    }
+  }
+  return next();
+}
