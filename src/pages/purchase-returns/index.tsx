@@ -5,7 +5,7 @@
 // movement yet — that is slices 2 (inventory reversal) + 3 (supplier Debit
 // Note), each owner-verified. See docs/plans/2026-07-30-purchase-return.md.
 // ---------------------------------------------------------------------------
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X, Undo2, Trash2 } from "lucide-react";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
@@ -135,7 +135,7 @@ export default function PurchaseReturnsPage() {
             {rows.map((r) => (
               <tr key={r.id} className="hover:bg-[#FAF9F7]">
                 <td className="px-4 py-2.5 font-mono font-medium text-[#1F1D1B]">{r.return_no}</td>
-                <td className="px-4 py-2.5 text-[#6B7280]">{r.pi_no || r.grn_no || "—"}{!r.purchase_invoice_id && !r.grn_id ? <span className="ml-1 text-[11px] text-[#9CA3AF]">(not in ERP)</span> : null}</td>
+                <td className="px-4 py-2.5 text-[#6B7280]">{r.pi_no || "—"}{!r.purchase_invoice_id && !r.grn_id ? <span className="ml-1 text-[11px] text-[#9CA3AF]">(not in ERP)</span> : null}</td>
                 <td className="px-4 py-2.5 text-[#1F1D1B]">{r.supplier_name || "—"}</td>
                 <td className="px-4 py-2.5"><span className="text-xs px-2 py-0.5 rounded-full bg-[#F0ECE9] text-[#6B5C32]">{r.resolution === "CREDIT_NEXT_PI" ? "Credit next PI" : "Refund"}</span></td>
                 <td className="px-4 py-2.5">
@@ -181,6 +181,8 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
   // No PI / GRN in the ERP (old paper invoice or PO, owner 2026-11-30): pick
   // the supplier, add lines by hand, keep the paper document no.
   const [manual, setManual] = useState(false);
+  // A PI's lines still loading must not land on the hand-typed table.
+  const manualRef = useRef(false);
   const [supplierId, setSupplierId] = useState("");
   const [oldDocRef, setOldDocRef] = useState("");
   const [suppliers, setSuppliers] = useState<{ value: string; label: string }[]>([]);
@@ -222,7 +224,10 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
 
   const startManual = async (on: boolean) => {
     setManual(on);
+    manualRef.current = on;
     setPiId("");
+    setSupplierId("");
+    setOldDocRef("");
     setLines(on ? [blankLine()] : []);
     if (!on || suppliers.length > 0) return;
     const [sup, rm] = await Promise.all([
@@ -241,6 +246,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
     if (!id) return;
     const src = await getJson<{ items: SourceLine[]; paidAmountSen?: number }>(`/api/purchase-returns/source/pi/${id}`);
     const items = src?.items ?? [];
+    if (manualRef.current) return;
     setLines(items.map((it) => ({
       ...it,
       on: false,
@@ -275,6 +281,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
     if (manual) {
       if (!supplierId) { setErr("Pick a supplier."); return; }
       if (picked.some((l) => !l.materialCode)) { setErr("Pick a material on every line."); return; }
+      if (lines.some((l) => l.materialCode && !((parseFloat(l.retQty) || 0) > 0))) { setErr("Type a return qty on every line, or remove the line."); return; }
     }
     // BUG-2026-08-13-095 - the Return-cost cell is a PLAIN `<input>` (no
     // `type="number"`), so "1,250" reached `parseFloat` whole and the return
@@ -287,7 +294,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
     if (!grnMode && !manual && !piId) { setErr("Pick a Purchase Invoice."); return; }
     // Owner 2026-11-30: with no invoice in the ERP the cost is typed by hand and must be > 0.
     if (manual && picked.some((l) => !((moneyFieldToSen(l.retCostRM) as number) > 0))) { setErr("Type the unit cost from the old invoice on every line (more than 0)."); return; }
-    if (picked.length === 0) { setErr("Tick at least one line with a quantity."); return; }
+    if (picked.length === 0) { setErr(manual ? "Add at least one line with a quantity." : "Tick at least one line with a quantity."); return; }
     setBusy(true);
     setErr(null);
     try {
@@ -377,7 +384,7 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
         </div>
 
         {manual && (
-          <div className="border border-[#E2DDD8] rounded-lg overflow-hidden mb-4">
+          <div className="border border-[#E2DDD8] rounded-lg overflow-x-auto mb-4">
             <table className="min-w-full text-sm">
               <thead className="bg-[#FAF9F7] border-b border-[#E2DDD8]">
                 <tr>
@@ -390,15 +397,15 @@ function NewPurchaseReturnDialog({ initialPiId, initialGrnId, onClose, onDone }:
                 {lines.map((l, i) => (
                   <tr key={i}>
                     <td className="px-2 py-1.5 min-w-[220px]"><MaterialPicker strictPick value={l.materialCode ? `${l.materialCode} ${l.materialName}` : ""} options={materials} onPick={(o) => patch(i, { materialCode: o.itemCode, materialName: o.description })} onTyped={() => {}} /></td>
-                    <td className="px-2 py-1.5"><input value={l.retQty} onChange={(e) => patch(i, { retQty: e.target.value })} aria-label="Return qty" className="w-20 border border-[#E2DDD8] rounded px-1.5 py-1 text-sm" /></td>
-                    <td className="px-2 py-1.5"><input value={l.retCostRM} onChange={(e) => patch(i, { retCostRM: e.target.value })} aria-label="Unit cost (RM)" className="w-24 border border-[#E2DDD8] rounded px-1.5 py-1 text-sm" /></td>
+                    <td className="px-2 py-1.5"><input value={l.retQty} onChange={(e) => patch(i, { retQty: e.target.value })} aria-label="Return qty" inputMode="decimal" className="w-20 border border-[#E2DDD8] rounded px-1.5 py-1 text-sm" /></td>
+                    <td className="px-2 py-1.5"><input value={l.retCostRM} onChange={(e) => patch(i, { retCostRM: e.target.value })} aria-label="Unit cost (RM)" inputMode="decimal" className="w-24 border border-[#E2DDD8] rounded px-1.5 py-1 text-sm" /></td>
                     <td className="px-2 py-1.5"><input value={l.problem} onChange={(e) => patch(i, { problem: e.target.value })} placeholder="e.g. damaged" className="w-full border border-[#E2DDD8] rounded px-1.5 py-1 text-sm" /></td>
-                    <td className="px-2 py-1.5"><button onClick={() => setLines((prev) => prev.filter((_, j) => j !== i))} aria-label="Remove line" className="text-[#9A3A2D] hover:bg-[#F9E1DA] rounded p-1"><Trash2 className="w-4 h-4" /></button></td>
+                    <td className="px-2 py-1.5"><button onClick={() => setLines((prev) => prev.filter((_, j) => j !== i))} aria-label={`Remove line ${i + 1}`} className="text-[#9A3A2D] hover:bg-[#F9E1DA] rounded p-2.5"><Trash2 className="w-4 h-4" /></button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <button onClick={() => setLines((prev) => [...prev, blankLine()])} className="m-2 text-xs font-medium px-2.5 py-1 rounded-md border border-[#E2DDD8] text-[#6B5C32] hover:bg-[#F0ECE9] flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Add line</button>
+            <button onClick={() => setLines((prev) => [...prev, blankLine()])} className="m-2 text-xs font-medium px-3 py-2 rounded-md border border-[#E2DDD8] text-[#6B5C32] hover:bg-[#F0ECE9] flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Add line</button>
           </div>
         )}
 
