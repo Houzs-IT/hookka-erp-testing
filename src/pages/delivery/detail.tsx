@@ -42,7 +42,7 @@ import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invoiceFromDoPath } from "@/lib/invoiceable-do";
 // Review C1-5: photos / videos / PDFs on the DO and on each line (a line also
 // shows its SO line's files, read-only).
-import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 
 // ---------------------------------------------------------------------------
@@ -1213,6 +1213,10 @@ export default function DeliveryDetailPage() {
       {/* Review C1-5: photos, videos and PDFs on this DO (resourceType "DO",
           the phone app's type). The driver's POD photos stay on the POD. */}
       <FlowFilesCard resourceType="DO" resourceId={order.id} />
+
+      {/* Quality proof before and after delivery (owner YH 2026-11-30).
+          Optional; also shown read-only on this DO's invoice. */}
+      <DeliveryQualityPhotos doId={order.id} />
 
       {/* Document Relationship — the same chain graph as the SO page, so you
           can see how THIS delivery order connects to its SO / invoice / payment

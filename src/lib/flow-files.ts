@@ -64,6 +64,10 @@ const RESOURCE_BY_TYPE: Record<string, string> = {
   PI_LINE: "purchase-invoices",
   DO: "delivery-orders",
   DO_LINE: "delivery-orders",
+  // Quality photos of the goods before they leave and after they arrive (owner
+  // YH 2026-11-30). Optional — no status move waits on them.
+  DO_PRE_DELIVERY: "delivery-orders",
+  DO_POST_DELIVERY: "delivery-orders",
   INVOICE: "invoices",
   INVOICE_LINE: "invoices",
   DR: "delivery-returns",

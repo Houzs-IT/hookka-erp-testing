@@ -48,6 +48,11 @@ deliver write `stock_movements` and read `fg_units`, and fire idempotent custome
 DO page move the DO straight to DELIVERED; the POD form (receiver name, signature, photos) is only
 the optional "Capture POD" button on the DO page.
 
+**Pre- / post-delivery quality photos** (owner YH 2026-11-30): two optional cards on the DO page
+(`DeliveryQualityPhotos`, `src/components/flow-files.tsx`) — Take photo (rear camera) or Add files, stored in
+`/api/files` as `DO_PRE_DELIVERY` / `DO_POST_DELIVERY` against the DO id, gated by `delivery-orders`
+(`src/lib/flow-files.ts`). Shown read-only on the DO's invoice (DI only; an SI has no DO). No status move waits on them.
+
 ## Entry points
 - Pages
   - `/delivery` → `src/pages/delivery/index.tsx:882` (`DeliveryPage`) — DO workbench **and** the whole
