@@ -1642,7 +1642,10 @@ function CreateSalesOrderPage() {
     components: string[]; // for display
     affectedLineUids: string[];
   };
-  const todayDateStr = todayYmdMY();
+  // Combo rules as of the ORDER date — the server prices combos as of
+  // companySODate too (BUG-2026-11-30-645), so a back-dated order previews
+  // the rule that will actually be saved.
+  const todayDateStr = (companySODate || todayYmdMY()).slice(0, 10);
   // Greedy subset matcher (Wei Siang 2026-05-05).
   //
   // Rule semantic:

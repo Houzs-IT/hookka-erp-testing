@@ -1284,6 +1284,14 @@ async function resolveCustomerPriceAsOf(
     productId,
     customerId,
     hasCustomerOverride: row?.cpId != null,
+    // True only when the customer has a price of their OWN in force (any
+    // non-null override column / non-empty seat list) — an assigned SKU whose
+    // columns are all NULL just inherits master and counts as "no customer
+    // price" for the typed-price rule (owner 2026-11-30, BUG-2026-11-30-647).
+    hasOwnPrice:
+      baseOverride != null ||
+      price1Override != null ||
+      parseJson<unknown[]>(seatOverride, []).length > 0,
     basePriceSen: prices.basePriceSen,
     price1Sen: prices.price1Sen,
     seatHeightPrices: prices.seatHeightPrices,

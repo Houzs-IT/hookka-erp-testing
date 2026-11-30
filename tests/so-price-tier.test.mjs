@@ -128,3 +128,54 @@ test("SO POST/PUT and CO POST/PUT all price through the tier-aware line pricer",
   // CO PUT prices at the order date, not today
   assert.match(co, /merged\.companyCODate\.slice\(0, 10\)/);
 });
+
+// ---------------------------------------------------------------------------
+// Review hardening (2026-11-30): runtime, through createLinePricer + the real
+// resolveCustomerPriceAsOf against a tiny fake DB.
+//   * an ASSIGNED SKU whose customer columns are all NULL (inherits master)
+//     counts as "no customer price" → a typed price wins (owner rule 647);
+//   * a product priced ONLY by cost, sold at cost on purpose, keeps the typed
+//     price instead of silently billing RM 0;
+//   * with a real master price, a cost-seeded incoming still yields master.
+// ---------------------------------------------------------------------------
+function fakeDb({ product, cp = null, cpHist = null }) {
+  const answer = (sql) => {
+    if (/FROM customer_products cp/.test(sql)) return cp;
+    if (/FROM customer_product_prices/.test(sql)) return cpHist;
+    if (/FROM product_prices/.test(sql)) return null;
+    if (/FROM products WHERE id/.test(sql)) return product;
+    if (/FROM fabric_trackings/.test(sql)) return null;
+    return null;
+  };
+  return { prepare: (sql) => ({ bind: () => ({ first: async () => answer(sql), all: async () => ({ results: [] }) }) }) };
+}
+
+test("assigned SKU with all-NULL customer prices: typed price wins over master", async () => {
+  const db = fakeDb({
+    product: { basePriceSen: 100000, price1Sen: null, seatHeightPrices: null, costPriceSen: 60000 },
+    cp: { cpId: "cp1", cpBasePriceSen: null, cpPrice1Sen: null, cpSeatHeightPrices: null },
+  });
+  const p = lp.createLinePricer(db, "cust1", "2026-11-30");
+  assert.equal(await p.price({ productId: "p1", category: "BEDFRAME", fabricCode: null, seatHeight: null, incomingSen: 85000 }), 85000);
+});
+
+test("assigned SKU with its own Price 2: customer price stays authoritative", async () => {
+  const db = fakeDb({
+    product: { basePriceSen: 100000, price1Sen: null, seatHeightPrices: null, costPriceSen: 60000 },
+    cp: { cpId: "cp1", cpBasePriceSen: 90000, cpPrice1Sen: null, cpSeatHeightPrices: null },
+  });
+  const p = lp.createLinePricer(db, "cust1", "2026-11-30");
+  assert.equal(await p.price({ productId: "p1", category: "BEDFRAME", fabricCode: null, seatHeight: null, incomingSen: 85000 }), 90000);
+});
+
+test("cost-only product typed at cost keeps the typed price (never RM 0)", async () => {
+  const db = fakeDb({ product: { basePriceSen: null, price1Sen: null, seatHeightPrices: null, costPriceSen: 45000 } });
+  const p = lp.createLinePricer(db, "cust1", "2026-11-30");
+  assert.equal(await p.price({ productId: "p1", category: "ACCESSORY", fabricCode: null, seatHeight: null, incomingSen: 45000 }), 45000);
+});
+
+test("cost-seeded incoming with a real master price bills master", async () => {
+  const db = fakeDb({ product: { basePriceSen: 80000, price1Sen: null, seatHeightPrices: null, costPriceSen: 45000 } });
+  const p = lp.createLinePricer(db, "cust1", "2026-11-30");
+  assert.equal(await p.price({ productId: "p1", category: "ACCESSORY", fabricCode: null, seatHeight: null, incomingSen: 45000 }), 80000);
+});

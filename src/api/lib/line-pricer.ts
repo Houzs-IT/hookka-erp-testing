@@ -92,7 +92,10 @@ export function createLinePricer(
         .then((r) =>
           r
             ? {
-                hasCustomerOverride: r.hasCustomerOverride === true,
+                // "Has own price", not merely "assigned": an assigned SKU with
+                // all-NULL columns inherits master, so a typed price still
+                // wins there (owner 2026-11-30, BUG-2026-11-30-647).
+                hasCustomerOverride: r.hasOwnPrice === true,
                 basePriceSen: r.basePriceSen ?? null,
                 price1Sen: r.price1Sen ?? null,
                 seatHeightPrices: parseSeats(r.seatHeightPrices),
@@ -161,16 +164,26 @@ export function createLinePricer(
       tierOf(req.fabricCode, req.category),
       masterPrice(productId),
     ]);
-    return resolveTieredSoBasePriceSen({
-      category: req.category,
-      tier,
-      seatHeight: req.seatHeight,
-      incomingSen: sellingIncomingSen(incoming, master?.costPriceSen ?? null),
-      customer: cp,
-      // The products row is the fallback only when no customer lookup ran;
-      // otherwise cp already carries the effective-dated master.
-      master: cp ? null : master,
-    });
+    const resolve = (incomingSen: number) =>
+      resolveTieredSoBasePriceSen({
+        category: req.category,
+        tier,
+        seatHeight: req.seatHeight,
+        incomingSen,
+        customer: cp,
+        // The products row is the fallback only when no customer lookup ran;
+        // otherwise cp already carries the effective-dated master.
+        master: cp ? null : master,
+      });
+    // A cost-equal incoming price is ignored only when a real selling price
+    // (customer / master) exists to replace it — otherwise a product priced
+    // only by cost, sold at cost on purpose, would silently bill RM 0.
+    const selling = sellingIncomingSen(incoming, master?.costPriceSen ?? null);
+    if (selling !== incoming) {
+      const replaced = resolve(selling);
+      return replaced > 0 ? replaced : resolve(incoming);
+    }
+    return resolve(incoming);
   };
 
   return { price, tierOf };
