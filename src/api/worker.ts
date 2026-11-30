@@ -470,13 +470,11 @@ app.post("/api/internal/rebuild-dashboard-snapshot", async (c) => {
   }
 });
 
-// Pre-warm the heavy list snapshots so the Delivery + Production pages never hit
-// the empty-snapshot cold recompute (~25s) after a deploy busts the caches. Same
-// CRON_SECRET pattern as the internal endpoints above; .github/workflows/
-// warm-lists.yml hits it every few minutes. Warming stores BYTE-IDENTICAL
-// payloads (same compute, same snapshot keys) — only the timing of the recompute
-// moves off the request path, no figure changes (owner red line: input/output
-// figures must stay exact).
+// Pre-warm overdue counts, the delivery-order value map and the Daily Report.
+// Same CRON_SECRET pattern as the internal endpoints above; a Cloudflare cron
+// calls it every 5 minutes and warm-lists.yml is the fallback. Do not warm
+// production order lists here: each build loads tens of thousands of job cards
+// and any edit deletes the saved copy.
 app.post("/api/internal/warm-lists", async (c) => {
   const expected = c.env.CRON_SECRET;
   if (!expected || expected.length < 16) {
@@ -495,51 +493,7 @@ app.post("/api/internal/warm-lists", async (c) => {
   const t0 = Date.now();
   const { DEFAULT_ORG_ID } = await import("./lib/tenant");
   const out: Record<string, unknown> = {};
-  // 1. Delivery page's PO list — the 20MB / ~25s cold-recompute one.
-  try {
-    const { warmPoListDeliveryVariant } = await import(
-      "./routes/production-orders"
-    );
-    const r = await warmPoListDeliveryVariant(c, DEFAULT_ORG_ID);
-    out.poList = { ok: true, rows: r.rows };
-  } catch (e) {
-    console.error("[warm-lists] poList failed:", e);
-    out.poList = { ok: false };
-  }
-  // 1b. Planning page's PO list variant (excludeCompleted=true) — a DIFFERENT
-  // snapshot key, previously unwarmed → cold ~10MB/~8s block on first load.
-  try {
-    const { warmPoListPlanningVariant } = await import(
-      "./routes/production-orders"
-    );
-    const r = await warmPoListPlanningVariant(c, DEFAULT_ORG_ID);
-    out.poListPlanning = { ok: true, rows: r.rows };
-  } catch (e) {
-    console.error("[warm-lists] poListPlanning failed:", e);
-    out.poListPlanning = { ok: false };
-  }
-  // 1c. Per-DEPT sheet snapshots (Fab Cut / Fab Sew / … / Packing) — each is a
-  // DISTINCT snapshot key the two variants above don't cover, so the first
-  // operator to open a dept sheet post-deploy paid a ~5–8s cold recompute
-  // ("打开卡很久"). Pre-build each here (best-effort per dept). 2026-07-31.
-  try {
-    const { warmPoListDeptVariant } = await import("./routes/production-orders");
-    const { DEPT_ORDER } = await import("./lib/lead-times");
-    const deptRows: Record<string, number> = {};
-    for (const dept of DEPT_ORDER) {
-      try {
-        const r = await warmPoListDeptVariant(c, DEFAULT_ORG_ID, dept);
-        deptRows[dept] = r.rows;
-      } catch (e) {
-        console.error(`[warm-lists] poListDept ${dept} failed:`, e);
-      }
-    }
-    out.poListDept = { ok: true, depts: deptRows };
-  } catch (e) {
-    console.error("[warm-lists] poListDept failed:", e);
-    out.poListDept = { ok: false };
-  }
-  // 1c. Overdue counts — every dept page requests this on open, and health
+  // 1. Overdue counts — every dept page requests this on open, and health
   // 2026-08-01 measured p50 7,990ms / p95 30,010ms on it: half of all calls
   // paid an ~8s cold recompute and the slowest hit the client's 30s abort.
   // Same cold-snapshot class as the dept sheet (#167), just a different
