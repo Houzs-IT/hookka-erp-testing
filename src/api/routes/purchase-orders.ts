@@ -569,6 +569,11 @@ app.post("/", idempotent(), async (c) => {
         400,
       );
     }
+    const status: string = body.status ?? "DRAFT";
+    // A new PO starts open; RECEIVED / CLOSED / CANCELLED are reached through their own checks.
+    if (!["DRAFT", "SUBMITTED", "CONFIRMED"].includes(status)) {
+      return c.json({ success: false, error: `A new purchase order cannot start as ${status}.` }, 400);
+    }
 
     // Validate supplier exists + grab its default purchase company code so
     // an omitted body field inherits from the supplier rather than nulling.
@@ -641,7 +646,6 @@ app.post("/", idempotent(), async (c) => {
       };
     });
     const subtotalSen = items.reduce((sum, i) => sum + i.totalSen, 0);
-    const status: string = body.status ?? "DRAFT";
 
     // 5.3 — retry-on-unique-collision. Two concurrent POSTs in the same
     // YYMM bucket would otherwise both compute the same suffix and the
@@ -923,6 +927,13 @@ app.put("/:id", async (c) => {
     const wantsSupplierChange =
       body.supplierId !== undefined && body.supplierId !== existing.supplierId;
     const wantsItemChange = body.items !== undefined;
+    // The page locks these once a PO is finished; the server must too.
+    if ((wantsSupplierChange || wantsItemChange) && ["RECEIVED", "CLOSED", "CANCELLED"].includes(existing.status)) {
+      return c.json(
+        { success: false, error: `A ${existing.status} purchase order's supplier and line items cannot be changed.` },
+        409,
+      );
+    }
     if (wantsSupplierChange || wantsItemChange) {
       await ensureGrnItemPoRef(c.var.DB);
       const postedGrn = await c.var.DB.prepare(
@@ -1385,9 +1396,25 @@ app.delete("/:id", async (c) => {
   if (!existing) {
     return c.json({ success: false, error: "Purchase order not found" }, 404);
   }
-  await c.var.DB.prepare("DELETE FROM purchase_orders WHERE id = ?")
-    .bind(id)
-    .run();
+  // Only a DRAFT never left the office; anything later is cancelled or closed, not deleted.
+  if (existing.status !== "DRAFT") {
+    return c.json(
+      { success: false, error: `Only a DRAFT purchase order can be deleted (this one is ${existing.status}). Cancel or close it instead.` },
+      409,
+    );
+  }
+  try {
+    // `AND status = 'DRAFT'`: a submit that lands between the read and here is not deleted.
+    const res = await c.var.DB.prepare("DELETE FROM purchase_orders WHERE id = ? AND status = 'DRAFT'")
+      .bind(id)
+      .run();
+    if ((res.meta?.changes ?? 1) === 0) {
+      return c.json({ success: false, error: "The purchase order changed while deleting; reload and try again." }, 409);
+    }
+  } catch (err) {
+    console.error("[DELETE /api/purchase-orders/:id]", err);
+    return c.json({ success: false, error: "Could not delete the purchase order" }, 500);
+  }
 
   // The delete cascades to purchase_order_items via FK, so the whole document —
   // supplier, prices, quantities — is destroyed in one statement with nothing
