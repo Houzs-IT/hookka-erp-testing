@@ -18,6 +18,8 @@
 // Dependency-free (no React, no "@/" imports) so node:test can import it.
 // ===========================================================================
 
+import { soNumber } from "./so-number";
+
 export type RawRow = Record<string, unknown>;
 
 export type DOStatus = "DRAFT" | "LOADED" | "IN_TRANSIT" | "DELIVERED" | "INVOICED" | "CANCELLED";
@@ -151,7 +153,7 @@ export function matchesSearch(row: RawRow, keys: string[], q: string): boolean {
 /** Distinct SO numbers a DO covers (desktop mapDOToRow salesOrderNos). */
 export function salesOrderNos(d: RawRow): string {
   const fromItems = rows(d.items).map((i) => s(i, "salesOrderNo")).filter(Boolean);
-  const set = Array.from(new Set(fromItems.length ? fromItems : [s(d, "companySO", "companySOId")].filter(Boolean)));
+  const set = Array.from(new Set(fromItems.length ? fromItems : [soNumber(d)].filter(Boolean)));
   return set.join(", ");
 }
 

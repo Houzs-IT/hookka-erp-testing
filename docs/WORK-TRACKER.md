@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-01**: mobile SO number shows `companySOId` like desktop added (branch `fix/mobile-so-number-display`, PR #1673 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-11-27**: AI Connector process help (how_to guides, flows, module_overview, glossary, explain_error, onboarding, gap log) added (branch `feat/mcp-howto`, PR open, not merged, not deployed); follow-ups screen map (`feat/mcp-screen-guide`) and annotated screenshots (`feat/mcp-screen-shots`) tracked below; nothing else re-checked.
 > **Last verified: 2026-11-27**: Final Batch 5 Planning + Inventory + R&D Projects + User Management phone redesign added (branch `redesign/mobile-final-modules-v3`, PR to `main`); nothing else re-checked.
 > **Last verified: 2026-11-27**: AI Connector round 4d (D1 morning brief email, D2 urgent alerts, D4 `data_gaps`; D3 is in IT Hub) added (branch `feat/mcp-4d`, PR open, not merged, not deployed, no email sent); nothing else re-checked.
@@ -341,6 +342,15 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile SO number shows the real number like desktop (owner 2026-12-01, fix/mobile-so-number-display)
+
+Ask: the phone Sales Orders list showed "Sales Order 322" where desktop's Company SO column shows SO-2612-026. Fix it and keep phone and desktop in sync.
+State: PR Houzs-IT/hookka-erp-testing#1673 to `main`, open, the owner merges it himself. Not deployed.
+1. 🔵 Cause: mobile read the `companySO` label before the `companySOId` number in 26 places (BUG-2026-12-01-639). Display only, no data wrong.
+2. 🔵 Fix: one helper, `src/pages/m/lib/so-number.ts` `soNumber()`, number first and label only as a fallback, used by every mobile SO-number display (Sales list and detail, Home, customer Recent Orders, SO action sheets, Delivery, Production).
+3. 🔵 Test: `tests/mobile-so-number.test.mjs` (scans `src/pages/m` for label-first reads). Pre-commit full suite 9717 pass, 0 fail; `tsc -p tsconfig.app.json` clean.
+4. ⚪ After merge and deploy: check `/m/sales` on a phone; card numbers match desktop's Company SO column. Not seen on screen yet (the local preview needs a production sign-in).
 
 ## 🔵 Audit fixes K1–K4 (owner 2026-11-28 「全部修」, fix/audit-2026-11-28)
 
