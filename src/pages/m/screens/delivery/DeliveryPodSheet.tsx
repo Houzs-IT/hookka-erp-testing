@@ -10,11 +10,20 @@
 // helper (1280px, JPEG 0.7); the whole proof refused over 700 KB. Payload =
 // desktop's ProofOfDelivery. The shared components/PodSheet.tsx keeps its own
 // look for the generic detail screen.
+//
+// BUG-2026-12-01-652 (mobile QA D-M2): photos go the server-stamped way, as
+// components/PodSheet.tsx and desktop do: each is stamped with the DO number
+// and the SERVER's time, uploaded the moment it is taken (POST /:id/pod-photos)
+// and named in the POD by id (photoIds), so the proof keeps when each photo
+// reached the server. It used to send raw photoDataUrls with no server time.
+// "Captured by" is stamped by the server from the signed-in user.
 // ===========================================================================
 import { useRef, useState } from "react";
-import { Camera, PenLine, X } from "lucide-react";
+import { Camera, PenLine, RotateCcw, X } from "lucide-react";
 import type { ProofOfDelivery } from "@/types";
 import { compressImage } from "@/lib/image-compress";
+import { fetchServerClockOffset, podStampLines, stampPodPhoto } from "@/lib/pod-photo-stamp";
+import { patchTile, photoSlots, photosBlocker, tilesFromServer, uploadedPhotoIds, type PodPhotoTile } from "@/lib/pod-capture";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
 import {
@@ -26,17 +35,32 @@ import { DL, INPUT, SHADOW_FIELD, sem } from "./ui-tokens";
 
 type Props = {
   open: boolean;
+  /** The delivery order's id (photo uploads) and number (printed on each photo). */
+  doId: string;
+  doNo: string;
   onClose: () => void;
   onSubmit: (pod: ProofOfDelivery) => Promise<{ ok: boolean; error?: string }>;
   subtitle: string;
   confirmLabel: string;
 };
 
-export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLabel }: Props) {
+async function readJson(res: Response): Promise<Record<string, unknown> | null> {
+  try {
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export function DeliveryPodSheet({ open, doId, doNo, onClose, onSubmit, subtitle, confirmLabel }: Props) {
   const [receiverName, setReceiverName] = useState("");
   const [receiverIC, setReceiverIC] = useState("");
   const [remarks, setRemarks] = useState("");
-  const [photos, setPhotos] = useState<string[]>([]);
+  const [tiles, setTiles] = useState<PodPhotoTile[]>([]);
+  const offsetRef = useRef<number | null>(null);
+  const photosUrl = `/api/delivery-orders/${encodeURIComponent(doId)}/pod-photos`;
+  // Uploaded photos only: what the POD will name.
+  const photos = tiles.filter((x) => x.status === "done");
   const [hasSignature, setHasSignature] = useState(false);
   const [busy, setBusy] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -53,10 +77,21 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
       setReceiverName("");
       setReceiverIC("");
       setRemarks("");
-      setPhotos([]);
+      setTiles([]);
       setHasSignature(false);
       setErr(null);
       setNote(null);
+      // Photos already uploaded for this DO (an earlier, unfinished capture).
+      void (async () => {
+        try {
+          const res = await fetch(photosUrl, { cache: "no-store" });
+          const body = await readJson(res);
+          const list = res.ok && body && Array.isArray(body.data) ? (body.data as Array<{ id: string; dataUrl: string }>) : [];
+          if (list.length) setTiles((prev) => (prev.length ? prev : tilesFromServer(list)));
+        } catch {
+          /* offline: the first photo will try again */
+        }
+      })();
     }
   }
 
@@ -95,35 +130,74 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
     setHasSignature(false);
   };
 
-  // Desktop pipeline: refuse >10 MB raw files, compress one at a time.
+  const upload = async (key: string, dataUrl: string) => {
+    setTiles((prev) => patchTile(prev, key, { status: "uploading", error: undefined }));
+    try {
+      const res = await fetch(photosUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dataUrl }) });
+      const body = await readJson(res);
+      if (!res.ok || !body || body.success === false) {
+        const msg = (body?.error as string) || `Upload failed (HTTP ${res.status})`;
+        setTiles((prev) => patchTile(prev, key, { status: "failed", error: msg }));
+        return;
+      }
+      const id = String((body.data as { id?: string } | undefined)?.id ?? "");
+      setTiles((prev) => patchTile(prev, key, { status: "done", id }));
+    } catch {
+      setTiles((prev) => patchTile(prev, key, { status: "failed", error: "No connection. Tap Retry." }));
+    }
+  };
+
+  // Desktop pipeline: refuse >10 MB raw files, compress one at a time, then
+  // stamp with the DO number + server time and upload straight away.
   const addPhotos = async (input: HTMLInputElement) => {
     const files = Array.from(input.files ?? []);
     input.value = "";
     if (!files.length) return;
-    const toProcess = files.slice(0, POD_MAX_PHOTOS - photos.length);
+    const { take, dropped } = photoSlots(tiles.length, files.length);
+    const toProcess = files.slice(0, take);
     const oversize = toProcess.find((f) => f.size > POD_MAX_INPUT_FILE_BYTES);
     if (oversize) {
       setErr(podOversizeFileError(oversize.name));
       return;
     }
     setErr(null);
-    setNote(null);
+    setNote(dropped);
     setProcessing(true);
-    const out: string[] = [];
     try {
+      if (offsetRef.current == null) offsetRef.current = await fetchServerClockOffset(photosUrl);
+      if (offsetRef.current == null) {
+        setErr("Can't reach the server to time-stamp the photo. Check the connection and try again.");
+        return;
+      }
       for (const f of toProcess) {
+        const key = `ph-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        let dataUrl: string;
         try {
-          out.push(await compressImage(f, { maxDim: POD_PHOTO_MAX_DIMENSION, quality: POD_PHOTO_JPEG_QUALITY }));
+          const small = await compressImage(f, { maxDim: POD_PHOTO_MAX_DIMENSION, quality: POD_PHOTO_JPEG_QUALITY });
+          dataUrl = await stampPodPhoto(small, podStampLines(doNo, Date.now() + (offsetRef.current ?? 0)));
         } catch (e) {
           setErr(`Couldn't process "${f.name}": ${e instanceof Error ? e.message : String(e)}`);
+          continue;
         }
+        if (dataUrl.length > POD_MAX_PHOTO_BYTES * 1.5) {
+          setNote("One photo is unusually large after compression; the upload may be refused.");
+        }
+        setTiles((prev) => (prev.length >= POD_MAX_PHOTOS ? prev : [...prev, { key, status: "uploading", dataUrl }]));
+        void upload(key, dataUrl);
       }
-      if (out.some((u) => u.length > POD_MAX_PHOTO_BYTES * 1.5)) {
-        setNote("One photo is unusually large after compression — the proof may be close to the size limit.");
-      }
-      if (out.length) setPhotos((prev) => [...prev, ...out].slice(0, POD_MAX_PHOTOS));
     } finally {
       setProcessing(false);
+    }
+  };
+
+  const removeTile = async (x: PodPhotoTile) => {
+    setTiles((prev) => prev.filter((y) => y.key !== x.key));
+    if (x.id) {
+      try {
+        await fetch(`${photosUrl}/${encodeURIComponent(x.id)}`, { method: "DELETE" });
+      } catch {
+        /* left on the server; it is not in this POD unless named */
+      }
     }
   };
 
@@ -135,6 +209,11 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
       setErr("Receiver name is required.");
       return;
     }
+    const blocker = photosBlocker(tiles);
+    if (blocker) {
+      setErr(blocker);
+      return;
+    }
     if (!canSubmit) {
       setErr("Add a signature or at least one photo.");
       return;
@@ -144,8 +223,10 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
       receiverName: receiverName.trim(),
       receiverIC: receiverIC.trim(),
       signatureDataUrl: hasSignature && c ? c.toDataURL("image/png") : "",
-      photoDataUrls: photos,
+      photoDataUrls: [],
+      photoIds: uploadedPhotoIds(tiles),
       remarks: remarks.trim(),
+      // The server stamps the delivered time and who captured it; this is only the phone's claim.
       deliveredAt: new Date().toISOString(),
       capturedBy: "",
     };
@@ -220,12 +301,12 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
           <label
             style={{
               width: "100%", height: 48, borderRadius: 12, background: M.card, display: "flex", alignItems: "center", justifyContent: "center",
-              gap: 7, fontSize: 13, fontWeight: 600, color: photos.length >= POD_MAX_PHOTOS ? DL.disabled : M.taupe, cursor: photos.length >= POD_MAX_PHOTOS || processing ? "default" : "pointer",
+              gap: 7, fontSize: 13, fontWeight: 600, color: tiles.length >= POD_MAX_PHOTOS ? DL.disabled : M.taupe, cursor: tiles.length >= POD_MAX_PHOTOS || processing ? "default" : "pointer",
               boxShadow: SHADOW_FIELD,
             }}
           >
             <Camera size={16} strokeWidth={1.9} aria-hidden />
-            {processing ? "Adding photos…" : photos.length ? `${photos.length} photo${photos.length === 1 ? "" : "s"} added` : "Add photos"}
+            {processing ? "Adding photos…" : tiles.length ? `${tiles.length} photo${tiles.length === 1 ? "" : "s"} added` : "Add photos"}
             <input
               type="file"
               accept="image/*"
@@ -233,19 +314,38 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
               multiple
               hidden
               aria-label="Add photos"
-              disabled={processing || photos.length >= POD_MAX_PHOTOS}
+              disabled={processing || tiles.length >= POD_MAX_PHOTOS}
               onChange={(e) => void addPhotos(e.currentTarget)}
             />
           </label>
-          {photos.length ? (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-              {photos.map((p, i) => (
-                <div key={i} style={{ position: "relative" }}>
-                  <img src={p} alt={`Photo ${i + 1}`} className="m-no-invert" style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, display: "block" }} />
+          {tiles.length ? (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 8 }}>
+              {tiles.map((x, i) => (
+                <div key={x.key} style={{ position: "relative", width: 52 }}>
+                  <img
+                    src={x.dataUrl}
+                    alt={`Photo ${i + 1}`}
+                    className="m-no-invert"
+                    style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, display: "block", opacity: x.status === "uploading" ? 0.55 : 1, boxShadow: x.status === "failed" ? `0 0 0 1.5px ${sem("danger")}` : undefined }}
+                  />
+                  <div style={{ fontSize: 10, fontWeight: 600, marginTop: 3, textAlign: "center", color: x.status === "failed" ? sem("danger") : M.ink }}>
+                    {x.status === "uploading" ? "Uploading…" : x.status === "done" ? "Uploaded" : (
+                      <button
+                        type="button"
+                        onClick={() => void upload(x.key, x.dataUrl)}
+                        title={x.error}
+                        style={{ border: "none", background: "transparent", padding: 0, font: "inherit", color: "inherit", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 3 }}
+                      >
+                        <RotateCcw size={10} strokeWidth={2.4} aria-hidden />
+                        Retry
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     aria-label={`Remove photo ${i + 1}`}
-                    onClick={() => setPhotos((prev) => prev.filter((_, j) => j !== i))}
+                    disabled={x.status === "uploading"}
+                    onClick={() => void removeTile(x)}
                     style={{ position: "absolute", top: -6, right: -6, width: 22, height: 22, borderRadius: "50%", border: "none", background: M.raisin, color: M.paper, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
                   >
                     <X size={12} strokeWidth={2.4} />
@@ -265,7 +365,7 @@ export function DeliveryPodSheet({ open, onClose, onSubmit, subtitle, confirmLab
         {err ? <div role="alert" style={{ fontSize: 12.5, fontWeight: 600, color: sem("danger") }}>{err}</div> : null}
       </div>
       {/* Validates on tap (prototype: "Receiver name is required."), as desktop's rule. */}
-      <SheetFooter onCancel={onClose} onConfirm={confirm} confirmLabel={confirmLabel} busy={busy || processing} />
+      <SheetFooter onCancel={onClose} onConfirm={confirm} confirmLabel={confirmLabel} busy={busy || processing || tiles.some((x) => x.status === "uploading")} />
     </Sheet>
   );
 }

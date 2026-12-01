@@ -507,11 +507,16 @@ export default function MobileLayout() {
       <NavDrawerProvider value={drawer}>
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
-          which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE. */}
+          which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE.
+          This box is the ONE paper background, and `isolation` makes it a stacking
+          context, so a screen's full-screen backdrop (zIndex -1, e.g. the Home glow)
+          paints above this paper but below the rail, header and content. The shell
+          below has no background of its own, or it would hide that backdrop. */}
       <div
         style={{
           minHeight: "100dvh",
           backgroundColor: M.paper,
+          isolation: "isolate",
           paddingLeft: "env(safe-area-inset-left)",
           paddingRight: "env(safe-area-inset-right)",
         }}
@@ -520,7 +525,9 @@ export default function MobileLayout() {
         ref={shellRef}
         style={{
           minHeight: "100dvh",
-          backgroundColor: M.paper,
+          // The narrowest real phone screen is ~280px (older Z Fold cover). Below that
+          // (a squeezed desktop window) the page scrolls sideways instead of clipping.
+          minWidth: 280,
           fontFamily: M_FONT,
           color: M.raisin,
           display: "flex",

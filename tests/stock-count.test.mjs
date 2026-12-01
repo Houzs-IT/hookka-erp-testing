@@ -24,6 +24,10 @@ import {
   seriesOf,
   unitKey,
   usageExportAoa,
+  usageNote,
+  filterUsage,
+  usageRowMatches,
+  USAGE_FILTERS,
 } from "../src/lib/stock-count.ts";
 import { isRmCountShape, parseRmCountRows } from "../src/lib/stock-take-import.ts";
 import { safeSheetName } from "../src/lib/export-report.ts";
@@ -260,8 +264,63 @@ test("buildUsage: no count on file for a month means no per-row 'not counted' no
   const rows = out.groups[0].series.flatMap((s) => s.rows);
   assert.deepEqual(rows.map((r) => [r.code, r.opening, r.usage, r.flags]), [
     ["KS-01", null, null, []],
-    ["KS-02", null, null, ["noClosing"]],
+    ["KS-02", null, null, ["noClosing", "boughtNone"]],
   ]);
+});
+
+test("buildUsage: bought this month but none in the count -> boughtNone (counted 0 or left out)", () => {
+  const out = buildUsage({
+    items: MASTER,
+    groups: ["B.M-FABR"],
+    opening: { "PC151-01": 10, "KS-01": 5, "KS-02": 4 },
+    closing: { "PC151-01": 0, "KS-01": 3 },
+    purchases: {
+      "PC151-01": { qty: 20, minUnitSen: 800, maxUnitSen: 800 },
+      "KS-01": { qty: 2, minUnitSen: 1400, maxUnitSen: 1400 },
+      "KS-02": { qty: 6, minUnitSen: 1400, maxUnitSen: 1400 },
+    },
+    factors: {},
+  });
+  const rows = Object.fromEntries(out.groups.flatMap((g) => g.series.flatMap((s) => s.rows)).map((r) => [r.code, r]));
+  assert.deepEqual(rows["PC151-01"].flags, ["boughtNone"], "counted 0 after buying 20");
+  assert.deepEqual(rows["KS-02"].flags, ["noClosing", "boughtNone"], "bought 6, left out of the count");
+  assert.deepEqual(rows["KS-01"].flags, [], "bought and still some counted");
+  // No count on file this month: nothing to verify yet.
+  const none = buildUsage({ items: MASTER, groups: ["B.M-FABR"], opening: { "KS-02": 4 }, closing: null, purchases: { "KS-02": { qty: 6, minUnitSen: 1, maxUnitSen: 1 } }, factors: {} });
+  assert.deepEqual(none.groups[0].series[0].rows[0].flags, []);
+  assert.match(usageNote(rows["PC151-01"]), /Bought this month but none in the count/);
+});
+
+test("filterUsage / usageRowMatches: the Show filter keeps the rows to verify, drops empty series, blanks totals", () => {
+  const out = buildUsage({
+    items: MASTER,
+    groups: ["B.M-FABR", "S.FILLER"],
+    opening: { "PC151-01": 100, "PC151-2": 50, "KS-01": 10 },
+    closing: { "PC151-01": 0, "PC151-2": 70, "KS-01": 9 },
+    purchases: { "PC151-01": { qty: 30, minUnitSen: 1, maxUnitSen: 1 }, "PC151-2": { qty: 10, minUnitSen: 1, maxUnitSen: 1 } },
+    factors: {},
+  });
+  const codes = (u) => [...u.groups.flatMap((g) => g.series.flatMap((s) => s.rows)), ...u.unknown].map((r) => r.code).sort();
+  assert.deepEqual(codes(filterUsage(out, ["B.M-FABR"], "verify")), ["PC151-01", "PC151-2"]);
+  assert.deepEqual(codes(filterUsage(out, ["B.M-FABR"], "negative")), ["PC151-2"]);
+  assert.deepEqual(codes(filterUsage(out, ["B.M-FABR"], "boughtNone")), ["PC151-01"]);
+  assert.deepEqual(codes(filterUsage(out, ["B.M-FABR"], "all")), ["KS-01", "PC151-01", "PC151-2"]);
+  assert.deepEqual(codes(filterUsage(out, ["S.FILLER"], "all")), [], "only the ticked types");
+  const pc = filterUsage(out, ["B.M-FABR"], "verify").groups[0].series.find((s) => s.series === "PC151");
+  assert.equal(pc.total, null, "a filtered family shows no total");
+  assert.ok(USAGE_FILTERS.some((f) => f.key === "verify"));
+  assert.equal(usageRowMatches({ flags: ["unitChanged"] }, "units"), true);
+  assert.equal(usageRowMatches({ flags: [] }, "check"), false);
+});
+
+test("Stock Take page: the usage table has a Show filter, clickable tiles, and exports the filtered rows", () => {
+  const src = read("src/pages/inventory/stock-take.tsx");
+  assert.match(src, /data-usage-filter/);
+  assert.match(src, /USAGE_FILTERS\.map/);
+  assert.match(src, /filterUsage\(usage, types, usageFilter\)/);
+  assert.match(src, /Bought, none counted/);
+  assert.match(src, /const filtered: UsageResult = shownUsage;/, "Export usage follows the filter");
+  assert.doesNotMatch(src, /Only rows to check/);
 });
 
 test("usageExportAoa: one row per item under its type and series, missing figures blank", () => {
