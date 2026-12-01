@@ -1577,7 +1577,7 @@ app.post("/", idempotent(), async (c) => {
     if (poId) {
       // ── PO mode ─────────────────────────────────────────────────────────
       // poItemIndex is a position: read it against the same PO_ITEMS_ORDER the
-      // PO GET uses (BUG-2026-11-30-631). line_no is self-applied.
+      // PO GET uses (BUG-2026-11-30-681). line_no is self-applied.
       await ensurePoItemLineNo(c.var.DB);
       const [po, poItemsRes] = await Promise.all([
         c.var.DB.prepare(

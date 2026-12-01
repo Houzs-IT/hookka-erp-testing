@@ -200,6 +200,85 @@ export function distributeComboUnitPrices(
 }
 
 /**
+ * Rank a combo rule for one customer's sofa group at one fabric tier — THE
+ * ranking applySofaCombos uses to pick which rule prices an order:
+ *   4 = this customer + exact tier, 3 = this customer + ANY,
+ *   2 = company-wide (master) + exact tier, 1 = master + ANY,
+ *   0 = not applicable (another customer's rule, or a different tier).
+ * Exported so the customer quotation shows exactly the combos an SO would
+ * apply (BUG-2026-11-30-631) — never re-derive this order elsewhere.
+ */
+export function comboRulePriority(
+  r: { customerId: string | null; fabricTier: string },
+  customerId: string,
+  groupTier: SofaTier,
+): number {
+  const isCustomer = r.customerId === customerId && customerId !== "";
+  const tierMatch = r.fabricTier === groupTier;
+  if (isCustomer && tierMatch) return 4;
+  if (isCustomer && r.fabricTier === "ANY") return 3;
+  if (!r.customerId && tierMatch) return 2;
+  if (!r.customerId && r.fabricTier === "ANY") return 1;
+  return 0;
+}
+
+const ALL_SOFA_TIERS: SofaTier[] = ["PRICE_1", "PRICE_2", "PRICE_3"];
+
+/**
+ * Canonical key for a combo's component shape, so `[["L"],["2A"]]`,
+ * `[["2A"],["L"]]` and the legacy flat `["2A","L"]` compare equal (the same
+ * canonicalisation sofa-combos.ts applies on write).
+ */
+export function comboShapeKey(sizes: string[] | string[][] | string): string {
+  let raw: unknown = sizes;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return String(sizes);
+    }
+  }
+  if (!Array.isArray(raw)) return "";
+  const groups = (raw as unknown[]).map((g) =>
+    (Array.isArray(g) ? g : [g]).map((v) => String(v).trim()).filter(Boolean).sort(),
+  );
+  return JSON.stringify(groups.filter((g) => g.length > 0).sort((a, b) => a.join("|").localeCompare(b.join("|"))));
+}
+
+/**
+ * True when Sales-Order pricing could NEVER apply this company-wide combo to
+ * `customerId`: for every fabric tier the master rule covers, one of the
+ * customer's own rules for the same base model + shape outranks it under
+ * comboRulePriority. A customer rule with the same shape always matches the
+ * same lines, so the master can't win at that tier. Customer rules passed in
+ * should already be filtered to those in effect on the date in question.
+ */
+export function isMasterComboShadowed(
+  master: { baseModel: string; componentSizes: string[] | string[][] | string; fabricTier: string; customerId: string | null },
+  customerRules: Array<{ baseModel: string; componentSizes: string[] | string[][] | string; fabricTier: string; customerId: string | null }>,
+  customerId: string,
+): boolean {
+  if (master.customerId || !customerId) return false;
+  const shape = comboShapeKey(master.componentSizes);
+  const rivals = customerRules.filter(
+    (r) =>
+      r.customerId === customerId &&
+      r.baseModel === master.baseModel &&
+      comboShapeKey(r.componentSizes) === shape,
+  );
+  if (rivals.length === 0) return false;
+  const tiers =
+    master.fabricTier === "ANY"
+      ? ALL_SOFA_TIERS
+      : ALL_SOFA_TIERS.filter((t) => t === master.fabricTier);
+  if (tiers.length === 0) return false;
+  return tiers.every((t) => {
+    const mp = comboRulePriority(master, customerId, t);
+    return rivals.some((r) => comboRulePriority(r, customerId, t) > mp);
+  });
+}
+
+/**
  * Detect sofa combos in the resolved lines and renegotiate the affected lines'
  * basePriceSen down to the combo total. Pure + deterministic.
  *
@@ -247,15 +326,9 @@ export function applySofaCombos(
     const seatHeight = [...heights][0];
 
     // Priority: (customer+tier) > (customer+ANY) > (company+tier) > (company+ANY).
-    const priorityOf = (r: ComboRuleInput): number => {
-      const isCustomer = r.customerId === customerId && customerId !== "";
-      const tierMatch = r.fabricTier === groupTier;
-      if (isCustomer && tierMatch) return 4;
-      if (isCustomer && r.fabricTier === "ANY") return 3;
-      if (!r.customerId && tierMatch) return 2;
-      if (!r.customerId && r.fabricTier === "ANY") return 1;
-      return 0;
-    };
+    // Shared with the quotation envelope via comboRulePriority (BUG-631).
+    const priorityOf = (r: ComboRuleInput): number =>
+      comboRulePriority(r, customerId, groupTier);
 
     // A group can hold MULTIPLE complete sets (a customer ordering two identical
     // sofa combos). findComboSubset consumes ONE set per call, so we re-match on

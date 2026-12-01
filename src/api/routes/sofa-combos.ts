@@ -278,8 +278,38 @@ app.post("/", async (c) => {
       }
     }
 
-    const id = genId();
     const sizesJson = JSON.stringify(sizes);
+
+    // Reject an exact duplicate (same scope + customer + base model + shape +
+    // tier + effectiveFrom). Two such rows tie in every resolver, so which
+    // price wins came down to created_at — and a double-click on "Schedule"
+    // silently stacked them (BUG-2026-11-30-638). A different date is a new
+    // effective-dated version and stays allowed.
+    const dupSql =
+      `SELECT id FROM sofa_combo_rules
+        WHERE baseModel = ? AND componentSizes = ? AND fabricTier = ?
+          AND effectiveFrom = ? AND ` +
+      (customerId ? "customerId = ?" : "customerId IS NULL");
+    const dupBinds: unknown[] = [baseModel, sizesJson, fabricTier, effectiveFrom];
+    if (customerId) dupBinds.push(customerId);
+    const dup = await c.var.DB.prepare(dupSql)
+      .bind(...dupBinds)
+      .first<{ id: string }>();
+    if (dup) {
+      return c.json(
+        {
+          success: false,
+          error:
+            `A ${customerId ? "customer-specific" : "company-wide"} combo rule for ` +
+            `${baseModel} with these components and tier ${fabricTier} already ` +
+            `starts on ${effectiveFrom}. Edit that entry, or pick a different ` +
+            `effective date.`,
+        },
+        409,
+      );
+    }
+
+    const id = genId();
     const pricesJson = JSON.stringify(body.pricesByHeight);
     const notes = body.notes ? String(body.notes) : null;
     const createdBy = body.createdBy ? String(body.createdBy) : null;

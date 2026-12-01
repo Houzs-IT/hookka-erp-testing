@@ -330,11 +330,11 @@ test("class — the deliberate first-one-wins in do-value.ts is still LABELLED a
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// BUG-2026-11-30-631 — row 2's twin in GRN CREATE: poItemIndex was resolved
+// BUG-2026-11-30-681 — row 2's twin in GRN CREATE: poItemIndex was resolved
 // against an UNORDERED select, so after a heap-order change (any UPDATE, e.g. a
 // partial receipt) line A's qty was received against line B's material.
 // ═══════════════════════════════════════════════════════════════════════════
-test("-631 GRN create resolves poItemIndex against PO_ITEMS_ORDER, after the line_no self-apply", () => {
+test("-681 GRN create resolves poItemIndex against PO_ITEMS_ORDER, after the line_no self-apply", () => {
   const GRN = read("src/api/routes/grn.ts");
   const create = GRN.slice(GRN.indexOf('app.post("/", idempotent()'));
   const body = create.slice(0, create.indexOf("const resolvePoItem"));
@@ -347,7 +347,7 @@ test("-631 GRN create resolves poItemIndex against PO_ITEMS_ORDER, after the lin
   assert.match(body, /^\s*await ensurePoItemLineNo\(c\.var\.DB\);\s*$/m);
 });
 
-test("-631 bulk Convert to GRN sends each line's own poItemId, not just its position", async () => {
+test("-681 bulk Convert to GRN sends each line's own poItemId, not just its position", async () => {
   const { buildBulkGrnPlan, bulkGrnItems } = await import("../src/lib/po-bulk-grn.ts");
   const plan = buildBulkGrnPlan([
     {
@@ -364,13 +364,13 @@ test("-631 bulk Convert to GRN sends each line's own poItemId, not just its posi
   );
 });
 
-test("-631 the other index-only GRN bodies send poItemId too", () => {
+test("-681 the other index-only GRN bodies send poItemId too", () => {
   assert.match(read("src/pages/procurement/grn.tsx"), /poItemId: item\.id \?\? null,/);
   assert.match(read("src/pages/m/components/GrnReceiveSheet.tsx"), /poItemId: it\.id \? String\(it\.id\) : null/);
   assert.match(read("src/pages/m/lib/procurement-mobile.ts"), /poItemId: it\.id \? String\(it\.id\) : null/);
 });
 
-test("-631 a stored po_item_id is the line that was RESOLVED, not a stale id the client sent", () => {
+test("-681 a stored po_item_id is the line that was RESOLVED, not a stale id the client sent", () => {
   const GRN = read("src/api/routes/grn.ts");
   assert.match(GRN, /poItemId: poItem\?\.id \?\? \(\(item\.poItemId \?\? ""\)\.trim\(\) \|\| null\),/);
   assert.doesNotMatch(GRN, /poItemId: \(item\.poItemId \?\? ""\)\.trim\(\) \|\| poItem\?\.id \|\| null,/);
