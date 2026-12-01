@@ -262,7 +262,16 @@ test("the card sends the calculation to the person, and the page shows it", () =
 test("every AUTO KPI can be drilled into", () => {
   // A number nobody can click is a number nobody trusts. A checklist is its
   // own drill-down — the items ARE the detail.
+  //
+  // Worker-only KPIs (2026-12-01) are the exception, deliberately: their card
+  // line already spells out the counted rows ("18 of 22 working days on time ·
+  // 2 late · 2 absent", "2 QC fails (5 inspected) · 1 approved penalty"), and no
+  // page yet filters attendance or QC to one worker AND one month. Linking to
+  // an unfiltered list is the lie drillPath exists to prevent (kpi-catalog.ts).
+  // worker_efficiency does drill: the Monthly Operations edition lists every
+  // worker's efficiency from the same function.
   for (const k of KPI_CATALOG.filter((k) => k.scoring === "AUTO")) {
+    if (k.workerOnly && k.key !== "worker_efficiency") continue;
     assert.ok(k.drillPath, `${k.key} has no drill-down`);
   }
 });

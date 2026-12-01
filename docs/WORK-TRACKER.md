@@ -345,6 +345,7 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+<<<<<<< HEAD
 ## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
 
 Ask: fix the mobile QA audit Batches 1–4 (Phase 1 H1, H2, H3, M1, M2, M3, M5; Phase 2 D-H1, D-H2, D-H3, D-M1). The owner finishes every page first, then commits and opens the PR(s) himself.
@@ -361,6 +362,17 @@ State: uncommitted on the branch, nothing pushed, not deployed.
 10. 🔵 The rest (owner 2026-12-01 "finish the rest"): D-M3 invoice link (BUG-651); D-M2 server-stamped POD photos + server-stamped "captured by" (BUG-652); D-M4 earlier POD attempts shown (BUG-653); D-M6 stale-status guard on the phone (BUG-654); M4 Add item in SO edit (BUG-655); polish 7 status history names the real user (BUG-656); SO polish 1/2/4/5/6 (BUG-657); DO polish 1/2/4 (BUG-658).
 11. 🔵 Owner 2026-12-01: nothing floats over a detail page — SO and DO status actions are rows in the header ⋯ sheet.
 12. ⚪ Not done, owner's call: feature gaps (Clone, Edit Prices, Export, Reverse status, Cancel DO…); server PO status stuck at PENDING; DO default tab; desktop Packing List count; a server-side DO version check.
+=======
+## 🔵 KPIs for factory employees, by department (owner 2026-12-01, feat/worker-kpi)
+
+Ask: 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」 — assign KPIs like the office ones to factory employees (`workers`), organised by department. Admin side only: Super Admin sets and views them on the KPI page. The worker portal gets NO KPI view (「worker portal 不需要多 KPI, 他们的就是 allowance 已经有了」).
+State: building on `feat/worker-kpi`; PR to `main` needs owner approval before merge.
+1. 🔵 Factory employees (active, grouped by department) in the Card dropdown, People tab and "Set bonus & bands".
+2. 🔵 Assign a KPI to a whole department (current and future workers) or to one worker; per-worker overrides.
+3. 🔵 Worker metrics: personal production efficiency, attendance, quality (QC fails + approved penalties), supervisor rating. Payout bands in sen like office.
+4. 🔵 Same engine: worker subject = `worker:<id>` in the existing `user_id` column, department = `dept:<CODE>`; `/api/kpi/me` unchanged and users-only; office card unchanged (regression tests).
+5. ⚪ Docs: `docs/features/worker-kpi.md`, CODEBASE-MAP KPI row; screenshots in `docs/screenshots/worker-kpi/`.
+>>>>>>> 018d55a36 (feat(kpi): factory employees as KPI subjects, assignable by department)
 
 ## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
 

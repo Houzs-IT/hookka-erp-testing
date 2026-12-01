@@ -47,7 +47,29 @@ import {
   checklistProgress,
   surveyMean,
   manualRating,
+  type MetricResult,
 } from "../lib/kpi-metrics";
+import {
+  parseSubjectId,
+  workerSubjectId,
+  deptSubjectId,
+  workerSubjectsAllowed,
+  mergeWorkerAssignments,
+  deptReach,
+  factoryGroupLabel,
+  WORKER_SUBJECT_PREFIX,
+  DEPT_SUBJECT_PREFIX,
+  type KpiWorker,
+} from "../lib/kpi-subjects";
+import {
+  computeWorkerMetric,
+  isWorkerOnlyKpi,
+  memoPerRequest,
+  WORKER_AUTO_KPIS,
+  WORKER_ONLY_FOR_USER,
+} from "../lib/kpi-worker-metrics";
+import { employedOnParams, employedOnSql } from "../../lib/employment";
+import { todayYmdMY } from "../../lib/utils";
 import {
   newSurveyToken,
   surveyLinkUrl,
@@ -87,6 +109,125 @@ async function loadAssignments(
   const m = new Map<string, AssignmentRow>();
   for (const r of res.results ?? []) m.set(String(r.kpiKey), r);
   return m;
+}
+
+// ---- Factory employees (owner 2026-12-01) ---------------------------------
+//
+// A worker is a KPI subject "worker:<id>"; a department-wide assignment is
+// "dept:<CODE>" (src/api/lib/kpi-subjects.ts). Everything below is reached only
+// from Super-Admin routes. /me never gets here: it passes no worker.
+
+type AssignedLine = AssignmentRow & { source?: "PERSONAL" | "DEPARTMENT" };
+
+interface WorkerDbRow {
+  id: string;
+  name: string | null;
+  empNo: string | null;
+  departmentCode: string | null;
+  joinDate: string | null;
+  resignedAt: string | null;
+  status: string | null;
+}
+
+/** code → name for every department. Shared across a request. */
+function departmentNames(c: Context<Env>): Promise<Map<string, string>> {
+  return memoPerRequest(c, "kpi:depts", async () => {
+    const res = await c.var.DB.prepare(`SELECT code, name FROM departments`)
+      .bind()
+      .all<{ code: string; name: string | null }>();
+    const m = new Map<string, string>();
+    for (const d of res.results ?? []) m.set(String(d.code), String(d.name ?? d.code));
+    return m;
+  });
+}
+
+function toKpiWorker(r: WorkerDbRow, depts: Map<string, string>): KpiWorker {
+  const code = String(r.departmentCode ?? "");
+  return {
+    id: String(r.id),
+    name: String(r.name ?? r.empNo ?? r.id),
+    empNo: String(r.empNo ?? ""),
+    departmentCode: code,
+    departmentName: depts.get(code) ?? code,
+    joinDate: r.joinDate ?? null,
+    resignedAt: r.resignedAt ?? null,
+  };
+}
+
+/**
+ * ACTIVE factory employees employed today (the one employment rule, minus test
+ * accounts), for the dropdown, People and the department counts. Empty for an
+ * org the workers table does not belong to.
+ */
+function loadActiveWorkers(c: Context<Env>): Promise<KpiWorker[]> {
+  return memoPerRequest(c, "kpi:workers", async () => {
+    if (!workerSubjectsAllowed(getOrgId(c))) return [];
+    const depts = await departmentNames(c);
+    const res = await c.var.DB.prepare(
+      `SELECT w.id, w.name, w.empNo, w.departmentCode, w.joinDate, w.resignedAt, w.status
+         FROM workers w
+        WHERE w.status = 'ACTIVE' AND ${employedOnSql("w")}
+        ORDER BY w.name`,
+    )
+      .bind(...employedOnParams(todayYmdMY()))
+      .all<WorkerDbRow>();
+    return (res.results ?? []).map((r) => toKpiWorker(r, depts));
+  });
+}
+
+/** One worker by id, whatever their status (a past month stays viewable). */
+async function loadWorker(c: Context<Env>, workerId: string): Promise<KpiWorker | null> {
+  if (!workerSubjectsAllowed(getOrgId(c))) return null;
+  const row = await c.var.DB.prepare(
+    `SELECT id, name, empNo, departmentCode, joinDate, resignedAt, status FROM workers WHERE id = ?`,
+  )
+    .bind(workerId)
+    .first<WorkerDbRow>();
+  return row ? toKpiWorker(row, await departmentNames(c)) : null;
+}
+
+/** The worker's effective KPIs: department rows overlaid with their own. */
+async function loadWorkerAssignments(
+  c: Context<Env>,
+  worker: KpiWorker,
+): Promise<Map<string, AssignedLine>> {
+  const own = await loadAssignments(c, workerSubjectId(worker.id));
+  const dept = worker.departmentCode
+    ? await memoPerRequest(c, `kpi:dept-rows:${worker.departmentCode}`, () =>
+        loadAssignments(c, deptSubjectId(worker.departmentCode)),
+      )
+    : new Map<string, AssignmentRow>();
+  return mergeWorkerAssignments([...dept.values()], [...own.values()]);
+}
+
+/**
+ * Refuse a worker / department id that does not resolve, on the routes that
+ * take a person's id in the body or path. A plain office id returns null and
+ * is handled exactly as before. `allowDept` is for the assign route only:
+ * a department has no card, payout, rating or checklist of its own.
+ */
+async function rejectBadSubject(
+  c: Context<Env>,
+  rawId: string,
+  allowDept = false,
+): Promise<Response | null> {
+  if (!rawId.startsWith(WORKER_SUBJECT_PREFIX) && !rawId.startsWith(DEPT_SUBJECT_PREFIX)) return null;
+  const s = parseSubjectId(rawId);
+  if (!s || s.type === "user") return c.json({ success: false, error: `Invalid person: ${rawId}` }, 400);
+  if (!workerSubjectsAllowed(getOrgId(c))) {
+    return c.json({ success: false, error: "Factory employees are not available for this company" }, 400);
+  }
+  if (s.type === "dept") {
+    if (!allowDept) return c.json({ success: false, error: "Pick a person, not a department" }, 400);
+    if (!(await departmentNames(c)).has(s.deptCode)) {
+      return c.json({ success: false, error: `Unknown department: ${s.deptCode}` }, 400);
+    }
+    return null;
+  }
+  if (!(await loadWorker(c, s.workerId))) {
+    return c.json({ success: false, error: `Unknown worker: ${s.workerId}` }, 404);
+  }
+  return null;
 }
 
 /** The company's saved scoring numbers, per KPI. Missing or broken = defaults. */
@@ -146,6 +287,28 @@ interface CardLine {
 }
 
 /**
+ * An AUTO KPI's actual on a WORKER'S card (office cards call computeMetric
+ * directly, exactly as before): the worker's own figure for the worker KPIs;
+ * any other KPI (production / department efficiency) is the same team figure
+ * an office holder sees, read once per request because every worker of a
+ * department shares it.
+ */
+async function workerAutoMetric(
+  c: Context<Env>,
+  def: KpiDef,
+  period: string,
+  scope: string | null,
+  worker: KpiWorker,
+): Promise<MetricResult> {
+  if ((WORKER_AUTO_KPIS as readonly string[]).includes(def.key)) {
+    return computeWorkerMetric(c, def.key, period, worker);
+  }
+  return memoPerRequest(c, `kpi:metric:${def.key}:${period}:${scope ?? ""}`, () =>
+    computeMetric(c, def.key, period, scope, def),
+  );
+}
+
+/**
  * Build one person's card for one month.
  *
  * A LOCKED period is served from kpi_periods verbatim — a settled month must
@@ -177,7 +340,14 @@ async function loadPayout(c: Context<Env>, userId: string): Promise<PayoutSettin
   };
 }
 
-async function buildCard(c: Context<Env>, userId: string, role: string, period: string) {
+async function buildCard(
+  c: Context<Env>,
+  userId: string,
+  role: string,
+  period: string,
+  /** Set ONLY for a factory employee's card (Super Admin). /me never passes it. */
+  worker?: KpiWorker,
+) {
   await ensureKpiTables(c.var.DB);
   const orgId = getOrgId(c);
 
@@ -195,8 +365,12 @@ async function buildCard(c: Context<Env>, userId: string, role: string, period: 
   const lockedRows = locked.results ?? [];
   const isLocked = lockedRows.length > 0;
 
-  const assigned = await loadAssignments(c, userId);
-  const rules = await loadRules(c);
+  const assigned: Map<string, AssignedLine> = worker
+    ? await loadWorkerAssignments(c, worker)
+    : await loadAssignments(c, userId);
+  // Rules are company-wide; the People tab builds one card per worker, so a
+  // worker card shares one read per request. The office path is unchanged.
+  const rules = worker ? await memoPerRequest(c, "kpi:rules", () => loadRules(c)) : await loadRules(c);
   // A person is measured on exactly what they were ASSIGNED — driven off the
   // assignment rows, NOT off their role's slice of the catalogue.
   //
@@ -253,14 +427,18 @@ async function buildCard(c: Context<Env>, userId: string, role: string, period: 
       continue;
     }
 
-    const m =
+    const m: MetricResult =
       def.scoring === "CHECKLIST"
         ? await checklistProgress(c, userId, def.key, period, def.checklistItems?.length ?? 0)
         : def.scoring === "SURVEY"
           ? await surveyMean(c, userId, def.key, period)
           : def.scoring === "MANUAL"
             ? await manualRating(c, period, userId, def.key)
-            : await computeMetric(c, def.key, period, a.scope, def);
+            : worker
+              ? await workerAutoMetric(c, def, period, a.scope, worker)
+              : isWorkerOnlyKpi(def.key)
+                ? WORKER_ONLY_FOR_USER
+                : await computeMetric(c, def.key, period, a.scope, def);
     const att =
       m.actual === null ? null : attainment(def, Number(a.target), m.actual, m.earlyPct, m.urgentOnTimePct);
     lines.push({
@@ -281,6 +459,9 @@ async function buildCard(c: Context<Env>, userId: string, role: string, period: 
       breakdown: m.counts && m.actual !== null
         ? deliveryBreakdown(def, m.actual, m.earlyPct, m.urgentOnTimePct, m.counts)
         : undefined,
+      // Worker cards only: whether the line is the worker's own or their
+      // department's. Office lines carry no extra key at all.
+      ...(worker ? { source: a.source ?? "PERSONAL" } : {}),
     });
   }
 
@@ -302,6 +483,18 @@ async function buildCard(c: Context<Env>, userId: string, role: string, period: 
     period,
     userId,
     role,
+    ...(worker
+      ? {
+          subjectType: "WORKER" as const,
+          worker: {
+            id: worker.id,
+            name: worker.name,
+            empNo: worker.empNo,
+            departmentCode: worker.departmentCode,
+            departmentName: worker.departmentName,
+          },
+        }
+      : {}),
     locked: isLocked,
     payout: {
       ...payout,
@@ -351,6 +544,56 @@ app.get("/users/:id", async (c) => {
   return c.json({ success: true, data });
 });
 
+// ---- Factory employees — SUPER_ADMIN only ---------------------------------
+//
+// Owner 2026-12-01. Admin side only: the worker portal shows no KPI (「worker
+// portal 不需要多 KPI, 他们的就是 allowance 已经有了」), so nothing here is
+// reachable with a worker token — every route is requireSuperAdmin.
+
+/** Active workers, grouped by department, plus each department's head count. */
+app.get("/workers", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const workers = await loadActiveWorkers(c);
+  const depts = await departmentNames(c);
+  const counts = new Map<string, number>();
+  for (const w of workers) counts.set(w.departmentCode, (counts.get(w.departmentCode) ?? 0) + 1);
+  return c.json({
+    success: true,
+    data: workers.map((w) => ({
+      id: workerSubjectId(w.id),
+      workerId: w.id,
+      name: w.name,
+      empNo: w.empNo,
+      departmentCode: w.departmentCode,
+      departmentName: w.departmentName,
+      group: factoryGroupLabel(w.departmentName),
+    })),
+    departments: [...counts.entries()]
+      .map(([code, n]) => ({
+        id: deptSubjectId(code || "NONE"),
+        code,
+        name: depts.get(code) ?? code,
+        activeWorkers: n,
+      }))
+      .filter((d) => d.code)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  });
+});
+
+/** One factory employee's card. */
+app.get("/workers/:id", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const raw = c.req.param("id");
+  const s = parseSubjectId(raw.startsWith(WORKER_SUBJECT_PREFIX) ? raw : workerSubjectId(raw));
+  if (!s || s.type !== "worker") return c.json({ success: false, error: "Invalid worker" }, 400);
+  const w = await loadWorker(c, s.workerId);
+  if (!w) return c.json({ success: false, error: "Worker not found" }, 404);
+  const data = await buildCard(c, s.id, "WORKER", periodOf(c), w);
+  return c.json({ success: true, data });
+});
+
 // ---- What a person's score is worth ---------------------------------------
 app.get("/payout/:id", async (c) => {
   const denied = requireSuperAdmin(c);
@@ -364,6 +607,8 @@ app.put("/payout/:id", async (c) => {
   if (denied) return denied;
   await ensureKpiTables(c.var.DB);
   const userId = c.req.param("id");
+  const badSubject = await rejectBadSubject(c, userId);
+  if (badSubject) return badSubject;
 
   let body: {
     mode?: string;
@@ -450,6 +695,8 @@ app.put("/checklist/:kpiKey", async (c) => {
   const self = ctxGet(c, "userId");
   const userId = body.userId ? String(body.userId) : self;
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
+  const badSubject = await rejectBadSubject(c, userId);
+  if (badSubject) return badSubject;
 
   const period = /^\d{4}-\d{2}$/.test(String(body.period ?? "")) ? String(body.period) : periodOf(c);
   const idx = Number(body.itemIndex);
@@ -655,6 +902,8 @@ app.put("/rating/:kpiKey", async (c) => {
   }
   const userId = String(body.userId ?? "");
   if (!userId) return c.json({ success: false, error: "userId is required" }, 400);
+  const badSubject = await rejectBadSubject(c, userId);
+  if (badSubject) return badSubject;
   const score = Number(body.score);
   if (!Number.isFinite(score) || score < 0 || score > 100) {
     return c.json({ success: false, error: "Score must be between 0 and 100" }, 400);
@@ -742,22 +991,89 @@ app.get("/library", async (c) => {
     byKpi.set(String(h.kpiKey), list);
   }
 
+  // Factory employees and whole departments (owner 2026-12-01). Office holders
+  // above are untouched; these are appended after them on each KPI.
+  type FactoryHolder = {
+    userId: string; name: string; role: string; scope: string;
+    subjectType: "WORKER" | "DEPT";
+    departmentName?: string;
+    reach?: { total: number; excluded: number; applies: number };
+    excluded?: Array<{ userId: string; name: string }>;
+  };
+  const factoryByKpi = new Map<string, FactoryHolder[]>();
+  if (workerSubjectsAllowed(orgId)) {
+    const rows = await c.var.DB.prepare(
+      `SELECT kpiKey, scope, userId AS "subjectId", isActive FROM kpi_assignments
+        WHERE orgId = ? AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
+    )
+      .bind(orgId)
+      .all<{ kpiKey: string; scope: string | null; subjectId: string; isActive: boolean }>();
+    const workers = await loadActiveWorkers(c);
+    const byWorker = new Map(workers.map((w) => [w.id, w]));
+    const depts = await departmentNames(c);
+    const all = rows.results ?? [];
+    for (const r of all) {
+      const s = parseSubjectId(r.subjectId);
+      if (!s || s.type === "user") continue;
+      const key = String(r.kpiKey);
+      const list = factoryByKpi.get(key) ?? [];
+      if (s.type === "dept" && r.isActive !== false) {
+        // Workers of this department switched off this KPI by their own row.
+        const excluded: KpiWorker[] = [];
+        for (const x of all) {
+          if (String(x.kpiKey) !== key || x.isActive !== false) continue;
+          const xs = parseSubjectId(x.subjectId);
+          if (xs?.type !== "worker") continue;
+          const w = byWorker.get(xs.workerId);
+          if (w && w.departmentCode === s.deptCode) excluded.push(w);
+        }
+        const name = depts.get(s.deptCode) ?? s.deptCode;
+        list.push({
+          userId: s.id,
+          name: `All of ${name}`,
+          role: "DEPARTMENT",
+          scope: r.scope ?? "",
+          subjectType: "DEPT",
+          departmentName: name,
+          reach: deptReach(workers, s.deptCode, new Set(excluded.map((w) => w.id))),
+          excluded: excluded.map((w) => ({ userId: workerSubjectId(w.id), name: w.name })),
+        });
+      } else if (s.type === "worker" && r.isActive !== false) {
+        const w = byWorker.get(s.workerId);
+        if (!w) continue; // left the company: not a current holder
+        list.push({
+          userId: s.id,
+          name: w.name,
+          role: "WORKER",
+          scope: r.scope ?? "",
+          subjectType: "WORKER",
+          departmentName: w.departmentName,
+        });
+      }
+      factoryByKpi.set(key, list);
+    }
+  }
+
   const rules = await loadRules(c);
   const data = [];
   for (const base of KPI_CATALOG) {
     const def = withRules(base, rules.get(base.key));
     // The company-level current value, so a target can be set against reality
-    // rather than against a guess.
-    const m = def.available
-      ? await computeMetric(c, def.key, period, null, def)
-      : { actual: null, sampleSize: 0, detail: def.blockedBy ?? "" };
+    // rather than against a guess. A worker-only KPI has no company figure:
+    // it is each worker's own.
+    const m = base.workerOnly
+      ? { actual: null, sampleSize: 0, detail: "Per worker: open a worker's card" }
+      : def.available
+        ? await computeMetric(c, def.key, period, null, def)
+        : { actual: null, sampleSize: 0, detail: def.blockedBy ?? "" };
+    const factory = factoryByKpi.get(def.key) ?? [];
     data.push({
       ...def,
       current: m.actual,
       evidence: m.detail,
       sampleSize: m.sampleSize,
       editableRules: editableRules(def.key),
-      assignedTo: byKpi.get(def.key) ?? [],
+      assignedTo: factory.length ? [...(byKpi.get(def.key) ?? []), ...factory] : (byKpi.get(def.key) ?? []),
     });
   }
   return c.json({ success: true, period, data, gateCap: GATE_FAIL_CAP });
@@ -857,6 +1173,65 @@ app.get("/people", async (c) => {
           : null,
     });
   }
+  return c.json({ success: true, period, data: out });
+});
+
+// ---- People: factory employees ---------------------------------------------
+//
+// A separate call from /people so the office list stays exactly as it was and
+// shows at once; the factory list builds one card per worker and takes longer.
+// Every active worker is listed, grouped by department; only those with a KPI
+// pay for a card (the rest show a dash, so nobody looks skipped).
+app.get("/people/workers", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  await ensureKpiTables(c.var.DB);
+  const period = periodOf(c);
+  const [py, pm] = period.split("-").map(Number);
+  const prevDate = new Date(Date.UTC(py, pm - 2, 1));
+  const prevPeriod = `${prevDate.getUTCFullYear()}-${String(prevDate.getUTCMonth() + 1).padStart(2, "0")}`;
+
+  const workers = await loadActiveWorkers(c);
+  // Which workers hold anything at all, in ONE read, so the rest cost nothing.
+  const held = await c.var.DB.prepare(
+    `SELECT DISTINCT userId AS "subjectId" FROM kpi_assignments
+      WHERE orgId = ? AND isActive = TRUE AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
+  )
+    .bind(getOrgId(c))
+    .all<{ subjectId: string }>();
+  const holders = new Set((held.results ?? []).map((r) => String(r.subjectId)));
+
+  const out = [];
+  for (const w of workers) {
+    const subjectId = workerSubjectId(w.id);
+    const maybe =
+      holders.has(subjectId) || (w.departmentCode !== "" && holders.has(deptSubjectId(w.departmentCode)));
+    const card = maybe ? await buildCard(c, subjectId, "WORKER", period, w) : null;
+    const prev = card?.lines.length ? await buildCard(c, subjectId, "WORKER", prevPeriod, w) : null;
+    out.push({
+      userId: subjectId,
+      subjectType: "WORKER",
+      name: w.name,
+      email: "",
+      role: "WORKER",
+      empNo: w.empNo,
+      departmentCode: w.departmentCode,
+      departmentName: w.departmentName,
+      group: factoryGroupLabel(w.departmentName),
+      kpiCount: card?.lines.length ?? 0,
+      score: card?.score ?? null,
+      rawScore: card?.rawScore ?? null,
+      gateFailed: false,
+      earnedSen: card?.payout.earnedSen ?? 0,
+      prevPeriod,
+      prevScore: prev?.score ?? null,
+      delta:
+        card?.score != null && prev?.score != null
+          ? Math.round((card.score - prev.score) * 10) / 10
+          : null,
+    });
+  }
+  out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
   return c.json({ success: true, period, data: out });
 });
 
@@ -971,6 +1346,24 @@ app.put("/kpi/:kpiKey/assignees", async (c) => {
   const orgId = getOrgId(c);
   const actor = ctxGet(c, "userId");
 
+  // Factory employees and departments (owner 2026-12-01). An office id passes
+  // through untouched; a worker / department id must resolve, and is stored in
+  // its normal form. A worker-only KPI cannot go on an office account: its
+  // figure is the worker's own and an office account has none.
+  let deptRows = 0;
+  for (const r of rows) {
+    const raw = String(r.userId ?? "").trim();
+    const bad = await rejectBadSubject(c, raw, true);
+    if (bad) return bad;
+    const s = parseSubjectId(raw);
+    if (!s) return c.json({ success: false, error: "userId is required" }, 400);
+    if (s.type === "user" && def.workerOnly && r.isActive !== false) {
+      return c.json({ success: false, error: `${def.label} is for factory employees only` }, 400);
+    }
+    if (s.type === "dept") deptRows += 1;
+    if (s.type !== "user") r.userId = s.id;
+  }
+
   // DEV-36: a department scope, one or more departments stored as
   // "FAB_CUT,FAB_SEW:SOFA". production_efficiency takes production departments,
   // each optionally Sofa / Bedframe; department_efficiency takes any department
@@ -1037,7 +1430,16 @@ app.put("/kpi/:kpiKey/assignees", async (c) => {
   }
   // One KPI across several people — a weight TOTAL is meaningless here (it is
   // per person, not per KPI), so no advice is returned.
-  return c.json({ success: true, saved: rows.length });
+  if (!deptRows) return c.json({ success: true, saved: rows.length });
+  // A department row reaches every current worker of it (and later joiners).
+  // Say how many, so "applies to 14 people" is confirmed by the server.
+  const workers = await loadActiveWorkers(c);
+  let appliesTo = 0;
+  for (const r of rows) {
+    const s = parseSubjectId(r.userId);
+    if (s?.type === "dept" && r.isActive !== false) appliesTo += deptReach(workers, s.deptCode).total;
+  }
+  return c.json({ success: true, saved: rows.length, appliesTo });
 });
 
 /**
