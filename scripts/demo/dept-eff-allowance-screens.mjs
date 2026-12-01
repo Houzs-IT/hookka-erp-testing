@@ -52,6 +52,8 @@ const workerPay = {
 
 function answer(url) {
   const p = new URL(url).pathname;
+  // Super Admin: the permissions endpoint's "allow everything" sentinel.
+  if (p === "/api/auth/me/permissions") return { success: true, role: "SUPER_ADMIN", permissions: ["*"] };
   if (p === "/api/workers") return { success: true, data: workers, total: workers.length };
   if (p === "/api/departments") return { success: true, data: depts };
   if (p === "/api/worker/payslips") return { success: true, data: workerPay };
@@ -96,15 +98,17 @@ for (const [label, vp] of [["desktop", { width: 1366, height: 1000 }], ["phone",
   await page.getByText("Ahmad Faiz").first().waitFor();
   await shot(page, `${label}-1-employee-master-columns`);
   await page.getByText("Ahmad Faiz").first().click();
-  await page.getByText("Dept eff. allowance (RM)").waitFor();
-  await page.getByText("Dept eff. allowance (RM)").scrollIntoViewIfNeeded();
+  const field = page.getByText("Dept eff. allowance (RM)", { exact: true }).filter({ visible: true }).first();
+  await field.waitFor();
+  await field.scrollIntoViewIfNeeded();
   await shot(page, `${label}-2-employee-drawer`);
   await page.context().close();
 
   const wp = await session(vp, true);
   await wp.goto(`${base}/worker/pay`, { waitUntil: "networkidle" });
-  await wp.getByText("Department efficiency allowance").first().waitFor();
-  await wp.getByText("Department efficiency allowance").first().scrollIntoViewIfNeeded();
+  const row = wp.getByText("Department efficiency allowance").filter({ visible: true }).first();
+  await row.waitFor();
+  await row.scrollIntoViewIfNeeded();
   await shot(wp, `${label}-3-worker-pay-estimate`);
   await wp.context().close();
 }

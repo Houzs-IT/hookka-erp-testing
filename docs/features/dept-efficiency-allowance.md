@@ -68,6 +68,14 @@ generation), so the fields are set per worker in the drawer, like the efficiency
   does no extra work, and a worker with 0 / 0 gets exactly the payslip they got before.
 - Tests: `tests/dept-efficiency-allowance.test.mjs`.
 
+## Screenshots
+
+`docs/screenshots/dept-efficiency-allowance/` (local dev server, made-up demo data answered by a mock
+`/api`, no database; `scripts/demo/dept-eff-allowance-screens.mjs`), each at 1366 px (`desktop-*`)
+and 390 px (`phone-*`): 1 Employee Master columns, 2 employee drawer fields, 3 worker portal live
+estimate with the "Department efficiency allowance" row, 4 printed payslip (the allowance is inside
+the "Allowance" line: RM 100 efficiency + RM 150 department = RM 250).
+
 ## Limitations
 
 1. **Not checked against live data.** After deploy, set it for one worker, regenerate a DRAFT
