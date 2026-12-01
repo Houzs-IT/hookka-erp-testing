@@ -277,7 +277,7 @@ test("mobile receive body is GrnReceiveSheet's, plus desktop's Received By check
   assert.equal(ok.ok, true);
   assert.deepEqual(ok.body, {
     poId: "po-1", purchaseOrgCode: "OHANA", receivedBy: "Hafiz", notes: "n", ocrUsed: false, arrival_state: "ARRIVED",
-    items: [{ poItemIndex: 0, receivedQty: 6, acceptedQty: 6, rejectedQty: 0, rejectionReason: "" }],
+    items: [{ poItemIndex: 0, poItemId: "it-10-4", receivedQty: 6, acceptedQty: 6, rejectedQty: 0, rejectionReason: "" }],
   });
   // The server reads the same field.
   assert.match(GRN_API, /receivedBy,\n      notes,/);
