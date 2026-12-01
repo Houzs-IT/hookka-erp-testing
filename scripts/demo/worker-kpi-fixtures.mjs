@@ -128,6 +128,7 @@ function makeDb() {
           }
           if (/FROM departments/.test(s)) return { results: depts };
           if (/FROM workers w WHERE w.status = 'ACTIVE'/.test(s)) return { results: workers };
+          if (/FROM workers w WHERE w.empNo NOT LIKE 'TEST%'/.test(s)) return { results: workers };
           if (/FROM attendance_records WHERE org_id = \?/.test(s)) return { results: attendance };
           if (/FROM qc_inspections q JOIN job_cards j/.test(s)) return { results: qc };
           if (/FROM working_hour_entries/.test(s)) return { results: whe };

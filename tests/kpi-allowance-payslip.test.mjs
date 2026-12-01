@@ -40,6 +40,7 @@ const PAYSLIPS = read("src/api/routes/payslips.ts");
 
 // ---- In-memory DB covering the KPI tables + the settlement + payslips -------
 function makeDb({ workers = [], assignments = [], ratings = [], settings = [], payslips = [] } = {}) {
+  const slips = payslips.map((x) => ({ allowancesSen: 0, grossPaySen: 0, netPaySen: 0, kpi_allowance_sen: 0, ...x }));
   const asg = new Map(assignments.map((a) => [`${a.userId}|${a.kpiKey}`, { scope: null, orgId: "hookka", ...a }]));
   const rate = new Map(ratings.map((r) => [`${r.userId}|${r.period}|${r.kpiKey}`, r]));
   const pay = new Map(settings.map((s) => [s.userId, s]));
@@ -64,6 +65,27 @@ function makeDb({ workers = [], assignments = [], ratings = [], settings = [], p
           for (const [k, r] of periods) if (r.user === b[0] && r.period === b[1]) periods.delete(k);
         } else if (/^DELETE FROM kpi_settlements/.test(s)) {
           settlements.delete(`${b[2]}|${b[0]}|${b[1]}`);
+        } else if (/^UPDATE payslips SET allowancesSen = allowancesSen \+ \?/.test(s)) {
+          const [add, , , kpi, emp, period] = b;
+          for (const x of slips) {
+            if (x.employeeId === emp && x.period === period && x.status === "DRAFT" && x.kpi_allowance_sen === 0) {
+              x.allowancesSen += add; x.grossPaySen += add; x.netPaySen += add; x.kpi_allowance_sen = kpi;
+            }
+          }
+        } else if (/^UPDATE payslips SET allowancesSen = allowancesSen - kpi_allowance_sen/.test(s)) {
+          const [emp, period] = b;
+          for (const x of slips) {
+            if (x.employeeId === emp && x.period === period && x.status === "DRAFT" && x.kpi_allowance_sen !== 0) {
+              const k = x.kpi_allowance_sen;
+              x.allowancesSen -= k; x.grossPaySen -= k; x.netPaySen -= k; x.kpi_allowance_sen = 0;
+            }
+          }
+        } else if (/^INSERT INTO kpi_user_settings/.test(s)) {
+          const [userId, payoutMode, payoutAmountSen, payoutBands] = b;
+          pay.set(userId, { userId, payoutMode, payoutAmountSen, payoutBands });
+        } else if (/^INSERT INTO kpi_assignments/.test(s)) {
+          const [id, userId, kpiKey, target, weight, isActive, , orgId, scope] = b;
+          asg.set(`${userId}|${kpiKey}`, { id, userId, kpiKey, target, weight, isActive, orgId, scope: scope ?? null });
         } else if (/^INSERT INTO kpi_manual_ratings/.test(s)) {
           const [, userId, period, kpiKey, score, note] = b;
           rate.set(`${userId}|${period}|${kpiKey}`, { userId, period, kpiKey, score, note });
@@ -78,7 +100,7 @@ function makeDb({ workers = [], assignments = [], ratings = [], settings = [], p
           return settlements.get(`${b[0]}|${b[1]}|${b[2]}`) ?? null;
         }
         if (/FROM payslips WHERE employeeId = \? AND period = \? AND status <> 'DRAFT'/.test(s)) {
-          return payslips.find((p) => p.employeeId === b[0] && p.period === b[1] && p.status !== "DRAFT") ?? null;
+          return slips.find((p) => p.employeeId === b[0] && p.period === b[1] && p.status !== "DRAFT") ?? null;
         }
         return null;
       },
@@ -98,6 +120,12 @@ function makeDb({ workers = [], assignments = [], ratings = [], settings = [], p
         }
         if (/FROM departments/.test(s)) return { results: [{ code: "UPH", name: "Upholstery", isProduction: true }] };
         if (/FROM workers w WHERE w.status = 'ACTIVE'/.test(s)) return { results: workers.filter((w) => w.status === "ACTIVE") };
+        // The payroll-month roster: hand back everyone; the route's pure twin
+        // (payrollEligibleInMonth) must do the filtering.
+        if (/FROM workers w WHERE w.empNo NOT LIKE 'TEST%'/.test(s)) return { results: workers };
+        if (/FROM kpi_assignments WHERE orgId = \? AND kpiKey = \? AND isActive = FALSE/.test(s)) {
+          return { results: [...asg.values()].filter((a) => a.kpiKey === b[1] && a.isActive === false && a.userId.startsWith("worker:")).map((a) => ({ subjectId: a.userId })) };
+        }
         return { results: [] };
       },
     };
@@ -106,7 +134,7 @@ function makeDb({ workers = [], assignments = [], ratings = [], settings = [], p
   return {
     prepare,
     batch: async (stmts) => { const out = []; for (const x of stmts) out.push(await x.run()); return out; },
-    periods, settlements, ddl,
+    periods, settlements, ddl, slips, asg, pay,
   };
 }
 
@@ -209,9 +237,10 @@ test("regenerating a payslip is idempotent: the amount is read, never accumulate
 
 test("reopen only while the payslip is a draft", async () => {
   const fx = FX();
-  const db = makeDb({ ...fx, payslips: [{ employeeId: "W1", period: "2026-11", status: "APPROVED" }] });
+  const db = makeDb({ ...fx, payslips: [{ employeeId: "W1", period: "2026-11", status: "DRAFT" }] });
   const req = mount(db);
   await req("/api/kpi/settle", post({ period: "2026-11" }));
+  db.slips[0].status = "APPROVED"; // approved after settling
   const refused = await req("/api/kpi/settle/reopen", post({ period: "2026-11", subjectId: "worker:W1" }));
   assert.equal(refused.status, 400);
   assert.match((await refused.json()).error, /already approved/);
@@ -317,4 +346,138 @@ test("worker phone card and office phone detail split the KPI allowance out", ()
   assert.deepEqual(rows.find((r) => r.k === "KPI allowance")?.v, "RM 240.00");
   assert.deepEqual(rows.find((r) => r.k === "Allowances")?.v, "RM 100.00");
   assert.equal(summaryRows(SLIP({ kpiAllowanceSen: 0 })).some((r) => r.k === "KPI allowance"), false);
+});
+
+
+// ---- Round 3 (independent E2E check of PR #1675) -----------------------------
+
+const MONTH_FX = () => {
+  const fx = FX();
+  fx.workers.push(
+    // Left during November: still on November's payroll, so settled for it (B1).
+    { id: "W4", name: "Leaver", empNo: "E004", departmentCode: "UPH", status: "RESIGNED", joinDate: "2025-01-01", resignedAt: "2026-11-20" },
+    // Joined after November: not on its payroll, never settled for it (B3).
+    { id: "W5", name: "Newbie", empNo: "E005", departmentCode: "UPH", status: "ACTIVE", joinDate: "2026-12-01", resignedAt: null },
+    // Left in October: not on November's payroll.
+    { id: "W6", name: "Gone", empNo: "E006", departmentCode: "UPH", status: "RESIGNED", joinDate: "2025-01-01", resignedAt: "2026-10-31" },
+  );
+  fx.ratings.push({ userId: "worker:W4", period: "2026-11", kpiKey: "worker_supervisor_rating", score: 90, note: "Good last month" });
+  fx.ratings.push({ userId: "worker:W5", period: "2026-11", kpiKey: "worker_supervisor_rating", score: 90, note: "x" });
+  fx.settings.push({ userId: "worker:W4", payoutMode: "MONTHLY_CASH", payoutAmountSen: 30000, payoutBands: "[]" });
+  return fx;
+};
+
+test("B1/B3: settle-all follows payroll's month rule — a leaver is settled, a later joiner and an earlier leaver are not", async () => {
+  const db = makeDb(MONTH_FX());
+  const req = mount(db);
+  const j = await (await req("/api/kpi/settle", post({ period: "2026-11" }))).json();
+  const ids = j.settled.map((x) => x.subjectId);
+  assert.ok(ids.includes("worker:W4"), "resigned during the month: still paid for it");
+  assert.equal(j.settled.find((x) => x.subjectId === "worker:W4").payoutSen, 30000);
+  assert.ok(!ids.includes("worker:W5") && !ids.includes("worker:W6"));
+  // People lists the same set for the month.
+  const ppl = await (await req("/api/kpi/people/workers?period=2026-11")).json();
+  assert.deepEqual(ppl.data.map((p) => p.name).sort(), ["Ali", "Bala", "Leaver", "NoKpi"]);
+  // Naming a worker who was not employed that month is refused outright.
+  const named = await req("/api/kpi/settle", post({ period: "2026-11", subjectIds: ["worker:W5"] }));
+  assert.equal(named.status, 400);
+  assert.match((await named.json()).error, /not employed in 2026-11/);
+  assert.ok(!db.settlements.has("hookka|worker:W5|2026-11"));
+});
+
+test("B1 drift guard: the month rule is payslips.ts's own eligibility, clause for clause", async () => {
+  const { payrollEligibleInMonth } = await import(at("src/api/lib/kpi-subjects.ts"));
+  // payslips.ts still decides a month's payees with exactly these clauses.
+  assert.match(PAYSLIPS, /WHERE \(status = 'ACTIVE' OR \(status IN \('RESIGNED','INACTIVE'\) AND resignedAt LIKE \?\)\) AND empNo NOT LIKE 'TEST%'/);
+  assert.match(PAYSLIPS, /worker\.joinDate > periodLastIso/);
+  const kpiSrc = read("src/api/routes/kpi.ts");
+  assert.match(kpiSrc, /w\.status = 'ACTIVE' OR \(w\.status IN \('RESIGNED','INACTIVE'\) AND w\.resignedAt LIKE \?\)/);
+  const P = "2026-11";
+  assert.equal(payrollEligibleInMonth({ empNo: "E1", status: "ACTIVE", joinDate: "2026-11-30" }, P), true);
+  assert.equal(payrollEligibleInMonth({ empNo: "E1", status: "ACTIVE", joinDate: "2026-12-01" }, P), false);
+  assert.equal(payrollEligibleInMonth({ empNo: "E1", status: "RESIGNED", resignedAt: "2026-11-01" }, P), true);
+  assert.equal(payrollEligibleInMonth({ empNo: "E1", status: "INACTIVE", resignedAt: "2026-10-31" }, P), false);
+  assert.equal(payrollEligibleInMonth({ empNo: "TEST-1", status: "ACTIVE" }, P), false);
+  assert.equal(payrollEligibleInMonth({ empNo: "E1", status: "ACTIVE", joinDate: null }, P), true);
+});
+
+test("B2: a worker whose payslip is approved or paid is not settled — refused when named, skipped and reported in settle-all", async () => {
+  const fx = FX();
+  const db = makeDb({ ...fx, payslips: [{ employeeId: "W1", period: "2026-11", status: "APPROVED" }] });
+  const req = mount(db);
+  const named = await req("/api/kpi/settle", post({ period: "2026-11", subjectIds: ["worker:W1"] }));
+  assert.equal(named.status, 400);
+  assert.match((await named.json()).error, /Ali: The 2026-11 payslip is already approved; un-approve it first/);
+  const all = await (await req("/api/kpi/settle", post({ period: "2026-11" }))).json();
+  assert.deepEqual(all.blocked.map((x) => [x.subjectId, x.reason]), [["worker:W1", "The 2026-11 payslip is already approved; un-approve it first"]]);
+  assert.ok(!all.settled.some((x) => x.subjectId === "worker:W1"));
+  assert.equal((await loadSettledKpiAllowanceSen(db, "2026-11")).has("W1"), false, "no frozen amount that would never be paid");
+});
+
+test("settle tops up an existing DRAFT payslip once; B5: reopen takes it back off, so an unsettled month is never paid", async () => {
+  const fx = FX();
+  const db = makeDb({ ...fx, payslips: [{ employeeId: "W1", period: "2026-11", status: "DRAFT", allowancesSen: 10000, grossPaySen: 210000, netPaySen: 187000 }] });
+  const req = mount(db);
+  await req("/api/kpi/settle", post({ period: "2026-11" }));
+  assert.deepEqual(
+    [db.slips[0].allowancesSen, db.slips[0].grossPaySen, db.slips[0].netPaySen, db.slips[0].kpi_allowance_sen],
+    [34000, 234000, 211000, 24000],
+  );
+  // Settling again adds nothing (already settled; the slip already carries it).
+  await req("/api/kpi/settle", post({ period: "2026-11" }));
+  assert.equal(db.slips[0].grossPaySen, 234000);
+  // Reopen: the draft goes back to exactly what it was.
+  const r = await req("/api/kpi/settle/reopen", post({ period: "2026-11", subjectId: "worker:W1" }));
+  assert.equal(r.status, 200);
+  assert.deepEqual(
+    [db.slips[0].allowancesSen, db.slips[0].grossPaySen, db.slips[0].netPaySen, db.slips[0].kpi_allowance_sen],
+    [10000, 210000, 187000, 0],
+  );
+  assert.equal((await loadSettledKpiAllowanceSen(db, "2026-11")).size, 0);
+});
+
+test("department payout settings: workers inherit them unless they have their own; settle-all lists RM 0 settlements", async () => {
+  const fx = FX();
+  fx.settings = [{ userId: "worker:W2", payoutMode: "SCORE_ONLY", payoutAmountSen: 0, payoutBands: "[]" }];
+  fx.ratings[1].score = 92; // Bala 92
+  const db = makeDb(fx);
+  const req = mount(db);
+  // Upholstery: RM 300 pot, default ladder.
+  const set = await req("/api/kpi/payout/dept:uph", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "MONTHLY_CASH", amountSen: 30000 }) });
+  assert.equal(set.status, 200);
+  assert.ok(db.pay.has("dept:UPH"), "stored under the normalised department id");
+  const ali = await (await req("/api/kpi/workers/W1?period=2026-11")).json();
+  assert.equal(ali.data.payoutSource, "DEPARTMENT");
+  assert.equal(ali.data.payout.earnedSen, 24000, "85 → 80% of the department's RM 300");
+  const bala = await (await req("/api/kpi/workers/W2?period=2026-11")).json();
+  assert.equal(bala.data.payoutSource, "PERSONAL", "own settings win over the department's");
+  assert.equal(bala.data.payout.earnedSen, 0);
+  const j = await (await req("/api/kpi/settle", post({ period: "2026-11" }))).json();
+  assert.deepEqual(j.zeroPay, [{ subjectId: "worker:W2", name: "Bala", reason: "Score only: no monthly bonus set" }]);
+  assert.equal((await loadSettledKpiAllowanceSen(db, "2026-11")).get("W1"), 24000);
+});
+
+test("B4: PUT /assignments/:id validates worker / department ids and refuses worker KPIs for office accounts", async () => {
+  const db = makeDb(FX());
+  const req = mount(db);
+  const putA = (id, rows) => req(`/api/kpi/assignments/${encodeURIComponent(id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ assignments: rows }) });
+  const row = { kpiKey: "worker_attendance", target: 100, weight: 20 };
+  assert.equal((await putA("worker:../x", [row])).status, 404);
+  assert.equal((await putA("dept:NOPE", [row])).status, 400);
+  const office = await putA("user-chee", [row]);
+  assert.equal(office.status, 400);
+  assert.match((await office.json()).error, /factory employees only/);
+  assert.equal((await putA("dept:uph", [row])).status, 200);
+  assert.ok(db.asg.has("dept:UPH|worker_attendance"), "stored normalised");
+  assert.ok(!db.asg.has("dept:uph|worker_attendance"));
+});
+
+test("B6: the server's appliesTo leaves out excluded workers, like the Library chip", async () => {
+  const fx = FX();
+  fx.assignments.push({ userId: "worker:W2", kpiKey: "worker_attendance", target: 100, weight: 0, isActive: false });
+  const db = makeDb(fx);
+  const r = await mount(db)("/api/kpi/kpi/worker_attendance/assignees", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ assignees: [{ userId: "dept:UPH", target: 100, weight: 20 }] }) });
+  const j = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(j));
+  assert.equal(j.appliesTo, 1, "2 Upholstery workers, Bala excluded");
 });

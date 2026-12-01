@@ -122,6 +122,8 @@ export interface KpiWorker {
   departmentName: string;
   joinDate: string | null;
   resignedAt: string | null;
+  /** workers.status — for the payroll-month rule (payrollEligibleInMonth). */
+  status?: string | null;
 }
 
 /**
@@ -137,6 +139,34 @@ export function deptReach(
   const inDept = workers.filter((w) => w.departmentCode === deptCode);
   const excluded = inDept.filter((w) => excludedWorkerIds.has(w.id)).length;
   return { total: inDept.length, excluded, applies: inDept.length - excluded };
+}
+
+/**
+ * On the payroll for `period` (YYYY-MM)? The SAME rule payslips.ts uses to
+ * decide who gets a payslip that month, so KPI settling can never pick a
+ * different set of people than payroll pays:
+ *
+ *   not a TEST account, AND
+ *   (ACTIVE, OR RESIGNED / INACTIVE with resignedAt inside the month), AND
+ *   joined on or before the month's last day (no join date = always).
+ *
+ * SQL twin: payrollEligibleSql in kpi.ts; drift guard in
+ * tests/kpi-settle-hardening.test.mjs against payslips.ts.
+ */
+export function payrollEligibleInMonth(
+  w: { empNo?: string | null; status?: string | null; resignedAt?: string | null; joinDate?: string | null },
+  period: string,
+): boolean {
+  if (String(w.empNo ?? "").startsWith("TEST")) return false;
+  const status = String(w.status ?? "").toUpperCase();
+  const left = String(w.resignedAt ?? "");
+  const onPayroll =
+    status === "ACTIVE" || ((status === "RESIGNED" || status === "INACTIVE") && left.startsWith(`${period}-`));
+  if (!onPayroll) return false;
+  const [y, m] = period.split("-").map(Number);
+  const last = `${period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+  const join = String(w.joinDate ?? "").slice(0, 10);
+  return !join || join <= last;
 }
 
 /** "Factory · Upholstery" — the group a worker is listed under. */

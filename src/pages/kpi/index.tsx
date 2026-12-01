@@ -26,6 +26,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { getCurrentUser } from "@/lib/auth";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { drillHref, SETUP_FIELD_LABEL } from "@/lib/kpi-drill";
+import { todayYmdMY } from "@/lib/utils";
 
 /** The four per-field cuts offered under the setup_completeness drill link. */
 const SETUP_DRILL_FIELDS = (
@@ -57,6 +58,8 @@ type CardData = {
   worker?: { id: string; name: string; empNo: string; departmentCode: string; departmentName: string };
   /** Worker cards: when the month was settled (it then pays on the payslip). */
   settledAt?: string | null;
+  /** Worker cards: whose bonus settings apply (own, department, none, frozen). */
+  payoutSource?: "PERSONAL" | "DEPARTMENT" | "DEFAULT" | "SETTLED";
   rawScore: number | null; score: number | null;
   gateFailed: boolean; gateCap: number;
   weightMeasured: number; weightUnbuilt: number;
@@ -384,7 +387,31 @@ export default function KpiPage() {
   const [paySaving, setPaySaving] = useState(false);
   const [payMsg, setPayMsg] = useState<string | null>(null);
 
+  // Whose bonus the form edits: the open card's person, or a whole department
+  // (its workers inherit it unless they have their own, 2026-12-01).
+  const [payTarget, setPayTarget] = useState<{ id: string; name: string } | null>(null);
+  const openDeptPayout = async (deptCode: string, deptName: string) => {
+    const id = `dept:${deptCode}`;
+    const r = await fetch(`/api/kpi/payout/${id}`);
+    const j = (await r.json().catch(() => ({}))) as {
+      data?: { mode: "MONTHLY_CASH" | "SCORE_ONLY"; amountSen: number; bands: Array<{ minScore: number; payPct: number; payAmountSen?: number | null }> };
+    };
+    const cur = j.data;
+    setPayTarget({ id, name: `all of ${deptName}` });
+    setPayForm({
+      mode: cur?.mode ?? "SCORE_ONLY",
+      amountRM: cur ? cur.amountSen / 100 : 0,
+      bands: cur?.bands?.length ? [...cur.bands].sort((a, b) => b.minScore - a.minScore) : [
+        { minScore: 90, payPct: 100 }, { minScore: 80, payPct: 80 }, { minScore: 70, payPct: 60 }, { minScore: 60, payPct: 40 },
+      ],
+      byAmount: (cur?.bands ?? []).some((b) => b.payAmountSen != null),
+    });
+    setPayMsg(null);
+    setPayOpen(true);
+  };
+
   const openPayout = () => {
+    setPayTarget(null);
     const cur = card?.payout;
     setPayForm({
       mode: cur?.mode ?? "SCORE_ONLY",
@@ -408,7 +435,7 @@ export default function KpiPage() {
     setPaySaving(true);
     setPayMsg(null);
     try {
-      const target = viewUserId || me?.id;
+      const target = payTarget?.id || viewUserId || me?.id;
       if (!target) throw new Error("No person selected");
       const r = await fetch(`/api/kpi/payout/${target}`, {
         method: "PUT",
@@ -478,7 +505,8 @@ export default function KpiPage() {
   // Settling a finished month freezes it and is what puts the KPI payout on
   // the worker's payslip as "KPI allowance" (owner 2026-12-01). A running
   // month cannot be settled; the server refuses it too.
-  const thisMonth = new Date().toISOString().slice(0, 7);
+  // Malaysia time: on the 1st before 08:00 the UTC month is still the old one.
+  const thisMonth = todayYmdMY().slice(0, 7);
   const periodFinished = period < thisMonth;
   const [settleMsg, setSettleMsg] = useState<string | null>(null);
   const settle = async (subjectIds?: string[]) => {
@@ -497,13 +525,21 @@ export default function KpiPage() {
     });
     const j = (await r.json().catch(() => ({}))) as {
       success?: boolean; error?: string; settled?: Array<{ payoutSen: number }>; skipped?: number;
+      zeroPay?: Array<{ name: string; reason: string }>;
+      blocked?: Array<{ name: string; reason: string }>;
     };
     if (!r.ok || !j.success) setSettleMsg(j.error || "Could not settle");
     else {
       const total = (j.settled ?? []).reduce((sum, x) => sum + x.payoutSen, 0);
       setSettleMsg(
         `Settled ${(j.settled ?? []).length} worker(s), KPI allowance RM ${(total / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })} in total` +
-          (j.skipped ? ` · ${j.skipped} already settled or without KPIs` : "") + ".",
+          (j.skipped ? ` · ${j.skipped} already settled or without KPIs` : "") + "." +
+          ((j.zeroPay ?? []).length
+            ? ` Settled at RM 0: ${(j.zeroPay ?? []).map((x) => `${x.name} (${x.reason})`).join(", ")}.`
+            : "") +
+          ((j.blocked ?? []).length
+            ? ` Not settled: ${(j.blocked ?? []).map((x) => `${x.name} (${x.reason})`).join(", ")}.`
+            : ""),
       );
     }
     invalidateCachePrefix("/api/kpi");
@@ -1130,6 +1166,50 @@ export default function KpiPage() {
             </div>
             {settleMsg && <p className="mt-1 text-[11px] text-[#5A5550]">{settleMsg}</p>}
           </div>
+          {payOpen && payForm && payTarget && (
+            <div className="border-b border-[#E2DDD8] bg-[#FCFBF8] px-4 py-3 space-y-2 text-[12px]">
+              <p className="text-sm font-bold">Bonus for {payTarget.name}</p>
+              <p className="text-[11px] text-[#5A5550]">
+                Every worker in the department uses this unless they have their own bonus set. Paid as KPI allowance on the payslip once the month is settled.
+              </p>
+              <div className="flex gap-3 flex-wrap items-end">
+                <label>
+                  <span className="block text-[11px] text-[#5A5550] mb-1">How it pays</span>
+                  <select
+                    value={payForm.mode}
+                    onChange={(e) => setPayForm({ ...payForm, mode: e.target.value as "MONTHLY_CASH" | "SCORE_ONLY" })}
+                    className="h-8 rounded-md border border-[#E2DDD8] bg-white px-2 text-xs"
+                  >
+                    <option value="SCORE_ONLY">Score only — no monthly bonus</option>
+                    <option value="MONTHLY_CASH">Monthly cash</option>
+                  </select>
+                </label>
+                {payForm.mode === "MONTHLY_CASH" && (
+                  <label>
+                    <span className="block text-[11px] text-[#5A5550] mb-1">Bonus at the top band (RM)</span>
+                    <input
+                      type="number"
+                      value={payForm.amountRM}
+                      onChange={(e) => setPayForm({ ...payForm, amountRM: Number(e.target.value) })}
+                      className="h-8 w-32 rounded-md border border-[#E2DDD8] px-2 text-right text-xs tabular-nums"
+                    />
+                  </label>
+                )}
+                <button type="button" onClick={savePayout} disabled={paySaving} className="h-8 rounded-md bg-[#6B5C32] px-3 text-[11.5px] font-semibold text-white disabled:opacity-50">
+                  {paySaving ? "Saving…" : "Save"}
+                </button>
+                <button type="button" onClick={() => { setPayOpen(false); setPayTarget(null); }} className="h-8 rounded-md border border-[#E2DDD8] px-3 text-[11.5px]">
+                  Cancel
+                </button>
+              </div>
+              {payForm.mode === "MONTHLY_CASH" && (
+                <p className="text-[11px] text-[#9CA3AF]">
+                  Bands: {[...payForm.bands].sort((a, b) => b.minScore - a.minScore).map((b) => `${b.minScore}+ → ${b.payAmountSen != null ? `RM ${(b.payAmountSen / 100).toLocaleString("en-MY")}` : `${b.payPct}%`}`).join(" · ")}
+                </p>
+              )}
+              {payMsg && <p className="text-[11px] text-[#5A5550]">{payMsg}</p>}
+            </div>
+          )}
           {workerPeopleLoading && !workerPeopleResp ? (
             <Skeleton height={180} />
           ) : (workerPeopleResp?.data ?? []).length === 0 ? (
@@ -1152,6 +1232,8 @@ export default function KpiPage() {
                       p={p}
                       header={p.group !== all[i - 1]?.group ? p.group ?? "" : ""}
                       onOpen={() => openPerson(p.userId)}
+                      onDeptBonus={() => openDeptPayout(String((p as PersonRow & { departmentCode?: string }).departmentCode ?? ""), p.departmentName ?? "")}
+                      periodFinished={periodFinished}
                     />
                   ))}
                 </tbody>
@@ -1196,15 +1278,17 @@ export default function KpiPage() {
             </button>
           )}
 
-          {isSuperAdmin && payOpen && payForm && (
+          {isSuperAdmin && payOpen && payForm && !payTarget && (
             <Card className="bg-white rounded-xl">
               <CardContent className="p-4 space-y-3">
                 <div>
                   <p className="text-sm font-bold">
-                    Bonus for {cardUserName}
+                    Bonus for {payTarget?.name ?? cardUserName}
                   </p>
                   <p className="text-[11px] text-[#5A5550]">
-                    The score is weighted across their KPIs; the ladder turns that one score into money.
+                    {payTarget
+                      ? "Every worker in the department uses this unless they have their own bonus set. Paid as KPI allowance on the payslip once the month is settled."
+                      : "The score is weighted across their KPIs; the ladder turns that one score into money."}
                   </p>
                 </div>
 
@@ -1424,7 +1508,7 @@ export default function KpiPage() {
                             : `${card.payout.band.payPct}% band (${card.payout.band.minScore}+) of RM ${(card.payout.amountSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`
                           : "Below the lowest band — nothing is paid"}
                       </p>
-                      {card.payout.nextBand && (
+                      {card.payout.nextBand && !card.locked && (
                         <p className="text-[11px] text-[#B5701A] mt-0.5">
                           {card.payout.nextBand.minScore} points pays RM{" "}
                           {(
@@ -1462,6 +1546,20 @@ export default function KpiPage() {
                   )}
                   <div className="flex-1 min-w-[220px] text-xs leading-relaxed">
                     <p className="text-[#5A5550]">Weighted across {card.weightMeasured} points.</p>
+                    {card.worker && card.weightMeasured > 0 && Math.round(card.weightMeasured) !== 100 && (
+                      <p className="mt-1 inline-block rounded border border-[#E0C79A] bg-[#FBF5EA] px-1.5 py-0.5 text-[11px] font-semibold text-[#7A5410]">
+                        Weights add up to {Math.round(card.weightMeasured * 10) / 10}, not 100: the score is scaled to 100
+                      </p>
+                    )}
+                    {card.worker && card.payoutSource && card.payoutSource !== "SETTLED" && (
+                      <p className="mt-1 text-[11px] text-[#9CA3AF]">
+                        {card.payoutSource === "DEPARTMENT"
+                          ? `Bonus settings: the ${card.worker.departmentName} department's`
+                          : card.payoutSource === "PERSONAL"
+                            ? "Bonus settings: this worker's own"
+                            : "No bonus set for this worker or their department: score only"}
+                      </p>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -1535,13 +1633,35 @@ export default function KpiPage() {
                         )}
                       </div>
                       <div className="text-right whitespace-nowrap">
-                        <p className="text-lg font-bold tabular-nums">{fmt(l.attainment, "%")}</p>
-                        <p className="text-[10.5px] text-[#9CA3AF]">
-                          result {fmt(l.actual, l.unit)} · target {fmt(l.target, l.unit)}
-                          {l.shape !== "GATE" && <> · wt {l.weight}</>}
-                        </p>
-                        {l.points !== null && (
-                          <p className="text-[11px] font-semibold">{l.points} pts</p>
+                        {card.worker ? (
+                          // Worker cards: what was measured is the big number, and the
+                          // score it earned is spelled out under it (owner review
+                          // 2026-12-01: "36%" above "result 78%" read as two results).
+                          <>
+                            <p className="text-lg font-bold tabular-nums">
+                              {l.actual === null ? "—" : l.unit === "count" ? `${l.actual} ${l.actual === 1 ? "incident" : "incidents"}` : fmt(l.actual, l.unit)}
+                            </p>
+                            <p className="text-[10.5px] text-[#9CA3AF]">
+                              target {fmt(l.target, l.unit)}
+                              {l.shape !== "GATE" && <> · weight {l.weight}</>}
+                            </p>
+                            {l.attainment !== null && (
+                              <p className="text-[11px] font-semibold">
+                                scores {l.attainment} of 100{l.points !== null && <> → {l.points} pts</>}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-lg font-bold tabular-nums">{fmt(l.attainment, "%")}</p>
+                            <p className="text-[10.5px] text-[#9CA3AF]">
+                              result {fmt(l.actual, l.unit)} · target {fmt(l.target, l.unit)}
+                              {l.shape !== "GATE" && <> · wt {l.weight}</>}
+                            </p>
+                            {l.points !== null && (
+                              <p className="text-[11px] font-semibold">{l.points} pts</p>
+                            )}
+                          </>
                         )}
                         <button
                           type="button"
@@ -1646,6 +1766,9 @@ export default function KpiPage() {
                         line={l}
                         canRate={isSuperAdmin && !card.locked}
                         onSave={saveRating}
+                        // Workers have no KPI view, so the reason is a record,
+                        // not something the worker reads.
+                        notePlaceholder={card.worker ? "Reason, kept on record" : undefined}
                       />
                     )}
 
@@ -1686,31 +1809,47 @@ export default function KpiPage() {
  * URL around, or the first person to open it spends everyone's.
  */
 /** One People row for a factory employee, with its department heading. */
-function FactoryPersonRow({ p, header, onOpen }: { p: PersonRow; header: string; onOpen: () => void }) {
+function FactoryPersonRow({ p, header, onOpen, onDeptBonus, periodFinished }: {
+  p: PersonRow; header: string; onOpen: () => void; onDeptBonus: () => void; periodFinished: boolean;
+}) {
   return (
     <>
       {header && (
         <tr className="bg-[#F7F4EF]">
           <td colSpan={4} className="px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-[#6B5C32]">
-            {header}
+            <span>{header}</span>
+            {p.departmentName && (
+              <button
+                type="button"
+                onClick={onDeptBonus}
+                className="ml-3 normal-case tracking-normal font-normal text-[11px] underline decoration-dotted"
+              >
+                Department bonus
+              </button>
+            )}
           </td>
         </tr>
       )}
       <tr onClick={onOpen} className="border-b border-[#F0ECE6] last:border-0 cursor-pointer hover:bg-[#FBF8F2]">
         <td className="px-4 py-2.5">
           <b>{p.name}</b> {p.empNo && <span className="text-[#9CA3AF]">· {p.empNo}</span>}
-          {p.settled && (
+          {p.settled ? (
             <span className="ml-1.5 rounded border border-[#BFD9AE] bg-[#F2F7EE] px-1.5 text-[10px] font-semibold text-[#3B6D11]">
-              settled{(p.earnedSen ?? 0) > 0 ? ` · RM ${((p.earnedSen ?? 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })}` : ""}
+              Settled · RM {((p.earnedSen ?? 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
             </span>
-          )}
+          ) : periodFinished && p.kpiCount > 0 ? (
+            <span className="ml-1.5 rounded border border-[#E2DDD8] bg-[#FAF9F7] px-1.5 text-[10px] text-[#9CA3AF]">
+              Not settled
+            </span>
+          ) : null}
         </td>
         <td className="px-3 py-2.5 text-right text-[#9CA3AF] tabular-nums">{p.kpiCount}</td>
         <td className="px-3 py-2.5 text-right tabular-nums text-[#9CA3AF]">
+          {/* Last month's score, and the change written out (owner review: "42.2 ↑22.3" was ambiguous). */}
           {p.prevScore == null ? "—" : p.prevScore}
           {p.delta != null && (
-            <span style={{ color: p.delta >= 0 ? "#3B6D11" : "#9A3A2D" }}>
-              {" "}{p.delta >= 0 ? "↑" : "↓"}{Math.abs(p.delta)}
+            <span className="block text-[10.5px]" style={{ color: p.delta >= 0 ? "#3B6D11" : "#9A3A2D" }}>
+              {p.delta >= 0 ? "+" : "−"}{Math.abs(p.delta)} this month vs last
             </span>
           )}
         </td>
@@ -2048,11 +2187,12 @@ function DeliveryRulesEditor({ item }: { item: LibItem }) {
  * end. When no rating exists yet the card says so; it does not show a zero.
  */
 function RatingBlock({
-  line, canRate, onSave,
+  line, canRate, onSave, notePlaceholder,
 }: {
   line: Line;
   canRate: boolean;
   onSave: (kpiKey: string, score: number, note: string) => Promise<void>;
+  notePlaceholder?: string;
 }) {
   const [score, setScore] = useState<string>(
     line.actual === null ? "" : String(line.actual),
@@ -2122,7 +2262,7 @@ function RatingBlock({
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="Reason — the employee sees this"
+              placeholder={notePlaceholder ?? "Reason — the employee sees this"}
               className="flex-1 min-w-0 rounded border border-[#E5E0D8] px-2 py-1 text-[12px]"
             />
             <button

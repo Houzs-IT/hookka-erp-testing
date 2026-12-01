@@ -271,6 +271,7 @@ function makeDb({ users = [], workers = [], depts = [], assignments = [], rating
         }
         if (/^SELECT code, name FROM departments/.test(s)) return { results: depts };
         if (/^SELECT code, isProduction FROM departments/.test(s)) return { results: depts };
+        if (/FROM workers w WHERE w.empNo NOT LIKE 'TEST%'/.test(s)) return { results: workers };
         if (/FROM workers w WHERE w.status = 'ACTIVE'/.test(s)) {
           return { results: workers.filter((w) => w.status === "ACTIVE" && !/^TEST/.test(w.empNo ?? "")) };
         }
@@ -482,8 +483,9 @@ test("bad worker / department ids and other orgs are refused", async () => {
   assert.equal(await bad({ userId: "worker:NOPE", target: 100 }), 404);
   assert.equal(await bad({ userId: "dept:NOPE", target: 100 }), 400);
   assert.equal(await bad({ userId: "dept:", target: 100 }), 400);
-  // A department has no payout or rating of its own.
-  assert.equal((await req("/api/kpi/payout/dept:UPH", put({ mode: "SCORE_ONLY" }))).status, 400);
+  // A department has payout settings its workers inherit (2026-12-01), but no
+  // rating of its own; an unknown department is refused for both.
+  assert.equal((await req("/api/kpi/payout/dept:NOPE", put({ mode: "SCORE_ONLY" }))).status, 400);
   assert.equal((await req("/api/kpi/rating/worker_supervisor_rating", put({ userId: "dept:UPH", score: 50, note: "x" }))).status, 400);
   assert.equal((await req("/api/kpi/workers/NOPE")).status, 404);
   // Workers belong to the default org only.
