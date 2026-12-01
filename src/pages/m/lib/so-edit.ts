@@ -165,15 +165,28 @@ export function soEditItemsBody(items: ReviewItem[]): Raw[] {
 
     // Surcharges: send what is on screen, UNLESS the thing it is priced from changed and the amount
     // itself did not — then leave it out and the server prices the new height / special order.
-    const divanPrice = rmToSen(e?.divanPriceRm ?? "");
-    const legPrice = rmToSen(e?.legPriceRm ?? "");
-    const specialPrice = rmToSen(e?.specialPriceRm ?? "");
-    if (!(e && !divanSame && divanPrice === e.orig.divanPriceSen)) out.divanPriceSen = divanPrice;
-    if (!(e && !legSame && legPrice === e.orig.legPriceSen)) out.legPriceSen = legPrice;
-    if (!(e && !specialSame && specialPrice === e.orig.specialOrderPriceSen)) out.specialOrderPriceSen = specialPrice;
-    if (e && gapSame && divanSame && legSame) out.totalHeightPriceSen = e.orig.totalHeightPriceSen;
+    // A line ADDED in this edit (no `e`) sends none: the server prices a surcharge only when the
+    // field is left out, and a sent 0 is stored as 0 (BUG-2026-12-01-655).
+    if (!e) return out;
+    const divanPrice = rmToSen(e.divanPriceRm);
+    const legPrice = rmToSen(e.legPriceRm);
+    const specialPrice = rmToSen(e.specialPriceRm);
+    if (!(!divanSame && divanPrice === e.orig.divanPriceSen)) out.divanPriceSen = divanPrice;
+    if (!(!legSame && legPrice === e.orig.legPriceSen)) out.legPriceSen = legPrice;
+    if (!(!specialSame && specialPrice === e.orig.specialOrderPriceSen)) out.specialOrderPriceSen = specialPrice;
+    if (gapSame && divanSame && legSame) out.totalHeightPriceSen = e.orig.totalHeightPriceSen;
     return out;
   });
+}
+
+/** BUG-2026-12-01-655 (mobile QA M4): a blank line for "Add item" in the edit sheet, as desktop's
+ *  edit page offers. It has no `edit` extra, so the save lets the server price it (base price from
+ *  the customer / product price list when left blank, surcharges from the heights and specials). */
+export function newEditLine(key: string): ReviewItem {
+  return {
+    key, category: "", productCode: "", fabricCode: "", qty: "1", priceRm: "", seatHeight: "", divan: "", leg: "",
+    noLeg: false, gap: "", specialOrder: "", notes: "", transferredSO: null, customSpecials: [],
+  };
 }
 
 export function soEditBlockers(header: SoEditHeader, items: ReviewItem[]): string[] {
@@ -192,7 +205,15 @@ export function soEditBlockers(header: SoEditHeader, items: ReviewItem[]): strin
   return out;
 }
 
-export function soEditBody(header: SoEditHeader, items: ReviewItem[], overrideToken?: string | null) {
+/** The row's version as loaded, sent back as `expectedUpdatedAt` (desktop edit.tsx does the same):
+ *  the server refuses the save with 409 if someone else saved the order after it was opened
+ *  (BUG-2026-12-01-645). "" when the row carries none (the server then skips the check). */
+export function soExpectedUpdatedAt(doc: Raw | null | undefined): string {
+  const v = doc ? (doc.updatedAt ?? doc.updated_at) : undefined;
+  return v == null ? "" : String(v);
+}
+
+export function soEditBody(header: SoEditHeader, items: ReviewItem[], overrideToken?: string | null, expectedUpdatedAt?: string) {
   return {
     customerId: header.customerId,
     customerPOId: header.customerPOId.trim(),
@@ -204,6 +225,7 @@ export function soEditBody(header: SoEditHeader, items: ReviewItem[], overrideTo
     notes: header.notes.trim(),
     items: soEditItemsBody(items),
     ...(overrideToken ? { overrideToken } : {}),
+    ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
   };
 }
 

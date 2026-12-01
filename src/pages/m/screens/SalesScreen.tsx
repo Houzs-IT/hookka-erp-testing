@@ -23,7 +23,7 @@
 //   • borderless shadowed search field with a clear button and the Scan PO
 //     tile inside it; borderless Filter button (taupe when active);
 //   • borderless chips; a summary card (Revenue · Total Orders) that expands
-//     to a per-status breakdown — same revenue rule, Cancelled excluded;
+//     to a per-status breakdown — revenue rule in lib/so-revenue.ts;
 //   • Sort (opens the FilterSheet) + "New SO" row — the header "+" moves here;
 //   • PhoneSoCard: 3px status rail, borderless tile pill, customer wraps,
 //     "PO · Cust SO" line, inset meta panel (Expected DD · Total Qty ·
@@ -45,7 +45,10 @@
 //   • card: icon tile, SO number + dot pill, 2-line customer, PO / Cust SO chips,
 //     Expected DD tag + countdown; no progress bar (the row has no such field).
 // ===========================================================================
-import { useMemo, useState } from "react";
+import { soSummaryRevenueSen } from "../lib/so-revenue";
+import { useUrlViewState } from "../lib/use-url-view-state";
+import { soNumber } from "../lib/so-number";
+import { useMemo, useState, type SetStateAction } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   Search,
@@ -83,7 +86,7 @@ import { useDebounced } from "../lib/use-debounced";
 import { CHIP_ROW, CHIP_ROW_CLASS, CHIP_COUNT, chip as chipStyle, chipDot } from "../lib/control-styles";
 import { useResponsiveLayout } from "../lib/responsive-layout";
 import { activeFilterChips, soCountdown, soRefChips, soShortDate, soStage, SO_STAGES } from "../lib/so-card";
-import { localToday } from "../lib/so-filter-presets";
+import { OPEN_CHIP, OPEN_STATUSES, chipMatches, emptyLast, localToday } from "../lib/so-filter-presets";
 import { ListCardShell } from "../components/ListCardShell";
 import { CARD_LABEL } from "../lib/list-card-styles";
 import { SalesFilterSheet } from "./SalesFilterSheet";
@@ -113,11 +116,16 @@ function statusTint(hex: string): { bg: string; fg: string } {
 
 // EXPECTED DD box when a countdown label shows (0–7 days): amber, a visual cue only.
 const DATE_SOON = statusTint("#9C6F1E");
+// Past Hookka Expected DD (BUG-2026-12-01-648): the danger accent, as on the rest of /m.
+const DATE_LATE = statusTint("#9A3A2D");
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
+type SalesView = { q: string; chip: string; filters: Record<string, ActiveFilter>; sort: Sort };
 
 // v20 status chips (adds "Cancelled" vs the old sub-tabs) → real SO statuses.
+// "Open" (Confirmed → Ready to ship) is the starting view (owner 2026-12-01, BUG-2026-12-01-650).
 const CHIPS: { key: string; label: string }[] = [
+  { key: OPEN_CHIP, label: "Open" },
   { key: "all", label: "All" },
   { key: "DRAFT", label: "Draft" },
   { key: "CONFIRMED", label: "Confirmed" },
@@ -140,12 +148,19 @@ export function SalesScreen() {
   const source = salesConfig.sources[0];
 
   const { data, loading, error } = useCachedJson<unknown>(source.url);
-  const [q, setQ] = useState("");
+  // BUG-2026-12-01-647: search, chip, filters and sort live in the URL (?v=…), so
+  // opening an order and pressing Back returns to the same list, as desktop does.
+  const [view, setView] = useUrlViewState<SalesView>("v", {
+    q: "", chip: OPEN_CHIP, filters: {}, sort: source.defaultSort ?? null,
+  });
+  const { q, chip, filters, sort } = view;
+  const setQ = (v: string) => setView((s) => ({ ...s, q: v }));
+  const setChip = (v: string) => setView((s) => ({ ...s, chip: v }));
+  const setFilters = (v: SetStateAction<Record<string, ActiveFilter>>) =>
+    setView((s) => ({ ...s, filters: typeof v === "function" ? v(s.filters) : v }));
+  const setSort = (v: Sort) => setView((s) => ({ ...s, sort: v }));
   const dq = useDebounced(q);
-  const [chip, setChip] = useState("all");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [filters, setFilters] = useState<Record<string, ActiveFilter>>({});
-  const [sort, setSort] = useState<Sort>(source.defaultSort ?? null);
   const [createSpec, setCreateSpec] = useState<FormSpec | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
 
@@ -156,31 +171,29 @@ export function SalesScreen() {
 
   const rows = useMemo(() => {
     const byChip = allRows.filter(
-      (r) => chip === "all" || str(r, "status") === chip,
+      (r) => chipMatches(str(r, "status"), chip),
     );
     const filtered = applyFilters(byChip, source.columns, filters, dq);
-    return applySort(filtered, source.columns, sort);
+    // Empty dates (no Expected DD) go last instead of first (BUG-2026-12-01-650).
+    const sortCol = sort ? source.columns.find((c) => c.key === sort.key) : undefined;
+    return emptyLast(applySort(filtered, source.columns, sort), sortCol ? (r) => sortCol.value(r) : null);
   }, [allRows, chip, source, filters, dq, sort]);
 
   // Per-chip counts + the summary strip (count · revenue over the searched set).
   const chipCounts = useMemo(() => {
     const searched = applyFilters(allRows, source.columns, filters, dq);
-    const c: Record<string, number> = { all: searched.length };
+    const c: Record<string, number> = { all: searched.length, [OPEN_CHIP]: 0 };
     for (const r of searched) {
       const s = str(r, "status");
       c[s] = (c[s] ?? 0) + 1;
+      if (OPEN_STATUSES.includes(s)) c[OPEN_CHIP] += 1;
     }
     return c;
   }, [allRows, source, filters, dq]);
 
-  const summary = useMemo(() => {
-    let rev = 0;
-    for (const r of rows) {
-      if (str(r, "status") === "CANCELLED") continue;
-      rev += num(r, "totalSen");
-    }
-    return { count: rows.length, rev };
-  }, [rows]);
+  // BUG-2026-12-01-646: "All" = Confirmed Sales (no Draft / On Hold / Cancelled), as
+  // mobile Home and the desktop dashboards show; one status chip = exactly its rows.
+  const summary = useMemo(() => ({ count: rows.length, rev: soSummaryRevenueSen(rows, chip) }), [rows, chip]);
 
   const fCount = activeFilterCount(filters);
   const fChips = useMemo(
@@ -188,6 +201,8 @@ export function SalesScreen() {
     [filters, source],
   );
   const openCreate = () => setCreateSpec(newSalesOrderSpec());
+  // Anything but "All" narrows the list, the default "Open" chip included: when it is empty,
+  // Reset shows All, so orders that are not open are one tap away.
   const narrowed = !!q || chip !== "all" || fCount > 0;
   // The main chip and the sheet's Status never disagree — picking a chip replaces any
   // sheet Status filter (lib/so-filter-presets.ts splitStatus).
@@ -195,7 +210,8 @@ export function SalesScreen() {
     setChip(k);
     removeFilter("status");
   };
-  const chipLabel = chip === "all" ? "ALL SALES ORDERS" : (CHIPS.find((c) => c.key === chip)?.label ?? "").toUpperCase();
+  const chipLabel =
+    chip === "all" ? "ALL SALES ORDERS" : chip === OPEN_CHIP ? "OPEN SALES ORDERS" : (CHIPS.find((c) => c.key === chip)?.label ?? "").toUpperCase();
   const heroTitle = fCount > 0 ? (chip === "all" ? "FILTERED SALES ORDERS" : `${chipLabel} · FILTERED`) : chipLabel;
   const removeFilter = (key: string) =>
     setFilters((f) => {
@@ -468,7 +484,7 @@ function PhoneChips({
         const n = counts[c.key] ?? 0;
         return (
           <button key={c.key} type="button" onClick={() => setChip(c.key)} aria-pressed={on} style={chipStyle(on)}>
-            {c.key !== "all" ? (
+            {c.key !== "all" && c.key !== OPEN_CHIP ? (
               <span
                 aria-hidden="true"
                 style={chipDot(statusTint(resolveStatus(c.key, STATUS_MAPS.so).style.hex).fg)}
@@ -798,7 +814,7 @@ function PhoneSoCard({
   onClick: () => void;
 }) {
   const { pressed, handlers } = usePressed();
-  const code = str(r, "companySO", "companySOId", "company_so", "company_so_id") || "—";
+  const code = soNumber(r) || "—";
   const customer = str(r, "customerName") || "—";
   const refs = soRefChips(r);
   const expected = dateOnly(r, "hookkaExpectedDD");
@@ -809,9 +825,10 @@ function PhoneSoCard({
   const tint = statusTint(status.style.hex);
   const cd = soCountdown(expected, statusKey, today);
   const soon = cd.tone === "soon";
+  const late = cd.tone === "late";
   const stage = soStage(statusKey);
   const label = titleCaseStatus(status.label);
-  const keyColor = soon ? DATE_SOON.fg : M.ink;
+  const keyColor = late ? DATE_LATE.fg : soon ? DATE_SOON.fg : M.ink;
 
   return (
     <div
@@ -875,7 +892,7 @@ function PhoneSoCard({
           ) : null
         }
         left={{
-          bg: soon ? DATE_SOON.bg : M.paper,
+          bg: late ? DATE_LATE.bg : soon ? DATE_SOON.bg : M.paper,
           children: (
             <>
               <span

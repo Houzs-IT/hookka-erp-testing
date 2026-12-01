@@ -87,6 +87,7 @@ import { loadReturnedQtyByPo } from "../../lib/delivery-return-create";
 import { mytYymm } from "../../../lib/doc-number";
 import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../lib/pod-history";
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
+import { actorName } from "../../lib/actor-name";
 
 // HK-0118: creating a single-SO DO stamps its number on the SO
 // (hookkaDeliveryOrder). Deleting that DRAFT DO hands the stamp back to the
@@ -4918,6 +4919,11 @@ export async function applyDeliveryOrderUpdate(
       const prevPod = parseJson<Record<string, unknown> | null>(existing.proofOfDelivery, null);
       // H3-8: a POD written after "Undo delivered" keeps the earlier one.
       const earlierAttempts = podEarlierForNewWrite(prevPod, existing.status);
+      // BUG-2026-12-01-652 (mobile QA D-M2): who captured the proof is the
+      // signed-in user, as the server knows it. Every client sent "" here, so
+      // no POD ever said who took it. The body value is only a fallback for
+      // callers with no user.
+      const podCapturedBy = await actorName(c, pod.capturedBy);
       nextProofOfDelivery = JSON.stringify({
         receiverName: pod.receiverName ?? "",
         receiverIC: pod.receiverIC ?? "",
@@ -4932,7 +4938,7 @@ export async function applyDeliveryOrderUpdate(
         // COGS and the invoice fallback, is left as it was — see PR notes.)
         deliveredAt: now,
         deviceDeliveredAt: typeof pod.deliveredAt === "string" ? pod.deliveredAt : null,
-        capturedBy: pod.capturedBy ?? "",
+        capturedBy: podCapturedBy,
         ...(earlierAttempts.length ? { earlierAttempts } : {}),
       });
     }

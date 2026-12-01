@@ -62,7 +62,7 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 ## Core flows
 1. **Create SO** — `app.post("/")` `sales-orders.ts:1766`. Validates/normalizes items → item-catalog-snap enrich (import at `:42`) → sofa-combo repricing via `runSofaComboPass` at `:2261` (guarded by `if (!isServiceOrder)` at `:2260`) → insert SO + items (`:2351`) → invalidate list snapshot.
 2. **Confirm / status cascade (DRAFT/PENDING → IN_PRODUCTION)** — `app.post("/:id/confirm")` `sales-orders.ts:2517`. Idempotent; flips status, writes `so_status_changes` (autoActions JSON), and calls `createProductionOrdersForSO` (`_helpers.ts:591`, called at `sales-orders.ts:2675`; a second call site for the PUT path sits at `:4125`) to insert one PO per item. Further transitions cascade via `cascadeSOStatusToPOs` (`_helpers.ts:788`).
-3. **Sofa-combo pricing** — `runSofaComboPass` `sofa-combo-pass.ts:132` (resolves base prices via `resolveLineBasePriceSen` `:76`, `seatHeightOf` `:64`) → calls `applySofaCombos` `sofa-combo.ts:209` which subset-matches lines (`findComboSubset` `:98`, module-private) and returns `newBaseByKey` + total discount; per-unit split via `distributeComboUnitPrices` (`:165`). Called from SO POST (`sales-orders.ts:2261`) and PUT (`:3810`) — those are the ONLY two call sites.
+3. **Sofa-combo pricing** — `runSofaComboPass` `sofa-combo-pass.ts:76` (resolves base prices via `resolveLineBasePriceSen` `:76`, `seatHeightOf` `:64`) → calls `applySofaCombos` `sofa-combo.ts:209` which subset-matches lines (`findComboSubset` `:98`, module-private) and returns `newBaseByKey` + total discount; per-unit split via `distributeComboUnitPrices` (`:165`). Called from SO POST (`sales-orders.ts:2261`) and PUT (`:3810`) — those are the ONLY two call sites.
 4. **Edit SO** — `app.put("/:id")` `sales-orders.ts:3119`. Re-resolves items, re-runs `runSofaComboPass` at `:3810` (old full-price combo SOs re-price down here), re-cascades status/locks.
 5. **Copy-from-source (draft picker)** — `CopyFromSourceModal` `create.tsx:2435` (2-step) + backend `app.post("/copy-for-service-order")` `sales-orders.ts:5332`.
 
@@ -78,19 +78,19 @@ Owns the customer-facing order lifecycle: **Sales Orders** (SO) and their line i
 | `LineItemCard` | `src/pages/sales/create.tsx:3086` | Per-line item editor |
 | `SalesOrderDetailPage` | `src/pages/sales/detail.tsx:585` | SO detail; linked POs/JCs/DOs/invoices |
 | `app.post("/")` (create) | `src/api/routes/sales-orders.ts:1766` | SO create + combo pass + snapshot invalidation |
-| `app.put("/:id")` (edit) | `src/api/routes/sales-orders.ts:3323` | SO edit + re-run combo pass |
-| `app.post("/:id/confirm")` | `src/api/routes/sales-orders.ts:2563` | DRAFT/PENDING → IN_PRODUCTION, cascade to POs |
-| `app.patch("/:id/prices")` | `src/api/routes/sales-orders.ts:6061` | Price-only edit (HK-0156): changes line base prices after the PUT production lock; items/qty/specs untouched. Blocked from INVOICED or once a non-cancelled invoice exists (`soPriceEditBlock` `src/api/lib/so-price-edit.ts:12`). UI: "Edit Prices" → `PricesEditModal` on SO detail |
-| `app.patch("/:id/dates")` | `src/api/routes/sales-orders.ts:5937` | Customer DD / Hookka Expected DD pencil (HK-0121); bypasses the PUT production lock, frozen from DELIVERED; re-dates POs/JCs via `redateProductionFromSODates` (`:5769`) |
+| `app.put("/:id")` (edit) | `src/api/routes/sales-orders.ts:3302` | SO edit + re-run combo pass |
+| `app.post("/:id/confirm")` | `src/api/routes/sales-orders.ts:2536` | DRAFT/PENDING → IN_PRODUCTION, cascade to POs |
+| `app.patch("/:id/prices")` | `src/api/routes/sales-orders.ts:5993` | Price-only edit (HK-0156): changes line base prices after the PUT production lock; items/qty/specs untouched. Blocked from INVOICED or once a non-cancelled invoice exists (`soPriceEditBlock` `src/api/lib/so-price-edit.ts:12`). UI: "Edit Prices" → `PricesEditModal` on SO detail |
+| `app.patch("/:id/dates")` | `src/api/routes/sales-orders.ts:5869` | Customer DD / Hookka Expected DD pencil (HK-0121); bypasses the PUT production lock, frozen from DELIVERED; re-dates POs/JCs via `redateProductionFromSODates` (`:5769`) |
 | `createProductionOrdersForSO` | `sales-orders/_helpers.ts:591` | One production_orders row per SO item |
 | `cascadeSOStatusToPOs` | `sales-orders/_helpers.ts:788` | Propagate SO status change to POs/JCs |
 | `rowToSO` / `rowToSOList` | `sales-orders/_helpers.ts:243 / 307` | Row → API shape (dual-keyed) |
 | `ensurePendingMigrations` | `sales-orders/_helpers.ts:1298` | Runtime column self-apply |
-| `runSofaComboPass` | `src/api/lib/sofa-combo-pass.ts:132` | Wrapper: resolve prices → applySofaCombos → write back |
-| `resolveLineBasePriceSen` | `src/api/lib/sofa-combo-pass.ts:76` | Resolve a line's base price (sen) |
+| `runSofaComboPass` | `src/api/lib/sofa-combo-pass.ts:76` | Wrapper: resolve prices → applySofaCombos → write back |
+| `createLinePricer` | `src/api/lib/line-pricer.ts:75` | Tier-aware line base price for SO/CO POST+PUT (BUG-2026-11-30-640) |
 | `applySofaCombos` | `src/api/lib/sofa-combo.ts:209` | Pure combo matcher/renegotiator |
 | `findComboSubset` | `src/api/lib/sofa-combo.ts:98` | Subset-match lines against a combo rule (module-private) |
-| `app.post("/")` (CO create) | `src/api/routes/consignment-orders.ts:663` | Consignment Order create |
+| `app.post("/")` (CO create) | `src/api/routes/consignment-orders.ts:654` | Consignment Order create |
 | `app.get("/status-changes")` (CO) | `src/api/routes/consignment-orders.ts:1148` | co_status_changes read |
 | `ConsignmentNotePage` | `src/pages/consignment/note.tsx:462` | CN workspace, all 3 tabs inline |
 
