@@ -109,8 +109,11 @@ export const M_MAT = {
 /** Positive (up) / negative (down) delta text colours. */
 export const M_DELTA = { up: "#4F7C3A", down: "#9A3A2D" } as const;
 
-/** Max content width for the phone shell. */
-export const M_MAX_WIDTH = 414;
+/** Max content width for the phone shell (phone mode is up to 719px wide).
+ * Was 414, which left a narrow centred column on wide Android phones, a
+ * folded-open Z Fold and small tablets in portrait. Content now fills the
+ * screen up to this readable width; the background always fills the screen. */
+export const M_MAX_WIDTH = 600;
 
 /** Phone floating glass tab bar geometry — see lib/tab-bar.ts. */
 export { M_TAB_BAR, aboveTabBar } from "./lib/tab-bar";

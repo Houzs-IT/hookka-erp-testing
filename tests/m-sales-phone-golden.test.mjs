@@ -2,6 +2,8 @@
 // required the desktop status actions on the phone, so the detail now carries the action bar / permission
 // note; the nine detail fingerprints that include it were regenerated on purpose. The list fingerprints
 // and the two detail cases with no action — READY_TO_SHIP and DELIVERED without permissions — are untouched.)
+// (Re-captured 2026-12-01, BUG-2026-12-01-640: M_MAX_WIDTH 414 → 600 changes the phone header's inline
+// maxWidth only. Proven by re-running with 414: all 15 pass. A 390px screen looks the same under either cap.)
 // The approved layout must not change while the tablet layouts are migrated. This server-renders the ENTRY screens in phone mode with
 // fixture data and compares the markup fingerprint with the one captured from
 // upstream/staging before the migration (tests/fixtures/m-sales-phone-golden.json).
