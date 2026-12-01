@@ -82,6 +82,7 @@ import {
   readCompletedAt,
 } from "../lib/job-card-completed-at";
 import { recordScanEvents } from "../lib/job-card-events";
+import { changed, claimPieceSlot, rollupScannedCard } from "../lib/scan-piece-claim";
 import { isPillow } from "../../lib/delivery-pipeline";
 import { getOrgId } from "../lib/tenant";
 import {
@@ -2032,7 +2033,8 @@ async function completeCartonPillows(
           if (s.pic1Id) continue;
           await db
             .prepare(
-              `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?`,
+              `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ?
+                WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')`,
             )
             .bind(worker.id, worker.name, nowIso, nowIso, s.id)
             .run();
@@ -2046,13 +2048,16 @@ async function completeCartonPillows(
           pic1Id: jc.pic1Id || worker.id,
           pic1Name: jc.pic1Id ? jc.pic1Name : worker.name,
         };
-        await db
+        const won = await db
           .prepare(
             `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-               pic1Id = ?, pic1Name = ?, updated_at = NOW() WHERE id = ?`,
+               pic1Id = ?, pic1Name = ?, updated_at = NOW()
+             WHERE id = ? AND status NOT IN ('COMPLETED','TRANSFERRED')`,
           )
           .bind("COMPLETED", today, readCompletedAt(merged), "COMPLETED", merged.pic1Id, merged.pic1Name ?? "", jc.id)
           .run();
+        // A racing scan completed this pillow first; it runs the cascade.
+        if (Number(won.meta?.changes ?? 0) === 0) continue;
         await recordScanEvents(db, jc, merged, { workerName: worker.name, sessionUserId });
         const siblings = await db
           .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
@@ -2257,22 +2262,38 @@ app.post("/:id/scan-complete", async (c) => {
   // Mirror a legacy JC-level PIC onto slot[0] so the same-worker / share / full
   // guards below see it (seed + A-flow JCs carry the PIC on the JC, not slots).
   if (slots[0]) {
-    if (scannedJc.pic1Id && !slots[0].pic1Id) {
-      await db
-        .prepare("UPDATE piece_pics SET pic1Id = ?, pic1Name = ? WHERE id = ?")
-        .bind(scannedJc.pic1Id, scannedJc.pic1Name ?? "", slots[0].id)
-        .run();
+    // Guarded like every scan write: a worker who scanned slot 1 a moment ago
+    // must not be replaced by the card's legacy PIC.
+    if (
+      scannedJc.pic1Id &&
+      !slots[0].pic1Id &&
+      changed(
+        await db
+          .prepare(
+            "UPDATE piece_pics SET pic1Id = ?, pic1Name = ? WHERE id = ? AND (pic1Id IS NULL OR pic1Id = '')",
+          )
+          .bind(scannedJc.pic1Id, scannedJc.pic1Name ?? "", slots[0].id)
+          .run(),
+      )
+    ) {
       slots[0] = {
         ...slots[0],
         pic1Id: scannedJc.pic1Id,
         pic1Name: scannedJc.pic1Name ?? "",
       };
     }
-    if (scannedJc.pic2Id && !slots[0].pic2Id) {
-      await db
-        .prepare("UPDATE piece_pics SET pic2Id = ?, pic2Name = ? WHERE id = ?")
-        .bind(scannedJc.pic2Id, scannedJc.pic2Name ?? "", slots[0].id)
-        .run();
+    if (
+      scannedJc.pic2Id &&
+      !slots[0].pic2Id &&
+      changed(
+        await db
+          .prepare(
+            "UPDATE piece_pics SET pic2Id = ?, pic2Name = ? WHERE id = ? AND (pic2Id IS NULL OR pic2Id = '')",
+          )
+          .bind(scannedJc.pic2Id, scannedJc.pic2Name ?? "", slots[0].id)
+          .run(),
+      )
+    ) {
       slots[0] = {
         ...slots[0],
         pic2Id: scannedJc.pic2Id,
@@ -2443,27 +2464,12 @@ app.post("/:id/scan-complete", async (c) => {
     let filledPic1 = 0;
     let filledPic2 = 0;
     for (const s of slots) {
-      if (!s.pic1Id) {
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, nowIso, s.id)
-          .run();
-        filledPic1++;
-      } else if (s.pic1Id !== worker.id && !s.pic2Id) {
-        // 2-PIC co-sign on the WHOLE-ROW barcode: a SECOND, different worker
-        // who scans the row's barcode is registered as PIC2 on every piece —
-        // owner 2026-06-27 "two people scan the barcode = two PICs". Mirrors the
-        // per-piece QR co-sign. A 3rd worker is a no-op (both PIC slots full).
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, s.id)
-          .run();
-        filledPic2++;
-      }
+      // 2-PIC co-sign on the WHOLE-ROW barcode (owner 2026-06-27 "two people
+      // scan the barcode = two PICs"): a second, different worker becomes PIC2
+      // on every piece; a 3rd worker is a no-op (both places full).
+      const took = await claimPieceSlot(db, s.id, worker, nowIso);
+      if (took === 1) filledPic1++;
+      else if (took === 2) filledPic2++;
     }
     const filledNow = filledPic1 + filledPic2;
     wholeCardAlreadyComplete = filledNow === 0;
@@ -2472,127 +2478,46 @@ app.post("/:id/scan-complete", async (c) => {
     // otherwise it opened/filled PIC1 (slot 1).
     assignedSlot = filledPic2 > 0 && filledPic1 === 0 ? 2 : 1;
   } else {
-    // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign.
-    let newPic1Id = target.slot.pic1Id;
-    let newPic1Name = target.slot.pic1Name ?? "";
-    let newPic2Id = target.slot.pic2Id;
-    let newPic2Name = target.slot.pic2Name ?? "";
-
-    if (!target.slot.pic1Id) {
-      newPic1Id = worker.id;
-      newPic1Name = worker.name;
-      newCompletedAt = nowIso;
-      assignedSlot = 1;
-    } else {
-      newPic2Id = worker.id;
-      newPic2Name = worker.name;
-      assignedSlot = 2;
+    // Per-piece (QR sticker) fill — one slot per scan, 2-PIC co-sign. The
+    // guards above read the slot a moment ago; the claim re-checks in SQL, so
+    // a worker who loses PIC1 to a simultaneous scan co-signs as PIC2 instead
+    // of overwriting it, and one who finds both places gone is told so.
+    const took = await claimPieceSlot(db, target.slot.id, worker, nowIso);
+    if (took === 0) {
+      const freshJc = await fetchPO(db, target.po.id);
+      const jcOut = freshJc?.jobCards.find((j) => j.id === target.jc.id);
+      return c.json(
+        {
+          success: false,
+          // The claim took no place: a scan a moment ago (another worker's,
+          // or this worker's own second tap) got there first.
+          error: "This piece was just scanned. Both PIC places are taken, or you already hold one.",
+          code: "PIC_FULL",
+          data: { jobCard: jcOut, pieceNo: target.slot.pieceNo },
+        },
+        400,
+      );
     }
-
-    await db
-      .prepare(
-        `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?,
-           completedAt = ?, lastScanAt = ? WHERE id = ?`,
-      )
-      .bind(
-        newPic1Id,
-        newPic1Name,
-        newPic2Id,
-        newPic2Name,
-        newCompletedAt,
-        nowIso,
-        target.slot.id,
-      )
-      .run();
+    assignedSlot = took;
+    if (took === 1) newCompletedAt = nowIso;
   }
 
   // Rollup: all slots for this JC have pic1 → mark JC COMPLETED.
-  const allSlots = await db
-    .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-    .bind(target.jc.id)
-    .all<PiecePicRow>();
-  const slotList = allSlots.results ?? [];
-  const allPiecesDone = slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
+  const rollup = await rollupScannedCard(db, target.jc, {
+    nowIso,
+    today,
+    startCard: assignedSlot === 1,
+  });
+  const { slotList, mergedJc, eventsBefore } = rollup;
   // Distinct people credited on this card's pieces — the "by <who>" line on the
   // ✓ card so a barcode completion reads exactly like a QR one.
   const wholeCardCompletedBy = [
     ...new Set(slotList.map((s) => s.pic1Name).filter((n): n is string => !!n)),
   ];
 
-  let jcJustCompleted = false;
-  const mergedJc: JobCardRow = { ...target.jc };
-  if (
-    allPiecesDone &&
-    target.jc.status !== "COMPLETED" &&
-    target.jc.status !== "TRANSFERRED"
-  ) {
-    mergedJc.status = "COMPLETED";
-    mergedJc.completedDate = today;
-    // The scan IS the observation — this is the moment the last piece of the
-    // card was recorded done. `today` is the Malaysia date of that moment;
-    // keep the whole instant beside it so the card's real duration
-    // (completed_at − distributed_at) becomes derivable.
-    mergedJc.completedAt = observedCompletionAt(nowIso);
-    mergedJc.overdue = "COMPLETED";
-    jcJustCompleted = true;
-  } else if (
-    // WAITING → IN_PROGRESS on the FIRST pic1 assignment. The first scan is
-    // the operator "starting" the job card; if the rollup above didn't move
-    // it straight to COMPLETED (e.g. multi-piece JCs only complete after
-    // every piece's pic1 is filled), flip it to IN_PROGRESS now.
-    // Never overwrite COMPLETED / TRANSFERRED — those are terminal and the
-    // caller is expected to 409 long before we get here.
-    target.jc.status === "WAITING" &&
-    assignedSlot === 1
-  ) {
-    mergedJc.status = "IN_PROGRESS";
-  }
+  const jcJustCompleted = rollup.jcJustCompleted;
 
-  // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
-  // 2026-06-07: same person across pieces → PIC1 only; two people → PIC1 + PIC2,
-  // each did a piece). Recomputed each scan from the slots so the card always
-  // shows who actually did the work — consistent with scan-complete-shared / -dept.
-  if (slotList.length > 0) {
-    const piecePeople: { id: string; name: string }[] = [];
-    for (const s of slotList) {
-      for (const person of [
-        { id: s.pic1Id, name: s.pic1Name },
-        { id: s.pic2Id, name: s.pic2Name },
-      ]) {
-        if (person.id && !piecePeople.some((p) => p.id === person.id)) {
-          piecePeople.push({ id: person.id, name: person.name ?? "" });
-        }
-      }
-    }
-    mergedJc.pic1Id = piecePeople[0]?.id ?? null;
-    mergedJc.pic1Name = piecePeople[0]?.name ?? "";
-    mergedJc.pic2Id = piecePeople[1]?.id ?? null;
-    mergedJc.pic2Name = piecePeople[1]?.name ?? "";
-  }
-
-  await db
-    .prepare(
-      // completedAt travels with completedDate in every statement that writes
-      // the date — the two must never be able to disagree.
-      `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-         pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW() WHERE id = ?`,
-    )
-    .bind(
-      mergedJc.status,
-      mergedJc.completedDate,
-      // Dual-keyed read: a `SELECT *` row delivers the column as `completedAt`
-      // or `completed_at`, and on an isolate whose ALTER has not landed yet,
-      // neither. Binding the bare field would erase a stored instant.
-      readCompletedAt(mergedJc),
-      mergedJc.overdue,
-      mergedJc.pic1Id,
-      mergedJc.pic1Name ?? "",
-      mergedJc.pic2Id,
-      mergedJc.pic2Name ?? "",
-      mergedJc.id,
-    )
-    .run();
-  await recordScanEvents(db, target.jc, mergedJc, {
+  await recordScanEvents(db, eventsBefore, mergedJc, {
     workerName: worker.name,
     sessionUserId: ctxUserId,
   });
@@ -2958,85 +2883,15 @@ app.post("/:id/scan-complete-dept", async (c) => {
       .bind(jc.id)
       .all<PiecePicRow>();
     for (const slot of slotsRes.results ?? []) {
-      if (!slot.pic1Id) {
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, nowIso, slot.id)
-          .run();
-      } else if (slot.pic1Id !== worker.id && !slot.pic2Id) {
-        await db
-          .prepare(
-            `UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ? WHERE id = ?`,
-          )
-          .bind(worker.id, worker.name, nowIso, slot.id)
-          .run();
-      }
+      await claimPieceSlot(db, slot.id, worker, nowIso);
     }
 
-    const allSlotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(jc.id)
-      .all<PiecePicRow>();
-    const slotList = allSlotsRes.results ?? [];
-    const allPiecesDone = slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
-
-    const mergedJc: JobCardRow = { ...jc };
-    let jcJustCompleted = false;
-    if (allPiecesDone && jc.status !== "COMPLETED" && jc.status !== "TRANSFERRED") {
-      mergedJc.status = "COMPLETED";
-      mergedJc.completedDate = today;
-      // See the scan-complete branch above — the scan is the observation, so
-      // the full instant is kept beside the date-only completedDate.
-      mergedJc.completedAt = observedCompletionAt(nowIso);
-      mergedJc.overdue = "COMPLETED";
-      jcJustCompleted = true;
-    } else if (jc.status === "WAITING") {
-      mergedJc.status = "IN_PROGRESS";
-    }
-    // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
-    // 2026-06-07: same person across pieces → PIC1 only; two people → PIC1 + PIC2,
-    // each did a piece). Collect distinct workers across every slot's pic1/pic2,
-    // keep the first two in scan order. Recomputed each scan so the card always
-    // shows who actually did the work — never a stale single PIC.
-    if (slotList.length > 0) {
-      const piecePeople: { id: string; name: string }[] = [];
-      for (const s of slotList) {
-        for (const person of [
-          { id: s.pic1Id, name: s.pic1Name },
-          { id: s.pic2Id, name: s.pic2Name },
-        ]) {
-          if (person.id && !piecePeople.some((p) => p.id === person.id)) {
-            piecePeople.push({ id: person.id, name: person.name ?? "" });
-          }
-        }
-      }
-      mergedJc.pic1Id = piecePeople[0]?.id ?? null;
-      mergedJc.pic1Name = piecePeople[0]?.name ?? "";
-      mergedJc.pic2Id = piecePeople[1]?.id ?? null;
-      mergedJc.pic2Name = piecePeople[1]?.name ?? "";
-    }
-
-    await db
-      .prepare(
-        // completedAt travels with completedDate — see /scan-complete above.
-        `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-           pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW() WHERE id = ?`,
-      )
-      .bind(
-        mergedJc.status,
-        mergedJc.completedDate,
-        readCompletedAt(mergedJc),
-        mergedJc.overdue,
-        mergedJc.pic1Id,
-        mergedJc.pic1Name ?? "",
-        mergedJc.pic2Id,
-        mergedJc.pic2Name ?? "",
-        mergedJc.id,
-      )
-      .run();
-    await recordScanEvents(db, jc, mergedJc, {
+    const { mergedJc, jcJustCompleted, eventsBefore } = await rollupScannedCard(db, jc, {
+      nowIso,
+      today,
+      startCard: true,
+    });
+    await recordScanEvents(db, eventsBefore, mergedJc, {
       workerName: worker.name,
       sessionUserId: ctxUserId,
     });
@@ -3457,102 +3312,37 @@ app.post("/:id/scan-complete-shared", async (c) => {
         : (slotsRes.results ?? []);
     let filled = false;
     for (const slot of slotsToFill) {
-      if (!slot.pic1Id) {
-        await db
-          .prepare(
-            "UPDATE piece_pics SET pic1Id = ?, pic1Name = ?, completedAt = ?, lastScanAt = ? WHERE id = ?",
-          )
-          .bind(worker.id, worker.name, nowIso, nowIso, slot.id)
-          .run();
+      // BOTH FAB_SEW and UPHOLSTERY are 2-person (Wei Siang 2026-06-15): a 2nd
+      // worker joins as pic2, minutes split 50/50 at read time.
+      const took = await claimPieceSlot(db, slot.id, worker, nowIso);
+      if (took !== 0) {
         filled = true;
-      } else if (slot.pic1Id === worker.id) {
-        // same worker re-scanning this slot — no-op.
-      } else if (!slot.pic2Id) {
-        // 2nd worker joins as pic2. BOTH FAB_SEW and UPHOLSTERY are 2-person
-        // (Wei Siang 2026-06-15: 女工部 Fabric Sewing can be scanned by 2);
-        // minutes split 50/50 at read time.
-        await db
-          .prepare(
-            "UPDATE piece_pics SET pic2Id = ?, pic2Name = ?, lastScanAt = ? WHERE id = ?",
-          )
-          .bind(worker.id, worker.name, nowIso, slot.id)
-          .run();
-        filled = true;
-      } else if (slot.pic2Id && slot.pic2Id !== worker.id) {
-        // Both slots taken by OTHER people → this dept's 2 places are full.
+        continue;
+      }
+      // Took nothing: either this worker already holds it (no-op), or both
+      // places belong to OTHER people → this dept's 2 places are full. Judge
+      // from the row as it is now, not the read before the claim.
+      const now = await db
+        .prepare("SELECT pic1Id, pic2Id FROM piece_pics WHERE id = ?")
+        .bind(slot.id)
+        .first<{ pic1Id: string | null; pic2Id: string | null }>();
+      if (now?.pic1Id && now.pic2Id && now.pic1Id !== worker.id && now.pic2Id !== worker.id) {
         anyPicFull = true;
       }
     }
     if (filled) anyFilled = true;
 
-    const allSlotsRes = await db
-      .prepare("SELECT * FROM piece_pics WHERE jobCardId = ?")
-      .bind(card.id)
-      .all<PiecePicRow>();
-    const slotList = allSlotsRes.results ?? [];
-    const allPiecesDone =
-      slotList.length > 0 && slotList.every((s) => !!s.pic1Id);
-    const mergedJc: JobCardRow = { ...card };
-    let jcJustCompleted = false;
-    if (
-      allPiecesDone &&
-      card.status !== "COMPLETED" &&
-      card.status !== "TRANSFERRED"
-    ) {
-      mergedJc.status = "COMPLETED";
-      mergedJc.completedDate = today;
-      // See the scan-complete branch above — the scan is the observation, so
-      // the full instant is kept beside the date-only completedDate.
-      mergedJc.completedAt = observedCompletionAt(nowIso);
-      mergedJc.overdue = "COMPLETED";
-      jcJustCompleted = true;
-    } else if (card.status === "WAITING" && filled) {
-      mergedJc.status = "IN_PROGRESS";
-    }
-    // Card-level PIC1/PIC2 = the DISTINCT people who scanned the pieces (Wei Siang
-    // 2026-06-07: same person across pieces → PIC1 only; two people → PIC1 + PIC2,
-    // each did a piece). Collect distinct workers across every slot's pic1/pic2,
-    // keep the first two in scan order. Recomputed each scan so the card always
-    // shows who actually did the work — never a stale single PIC.
-    if (slotList.length > 0) {
-      const piecePeople: { id: string; name: string }[] = [];
-      for (const s of slotList) {
-        for (const person of [
-          { id: s.pic1Id, name: s.pic1Name },
-          { id: s.pic2Id, name: s.pic2Name },
-        ]) {
-          if (person.id && !piecePeople.some((p) => p.id === person.id)) {
-            piecePeople.push({ id: person.id, name: person.name ?? "" });
-          }
-        }
-      }
-      mergedJc.pic1Id = piecePeople[0]?.id ?? null;
-      mergedJc.pic1Name = piecePeople[0]?.name ?? "";
-      mergedJc.pic2Id = piecePeople[1]?.id ?? null;
-      mergedJc.pic2Name = piecePeople[1]?.name ?? "";
-      for (const p of piecePeople) if (p.id) completedBy.set(p.id, p.name);
-    }
-
+    // `write: filled` — a scan that took no place leaves the card alone (it
+    // used to be written only `if (filled || jcJustCompleted)`).
+    const { mergedJc, jcJustCompleted, piecePeople, eventsBefore } = await rollupScannedCard(db, card, {
+      nowIso,
+      today,
+      startCard: filled,
+      write: filled,
+    });
+    for (const p of piecePeople) if (p.id) completedBy.set(p.id, p.name);
     if (filled || jcJustCompleted) {
-      await db
-        .prepare(
-          // completedAt travels with completedDate — see /scan-complete above.
-          `UPDATE job_cards SET status = ?, completedDate = ?, completedAt = ?, overdue = ?,
-             pic1Id = ?, pic1Name = ?, pic2Id = ?, pic2Name = ?, updated_at = NOW() WHERE id = ?`,
-        )
-        .bind(
-          mergedJc.status,
-          mergedJc.completedDate,
-          readCompletedAt(mergedJc),
-          mergedJc.overdue,
-          mergedJc.pic1Id,
-          mergedJc.pic1Name ?? "",
-          mergedJc.pic2Id,
-          mergedJc.pic2Name ?? "",
-          mergedJc.id,
-        )
-        .run();
-      await recordScanEvents(db, card, mergedJc, {
+      await recordScanEvents(db, eventsBefore, mergedJc, {
         workerName: worker.name,
         sessionUserId: ctxUserId,
       });

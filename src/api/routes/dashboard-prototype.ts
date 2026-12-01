@@ -60,7 +60,7 @@ import type { Env } from "../worker";
 import { getOrgId } from "../lib/tenant";
 import { requireReadOrDashboardTab, requirePermission, hasPermission, dashboardReadsFor } from "../lib/rbac";
 import { buildServiceSlice } from "../lib/dashboard-service-slice";
-import { isCustomerScoped } from "../lib/customer-scope";
+import { isCustomerScoped, foreignCustomerIds, filterPayload } from "../lib/customer-scope";
 import { collectOnTimeDelivery, EMPTY_ON_TIME } from "../lib/on-time-delivery";
 import { collectOverdueSetsRows, summarizeOverdueSets, todayInMalaysia } from "../lib/customer-overdue-sets";
 import { poInPlanning, poReadyForDelivery, type PipelinePO } from "../../lib/delivery-pipeline";
@@ -119,6 +119,7 @@ const SO_PIPELINE_ORDER = [
 
 type SoRow = {
   id: string;
+  customerId: string | null;
   // The OFFICIAL SO date. The house Command Center buckets its monthly revenue
   // on this, while created_at is when the row was entered — the two disagree
   // whenever an order is back-dated, which is why the two surfaces can report
@@ -398,7 +399,8 @@ app.get("/", async (c) => {
   // v11 (2026-11-17): shared-card halves kept, not rounded per card.
   // v12 (2026-11-17): a day counts earned minutes only for people with logged hours.
   // v13 (2026-11-21): workers carry joinDate / resignedAt / isOutsource (one employment rule).
-  const protoV = "v13";
+  // v14 (2026-11-30): order rows carry customerId (customer-scope filter).
+  const protoV = "v14";
   const kvKey = `dashboard:prototype:${orgId}:${protoV}`;
   const computePrototype = async () => {
   // ---- Sales ------------------------------------------------------------
@@ -417,7 +419,7 @@ app.get("/", async (c) => {
   // happens below, on `salesTabRows`, a derived subset.
   const salesSec = await section("sales", () =>
     c.var.DB.prepare(
-      `SELECT id, company_so, company_so_id, customer_name, status, total_sen,
+      `SELECT id, company_so, company_so_id, customer_id, customer_name, status, total_sen,
               created_at, company_so_date, customer_delivery_date,
               hookka_expected_dd, is_service_order, customer_state
          FROM sales_orders
@@ -452,6 +454,7 @@ app.get("/", async (c) => {
     .filter((r) => r.isServiceOrder)
     .map((r) => ({
       no: r.companySOId ?? r.companySO,
+      customerId: r.customerId,
       customer: r.customerName,
       status: r.status,
       totalSen: num(r.totalSen),
@@ -1135,6 +1138,7 @@ app.get("/", async (c) => {
       poNo: r.poNo,
       stages,
       soNo: so?.companySOId ?? so?.companySO ?? r.salesOrderId ?? null,
+      customerId: so?.customerId ?? null,
       customer: r.customerName ?? so?.customerName ?? null,
       productCode: r.productCode,
       productName: r.productName,
@@ -1740,6 +1744,7 @@ app.get("/", async (c) => {
       orders: salesTabRows.map((r) => ({
         id: r.id,
         no: r.companySOId ?? r.companySO,
+        customerId: r.customerId,
         customer: r.customerName,
         status: r.status,
         totalSen: num(r.totalSen),
@@ -1954,15 +1959,35 @@ app.get("/", async (c) => {
   // already uses, so the frontend needs no special case for "no permission"
   // vs "query broke."
   const customerScoped = isCustomerScoped(c);
+  // The feed is cached org-wide, so a salesperson's narrowing happens here, on
+  // the per-order lists: another salesperson's customer's orders are dropped
+  // (owner 2026-08-04: "只能看到自己顾客的单据"). Totals stay whole-book — the
+  // documented scope of customer-scope.ts leaves dashboard aggregates out.
+  const scope = customerScoped ? await foreignCustomerIds(c) : null;
+  const mine = <T,>(rows: T[]): T[] =>
+    scope ? (filterPayload(rows, scope, false).value as T[]) : rows;
   const payload = {
     ...rawPayload,
-    sales: canSales ? { ...rawPayload.sales, overdueSets: customerScoped ? null : rawPayload.sales.overdueSets } : null,
+    sales: canSales
+      ? {
+          ...rawPayload.sales,
+          orders: mine(rawPayload.sales.orders),
+          excludedServiceOrders: mine(rawPayload.sales.excludedServiceOrders),
+          overdueSets: customerScoped ? null : rawPayload.sales.overdueSets,
+        }
+      : null,
     delivery: canDelivery ? rawPayload.delivery : null,
     purchase: canPurchase ? rawPayload.purchase : null,
     inventory: canInventory ? rawPayload.inventory : null,
     employee: canWorkers ? rawPayload.employee : null,
     service: canService ? rawPayload.service : null,
-    production: canProduction ? rawPayload.production : null,
+    production: canProduction
+      ? {
+          ...rawPayload.production,
+          orders: mine(rawPayload.production.orders),
+          dueSoon3Days: mine(rawPayload.production.dueSoon3Days),
+        }
+      : null,
     lim: canProduction ? rawPayload.lim : null,
     availability: {
       ...rawPayload.availability,

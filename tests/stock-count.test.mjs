@@ -28,6 +28,7 @@ import {
   filterUsage,
   usageRowMatches,
   USAGE_FILTERS,
+  mergeCountLines,
 } from "../src/lib/stock-count.ts";
 import { isRmCountShape, parseRmCountRows } from "../src/lib/stock-take-import.ts";
 import { safeSheetName } from "../src/lib/export-report.ts";
@@ -392,4 +393,47 @@ test("breadcrumb and workspace tab name the page (was 'Inventory › Inventory' 
   assert.equal(titleForPath("/inventory/stock-take"), "Stock Take");
   assert.equal(titleForPath("/inventory/adjustments"), "Stock Adjustments");
   assert.equal(titleForPath("/inventory"), "Inventory");
+});
+
+test("parseCountWorkbook: the Usage export sent back reads the Closing column; its Note is not a remark", () => {
+  const aoa = [
+    ["HOOKKA INDUSTRIES SDN BHD — Stock usage Nov 2026"],
+    ["Opening", "Oct 2026 — Finance stock take"],
+    ["Closing", "Nov 2026 — Warehouse count"],
+    ["Usage = opening + purchased − closing."],
+    [],
+    ["Type", "Series", "Item Code", "Description", "UOM", "Opening (Oct 2026)", "Purchased (Nov 2026)", "Unit factor", "Closing (Nov 2026)", "Usage (Nov 2026)", "Note", "Remark"],
+    ["B.ACCE", "SLA", "SLA 120E", "leg", "PCS", 48, 0, "", 60, -12, "Negative usage", "recounted"],
+    ["B.FILLER", "NLY-D12", "NLY-D12-6MM", "sponge", "PCS", 14, 140, "", 0, 154, "Bought this month but none in the count", ""],
+    ["B.M-FABR", "KS", "KS-01", "fabric", "METER", 9, 59.3, "", "", "", "Not counted this month", ""],
+  ];
+  const p = parseCountWorkbook([{ name: "Usage 2026-11", aoa }], { "SLA 120E": "PCS", "NLY-D12-6MM": "PCS", "KS-01": "METER" });
+  assert.equal(p.layout, "usage");
+  assert.equal(p.usageMonth, "Nov 2026");
+  assert.deepEqual(p.lines, [{ code: "SLA 120E", qty: 60, remark: "recounted" }, { code: "NLY-D12-6MM", qty: 0 }]);
+  assert.equal(p.blank, 1, "a blank Closing is not a count");
+  // The count sheet still reads as before.
+  const c = parseCountWorkbook([{ name: "B.ACCE", aoa: [["Item Code", "Description", "UOM", "Counted Qty", "Remark"], ["SL 26", "leg", "PCS", 180, ""]] }]);
+  assert.equal(c.layout, "count");
+  assert.equal(c.usageMonth, "");
+  assert.deepEqual(c.lines, [{ code: "SL 26", qty: 180 }]);
+});
+
+test("mergeCountLines: uploaded items replace their saved line, new ones are added, the rest stay", () => {
+  const saved = [{ code: "SLA 120E", qty: 120 }, { code: "SL 26", qty: 180 }, { code: "KS-09", qty: 11, remark: "old" }];
+  const out = mergeCountLines(saved, [{ code: "sla 120e", qty: 60 }, { code: "KS-01", qty: 9 }]);
+  assert.deepEqual(out.lines, [{ code: "sla 120e", qty: 60 }, { code: "SL 26", qty: 180 }, { code: "KS-09", qty: 11, remark: "old" }, { code: "KS-01", qty: 9 }]);
+  assert.equal(out.updated, 1);
+  assert.equal(out.added, 1);
+});
+
+test("Stock Take page: an upload can update only its items, and a Usage file must match the month", () => {
+  const src = read("src/pages/inventory/stock-take.tsx");
+  assert.match(src, /data-count-save-mode/);
+  assert.match(src, /mergeCountLines\(saved\.lines, preview\.parsed\.lines\)/);
+  assert.match(src, /setSaveMode\(parsed\.layout === "usage" \? "merge" : "replace"\)/, "a Usage file defaults to update-only; a count sheet to replace");
+  assert.match(src, /data-count-wrong-month/);
+  // "keep the other N" counts only the saved items the file does not touch.
+  assert.match(src, /keep the other \{saved\.lines\.length - mergeCountLines\(saved\.lines, preview\.parsed\.lines\)\.updated\} saved items/);
+  assert.match(src, /disabled=\{saving \|\| !preview\.parsed\.lines\.length \|\| wrongMonth\}/);
 });

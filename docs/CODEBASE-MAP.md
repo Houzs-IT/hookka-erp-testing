@@ -806,8 +806,10 @@ authoritative current detail.** New here? Start with [ONBOARDING-PATH.md](ONBOAR
 | | `src/api/lib/packing-piece-identity.ts` — `packingPieceIdentity` (shared piece warehouse identity; appends `· pc N of M` to notes when pieceNo set + multi-piece) | | |
 | | `src/api/lib/job-card-completed-at.ts` — `ensureJobCardCompletedAt` / `observedCompletionAt` / `reconcileCompletedAt` / `readCompletedAt` (the completion INSTANT, beside the date-only `completed_date`) | `job_cards.completed_at` | `tests/job-card-completed-at.test.mjs` |
 | `src/pages/production/dept.tsx` / `overview.tsx` — thin wrappers over `production/index.tsx`, whose Overview counts now gate on `ordersObserved` (cold landing / in flight / dead read all print "—", -146) | `src/api/routes/wip-times.ts` — minute counts + `coverage.productsWithoutActiveBom` (`number \| null`, from `countProductsWithoutActiveBom` in `src/api/lib/wip-times-core.ts`) | `kv_config` · `products` (read: ACTIVE products with no ACTIVE bom_template) | `tests/sofa-combo.test.mjs` · `tests/planning-production-tile-truthfulness.test.mjs` |
+| `src/pages/production/po-redirect.tsx` + `po-owner-path.ts` — `/production/:id` sends a PO link to its sales / consignment order (there is no PO detail page; BUG-2026-11-30-672) | `GET /api/production-orders/:id?fresh=1` | | `tests/production-po-redirect.test.mjs` |
 | `src/pages/bom.tsx` — BOM Management (6639) | `src/api/routes/production-leadtimes.ts` — due-date buffer | | |
 | `src/pages/cnc-templates.tsx` — CNC drilldown | | | |
+| HK-0036 on the Fab Cut tab of `src/pages/production/index.tsx`: Print Schedule "Group by colour" (blocks from `src/pages/production/cut-groups.ts`: BEDFRAME by colour, SOFA by model + colour, due date asc), Layout / Metres columns (hidden by default), "Download Excel" of the same view; `components/PltUploadDialog.tsx` attaches a bedframe .plt to cards with the same Sent time + colour. The stamp is the Sent tick (`distributedAt`) | `src/api/routes/cnc-cut-list.ts` (`/api/cnc-cut-list`: `/layouts`, `/markers`) over `src/api/lib/cnc-cut-list.ts` — `parseMetresFromName` ("NNMTR"), `listPltLayouts`, `listCutMarkers`, `fabCutCardIds`; table self-applied by `ensureCutListTables`. Sofa .plt layouts are the 4th file kind (`plt_key` / `plt_metres`) in `cnc-templates.ts`. ERP never sends to the cutter | `cnc_plt_markers` (0260's `cnc_cut_batches` / `cnc_cut_items` / `cnc_cut_markers` unused) | `tests/cnc-cut-list.test.mjs` |
 | `src/pages/production/components/` — BatchActionToolbar / CreateStockPODialog / CellBox / ProductDetailLine / OverviewCards (Cards view: WorkOrderCard, WorkOrderHeader, StagePipeline) | | | |
 
 **Big-file section index**
@@ -1937,7 +1939,7 @@ in that file). Also read-only despite its POST verb and `production-orders:updat
   the race — but that whole block is wrapped in `if (options.orgId)` at :2859. `processRow`
   (`src/api/routes/import-completion/_shared.ts:317`) passes `{ orgId, source: "BACKFILL" }` at
   :529 and `/cascade-upstream-completion` passes it at `completion-cascades.ts:642`, so both are
-  covered. `postJobCardLabor` (`src/api/lib/po-cost-cascade.ts:1322`) is independently guarded on an
+  covered. `postJobCardLabor` (`src/api/lib/po-cost-cascade.ts:1374`) is independently guarded on an
   existing LABOR_POSTED row (:966). **If you add a new backfill that calls the WIP cascade, pass
   `orgId` or you silently get no guard at all.**
 - **`/cascade-leak-pass` (`completion-cascades.ts:683`) flips `job_cards` to COMPLETED and fires

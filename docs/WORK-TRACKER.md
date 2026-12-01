@@ -7948,3 +7948,11 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 1. DONE (branch `feat/stock-usage-verify-filter`, PR not merged): new usage flag `boughtNone` — bought this month (purchase-invoice qty > 0) but the month's count has none (counted 0 or left out); only when the month has a count on file. Note "Bought this month but none in the count", shown red with negative usage.
 2. DONE: "Only rows to check" checkbox replaced by a Show filter (`USAGE_FILTERS` / `usageRowMatches` / `filterUsage` in `src/lib/stock-count.ts`): All, To verify (negative or bought-none), Negative, Bought none counted, Unit?, Not counted, Any note. Tiles Items / Negative / Bought none / Unit? are clickable shortcuts; a "Bought, none counted" tile is added. Export usage downloads only the filtered rows (file name gets the filter). A filtered family shows no series total. Not-in-master rows follow the filter.
 3. NOT DONE: live check on prod after merge + deploy (Nov 2026 usage: expect the negative and bought-none rows).
+
+## 2026-12-01 — Warehouse › Stock Take: upload the verified Usage file to update only its items (owner 「他们会改closing quantities上传过可以吗？…原本点货的那份可以upload」, 「我上传其中几个就replace那几个」)
+1. DONE (branch `feat/stock-count-merge-upload`, PR not merged): `parseCountWorkbook` also reads the Usage export — "Closing (<month>)" is the counted quantity, its system "Note" is not taken as a remark (a "Remark" column is), and it reports `layout: "usage"` + `usageMonth`. The count sheet reads exactly as before (`layout: "count"`).
+2. DONE: Import shows "Update only these items — keep the other N saved items" / "Replace the whole count" (`mergeCountLines`). A Usage file defaults to update-only, a count sheet to replace. Blank rows leave the saved quantity; 0 means none. A Usage file for another month is refused until the page is on that month.
+3. CHECKED: the owner's `stock-usage-2026-11-verify.xlsx` parses as a Nov 2026 usage file — 13 items with a closing, 72 blank. NOT DONE: live check after merge.
+
+## 2026-12-01 — Stock Take import: "keep the other N" counted the updated items too (owner 「修那个小字」)
+1. DONE (branch `fix/stock-count-merge-label`): the update-only option now says how many saved items the file leaves untouched (saved − updated), e.g. 117 of 119 when 2 are updated. Wording only; saving was already right.

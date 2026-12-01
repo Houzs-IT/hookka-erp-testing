@@ -137,16 +137,6 @@
       "reason": "money: finance dashboard current month (UTC) — same batch as accounting.ts"
     },
     {
-      "file": "src/api/routes/delivery-orders.ts",
-      "src": "due.setDate(due.getDate() + 30);",
-      "reason": "money: invoice due date (+30 days from the UTC day) — needs the owner yes (money)"
-    },
-    {
-      "file": "src/api/routes/delivery-orders.ts",
-      "src": "const dueDate = due.toISOString().split(\"T\")[0];",
-      "reason": "money: invoice due date (+30 days from the UTC day) — needs the owner yes (money)"
-    },
-    {
       "file": "src/api/routes/inventory.ts",
       "src": "d.setDate(d.getDate() + 14);",
       "reason": "stock: 14-day shortage horizon (UTC day) — needs the owner yes (inventory)"

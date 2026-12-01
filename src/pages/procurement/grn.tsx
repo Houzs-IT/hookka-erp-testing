@@ -76,6 +76,7 @@ export function GRNFormDialog({
   const [itemEntries, setItemEntries] = useState<
     {
       poItemIndex: number;
+      poItemId: string | null;
       receivedQty: number;
       acceptedQty: number;
       rejectedQty: number;
@@ -120,6 +121,7 @@ export function GRNFormDialog({
           const remaining = Math.max(0, item.quantity - (item.receivedQty || 0));
           return {
             poItemIndex: idx,
+            poItemId: item.id ?? null,
             receivedQty: remaining,
             acceptedQty: remaining,
             rejectedQty: 0,

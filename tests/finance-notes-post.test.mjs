@@ -158,7 +158,7 @@ test("the routes: Post keeps the issue rules, Back to Draft reverses in one batc
   assert.match(dn, /inv && \(inv\.status === "DRAFT" \|\| inv\.status === "CANCELLED"\)/);
 });
 
-test("an invoice with an issued note is locked: no edit, no cancel, no price import, no void-and-reissue", () => {
+test("an invoice with an issued note is locked: no edit, no cancel, no price import", () => {
   const lock = read("src/api/lib/lock-helpers.ts");
   assert.match(lock, /const notes = await issuedNotesOnInvoice\(db, invoiceId\);\n\s*if \(notes\.length\) return issuedNotesLockMessage\("edit"/);
   assert.match(lock, /FROM credit_notes WHERE invoiceId = \? AND status IN \('APPROVED','POSTED'\)/);
@@ -168,7 +168,7 @@ test("an invoice with an issued note is locked: no edit, no cancel, no price imp
   // The price import moved to the shared importer (HK-0002): it reads the notes into the plan.
   assert.match(read("src/api/lib/doc-import-invoice.ts"), /notes: notesById\.get\(str\(r\.id\)\)/);
   assert.match(read("src/lib/doc-import/invoice.ts"), /invoiceNotes: meta\.notes,/);
-  assert.match(read("src/api/routes/delivery-orders.ts"), /noteLocked \|\|/);
+  // The DO void-and-reissue backfill that also checked noteLocked was deleted (BUG-2026-11-30-690).
   // The price import refuses a line whose invoice carries a note.
   const plan = planInvoicePriceImport(
     [{ lineId: "l-1", invoiceNo: "INV-1", exportedUnit: 100, base: 120 }],

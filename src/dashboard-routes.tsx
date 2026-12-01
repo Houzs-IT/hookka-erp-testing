@@ -51,6 +51,7 @@ const ProductionFolders = lazy(() => import('./pages/production/folders'))
 const ProductionFolderDetail = lazy(() => import('./pages/production/folder-detail'))
 const ProductionScan = lazy(() => import('./pages/production/scan'))
 const FGScan = lazy(() => import('./pages/production/fg-scan'))
+const NavigateToPoOwner = lazy(() => import('./pages/production/po-redirect'))
 
 // Delivery
 const Delivery = lazy(() => import('./pages/delivery'))
@@ -309,11 +310,12 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   { path: '/production/fibre', element: <S><ProductionDeptPage /></S> },
   { path: '/production/upholstery', element: <S><ProductionDeptPage /></S> },
   { path: '/production/packing', element: <S><ProductionDeptPage /></S> },
-  // /production/:id PO-detail route deleted (2026-04-26, user request).
-  // PO double-clicks now route directly to /sales/:salesOrderId — the SO
-  // page is the canonical place to track an order. Any stale link to
-  // /production/<pord-id> falls through to the dept routes above (which
-  // only match literal /production/<dept>) and then to the global 404.
+  // /production/:id PO-detail page deleted (2026-04-26, user request) — the
+  // SO page is the canonical place to track an order. Links to
+  // /production/<pord-id> still exist and rendered an EMPTY page (there is no
+  // global 404), so this redirects them to the owning SO / CO. Literal paths
+  // above outrank this dynamic one in React Router.
+  { path: '/production/:id', element: <S><NavigateToPoOwner /></S> },
 
   // Legacy redirects
   { path: '/production-test', element: <Navigate to="/production" replace /> },

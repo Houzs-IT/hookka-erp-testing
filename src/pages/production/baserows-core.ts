@@ -525,6 +525,7 @@ export const buildBaseRows = (
         // ISO timestamp the operator clicked the "Sent" tick. NULL =
         // not yet handed out; truthy = printed + given to the floor.
         distributedAt: jc.distributedAt ?? null,
+        distributedBy: jc.distributedBy ?? null,
         sent: jc.distributedAt ? "Yes" : "No",
         // Predicted fabric meters for FAB_CUT JCs, computed server-side
         // from bom_templates (see rowToMinimalJobCard in
