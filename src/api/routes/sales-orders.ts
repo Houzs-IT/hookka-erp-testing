@@ -35,9 +35,8 @@ import {
   loadLeadTimeSettings,
 } from "../lib/lead-times";
 import { loadAndValidatePOAlignment } from "../lib/po-alignment-validator";
-import { resolveCustomerPriceAsOf } from "./customer-products";
-import { resolveSoBasePriceSen } from "../../lib/so-base-price";
 import { runSofaComboPass } from "../lib/sofa-combo-pass";
+import { createLinePricer } from "../lib/line-pricer";
 import {
   snapItemToCatalog,
   loadProductCatalog,
@@ -2056,12 +2055,15 @@ app.post("/", async (c) => {
     // (BUG-2026-07-17-002). Only consulted for items that omit
     // specialOrderPriceSen — i.e. the scan-a-customer-PO paths. null degrades
     // to the static catalog in src/lib/pricing-options.ts.
-    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
+    // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
+    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);
     // Owner-editable divan / leg height price lists (2026-07-22). Same
     // one-read-per-order pattern, consulted only for items that omit the price
     // — i.e. the scan-a-customer-PO paths.
-    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customer.id);
+    // One memoised, tier-aware pricer for every line of this order.
+    const linePricer = createLinePricer(c.var.DB, customer.id, priceAsOf);
 
     // Build items — resolve product basePrice fallback
     const items = await Promise.all(
@@ -2106,55 +2108,19 @@ app.post("/", async (c) => {
         // product default. Only when NO customer price exists do we honour the
         // incoming price (a manual entry) and then the product default.
         // Service orders keep their own pricing (variant pricing suppressed).
-        let cpSeatHeightPrices: Array<{ height: string; priceSen: number }> | null = null;
-        let cpBasePrice: number | null = null;
-        const productIdForLookup = (item.productId as string) || resolvedProduct?.id || "";
-        if (!isServiceOrder && productIdForLookup && customer.id) {
-          try {
-            const cp = await resolveCustomerPriceAsOf(
-              c.var.DB,
-              productIdForLookup,
-              customer.id,
-              priceAsOf,
-            );
-            if (cp) {
-              cpBasePrice = cp.basePriceSen;
-              cpSeatHeightPrices = cp.seatHeightPrices ?? null;
-            }
-          } catch {
-            // Non-fatal: fall back to incoming / product-level pricing below.
-          }
-        }
-
+        // Tier-aware since BUG-2026-11-30-640: the fabric's price tier (read
+        // from fabric_trackings by the server, never asserted by the client)
+        // selects the (height, tier) seat cell and the bedframe Price 1/2/3,
+        // so the authoritative customer price no longer overwrites the tier
+        // price the create page computed. BUG-2026-11-30-647: when the customer
+        // has NO own price, a typed (non-zero) price beats the master price.
         if (!isServiceOrder && resolvedProduct) {
-          const seatHeight = String(item.seatHeight ?? "");
-          const matchSeat = (
-            list: Array<{ height: string; priceSen: number }> | null | undefined,
-          ): number | null =>
-            list && seatHeight
-              ? list.find((p) => p.height === seatHeight || p.height === `${seatHeight}"`)
-                  ?.priceSen ?? null
-              : null;
-          // Product-default seat-height price (parsed from the product's JSON).
-          let productSeatSen: number | null = null;
-          if (resolvedProduct.seatHeightPrices && seatHeight) {
-            try {
-              productSeatSen = matchSeat(
-                JSON.parse(resolvedProduct.seatHeightPrices) as Array<{
-                  height: string;
-                  priceSen: number;
-                }>,
-              );
-            } catch {
-              productSeatSen = null;
-            }
-          }
-          basePriceSen = resolveSoBasePriceSen({
+          basePriceSen = await linePricer.price({
+            productId: resolvedProduct.id || (item.productId as string) || "",
+            category: resolvedProduct.category || incomingItemCategory,
+            fabricCode: String(item.fabricCode ?? ""),
+            seatHeight: String(item.seatHeight ?? ""),
             incomingSen: incomingBasePrice,
-            customerSeatSen: matchSeat(cpSeatHeightPrices),
-            customerBaseSen: cpBasePrice,
-            productSeatSen,
-            productBaseSen: resolvedProduct.basePriceSen ?? 0,
           });
         }
 
@@ -2176,7 +2142,10 @@ app.post("/", async (c) => {
         const legPriceSen = resolveHeightPriceSen(
           item.legPriceSen as number | string | null | undefined,
           item.legHeightInches as number | string | null | undefined,
-          cfgHeightsForPricing.legHeights,
+          // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+          String(item.itemCategory ?? "") === "SOFA"
+            ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+            : cfgHeightsForPricing.legHeights,
           isServiceOrder,
         );
         // 2026-07-17 BUG FIX (BUG-2026-07-17-002 — under-billing, RM 8,060 over
@@ -2318,7 +2287,7 @@ app.post("/", async (c) => {
     // Combo discounts are SALES pricing — service-order lines keep the
     // operator-typed price untouched.
     if (!isServiceOrder) {
-      await runSofaComboPass(c.var.DB, customer.id, items, rawItems);
+      await runSofaComboPass(c.var.DB, customer.id, items, rawItems, priceAsOf);
     }
 
     // NOTE (owner 2026-06-11): NO RM0 gate here by explicit request — a line
@@ -3755,58 +3724,25 @@ app.put("/:id", async (c) => {
       // OCR back-door closure (BUG-001 fix): catalog wins on every PUT just
       // like POST. Loaded once here, reused for every line via snapItemToCatalog.
       const productByCodeForPut = await loadProductCatalog(c.var.DB);
-      // Pre-resolve the two per-line price lookups ONCE per distinct product
-      // instead of per line (was a 3N query storm on a multi-line SO edit).
-      // Safe-by-construction: customerId + priceAsOf are constant for this
-      // request, so resolveCustomerPriceAsOf(productId) is memoizable, and the
-      // products read is the same rows via one WHERE id IN (...). Values are
-      // byte-identical to the per-line path — only the query count changes.
-      const uniqProductIds = [
-        ...new Set(
-          rawItems.map((it) => (it.productId as string) || "").filter(Boolean),
-        ),
-      ];
-      const productMap = new Map<
-        string,
-        { basePriceSen: number | null; seatHeightPrices: unknown }
-      >();
-      if (uniqProductIds.length) {
-        const ph = uniqProductIds.map(() => "?").join(", ");
-        const prodRows = await c.var.DB.prepare(
-          `SELECT * FROM products WHERE id IN (${ph})`,
-        )
-          .bind(...uniqProductIds)
-          .all<{ id: string; basePriceSen: number | null; seatHeightPrices: unknown }>();
-        for (const r of prodRows.results ?? []) productMap.set(r.id, r);
-      }
-      const customerPriceMap = new Map<
-        string,
-        Awaited<ReturnType<typeof resolveCustomerPriceAsOf>>
-      >();
-      if (customerId && !mergedIsServiceOrder && uniqProductIds.length) {
-        await Promise.all(
-          uniqProductIds.map(async (pid) => {
-            try {
-              customerPriceMap.set(
-                pid,
-                await resolveCustomerPriceAsOf(c.var.DB, pid, customerId, priceAsOf),
-              );
-            } catch {
-              customerPriceMap.set(pid, null);
-            }
-          }),
-        );
-      }
+      // One memoised, tier-aware pricer for the whole edit: customerId +
+      // priceAsOf are constant for this request, so each distinct product /
+      // fabric is read once (was a 3N query storm before memoisation).
+      const linePricer = createLinePricer(
+        c.var.DB,
+        mergedIsServiceOrder ? null : customerId,
+        priceAsOf,
+      );
 
       // Same owner-editable specials list the POST path uses, read once per
       // request (BUG-2026-07-17-002). Needed on PUT too — without it, editing a
       // scanned SO would re-store the surcharge as 0.
-      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
+      // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customerId);
+      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customerId);
       // Ditto for the divan / leg height price lists (2026-07-22). Same
       // reasoning: an edit that omits the price must not zero a height that the
       // owner's list prices.
-      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customerId);
       const isServiceOrder = existing.isServiceOrder === true;
       const newItems = await Promise.all(rawItems.map(async (item, idx) => {
         const incomingBase = Number(item.basePriceSen) || 0;
@@ -3840,34 +3776,15 @@ app.put("/:id", async (c) => {
         // seeds from the master product) kept the MASTER price, and the invoice
         // copied it (BUG-35, Conts invoice). SOFA lines pass incoming=0 so they
         // still always re-derive (owner 2026-06-11, combo pass below).
+        // Tier-aware (BUG-2026-11-30-640) through the same pricer as POST.
         const productIdForLookup = (item.productId as string) || "";
         if (!mergedIsServiceOrder && productIdForLookup) {
-          const cp = customerPriceMap.get(productIdForLookup) ?? null;
-          const prod = productMap.get(productIdForLookup) ?? null;
-          let prodSeats: Array<{ height: string; priceSen: number }> = [];
-          if (Array.isArray(prod?.seatHeightPrices)) {
-            prodSeats = prod.seatHeightPrices as typeof prodSeats;
-          } else if (typeof prod?.seatHeightPrices === "string") {
-            try {
-              prodSeats = JSON.parse(prod.seatHeightPrices || "[]");
-            } catch {
-              prodSeats = [];
-            }
-          }
-          const matchSeat = (
-            list: Array<{ height: string; priceSen: number }> | null | undefined,
-          ): number | null =>
-            list && seatHeightForPrice
-              ? list.find(
-                  (p) => p.height === seatHeightForPrice || p.height === `${seatHeightForPrice}"`,
-                )?.priceSen ?? null
-              : null;
-          basePriceSen = resolveSoBasePriceSen({
+          basePriceSen = await linePricer.price({
+            productId: productIdForLookup,
+            category: String(item.itemCategory ?? ""),
+            fabricCode: String(item.fabricCode ?? ""),
+            seatHeight: seatHeightForPrice,
             incomingSen: isSofaLine ? 0 : incomingBase,
-            customerSeatSen: matchSeat(cp?.seatHeightPrices),
-            customerBaseSen: cp?.basePriceSen ?? null,
-            productSeatSen: matchSeat(prodSeats),
-            productBaseSen: Number(prod?.basePriceSen) || 0,
           });
         }
         // 2026-07-22 BUG FIX (under-billing, RM 12,455 across divan + leg):
@@ -3888,7 +3805,10 @@ app.put("/:id", async (c) => {
         const legPriceSen = resolveHeightPriceSen(
           item.legPriceSen as number | string | null | undefined,
           item.legHeightInches as number | string | null | undefined,
-          cfgHeightsForPricing.legHeights,
+          // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+          String(item.itemCategory ?? "") === "SOFA"
+            ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+            : cfgHeightsForPricing.legHeights,
           isServiceOrder,
         );
         // 2026-07-17 BUG FIX (BUG-2026-07-17-002 — under-billing, RM 8,060 over
@@ -4033,7 +3953,7 @@ app.put("/:id", async (c) => {
       // Combo discounts are SALES pricing — service-order lines keep the
       // operator-typed price untouched.
       if (!mergedIsServiceOrder) {
-        await runSofaComboPass(c.var.DB, customerId, newItems, rawItems);
+        await runSofaComboPass(c.var.DB, customerId, newItems, rawItems, priceAsOf);
       }
 
       // NOTE (owner 2026-06-11): NO RM0 gate on edit either — by explicit request.
