@@ -42,6 +42,7 @@ import { emitAudit } from "../lib/audit";
 import { capList } from "../lib/list-cap";
 import { mytYymm } from "../../lib/doc-number";
 import { docNoGuardStatements, withDocNoRetry } from "../lib/doc-no-guard";
+import { roundSen } from "../../lib/utils";
 
 const app = new Hono<Env>();
 
@@ -216,7 +217,7 @@ app.post("/", idempotent(), async (c) => {
     const type = body.type as AdjustmentType;
     const itemId = body.itemId as string;
     const qtyDelta = Number(body.qtyDelta);
-    const unitCostSen = Number(body.unitCostSen) || 0;
+    const unitCostSen = roundSen(Number(body.unitCostSen) || 0);
     const reason = body.reason as AdjustmentReason;
 
     // ---- validate ----
@@ -242,6 +243,14 @@ app.post("/", idempotent(), async (c) => {
           error:
             "reason must be one of FOUND/DAMAGED/COUNT_CORRECTION/WRITE_OFF/SERVICE_REPLACEMENT/OTHER",
         },
+        400,
+      );
+    }
+    // An RM stock-IN with no cost writes a 0-sen FIFO layer that later
+    // consumption values at zero. WIP/FG write no layer and have no cost source.
+    if (qtyDelta > 0 && type === "RM" && !(unitCostSen > 0)) {
+      return c.json(
+        { success: false, error: "Unit cost must be greater than 0 for a raw-material stock-in" },
         400,
       );
     }
