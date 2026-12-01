@@ -24,10 +24,14 @@ worker PIN token.
 | People tab | A second table, "Factory employees", every active worker grouped by department, with KPI count, last month and score. The office table is unchanged. |
 | A worker's card | The same card as Chee's (same lines, same "Set bonus & bands", same "Earns this month RM X"), plus one line under it: **"After attendance (24 of 26 days): RM Y — paid in Allowance"** (from the month's payslip; before the payslip exists it says the amount is worked out then). Department lines carry a "from Fabric Sewing" badge and a **Remove for this worker** link (per-worker exclusion). Office cards are unchanged. |
 
-Screenshots (demo data, local dev server, API answered by the real route code over an
-in-memory demo DB): `docs/screenshots/worker-kpi/` — `desktop-*` at 1366 px, `phone-*` at
-390 px: 1 assign by department, 2 People factory table, 3 dropdown with Factory groups,
-4 a worker's card. Re-create with `scripts/demo/worker-kpi-fixtures.mjs` then
+Screenshots: `docs/screenshots/worker-kpi/`, `desktop-*` at 1366 px and `phone-*` at 390 px,
+normal viewport captures on the local dev server. The API answers come from the real KPI routes
+over an in-memory demo DB (no database), using the owner's own case:
+1 Library "Who carries them" with ANN ticked under Factory · Fabric Sewing and Department
+efficiency scoped to Fabric Sewing, 2 People factory table, 3 ANN's card (RM 300, after attendance
+24 of 26 days RM 276.92), 4 Chee's card unchanged (85.7 → 50% band → RM 100), 5 ANN's My Pay with
+the KPI allowance next to her efficiency allowance, 6 ANN's payslip (KPI allowance RM 276.92,
+Allowance RM 138.46). Re-create with `scripts/demo/worker-kpi-fixtures.mjs` then
 `scripts/demo/worker-kpi-screens.mjs` (headers in each file).
 
 ## Identity design: who a KPI row is about

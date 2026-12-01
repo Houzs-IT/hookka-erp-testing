@@ -31,41 +31,34 @@ const depts = [
   { code: "FAB_SEW", name: "Fabric Sewing", isProduction: true, sequence: 2 },
   { code: "UPHOLSTERY", name: "Upholstery", isProduction: true, sequence: 5 },
 ];
-const names = {
-  UPHOLSTERY: ["Ahmad Faiz", "Bala Kumar", "Chong Wei", "Danial Hakim", "Eko Prasetyo"],
-  FAB_SEW: ["Farah Aina", "Gita Rani", "Hui Min"],
-  FAB_CUT: ["Imran Shah", "Jasmin Tan"],
-};
-const workers = [];
-let n = 1;
-for (const [code, list] of Object.entries(names)) {
-  for (const name of list) {
-    workers.push({ id: `W${n}`, name, empNo: `E${String(n).padStart(3, "0")}`, departmentCode: code, status: "ACTIVE", joinDate: "2025-03-01", resignedAt: null });
-    n++;
-  }
-}
+// The owner's real case (2026-12-02): ANN, EMP-004, Fabric Sewing, an
+// "Operator Leader", given the same Department efficiency KPI as Chee.
+const workers = [
+  ["W-ANN", "ANN", "EMP-004", "FAB_SEW", "Operator Leader"],
+  ["W-FARAH", "Farah Aina", "EMP-011", "FAB_SEW", "Operator"],
+  ["W-GITA", "Gita Rani", "EMP-012", "FAB_SEW", "Operator"],
+  ["W-HUI", "Hui Min", "EMP-013", "FAB_SEW", "Operator"],
+  ["W-AHMAD", "Ahmad Faiz", "EMP-021", "UPHOLSTERY", "Operator"],
+  ["W-BALA", "Bala Kumar", "EMP-022", "UPHOLSTERY", "Operator"],
+  ["W-IMRAN", "Imran Shah", "EMP-031", "FAB_CUT", "Operator"],
+].map(([id, name, empNo, departmentCode, position]) => ({
+  id, name, empNo, departmentCode, position, status: "ACTIVE", joinDate: "2024-05-01", resignedAt: null,
+}));
 const asg = [
-  { userId: "u-chee", kpiKey: "customer_delivery_date", target: 0, weight: 40, isActive: true },
-  { userId: "u-chee", kpiKey: "problems_caught_early", target: 100, weight: 20, isActive: true },
-  // Upholstery as a department: four KPIs for everyone, now and later.
-  { userId: "dept:UPHOLSTERY", kpiKey: "worker_efficiency", target: 100, weight: 40, isActive: true },
-  { userId: "dept:UPHOLSTERY", kpiKey: "worker_attendance", target: 100, weight: 20, isActive: true },
-  { userId: "dept:UPHOLSTERY", kpiKey: "worker_quality", target: 0, weight: 20, isActive: true },
-  { userId: "dept:UPHOLSTERY", kpiKey: "worker_supervisor_rating", target: 100, weight: 20, isActive: true },
-  // Overrides: Ahmad carries efficiency at a higher weight; Eko is excluded from attendance.
-  { userId: "worker:W1", kpiKey: "worker_efficiency", target: 100, weight: 50, isActive: true },
-  { userId: "worker:W5", kpiKey: "worker_attendance", target: 100, weight: 0, isActive: false },
-  // Sewing: one worker set individually.
-  { userId: "worker:W6", kpiKey: "worker_attendance", target: 100, weight: 50, isActive: true },
+  // Chee, as the owner set her up: Department efficiency on Upholstery.
+  { userId: "u-chee", kpiKey: "department_efficiency", target: 100, weight: 100, isActive: true, scope: "UPHOLSTERY" },
+  // ANN: the same KPI on her own department.
+  { userId: "worker:W-ANN", kpiKey: "department_efficiency", target: 100, weight: 100, isActive: true, scope: "FAB_SEW" },
 ].map((a) => ({ scope: null, orgId: "hookka", ...a }));
-const ratings = [
-  { userId: "u-chee", period: PERIOD, kpiKey: "problems_caught_early", score: 72, note: "Raised the fabric shortage early" },
-  { userId: "worker:W1", period: PERIOD, kpiKey: "worker_supervisor_rating", score: 85, note: "Covered the sewing line for two days" },
-  { userId: "worker:W2", period: PERIOD, kpiKey: "worker_supervisor_rating", score: 66, note: "Steady month" },
-];
+const ratings = [];
 const settings = [
-  { userId: "worker:W1", payoutMode: "MONTHLY_CASH", payoutAmountSen: 30000, payoutBands: "[]" },
+  // Chee: RM 200, 85+ → 50%, 90+ → 100% (owner's screenshot).
+  { userId: "u-chee", payoutMode: "MONTHLY_CASH", payoutAmountSen: 20000, payoutBands: JSON.stringify([{ minScore: 90, payPct: 100 }, { minScore: 85, payPct: 50 }]) },
+  // ANN: RM 300 on the standard ladder.
+  { userId: "worker:W-ANN", payoutMode: "MONTHLY_CASH", payoutAmountSen: 30000, payoutBands: "[]" },
 ];
+// ANN's November payslip: 26 working days, 2 absent.
+const payslipRows = [{ employeeId: "W-ANN", period: PERIOD, status: "DRAFT", workingDays: 26, absentDays: 2 }];
 
 // November 2026 working days (Mon–Sat), punches for Upholstery + Sewing.
 const days = [];
@@ -86,12 +79,15 @@ workers.forEach((w, wi) => {
   const hours = whe.filter((r) => r.workerId === w.id).reduce((s, r) => s + r.hours, 0);
   prodMin.set(w.id, Math.round(hours * 60 * (0.78 + ((wi * 7) % 25) / 100)));
 });
-const qc = [
-  { result: "FAIL", pic1Id: "W2", pic2Id: null },
-  { result: "PASS", pic1Id: "W1", pic2Id: "W2" },
-  { result: "PASS", pic1Id: "W1", pic2Id: null },
-  { result: "FAIL", pic1Id: "W4", pic2Id: "W3" },
-];
+// Job cards for the month: Fabric Sewing produces above its clocked time,
+// Upholstery about 86% of it (Chee's 85.8 band in the owner's screenshot).
+const factor = { FAB_SEW: 1.05, UPHOLSTERY: 0.858, FAB_CUT: 0.9 };
+const jobCards = whe.map((r, k) => ({
+  id: `J${k}`, departmentCode: r.departmentCode, pic1Id: r.workerId, pic2Id: null, completedDate: r.date,
+  estMinutes: Math.round(r.hours * 60 * (factor[r.departmentCode] ?? 1)),
+  actualMinutes: Math.round(r.hours * 60 * (factor[r.departmentCode] ?? 1)), wipQty: 1,
+}));
+const qc = [];
 
 function makeDb() {
   const map = new Map(asg.map((a) => [`${a.userId}|${a.kpiKey}`, a]));
@@ -110,6 +106,9 @@ function makeDb() {
           if (/FROM workers WHERE id = \?/.test(s)) return workers.find((w) => w.id === b[0]) ?? null;
           if (/FROM kpi_user_settings WHERE userId = \?/.test(s)) return pay.get(b[0]) ?? null;
           if (/FROM kpi_manual_ratings/.test(s)) return rate.get(`${b[1]}|${b[0]}|${b[2]}`) ?? null;
+          if (/SELECT status, workingDays, absentDays FROM payslips/.test(s)) {
+            return payslipRows.find((x) => x.employeeId === b[0] && x.period === b[1]) ?? null;
+          }
           return null;
         },
         async all() {
@@ -132,7 +131,9 @@ function makeDb() {
           if (/FROM attendance_records WHERE org_id = \?/.test(s)) return { results: attendance };
           if (/FROM qc_inspections q JOIN job_cards j/.test(s)) return { results: qc };
           if (/FROM working_hour_entries/.test(s)) return { results: whe };
+          if (/SELECT id, department_code FROM workers/.test(s)) return { results: workers };
           if (/production_minutes/i.test(s)) return { results: [...prodMin.entries()].map(([workerId, productionMinutes]) => ({ workerId, productionMinutes })) };
+          if (/FROM job_cards/.test(s)) return { results: jobCards };
           if (/FROM users WHERE role IS NOT NULL/.test(s)) return { results: users };
           return { results: [] };
         },
@@ -164,13 +165,15 @@ const out = {
   "kpi-people": await get(`/api/kpi/people?period=${PERIOD}`),
   "kpi-people-workers": await get(`/api/kpi/people/workers?period=${PERIOD}`),
   "kpi-workers": await get(`/api/kpi/workers`),
-  "kpi-worker-W1": await get(`/api/kpi/workers/W1?period=${PERIOD}`),
-  "kpi-worker-W5": await get(`/api/kpi/workers/W5?period=${PERIOD}`),
+  "kpi-worker-W-ANN": await get(`/api/kpi/workers/W-ANN?period=${PERIOD}`),
   "kpi-user-chee": await get(`/api/kpi/users/u-chee?period=${PERIOD}`),
   users: { success: true, data: users },
   departments: { success: true, data: depts },
 };
 for (const [k, v] of Object.entries(out)) writeFileSync(join(outDir, `${k}.json`), JSON.stringify(v, null, 2));
 console.log(`wrote ${Object.keys(out).length} fixtures to ${outDir}`);
-console.log("W1 card:", out["kpi-worker-W1"].data.lines.map((l) => `${l.key}=${l.actual} (${l.source}) ${l.evidence}`).join("\n  "));
-console.log("W1 score", out["kpi-worker-W1"].data.score, "earnedSen", out["kpi-worker-W1"].data.payout.earnedSen);
+const ann = out["kpi-worker-W-ANN"].data;
+console.log("ANN card:", ann.lines.map((l) => `${l.key}=${l.actual} ${l.evidence}`).join(" | "));
+console.log("ANN score", ann.score, "earnedSen", ann.payout.earnedSen, "afterAttendance", JSON.stringify(ann.afterAttendance));
+const chee = out["kpi-user-chee"].data;
+console.log("Chee score", chee.score, "earnedSen", chee.payout.earnedSen);

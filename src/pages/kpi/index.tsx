@@ -638,7 +638,7 @@ export default function KpiPage() {
                                 {a.excluded?.length ? ` (excluded: ${a.excluded.map((e) => e.name).join(", ")})` : ""}
                               </span>
                             )}
-                            {a.subjectType === "WORKER" && a.departmentName && (
+                            {a.subjectType === "WORKER" && a.departmentName && !a.scope && (
                               <span className="ml-1 opacity-70">· {a.departmentName}</span>
                             )}
                             {a.scope && <span className="ml-1 text-[#8A8178]">· {scopeLabel(a.scope, k.key)}</span>}
