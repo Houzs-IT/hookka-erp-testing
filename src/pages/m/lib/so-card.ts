@@ -135,16 +135,18 @@ export function soShortDate(day: string): string {
   return mon ? `${Number(m[3])} ${mon}` : "";
 }
 
-export type SoCountdownTone = "soon" | "normal";
+export type SoCountdownTone = "soon" | "late" | "normal";
 
 /**
  * Display-only countdown to Expected DD (hookkaExpectedDD, our internal estimate),
  * both dates "YYYY-MM-DD", whole days by UTC maths so DST never shifts a day.
  *   today       → "Due today"
  *   1–7 days    → "In 1 day" / "In N days"
- *   anything else (past, >7 days, no date, other status) → "" (nothing shown).
- * Tone "soon" (amber) exactly when a label shows. It never says "late": real
- * lateness is judged against the customer delivery date elsewhere.
+ *   past        → "1 day late" / "N days late", tone "late" (red)
+ *   anything else (>7 days, no date, other status) → "" (nothing shown).
+ * Owner 2026-12-01 (mobile QA M2, BUG-2026-12-01-648): lateness is judged on the
+ * Hookka Expected DD, the date the card shows — 61 open orders were past it and
+ * looked normal. Only the countdown statuses (still on Hookka's floor) can be late.
  */
 export function soCountdown(
   expected: string,
@@ -159,6 +161,7 @@ export function soCountdown(
   if (!COUNTDOWN_STATUSES.has(String(status).toUpperCase())) return { text: "", tone: "normal", days };
   if (days === 0) return { text: "Due today", tone: "soon", days };
   if (days >= 1 && days <= 7) return { text: `In ${days} ${days === 1 ? "day" : "days"}`, tone: "soon", days };
+  if (days < 0) return { text: `${-days} ${days === -1 ? "day" : "days"} late`, tone: "late", days };
   return { text: "", tone: "normal", days };
 }
 

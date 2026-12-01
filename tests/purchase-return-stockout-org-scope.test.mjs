@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// BUG-2026-11-30-651: confirming a purchase return in one org must move only
+// BUG-2026-11-30-691: confirming a purchase return in one org must move only
 // that org's raw-material stock, even when another org has the same item code
 // (raw_materials.itemCode is not unique: raw-materials.ts drops the index).
 // Runs the real applyPurchaseReturnStockOut against a small in-memory book.

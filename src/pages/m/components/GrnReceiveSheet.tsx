@@ -52,16 +52,17 @@ export function GrnReceiveSheet({ open, poId, onClose, onSubmit }: Props) {
 
   const confirm = async () => {
     if (busy) return;
-    // PO-linked GRN lines key to PO lines by INDEX (backend grn.ts: grn_items
-    // .poItemIndex → purchase_order_items ORDER BY id). Send poItemIndex + qtys;
+    // PO-linked GRN lines key to PO lines by id (poItemId), with poItemIndex as
+    // the legacy fallback (backend grn.ts resolvePoItem). Send both + qtys;
     // the backend looks up material/price from the PO line — matches the desktop
     // receive form (procurement/grn/create.tsx). poItemIndex is the ORIGINAL
     // index (kept before filtering out the zero lines).
     const lines = items
-      .map((_it, i) => ({ poItemIndex: i, q: qtyFor(i, items[i]) }))
+      .map((it, i) => ({ poItemIndex: i, poItemId: it.id ? String(it.id) : null, q: qtyFor(i, items[i]) }))
       .filter((x) => x.q > 0)
-      .map(({ poItemIndex, q }) => ({
+      .map(({ poItemIndex, poItemId, q }) => ({
         poItemIndex,
+        poItemId,
         receivedQty: q,
         acceptedQty: q,
         rejectedQty: 0,

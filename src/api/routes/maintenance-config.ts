@@ -24,7 +24,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, hasPermission } from "../lib/rbac";
+import { blankSurcharges } from "./kv-config";
 import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
@@ -129,9 +130,13 @@ app.get("/resolved", async (c) => {
   if (resolved.config === null && resolved.effectiveFrom === null) {
     return c.json({ success: true, data: null });
   }
+  // Same redaction as GET /api/kv-config/variants-config[:customerId]: a role
+  // without product-pricing:read gets the options, every surcharge amount
+  // zeroed (BUG-2026-11-30-619 — the dated copy served here leaked them).
+  const canSeePrices = await hasPermission(c, "product-pricing", "read");
   return c.json({
     success: true,
-    data: resolved.config,
+    data: canSeePrices ? resolved.config : blankSurcharges(resolved.config),
     effectiveFrom: resolved.effectiveFrom,
     hasPendingPriceChange: resolved.hasPendingPriceChange,
     pendingEffectiveFrom: resolved.pendingEffectiveFrom,
@@ -153,13 +158,14 @@ app.get("/history", async (c) => {
     .bind(scope)
     .all<Row>();
   const today = todayIso();
+  const canSeePrices = await hasPermission(c, "product-pricing", "read");
   const data = (res.results ?? []).map((r) => {
     let parsed: unknown = null;
     try { parsed = JSON.parse(r.config); } catch { /* keep null */ }
     return {
       id: r.id,
       scope: r.scope,
-      config: parsed,
+      config: canSeePrices ? parsed : blankSurcharges(parsed),
       effectiveFrom: r.effectiveFrom,
       notes: r.notes ?? "",
       createdAt: r.createdAt,

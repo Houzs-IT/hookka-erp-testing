@@ -1052,7 +1052,9 @@ app.get("/", async (c) => {
 //     already exists (0119), so this is one index seek.
 //   • linkedGRNs — the PI stores grn_id (the GRN it was raised from), which is
 //     a FORWARD key, but the PI page had no way to resolve it to a document, so
-//     it downloaded the ENTIRE /api/grn list and matched client-side.
+//     it downloaded the ENTIRE /api/grn list and matched client-side. It also
+//     lists GRNs reached through the lines' grn_item_id and the PI's own
+//     auto-receipt ("grn-pi-<piId>"), which never set grn_id.
 // Same `Promise.all` + `linkedX` shape as sales-orders.ts GET /:id.
 // ---------------------------------------------------------------------------
 // GET /api/purchase-invoices/auto-grn-preview?from=YYYY-MM-DD — read-only:
@@ -1131,16 +1133,20 @@ app.get("/:id", async (c) => {
       }));
     })(),
     (async () => {
-      // grn_id is nullable + only set on GRN-sourced PIs. Skip the query
-      // entirely when absent rather than scanning for a NULL match.
-      if (!projected.grnId) return [];
+      // grn_id is set only on PIs raised from a GRN. A PI-first receipt
+      // ("grn-pi-<piId>", pi-auto-grn.ts) never sets it; that link lives on the
+      // lines (grn_item_id) or in the id itself, so read all three.
       const res = await db
         .prepare(
           `SELECT id, grnNumber, status, receiveDate, totalAmount
              FROM grns
-            WHERE id = ?`,
+            WHERE id = ? OR id = 'grn-pi-' || CAST(? AS TEXT)
+               OR id IN (SELECT gi.grnId FROM grn_items gi
+                           JOIN purchase_invoice_items pii ON pii.grn_item_id = CAST(gi.id AS TEXT)
+                          WHERE pii.pi_id = ?)
+            ORDER BY grnNumber`,
         )
-        .bind(projected.grnId)
+        .bind(projected.grnId || "", id, id)
         .all<{
           id: string;
           grnNumber: string | null;

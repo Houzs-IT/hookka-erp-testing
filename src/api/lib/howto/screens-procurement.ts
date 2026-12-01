@@ -192,9 +192,9 @@ export const SCREENS: ScreenEntry[] = [
       {
         label: "Cancel PO",
         kind: "button",
-        does: "On SUBMITTED / CONFIRMED / PARTIAL_RECEIVED POs: asks for a reason of at least 10 characters (Keep PO backs out) and sets status CANCELLED.",
+        does: "On SUBMITTED / CONFIRMED / PARTIAL_RECEIVED POs with no posted GRN: asks for a reason of at least 10 characters (Keep PO backs out) and sets status CANCELLED. Hidden once a GRN is posted (the server refuses it); use Close PO instead.",
         permission: "purchase-orders:update",
-        sideEffects: "The reason is appended to the PO notes. Stock already received from posted GRNs is NOT reversed.",
+        sideEffects: "The reason is appended to the PO notes.",
       },
       { label: "Show", kind: "toggle", does: "Three-Way Match card: Show / Hide the PO vs GRN vs invoice line comparison with variances." },
     ],

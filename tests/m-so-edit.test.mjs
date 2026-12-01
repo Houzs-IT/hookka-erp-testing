@@ -185,12 +185,13 @@ test("editSalesOrderSpec no longer rebuilds lines from the narrow field list", (
 test("the order screen saves through the same checks as desktop: blockers, PUT whole order, read-back", () => {
   const sheet = read("screens/so/SoEditSheet.tsx");
   assert.match(sheet, /soEditBlockers\(header, items\)/);
-  assert.match(sheet, /soEditBody\(header, items, overrideToken\)/);
+  assert.match(sheet, /soEditBody\(header, items, overrideToken, soExpectedUpdatedAt\(doc\)\)/);
   assert.match(sheet, /method: "PUT"/);
   assert.match(sheet, /verifiedSave</);
   assert.match(sheet, /formatMismatchError/);
   const detail = read("screens/SalesOrderDetail.tsx");
   assert.match(detail, /<SoEditSheet/);
-  assert.match(detail, /<SalesOrderActionBar\s+plan=\{plan\}/);
-  assert.doesNotMatch(detail, /\{wide \? \(\s*<>\s*<SalesOrderActionBar/, "the bar is not wide-only any more");
+  // Owner 2026-12-01: the status actions (Edit among them) are rows in the ⋯ sheet, not a floating bar.
+  assert.match(detail, /edit: actions\.openEdit,/);
+  assert.doesNotMatch(detail, /<SalesOrderActionBar/);
 });

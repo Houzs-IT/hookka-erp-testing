@@ -96,7 +96,7 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `ThreeWayMatchPanel` | `src/pages/procurement/detail.tsx:1510` | PO↔GRN↔PI variance panel (derived) |
 | `app.post("/")` (PO create) | `src/api/routes/purchase-orders.ts:545` | PO create; `body.status` verbatim |
 | `app.put("/:id")` (PO edit) | `src/api/routes/purchase-orders.ts:885` | PO edit + status lifecycle |
-| `ensurePendingMigrations` (PO) | `src/api/routes/purchase-orders.ts:1242` | Runtime column self-apply |
+| `ensurePendingMigrations` (PO) | `src/api/routes/purchase-orders.ts:1260` | Runtime column self-apply |
 | `buildGRNStockStatements` | `src/api/routes/grn.ts:583` | Stock + cost_ledger statements for the post's own batch (T-006 R3) |
 | `buildPoReceiptStatements` | `src/api/routes/grn.ts:1030` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
 | `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:723` | Compensating DELTA for POSTED-line edit |
@@ -136,6 +136,7 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 - **Migrations are inert** unless self-applied at runtime (`ensurePendingMigrations`/`ensureGrnMigrations`/`ensurePiMigrations` — `ALTER … ADD COLUMN IF NOT EXISTS`). **New columns = snake_case** + a `column-rename-map.json` entry or the route silently 400s; read dual-keyed `r.camelCase ?? r.snake_case`.
 - **OCR (`scan-supplier.ts`) is a catalog-snap back-door** — verify status-snap before trusting OCR-written prices.
 - **PO / PI PDF free text is cleaned before printing (FE batch A 2026-11-09).** `generate-purchase-order-pdf.ts` and `generate-purchase-invoice-pdf.ts` pass header values, supplier details, line code / SKU / description / unit and the notes / remarks through `pdfText` / `pdfTextOr` (`src/lib/pdf-text.ts`) — no "null" or ragged whitespace on a supplier's copy; layouts unchanged. Purchase Return delete (`purchase-returns/index.tsx`) now checks `res.ok` and shows the server's reason. Quantity inputs on PO create / detail, GRN create / detail and PI detail carry `inputMode`. Test: `tests/fe-quality-batch-a.test.mjs`.
+- **A purchase return can have no PI / GRN in the ERP (owner 2026-11-30, old POs and invoices not in the ERP).** `POST /api/purchase-returns` with `manual: true` + `supplierId` (this org) + `oldDocRef` (kept in `pi_no`; `purchase_invoice_id` and `grn_id` stay empty). `resolveManualReturnLines` (`purchase-return-create.ts`) requires each line's material in this org's `raw_materials` and a typed unit cost > 0, and drops source-line ids, so there is no qty cap. It is stock-only like a GRN return (owner: "no need PI, standard GR"): Confirm takes stock out FIFO; `issuePurchaseReturnDebitNote` refuses it. No migration. Tests: `tests/purchase-return-no-invoice.test.mjs`.
 
 ## Common tasks (mini-playbook)
 - **Add a field to a PO/GRN/PI** → snake_case column + runtime `ALTER … ADD COLUMN IF NOT EXISTS` in the route's `ensure*Migrations` before the first write; add a `column-rename-map.json` entry; persist in POST/PUT; surface in the `rowTo*` mapper; render in the page. Read dual-keyed.

@@ -11,8 +11,10 @@
 //                          history overlays both honor `asOf`)
 //   - sofaCombos          (newest sofa_combo_rules row per (baseModel,
 //                          componentSizes, fabricTier, customerId) where
-//                          effectiveFrom <= asOf; customer-scoped wins over
-//                          company-wide for the same shape)
+//                          effectiveFrom <= asOf; a company-wide row is
+//                          dropped when SO pricing would never apply it to
+//                          this customer (isMasterComboShadowed), and only
+//                          shown for base models the customer is assigned)
 //   - maintenanceConfig   (master + customer override resolved via
 //                          maintenance-config's resolveMaintenanceConfigAsOf)
 //
@@ -25,6 +27,7 @@ import type { Env } from "../worker";
 import { resolveCustomerPricesAsOfBatch } from "./customer-products";
 import { resolveMaintenanceConfigAsOf } from "./maintenance-config";
 import { todayYmdMY } from "../../lib/utils";
+import { isMasterComboShadowed } from "../lib/sofa-combo";
 
 const app = new Hono<Env>();
 
@@ -69,6 +72,14 @@ type SofaComboRow = {
   customerName: string | null;
   effectiveFrom: string;
 };
+
+/** First value that is a non-blank string (trimmed), else null. */
+export function firstFilled(...vals: Array<string | null | undefined>): string | null {
+  for (const v of vals) {
+    if (typeof v === "string" && v.trim() !== "") return v.trim();
+  }
+  return null;
+}
 
 function parseJson<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
@@ -115,13 +126,15 @@ app.get("/", async (c) => {
     .bind(customerId)
     .first<DeliveryHubRow>();
 
+  // Hubs are saved with "" for an empty field (customers.ts PUT), so `??`
+  // alone let a blank hub email hide the customer's real one (BUG-632).
   const customerOut = {
     id: cust.id,
     code: cust.code,
     name: cust.name,
-    address: hub?.address ?? cust.companyAddress ?? null,
-    phone: hub?.phone ?? cust.phone ?? null,
-    email: hub?.email ?? cust.email ?? null,
+    address: firstFilled(hub?.address, cust.companyAddress),
+    phone: firstFilled(hub?.phone, cust.phone),
+    email: firstFilled(hub?.email, cust.email),
   };
 
   // ---------------------------------------------------------------
@@ -209,20 +222,30 @@ app.get("/", async (c) => {
     const k = `${scope}|${r.baseModel}|${r.componentSizes}|${r.fabricTier}`;
     if (!newestByScopedKey.has(k)) newestByScopedKey.set(k, r);
   }
-  // Second pass: collapse customer-vs-master for the same shape — customer
-  // wins. Key is shape only.
-  const finalByShape = new Map<string, SofaComboRow>();
-  for (const r of newestByScopedKey.values()) {
-    const shapeKey = `${r.baseModel}|${r.componentSizes}|${r.fabricTier}`;
-    const existing = finalByShape.get(shapeKey);
-    if (!existing) {
-      finalByShape.set(shapeKey, r);
-    } else if (existing.customerId === null && r.customerId !== null) {
-      finalByShape.set(shapeKey, r);
-    }
-  }
+  // Second pass: keep every customer rule; keep a master rule only when SO
+  // pricing could actually apply it to this customer. The old pass only let a
+  // customer rule supersede a master on an EXACT tier match, but SO ranks
+  // customer+tier > customer+ANY > master+tier > master+ANY — so a customer
+  // ANY rule left the master P1/P2/P3 rows printed at prices no order would
+  // ever charge (BUG-2026-11-30-631). Same ranking helper as applySofaCombos.
+  //
+  // Master rows are also limited to base models the customer is assigned —
+  // the same rule the Sofa Combos panel uses (sofa-combos.ts
+  // includeApplicableMaster) — so "All models" doesn't list combos for models
+  // the customer never buys (BUG-2026-11-30-635).
+  const assignedBaseModels = new Set(
+    cpRows.map((r) => (r.productCode || "").split("-")[0]).filter(Boolean),
+  );
+  const scoped = Array.from(newestByScopedKey.values());
+  const customerRules = scoped.filter((r) => r.customerId !== null);
+  const finalRows = scoped.filter(
+    (r) =>
+      r.customerId !== null ||
+      (assignedBaseModels.has(r.baseModel) &&
+        !isMasterComboShadowed(r, customerRules, customerId)),
+  );
 
-  const sofaCombosOut = Array.from(finalByShape.values())
+  const sofaCombosOut = finalRows
     .map((r) => ({
       id: r.id,
       baseModel: r.baseModel,
