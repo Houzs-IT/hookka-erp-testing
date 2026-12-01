@@ -45,6 +45,7 @@
 //   • card: icon tile, SO number + dot pill, 2-line customer, PO / Cust SO chips,
 //     Expected DD tag + countdown; no progress bar (the row has no such field).
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -798,7 +799,7 @@ function PhoneSoCard({
   onClick: () => void;
 }) {
   const { pressed, handlers } = usePressed();
-  const code = str(r, "companySO", "companySOId", "company_so", "company_so_id") || "—";
+  const code = soNumber(r) || "—";
   const customer = str(r, "customerName") || "—";
   const refs = soRefChips(r);
   const expected = dateOnly(r, "hookkaExpectedDD");

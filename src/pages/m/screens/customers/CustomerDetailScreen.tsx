@@ -8,6 +8,7 @@
 // Tapping a hub still opens the existing Edit Hub form (hubFormSpec).
 // Visual-only changes: no "⋯" menu, stacked credit rows, wrapping values.
 // ===========================================================================
+import { soNumber } from "../../lib/so-number";
 import { todayYmdMY } from "@/lib/utils";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -141,7 +142,7 @@ function CustomerDetail({ id }: { id: string }) {
     const st = str(s, "status");
     const rid = str(s, "id", "companySO");
     return {
-      id: rid, code: str(s, "companySO", "companySOId") || "—", status: titleCase(st), tone: soTone(st),
+      id: rid, code: soNumber(s) || "—", status: titleCase(st), tone: soTone(st),
       sub: `Ordered ${shortDate(dateOnly(s, "companySODate")) || "—"}`, amount: money(num(s, "totalSen")),
       href: `/m/sales/${encodeURIComponent(rid)}`,
     };
