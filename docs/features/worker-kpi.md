@@ -1,5 +1,7 @@
 # KPIs for factory employees, by department
 
+> **Last verified: 2026-12-02** on branch `feat/worker-kpi` (to main).
+
 Branch `feat/worker-kpi`, 2026-12-01. **Needs the owner's approval before merge.**
 
 ## What and why
