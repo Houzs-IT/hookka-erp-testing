@@ -255,7 +255,7 @@ test("every handler that completes cards for a worker checks before the first wr
     assert.ok(body.indexOf("checkIssueHandover(") < body.indexOf("finishIssueHandover("), route);
     assert.doesNotMatch(body, /departmentCode === "FAB_SEW"\)\s*\{\s*(cardSewingScope|sewingHandover)/, route);
     const check = body.indexOf("checkIssueHandover(");
-    const firstWrite = route === "scan-complete" ? body.indexOf("// Fill the piece slot(s).") : body.search(/UPDATE piece_pics SET (pic1Id|pic2Id)/);
+    const firstWrite = route === "scan-complete" ? body.indexOf("// Fill the piece slot(s).") : body.search(/claimPieceSlot\(/);
     assert.ok(check < firstWrite, `${route} checks before the first piece write`);
     const pending = body.indexOf('issueHandover.kind === "awaiting-approval"');
     assert.ok(pending > check && pending < firstWrite, `${route} parks a worker scan for approval before the first piece write`);

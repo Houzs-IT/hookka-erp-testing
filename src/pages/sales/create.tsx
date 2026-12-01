@@ -49,6 +49,7 @@ import {
 import { RepairScopePicker, RepairScopeBadge } from "@/components/sales/repair-scope-picker";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 
 type SeatHeightTier = { height: string; priceSen: number };
 
@@ -698,6 +699,10 @@ function CreateSalesOrderPage() {
   // In-app leave (menu, link, Back, phone swipe) asks too, not only tab close
   // (review pass 2 H3-1 / C2-2). The redirects after a save call allowNext().
   const navGuard = useNavGuard(isDirty, "This sales order is not saved. Leave without saving?");
+  // One key per save attempt, held across a lost response so Save again replays
+  // the same SO instead of creating a second one; the chained /confirm derives
+  // `${key}-confirm` so the whole create->confirm flow is one attempt.
+  const soIdem = useIdempotencyKey();
 
   // Form draft — auto-save the in-progress form to localStorage every 500ms
   // (debounced inside the hook). If the user navigates away mid-edit and
@@ -1834,12 +1839,6 @@ function CreateSalesOrderPage() {
     // returns a body the JSON parse still accepts, so without checking
     // res.ok the "success" branch could fire on an error response and the
     // user would navigate to a detail page for a SO that was never created.
-    // Sprint 3 #4 — idempotency. A network blip on submit could leave the
-    // user uncertain whether the SO was created. Send a UUID so a retry
-    // returns the cached response instead of creating a duplicate. Same
-    // key reused for the chained /confirm call so a retry of the whole
-    // flow short-circuits both POSTs.
-    const idemKey = crypto.randomUUID();
     // Apply combo discount before submit by reducing each affected line's
     // basePriceSen proportionally. Final stored line totals add up to the
     // combo's negotiated total — downstream invoicing/COGS reads correct
@@ -1878,119 +1877,122 @@ function CreateSalesOrderPage() {
       );
     }
     try {
-      // Strip the client-only `_uid` so the server contract is unchanged.
-      const itemsForServer = itemsAfterCombo.map((it) => {
-        const { _uid: _drop, ...rest } = it;
-        void _drop;
-        return rest;
-      });
-      const res = await fetch("/api/sales-orders", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": idemKey,
-        },
-        body: JSON.stringify({
-          customerId, customerPOId, customerSOId, reference,
-          // BUG hub-vanishes (2026-07-28): the operator's picked hub was held in
-          // `deliveryHubId` but never sent — so every created SO lost its hub and
-          // the create->confirm chain landed a hub-less order. Send it; the server
-          // resolves the hub (and derives customer_state from it).
-          deliveryHubId,
-          companySODate, customerDeliveryDate, hookkaExpectedDD, notes,
-          // Multi-Company Phase 2 — company this SO is booked under.
-          salesOrgCode,
-          items: itemsForServer,
-          status,
-          // 0134 — flips the new SO into a Service Order (SV-YYMM-NNN
-          // prefix + is_service_order = TRUE) when the operator came
-          // from /service-order/create.
-          isServiceOrder: isServiceOrderMode,
-          // 0165 — case linkage when hydrated via ?fromCase: the created SV
-          // order lands on the case's "Service Orders" panel.
-          caseId: isServiceOrderMode && linkedCase ? linkedCase.id : undefined,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; warning?: string; data?: { id?: string; companySOId?: string } };
-
-      if (!res.ok || !data.success) {
-        setSaving(false);
-        toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
-        return;
-      }
-      invalidateCachePrefix("/api/sales-orders");
-      invalidateCachePrefix("/api/production-orders");
-      const newId = data.data?.id;
-      const newSoNumber = data.data?.companySOId || "";
-
-      // POST / always persists as DRAFT. If the user clicked "Create Order"
-      // (CONFIRMED branch), immediately fire /confirm to run the BOM
-      // guard + PO cascade -> the server lands the SO at IN_PRODUCTION.
-      // A 422 here leaves the SO as DRAFT on the server — we surface the
-      // BOM-incomplete modal and keep the user on the new SO's detail page.
-      // Customer PO/SO ref already on another active SO (DEV-12): the server
-      // saved it as DRAFT with a warning. Don't auto-confirm a likely duplicate
-      // into production — leave it a draft for the operator to check.
-      if (data.warning) toast.warning(data.warning);
-      if (status === "CONFIRMED" && newId && !data.warning) {
-        // Switch loading copy from "Creating..." to "Confirming..." so the
-        // user sees both phases of the chained call.
-        setPendingStatus("CONFIRMING");
-        const confirmRes = await fetch(`/api/sales-orders/${newId}/confirm`, {
+      await soIdem.withKey(async (idemKey) => {
+        // Strip the client-only `_uid` so the server contract is unchanged.
+        const itemsForServer = itemsAfterCombo.map((it) => {
+          const { _uid: _drop, ...rest } = it;
+          void _drop;
+          return rest;
+        });
+        const res = await fetch("/api/sales-orders", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "Idempotency-Key": `${idemKey}-confirm`,
+            "Idempotency-Key": idemKey,
           },
-          body: JSON.stringify({ changedBy: "Admin" }),
+          body: JSON.stringify({
+            customerId, customerPOId, customerSOId, reference,
+            // BUG hub-vanishes (2026-07-28): the operator's picked hub was held in
+            // `deliveryHubId` but never sent — so every created SO lost its hub and
+            // the create->confirm chain landed a hub-less order. Send it; the server
+            // resolves the hub (and derives customer_state from it).
+            deliveryHubId,
+            companySODate, customerDeliveryDate, hookkaExpectedDD, notes,
+            // Multi-Company Phase 2 — company this SO is booked under.
+            salesOrgCode,
+            items: itemsForServer,
+            status,
+            // 0134 — flips the new SO into a Service Order (SV-YYMM-NNN
+            // prefix + is_service_order = TRUE) when the operator came
+            // from /service-order/create.
+            isServiceOrder: isServiceOrderMode,
+            // 0165 — case linkage when hydrated via ?fromCase: the created SV
+            // order lands on the case's "Service Orders" panel.
+            caseId: isServiceOrderMode && linkedCase ? linkedCase.id : undefined,
+          }),
         });
-        const confirmData = (await confirmRes.json().catch(() => ({}))) as {
-          success?: boolean;
-          error?: string;
-          details?: { incompleteProducts?: Array<{ productCode: string; productName: string; reason: string }> };
-        };
-        setSaving(false);
-        if (confirmRes.status === 422 && confirmData.details?.incompleteProducts) {
-          setBomError({ open: true, incompleteProducts: confirmData.details.incompleteProducts, soId: newId });
-          return;
-        }
-        if (!confirmRes.ok || !confirmData.success) {
-          // POST succeeded so a DRAFT exists, but confirm failed (non-BOM
-          // reason). Tell the user explicitly that the order is saved as
-          // a draft and let them retry confirm from the list/detail page.
-          const reason = confirmData.error || `HTTP ${confirmRes.status}`;
-          toast.warning(`Order saved as draft - confirm manually from list. Reason: ${reason}`);
-          navGuard.allowNext();
-          navigate(`${basePath}/${newId}`);
-          return;
+        const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; warning?: string; data?: { id?: string; companySOId?: string } };
+
+        if (!res.ok || !data.success) {
+          setSaving(false);
+          toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
+          return res;
         }
         invalidateCachePrefix("/api/sales-orders");
         invalidateCachePrefix("/api/production-orders");
-        // Successful confirm — wipe the draft so the next visit to /sales/create
-        // starts fresh. Failure paths (DRAFT-only saves, BOM-incomplete) keep
-        // the draft alive in case the user wants to retry.
-        clearFormDraft(draftKey);
-        toast.success(
-          newSoNumber
-            ? `Order created and in production: ${newSoNumber}`
-            : "Order created and in production",
-        );
-        navGuard.allowNext();
-        navigate(`${basePath}/${newId}`);
-        return;
-      }
+        const newId = data.data?.id;
+        const newSoNumber = data.data?.companySOId || "";
 
-      setSaving(false);
-      if (newId) {
-        // Saved as DRAFT — also clear the draft since the form is now
-        // persisted server-side under a real SO id.
-        clearFormDraft(draftKey);
-        toast.success(
-          newSoNumber ? `Draft saved: ${newSoNumber}` : "Draft saved",
-        );
-        navGuard.allowNext();
-        navigate(`${basePath}/${newId}`);
-      }
+        // POST / always persists as DRAFT. If the user clicked "Create Order"
+        // (CONFIRMED branch), immediately fire /confirm to run the BOM
+        // guard + PO cascade -> the server lands the SO at IN_PRODUCTION.
+        // A 422 here leaves the SO as DRAFT on the server — we surface the
+        // BOM-incomplete modal and keep the user on the new SO's detail page.
+        // Customer PO/SO ref already on another active SO (DEV-12): the server
+        // saved it as DRAFT with a warning. Don't auto-confirm a likely duplicate
+        // into production — leave it a draft for the operator to check.
+        if (data.warning) toast.warning(data.warning);
+        if (status === "CONFIRMED" && newId && !data.warning) {
+          // Switch loading copy from "Creating..." to "Confirming..." so the
+          // user sees both phases of the chained call.
+          setPendingStatus("CONFIRMING");
+          const confirmRes = await fetch(`/api/sales-orders/${newId}/confirm`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": `${idemKey}-confirm`,
+            },
+            body: JSON.stringify({ changedBy: "Admin" }),
+          });
+          const confirmData = (await confirmRes.json().catch(() => ({}))) as {
+            success?: boolean;
+            error?: string;
+            details?: { incompleteProducts?: Array<{ productCode: string; productName: string; reason: string }> };
+          };
+          setSaving(false);
+          if (confirmRes.status === 422 && confirmData.details?.incompleteProducts) {
+            setBomError({ open: true, incompleteProducts: confirmData.details.incompleteProducts, soId: newId });
+            return confirmRes;
+          }
+          if (!confirmRes.ok || !confirmData.success) {
+            // POST succeeded so a DRAFT exists, but confirm failed (non-BOM
+            // reason). Tell the user explicitly that the order is saved as
+            // a draft and let them retry confirm from the list/detail page.
+            const reason = confirmData.error || `HTTP ${confirmRes.status}`;
+            toast.warning(`Order saved as draft - confirm manually from list. Reason: ${reason}`);
+            navGuard.allowNext();
+            navigate(`${basePath}/${newId}`);
+            return confirmRes;
+          }
+          invalidateCachePrefix("/api/sales-orders");
+          invalidateCachePrefix("/api/production-orders");
+          // Successful confirm — wipe the draft so the next visit to /sales/create
+          // starts fresh. Failure paths (DRAFT-only saves, BOM-incomplete) keep
+          // the draft alive in case the user wants to retry.
+          clearFormDraft(draftKey);
+          toast.success(
+            newSoNumber
+              ? `Order created and in production: ${newSoNumber}`
+              : "Order created and in production",
+          );
+          navGuard.allowNext();
+          navigate(`${basePath}/${newId}`);
+          return confirmRes;
+        }
+
+        setSaving(false);
+        if (newId) {
+          // Saved as DRAFT — also clear the draft since the form is now
+          // persisted server-side under a real SO id.
+          clearFormDraft(draftKey);
+          toast.success(
+            newSoNumber ? `Draft saved: ${newSoNumber}` : "Draft saved",
+          );
+          navGuard.allowNext();
+          navigate(`${basePath}/${newId}`);
+        }
+        return res;
+      });
     } catch (e) {
       setSaving(false);
       toast.error(e instanceof Error ? e.message : "Network error - order not saved");

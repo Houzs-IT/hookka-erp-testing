@@ -211,7 +211,7 @@ test("routes accept a GRN source; GRN detail + page deep-link it", () => {
   assert.match(f, /loadGrnItemsForReturn\(c\.var\.DB, grnId\)/);
   const page = flat(PAGE);
   assert.match(page, /q\.get\("grn"\)/, "page reads ?grn=");
-  assert.match(page, /grnMode \? \{ grnId \} : \{ purchaseInvoiceId: piId \}/, "submit posts the right source");
+  assert.match(page, /grnMode \? \{ grnId \} : manual \? \{ manual: true, supplierId, oldDocRef \} : \{ purchaseInvoiceId: piId \}/, "submit posts the right source");
   const grn = readFileSync(resolve(process.cwd(), "src/pages/procurement/grn-detail.tsx"), "utf8").replace(/\s+/g, " ");
   assert.match(grn, /navigate\(`\/purchase-returns\?grn=\$\{encodeURIComponent\(grn\.id\)\}`\)/);
 });

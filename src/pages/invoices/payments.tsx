@@ -13,6 +13,7 @@ import { LifecycleBadge } from "@/components/accounting/lifecycle-actions";
 import { CreditCard } from "lucide-react";
 import type { PaymentRecord, Invoice } from "@/types";
 import { fetchJson } from "@/lib/fetch-json";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutationWithData } from "@/lib/schemas/common";
 import { PaymentSchema } from "@/lib/schemas/invoice";
 import { printVouchers } from "@/lib/print-voucher";
@@ -79,6 +80,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
     () => (editing?.allocations ?? []).map((a) => ({ invoiceId: a.invoiceId, amount: a.amount })),
   );
   const [creating, setCreating] = useState(false);
+  const receiptIdem = useIdempotencyKey();
   const { toast } = useToast();
   // Edit mode: when set, the inline form is editing an existing receipt in place
   // (same number). editBaseline = that receipt's original per-invoice amounts,
@@ -217,9 +219,9 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
     try {
       // Sprint 3 #4 — idempotency. Payment is the highest-risk POST
       // in the app; a retry under network blip would double-collect.
-      const data = await fetchJson("/api/payments", PaymentMutationSchema, {
+      const data = await receiptIdem.withKey((key) => fetchJson("/api/payments", PaymentMutationSchema, {
         method: "POST",
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "Idempotency-Key": key },
         body: {
           customerId: selectedCustomerId,
           amount: receivedSen,
@@ -229,7 +231,7 @@ export function CustomerReceiptForm({ editing, onSaved, onCancelEdit, copyFrom =
           date: payDate,
           allocations,
         },
-      });
+      }));
       if (data.success) {
         setSelectedCustomerId("");
         setMethod("BANK_TRANSFER");

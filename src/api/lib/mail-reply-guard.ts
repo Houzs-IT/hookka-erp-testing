@@ -8,10 +8,11 @@
 //     after the newest message the sender had on screen (afterMessageId). The
 //     sender sees that reply and may send theirs anyway (force).
 //   * auto-assign: whoever replies to an unassigned email becomes its assignee.
-//   * waiting count: open emails whose last word is the customer's, assigned to
-//     me, or unassigned in my own mailbox (sidebar badge).
+//   * waiting count: open emails whose last word is the customer's and that I have not
+//     read since, assigned to me or unassigned in my own mailbox (sidebar badge).
 // The routes are in routes/mail-reply-guard.ts.
 // ---------------------------------------------------------------------------
+import { myReadJoinSql, myUnreadSql } from "./mail-acks";
 
 /** A "writing" mark older than this is someone who left; the box beats every 20 s. */
 export const REPLYING_FRESH_MS = 90_000;
@@ -133,19 +134,25 @@ export async function afterReplySent(
   return ((res as unknown as { meta?: { changes?: number } }).meta?.changes ?? 0) > 0;
 }
 
-/** Open emails waiting on me: last word is the customer's, assigned to me or unassigned in my own mailbox. */
+/**
+ * Open emails waiting on me and still unread by me: last word is the customer's,
+ * assigned to me or unassigned in my own mailbox. Reading one clears it from the
+ * badge, by the same per-person rule as the list (YH 2026-11-30).
+ */
 export async function waitingCount(db: Db, orgId: string, me: string): Promise<number> {
   const row = await db
     .prepare(
       `SELECT COUNT(*) AS n FROM email_threads t
+        ${myReadJoinSql()}
         WHERE t.org_id = ? AND t.status = 'open' AND t.trashed_at IS NULL AND t.last_direction = 'inbound'
+          AND ${myUnreadSql()} = 1
           AND (t.assigned_to_user_id = ?
                OR ((t.assigned_to_user_id IS NULL OR t.assigned_to_user_id = '')
                    AND lower(t.mailbox_address) IN (
                      SELECT lower(a.address) FROM email_addresses a
                       WHERE a.org_id = ? AND a.assigned_user_id = ? AND a.active = 1)))`,
     )
-    .bind(orgId, me, orgId, me)
+    .bind(me, orgId, me, orgId, me)
     .first<{ n: number | string }>();
   return Number(row?.n ?? 0);
 }

@@ -428,7 +428,8 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
   // The one PO edit rule (src/lib/po-editable.ts) — same as desktop list + detail.
   const editable = isPoEditable({ status: st, items: [{ receivedQty: received }] }, posted);
   const canEmail = ["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"].includes(st);
-  const canCancel = OPEN_PO.includes(st);
+  // Not once a GRN is posted: the server refuses it; Close PO instead.
+  const canCancel = OPEN_PO.includes(st) && !posted;
   const receivable = st === "CONFIRMED" || st === "PARTIAL_RECEIVED";
   let primary: PoActionKey | null = null;
   let secondary: PoActionKey | null = null;
@@ -444,6 +445,7 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
     // BUG-2026-11-28-611: never offered before a GRN is posted (it flipped the
     // status with nothing received); the server refuses it too.
     if (posted && st === "CONFIRMED") menu.push("MARK_PARTIAL");
+    if (posted) menu.push("CLOSE"); // replaces Cancel once a GRN is posted
     if (editable) menu.push("EDIT");
   } else if (st === "RECEIVED") primary = "CLOSE";
 
@@ -777,9 +779,9 @@ export function grnReceiveBody(
 ): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
   if (!receivedBy.trim()) return { ok: false, error: RECEIVED_BY_ERROR };
   const lines = rows(po.items)
-    .map((_it, i) => ({ poItemIndex: i, q: qtyByIndex(i) }))
+    .map((it, i) => ({ poItemIndex: i, poItemId: it.id ? String(it.id) : null, q: qtyByIndex(i) }))
     .filter((x) => x.q > 0)
-    .map(({ poItemIndex, q }) => ({ poItemIndex, receivedQty: q, acceptedQty: q, rejectedQty: 0, rejectionReason: "" }));
+    .map(({ poItemIndex, poItemId, q }) => ({ poItemIndex, poItemId, receivedQty: q, acceptedQty: q, rejectedQty: 0, rejectionReason: "" }));
   if (lines.length === 0) return { ok: false, error: RECEIVE_QTY_ERROR };
   return {
     ok: true,

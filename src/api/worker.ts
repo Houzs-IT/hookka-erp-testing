@@ -1300,6 +1300,7 @@ import publicRackWrite from "./routes/public-rack-write";
 // See routes/public-kpi-survey.ts.
 import publicKpiSurvey from "./routes/public-kpi-survey";
 import cncTemplates from "./routes/cnc-templates";
+import cncCutList from "./routes/cnc-cut-list";
 import invoices from "./routes/invoices";
 import docImport from "./routes/doc-import";
 import payments from "./routes/payments";
@@ -1533,6 +1534,7 @@ app.route("/api/public/rack-write", publicRackWrite);
 // no session), with the tightened public ceiling (30/min, 300/hr).
 app.route("/api/public/survey", publicKpiSurvey);
 app.route("/api/cnc-templates", cncTemplates);
+app.route("/api/cnc-cut-list", cncCutList);
 app.route("/api/invoices", invoices);
 // HK-0002 — the shared document importer (dry run + all-or-nothing apply).
 app.route("/api/doc-import", docImport);

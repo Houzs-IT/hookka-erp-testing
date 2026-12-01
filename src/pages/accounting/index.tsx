@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { humanizeError } from "@/lib/humanize-error";
 import { useToast } from "@/components/ui/toast";
 import { DEFAULT_IN_PREFIX, DEFAULT_OUT_PREFIX, DOC_TYPES, findPrefixClash, normalisePrefix, prefixProblem, type DocTypeKey } from "@/lib/doc-number";
@@ -9931,6 +9932,7 @@ function OtherPartyPaymentForm({ parties, accounts, side, editing, onSaved, onCa
   const { toast } = useToast();
   const today = todayYmdMY();
   const banks = accounts.filter((a) => a.specialAccountType === "SBK" || a.specialAccountType === "SCH");
+  const opIdem = useIdempotencyKeys(); // create and restate are different attempts
   const [partyId, setPartyId] = useState(editing?.partyId ?? copyFrom?.partyId ?? receiveFor?.partyId ?? "");
   const [bankAccountSel, setBankAccountSel] = useState(editing?.bankAccount ?? copyFrom?.bankAccount ?? "");
   const bankAccount = bankAccountSel || defaultBankCode(banks);
@@ -10011,11 +10013,11 @@ function OtherPartyPaymentForm({ parties, accounts, side, editing, onSaved, onCa
     const url = editingNo
       ? `/api/accounting/other-party-payments/${encodeURIComponent(editingNo)}/restate`
       : "/api/accounting/other-party-payments";
-    const res = await fetch(url, {
+    const res = await opIdem.withKey(editingNo ? "restate" : "create", (key) => fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
       body: JSON.stringify({ partyId, bankAccount, date, reference: reference || undefined, allocations }),
-    });
+    }));
     setPosting(false);
     const j = asMutationResponse(await res.json());
     if (!j?.success) {

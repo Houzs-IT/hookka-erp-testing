@@ -33,6 +33,8 @@ import {
   reconcileCompletedAt,
 } from "../../lib/job-card-completed-at";
 import { emitAudit } from "../../lib/audit";
+import { actorName as requestActorName } from "../../lib/actor-name";
+import { sentTransition } from "../../lib/job-card-sent";
 import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import {
@@ -113,6 +115,8 @@ export function ensurePendingMigrations(db: D1Database): Promise<void> {
   return memoizeSelfApply(() => pendingMigrations, (p) => { pendingMigrations = p; }, async () => {
     const stmts = [
       "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS distributedAt TEXT",
+      // Who ticked "Sent" (display name), set by the server on the PATCH.
+      "ALTER TABLE job_cards ADD COLUMN IF NOT EXISTS distributed_by TEXT",
       // ON HOLD reason columns (BUG-2026-06-24-008). The production list READ
       // joins sales_orders / consignment_orders and SELECTs
       // hold_reason/held_by/held_at (attachCustomerSO). Those columns are added
@@ -367,6 +371,9 @@ export type JobCardRow = {
   // Toggled via PATCH /api/production-orders/:id with `{ jobCardId,
   // distributedAt }`. Migration: see ensurePendingMigrations above.
   distributedAt: string | null;
+  // Who ticked Sent. postgres.js camelCases the key; snake kept as fallback.
+  distributedBy?: string | null;
+  distributed_by?: string | null;
 };
 
 export type PiecePicRow = {
@@ -477,6 +484,7 @@ export function rowToJobCard(
     overdue: r.overdue ?? "",
     rackingNumber: r.rackingNumber ?? undefined,
     distributedAt: r.distributedAt ?? null,
+    distributedBy: r.distributedBy ?? r.distributed_by ?? null,
     piecePics: myPics.length > 0 ? myPics : undefined,
   };
 }
@@ -523,6 +531,8 @@ export type MinimalJobCardOut = {
   // or null if it hasn't been sent yet. Drives the dept sheet's "Sent"
   // checkbox.
   distributedAt: string | null;
+  // Display name of who ticked Sent; null for rows sent before it was recorded.
+  distributedBy: string | null;
   // Predicted fabric usage in meters for this JC. Populated only for
   // FAB_CUT JCs; 0 / undefined for every other dept (they don't consume
   // fabric — they transform WIP). Computed from bom_templates.wipComponents
@@ -728,6 +738,7 @@ export function rowToMinimalJobCard(
       piecesTotal: undefined as unknown as number,
       piecesDone: undefined as unknown as number,
       distributedAt: undefined as unknown as null,
+      distributedBy: undefined as unknown as null,
     };
   }
   const fabricUsageMeters =
@@ -774,6 +785,7 @@ export function rowToMinimalJobCard(
     piecesTotal,
     piecesDone,
     distributedAt: r.distributedAt ?? null,
+    distributedBy: r.distributedBy ?? r.distributed_by ?? null,
     fabricUsageMeters,
   };
 }
@@ -1123,6 +1135,7 @@ export function rowsToPOsBatch(
         overdue: j.overdue ?? "",
         rackingNumber: j.rackingNumber ?? undefined,
         distributedAt: j.distributedAt ?? null,
+        distributedBy: j.distributedBy ?? j.distributed_by ?? null,
         piecePics: myPics.length > 0 ? myPics : undefined,
       };
     });
@@ -4670,6 +4683,12 @@ export async function applyPoUpdate(
     if (body.distributedAt !== undefined) {
       updated.distributedAt = body.distributedAt;
     }
+    // Who ticked Sent: the server stamps the signed-in user on a tick and clears
+    // it on an untick. Never taken from the body.
+    const sentMove = sentTransition(jcRow.distributedAt, updated.distributedAt);
+    let distributedBy = jcRow.distributedBy ?? jcRow.distributed_by ?? null;
+    if (sentMove === "sent") distributedBy = await requestActorName(c);
+    else if (sentMove === "unsent") distributedBy = null;
 
     await db
       .prepare(
@@ -4689,7 +4708,7 @@ export async function applyPoUpdate(
         `UPDATE job_cards SET
            status = ?, completedDate = ?, completedAt = ?, pic1Id = ?, pic1Name = ?,
            pic2Id = ?, pic2Name = ?, actualMinutes = ?, dueDate = ?,
-           rackingNumber = ?, overdue = ?, distributedAt = ?,
+           rackingNumber = ?, overdue = ?, distributedAt = ?, distributed_by = ?,
            updated_at = NOW()
          WHERE id = ?`,
       )
@@ -4715,9 +4734,28 @@ export async function applyPoUpdate(
         updated.rackingNumber ?? null,
         updated.overdue ?? null,
         updated.distributedAt ?? null,
+        distributedBy,
         updated.id,
       )
       .run();
+    updated.distributedBy = distributedBy;
+
+    // Each Sent / Unsent click goes to the audit log, so the full history of
+    // who sent a line survives an untick. emitAudit never throws.
+    if (sentMove) {
+      await emitAudit(c, {
+        resource: "job-cards",
+        resourceId: updated.id,
+        action: sentMove,
+        before: { distributedAt: jcRow.distributedAt ?? null },
+        after: {
+          distributedAt: updated.distributedAt ?? null,
+          distributedBy,
+          productionOrderId: id,
+          departmentCode: jcRow.departmentCode ?? null,
+        },
+      });
+    }
 
     // Mirror the rack assignment through the shared writer so the Warehouse
     // rack_items occupancy is populated — the office dropdown now shows the

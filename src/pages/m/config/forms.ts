@@ -29,6 +29,7 @@ import { type FormSpec, type FormValues, type SelectOption } from "./form-types"
 import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, soExpectedUpdatedAt, type SoEditHeader } from "../lib/so-edit";
 import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
 import { todayYmdMY } from "@/lib/utils";
+import { resultAnswered } from "@/lib/idempotency-key";
 
 // ---------------------------------------------------------------------------
 // Small shared helpers.
@@ -196,6 +197,8 @@ export type SOCreatePrefill = {
 };
 
 export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
+  // Held across a lost response so a retry replays the same SO (dropped once the server answers).
+  let idemKey = "";
   // Map OCR-extracted item shape onto the SO line shape FormSheet expects.
   // Empty array if no prefill items — Quick Action create flow stays unchanged.
   const items = (prefill?.items ?? []).map((it) => ({
@@ -240,9 +243,11 @@ export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
         status: "DRAFT",
         isServiceOrder: false,
       };
+      idemKey ||= uuid();
       const res = await mutateJson("/api/sales-orders", "POST", body, {
-        "Idempotency-Key": uuid(),
+        "Idempotency-Key": idemKey,
       });
+      if (resultAnswered(res)) idemKey = "";
       if (!res.ok) return { ok: false, error: res.error };
       // OCR accuracy: report the FINAL imported values against the raw scan.
       // Overlay the comparable fields onto the raw extraction so the diff in
