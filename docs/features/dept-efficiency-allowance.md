@@ -1,5 +1,7 @@
 # Department efficiency allowance (workers)
 
+> **Last verified: 2026-12-01** on branch `feat/dept-efficiency-allowance` (to main).
+
 Branch `feat/dept-efficiency-allowance`, 2026-12-01. **Needs the owner's approval before merge.**
 
 ## Why
