@@ -64,7 +64,7 @@ test("source: sales/create.tsx sends the held key on create and confirm, no per-
   assert.doesNotMatch(src, /const idemKey = crypto\.randomUUID\(\)/);
 });
 
-// Same class (BUG-2026-11-30-641): every create that sent a per-click UUID now sends the held key.
+// Same class (BUG-2026-11-30-671): every create that sent a per-click UUID now sends the held key.
 for (const [page, held] of [
   ["src/pages/consignment/create.tsx", /await coIdem\.withKey\(async \(idemKey\) => \{/],
   ["src/pages/invoices/index.tsx", /invoiceIdem\.withKey\(\(key\) => fetchJson\("\/api\/invoices"/],

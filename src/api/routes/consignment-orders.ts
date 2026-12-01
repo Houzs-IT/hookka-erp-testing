@@ -26,11 +26,8 @@ import {
   snapItemToCatalog,
   loadProductCatalog,
 } from "./_shared/item-catalog-snap";
-import {
-  runSofaComboPass,
-  resolveLineBasePriceSen,
-  seatHeightOf,
-} from "../lib/sofa-combo-pass";
+import { runSofaComboPass, seatHeightOf } from "../lib/sofa-combo-pass";
+import { createLinePricer } from "../lib/line-pricer";
 import { checkConsignmentOrderLocked, lockedResponse } from "../lib/lock-helpers";
 import {
   parseCustomSpecials,
@@ -794,9 +791,11 @@ app.post("/", async (c) => {
     // BUG-CLASS C1 — the owner's own price lists, so a component the client
     // omits is DERIVED here rather than stored as 0. Same two loaders the SO
     // POST uses; both degrade to null without throwing.
-    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
-    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+    // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+    const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", customer.id);
+    const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", customer.id);
+    const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, customer.id);
+    const coLinePricer = createLinePricer(c.var.DB, customer.id, coPostAsOf.slice(0, 10));
     const itemRows: ConsignmentOrderItemRow[] = await Promise.all(
       rawItems.map(
       async (it: Record<string, unknown>, idx: number) => {
@@ -813,7 +812,10 @@ app.post("/", async (c) => {
         const legPrice = resolveHeightPriceSen(
           it.legPriceSen as number | string | null | undefined,
           it.legHeightInches as number | string | null | undefined,
-          cfgHeightsForPricing.legHeights,
+          // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+          String(it.itemCategory ?? "") === "SOFA"
+            ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+            : cfgHeightsForPricing.legHeights,
         );
         const specialPrice = resolveSpecialOrderPriceSen(
           it as {
@@ -845,21 +847,18 @@ app.post("/", async (c) => {
           },
           productByCodeForCoPost,
         );
+        // BUG-2026-11-30-641: the customer price is AUTHORITATIVE here exactly
+        // as on SO POST (it used to apply only when the line arrived at 0, so
+        // the CO screen's master price was billed), and tier-aware
+        // (BUG-2026-11-30-640) via the same pricer.
         const incomingBase = Number(it.basePriceSen) || 0;
-        const basePrice =
-          incomingBase === 0
-            ? await resolveLineBasePriceSen(c.var.DB, {
-                productId: snapped.productId || null,
-                customerId: customer.id,
-                asOf: coPostAsOf,
-                seatHeight: seatHeightOf(
-                  it,
-                  snapped.sizeCode || null,
-                  snapped.sizeLabel || null,
-                ),
-                fallbackSen: 0,
-              })
-            : incomingBase;
+        const basePrice = await coLinePricer.price({
+          productId: snapped.productId || null,
+          category: snapped.itemCategory || String(it.itemCategory ?? ""),
+          fabricCode: String(it.fabricCode ?? ""),
+          seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
+          incomingSen: incomingBase,
+        });
         // THE sum — the shared one, naming all five components. It was a local
         // four-term addition, which is how the fifth went missing.
         const unitPrice = calculateUnitPrice({
@@ -905,7 +904,7 @@ app.post("/", async (c) => {
       ),
     );
     // Sofa combo renegotiation — same engine as Sales Orders.
-    await runSofaComboPass(c.var.DB, customer.id, itemRows, rawItems);
+    await runSofaComboPass(c.var.DB, customer.id, itemRows, rawItems, coPostAsOf.slice(0, 10));
 
     const subtotalSen = itemRows.reduce((s, it) => s + it.lineTotalSen, 0);
     const totalSen = subtotalSen; // No tax/discount in v1
@@ -2097,13 +2096,20 @@ app.put("/:id", async (c) => {
         (typeof body.customerId === "string" && body.customerId) ||
         existing.customerId ||
         "";
-      const coPutAsOf = todayYmdMY();
+      // Order date, like SO PUT's companySODate (was today, so editing an old
+      // CO re-priced it at today's list — BUG-2026-11-30-641).
+      const coPutAsOf =
+        typeof merged.companyCODate === "string" && merged.companyCODate
+          ? merged.companyCODate.slice(0, 10)
+          : todayYmdMY();
       const rawPutItems = body.items as Array<Record<string, unknown>>;
       // BUG-CLASS C1 — see the POST. A fix applied only to create leaves every
       // EDIT of an already-correct order re-storing the short price.
-      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB);
-      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials");
-      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB);
+      // Customer's own Maintenance prices merged over master (BUG-2026-11-30-643).
+      const cfgSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "specials", coPutCustomerId);
+      const cfgSofaSpecialsForPricing = await loadSpecialsConfig(c.var.DB, "sofaSpecials", coPutCustomerId);
+      const cfgHeightsForPricing = await loadHeightsConfig(c.var.DB, coPutCustomerId);
+      const coPutLinePricer = createLinePricer(c.var.DB, coPutCustomerId, coPutAsOf);
       const newRows = await Promise.all(
         rawPutItems.map(async (it, idx) => {
           const qty = Number(it.quantity) || 1;
@@ -2115,7 +2121,10 @@ app.put("/:id", async (c) => {
           const legPrice = resolveHeightPriceSen(
             it.legPriceSen as number | string | null | undefined,
             it.legHeightInches as number | string | null | undefined,
-            cfgHeightsForPricing.legHeights,
+            // SOFA legs price from the sofa list (BUG-2026-11-30-643).
+            String(it.itemCategory ?? "") === "SOFA"
+              ? (cfgHeightsForPricing.sofaLegHeights ?? cfgHeightsForPricing.legHeights)
+              : cfgHeightsForPricing.legHeights,
           );
           const specialPrice = resolveSpecialOrderPriceSen(
             it as {
@@ -2144,22 +2153,19 @@ app.put("/:id", async (c) => {
             },
             productByCodeForCoPut,
           );
+          // BUG-2026-11-30-641: every line re-prices like SO PUT — customer
+          // price authoritative, tier-aware; SOFA lines pass incoming 0 so they
+          // always re-derive (combo pass below). Was: only SOFA lines and
+          // lines that arrived at 0 were re-priced, at TODAY's prices.
           const incomingBase = Number(it.basePriceSen) || 0;
-          const isSofa = (snapped.itemCategory || "") === "SOFA";
-          const basePrice =
-            isSofa || incomingBase === 0
-              ? await resolveLineBasePriceSen(c.var.DB, {
-                  productId: snapped.productId || null,
-                  customerId: coPutCustomerId,
-                  asOf: coPutAsOf,
-                  seatHeight: seatHeightOf(
-                    it,
-                    snapped.sizeCode || null,
-                    snapped.sizeLabel || null,
-                  ),
-                  fallbackSen: isSofa ? 0 : incomingBase,
-                })
-              : incomingBase;
+          const isSofa = (snapped.itemCategory || String(it.itemCategory ?? "")) === "SOFA";
+          const basePrice = await coPutLinePricer.price({
+            productId: snapped.productId || null,
+            category: snapped.itemCategory || String(it.itemCategory ?? ""),
+            fabricCode: String(it.fabricCode ?? ""),
+            seatHeight: seatHeightOf(it, snapped.sizeCode || null, snapped.sizeLabel || null),
+            incomingSen: isSofa ? 0 : incomingBase,
+          });
           const unitPrice = calculateUnitPrice({
             basePriceSen: basePrice,
             divanPriceSen: divanPrice,
@@ -2202,7 +2208,7 @@ app.put("/:id", async (c) => {
         }),
       );
       // Sofa combo renegotiation — same engine as Sales Orders.
-      await runSofaComboPass(c.var.DB, coPutCustomerId, newRows, rawPutItems);
+      await runSofaComboPass(c.var.DB, coPutCustomerId, newRows, rawPutItems, coPutAsOf);
       let runningSubtotal = 0;
       for (const r of newRows) {
         runningSubtotal += r.lineTotalSen;
