@@ -1,4 +1,7 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-12-01**: mobile fluid layout added (branch `fix/mobile-fluid-layout`, PR #1674 to `main`, not merged, not deployed); nothing else re-checked.
+> **Last verified: 2026-12-01**: mobile SO number shows `companySOId` like desktop added (branch `fix/mobile-so-number-display`, PR #1673 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-11-27**: AI Connector process help (how_to guides, flows, module_overview, glossary, explain_error, onboarding, gap log) added (branch `feat/mcp-howto`, PR open, not merged, not deployed); follow-ups screen map (`feat/mcp-screen-guide`) and annotated screenshots (`feat/mcp-screen-shots`) tracked below; nothing else re-checked.
 > **Last verified: 2026-11-27**: Final Batch 5 Planning + Inventory + R&D Projects + User Management phone redesign added (branch `redesign/mobile-final-modules-v3`, PR to `main`); nothing else re-checked.
 > **Last verified: 2026-11-27**: AI Connector round 4d (D1 morning brief email, D2 urgent alerts, D4 `data_gaps`; D3 is in IT Hub) added (branch `feat/mcp-4d`, PR open, not merged, not deployed, no email sent); nothing else re-checked.
@@ -341,6 +344,44 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
+
+Ask: fix the mobile QA audit Batches 1–4 (Phase 1 H1, H2, H3, M1, M2, M3, M5; Phase 2 D-H1, D-H2, D-H3, D-M1). The owner finishes every page first, then commits and opens the PR(s) himself.
+State: uncommitted on the branch, nothing pushed, not deployed.
+1. 🔵 H1: an SO opened by its number (a DO's "Sales Order" row) showed Edit on a locked order and its actions 404'd. The detail page now switches to the real id once loaded (BUG-2026-12-01-641).
+2. 🔵 D-H1: DO "Convert to Invoice" did a bare status flip the server refuses. It now opens New Invoice with the DO picked, as desktop does (BUG-2026-12-01-642).
+3. 🔵 D-H2: "Mark Delivered" no longer forces a POD photo (owner 11 Nov: POD optional). "Add POD" stays (BUG-2026-12-01-642).
+4. 🔵 D-H3: the credit-override reason sheet opens only when the server allows an override; today it never does, so the error shows once (BUG-2026-12-01-643).
+5. 🔵 Batch 2 — H2 step 1: the SO detail shows a production order's current department and % whenever it has progress, even while its status is still PENDING, as desktop does (BUG-2026-12-01-644). H2 step 2 (summary line) waits for the owner's OK on wording.
+6. 🔵 Batch 3 — H3: both mobile SO edit paths send `expectedUpdatedAt`, so a save over someone else's change is refused like on desktop (BUG-2026-12-01-645). M5: the Sales list "All" total is Confirmed Sales, no Draft / On Hold (BUG-2026-12-01-646). M1 + D-M1: Sales and Delivery keep their search (Sales also chip / filters / sort) after Back (BUG-2026-12-01-647).
+7. 🔵 Batch 4 (owner's choices 2026-12-01) — M2: a passed Hookka Expected DD reads "N days late" in red on the card and detail (BUG-2026-12-01-648). H2 step 2: "Order progress" opens with a production summary — now at / done / left / target, red when late (BUG-2026-12-01-649). M3: the Sales list opens on a new "Open" chip (Confirmed → Ready to ship), empty dates last (BUG-2026-12-01-650). DO extras (invoice link D-M3, POD server time D-M2, more than one POD D-M4): owner undecided, not done.
+8. 🔵 Tests: `tests/mobile-so-open-by-number.test.mjs`, `mobile-po-progress`, `mobile-so-edit-conflict`, `mobile-so-revenue`, `mobile-list-keeps-search`, `mobile-production-headline`, `mobile-sales-open-chip`; `m-do-mobile`, `m-so-edit`, `mobile-sales-list`, `mobile-sales-filter` and the Sales golden list fingerprints updated.
+9. ⚪ After merge and deploy: from a DO tap its Sales Order (edit-eligibility 200, no Edit on a locked order); Convert to Invoice on a delivered DO opens New Invoice. Not seen on screen yet (no writes on prod; sandbox needed).
+10. 🔵 The rest (owner 2026-12-01 "finish the rest"): D-M3 invoice link (BUG-651); D-M2 server-stamped POD photos + server-stamped "captured by" (BUG-652); D-M4 earlier POD attempts shown (BUG-653); D-M6 stale-status guard on the phone (BUG-654); M4 Add item in SO edit (BUG-655); polish 7 status history names the real user (BUG-656); SO polish 1/2/4/5/6 (BUG-657); DO polish 1/2/4 (BUG-658).
+11. 🔵 Owner 2026-12-01: nothing floats over a detail page — SO and DO status actions are rows in the header ⋯ sheet.
+12. ⚪ Not done, owner's call: feature gaps (Clone, Edit Prices, Export, Reverse status, Cancel DO…); server PO status stuck at PENDING; DO default tab; desktop Packing List count; a server-side DO version check.
+
+## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
+
+Ask: the phone layout looked wrong when the screen was wider or narrower: the background looked cut, the bottom bar did not line up with the content, on tablets the left menu was a blank strip, and a very narrow window cut the content off. Plan a layout that fits every device (iPhone, Android, tablet, iPad, dual-screen, Z Fold) and start with Phase 1 (the shell).
+State: PR Houzs-IT/hookka-erp-testing#1674 to `main`, open, the owner merges it himself. Not deployed.
+1. 🔵 Cause (BUG-2026-12-01-640): the phone column was a fixed 414px, the bottom bar capped at 560px, Home's opaque full-screen glow (zIndex 0) painted over the tablet rail, and Home's two-column tiles and period picker did not fit at ~280px.
+2. 🔵 Phase 1 fix: one paper background on the isolated outer shell box; Home glow at zIndex -1; `M_MAX_WIDTH` 414 → 600 with the bottom bar following it; Home tiles and sales cards `auto-fit` (1 column on very narrow phones); period row wraps; 280px floor (narrower scrolls).
+3. 🔵 Test: `tests/mobile-fluid-layout.test.mjs`; the Sales phone golden fingerprints re-recorded (header maxWidth only, proven by re-running with 414). Full suite 9723 pass, 0 fail; `tsc -p tsconfig.app.json` clean. Checked on the dev server at 280–1180px.
+4. ⚪ Phase 2: standard size classes (<360, 360–599, 600–839, 840–1199, 1200+) instead of the single 719/720px switch, so an opened Z Fold does not sit on the line.
+5. ⚪ Phase 3: screen-by-screen pass, starting with screens that use `M_MAX_WIDTH` (sheets, QR modal, Delivery), which now open up to 600px on phones. Only Home was checked in the browser.
+6. ⚪ Phase 4 (optional): dual-screen / hinge support. Phase 5: screenshot tests at 320–1366px.
+7. ⚪ After merge and deploy: open `/m` on a wide phone and an iPad; content fills the screen, no cut background, the iPad shows the left rail.
+
+## 🔵 Mobile SO number shows the real number like desktop (owner 2026-12-01, fix/mobile-so-number-display)
+
+Ask: the phone Sales Orders list showed "Sales Order 322" where desktop's Company SO column shows SO-2612-026. Fix it and keep phone and desktop in sync.
+State: PR Houzs-IT/hookka-erp-testing#1673 to `main`, open, the owner merges it himself. Not deployed.
+1. 🔵 Cause: mobile read the `companySO` label before the `companySOId` number in 26 places (BUG-2026-12-01-639). Display only, no data wrong.
+2. 🔵 Fix: one helper, `src/pages/m/lib/so-number.ts` `soNumber()`, number first and label only as a fallback, used by every mobile SO-number display (Sales list and detail, Home, customer Recent Orders, SO action sheets, Delivery, Production).
+3. 🔵 Test: `tests/mobile-so-number.test.mjs` (scans `src/pages/m` for label-first reads). Pre-commit full suite 9717 pass, 0 fail; `tsc -p tsconfig.app.json` clean.
+4. ⚪ After merge and deploy: check `/m/sales` on a phone; card numbers match desktop's Company SO column. Not seen on screen yet (the local preview needs a production sign-in).
 
 ## 🔵 Audit fixes K1–K4 (owner 2026-11-28 「全部修」, fix/audit-2026-11-28)
 
@@ -7902,3 +7943,8 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 2. SKIPPED: K7 PO server PDF — the PO prints through a browser-only jsPDF template, not a clean Worker port (same decision as round 3). K8 consumption this month — no bounded endpoint (only the all-time cost ledger). K6/K4 per-warehouse split — Hookka has no warehouse dimension for RM or FG stock.
 3. DONE: permissions — module-gate table + low-privilege redaction tests (`tests/mcp-round4.test.mjs`); the admin leak check now also runs every round-4 tool as the chosen account (`tool:<name>` rows).
 4. NOT DONE (main session): merge, deploy, live check of every tool through the owner's connector, and a leak-check run as a low-privilege account.
+
+## 2026-12-01 — Warehouse › Stock Take usage: filter the rows the warehouse must verify (owner 「这个可以加filter 功能吗？…这个月purchase 但closing stock 零的，或negative的，我要他们verify一下」)
+1. DONE (branch `feat/stock-usage-verify-filter`, PR not merged): new usage flag `boughtNone` — bought this month (purchase-invoice qty > 0) but the month's count has none (counted 0 or left out); only when the month has a count on file. Note "Bought this month but none in the count", shown red with negative usage.
+2. DONE: "Only rows to check" checkbox replaced by a Show filter (`USAGE_FILTERS` / `usageRowMatches` / `filterUsage` in `src/lib/stock-count.ts`): All, To verify (negative or bought-none), Negative, Bought none counted, Unit?, Not counted, Any note. Tiles Items / Negative / Bought none / Unit? are clickable shortcuts; a "Bought, none counted" tile is added. Export usage downloads only the filtered rows (file name gets the filter). A filtered family shows no series total. Not-in-master rows follow the filter.
+3. NOT DONE: live check on prod after merge + deploy (Nov 2026 usage: expect the negative and bought-none rows).

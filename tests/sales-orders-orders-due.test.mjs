@@ -72,7 +72,7 @@ function fingerprint(rows) {
       (so) =>
         [
           so.id,
-          so.companySO || so.companySOId,
+          so.companySOId || so.companySO, // soNumber(): number before label
           so.status,
           so.customerName,
           (so.hookkaExpectedDD || "").slice(0, 10),

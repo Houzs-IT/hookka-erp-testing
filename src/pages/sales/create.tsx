@@ -12,6 +12,8 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { calculateUnitPrice, calculateLineTotal } from "@/lib/pricing";
+import { bedframeTierPriceSen, fabricTierForCategory, matchSeatTierSen } from "@/lib/so-base-price";
+import { mergeVariantsConfig } from "@/lib/variants-config-merge";
 import { distributeComboUnitPrices } from "@/api/lib/sofa-combo";
 import {
   hasMixedSofaBedframe,
@@ -838,64 +840,8 @@ function CreateSalesOrderPage() {
     //   time someone ran Copy-from-Master, which is the bug user hit
     //   2026-05-06: "我在 product code 添加了 items, 为什么 sales order
     //   search 不出来" — the Carress snapshot had been frozen.
-    type CfgItem = { value?: string; priceSen?: number } & Record<string, unknown>;
-    const mergeCfg = (
-      master: Record<string, unknown> | null,
-      customer: Record<string, unknown> | null,
-    ): Record<string, unknown> | null => {
-      if (!master && !customer) return null;
-      const out: Record<string, unknown> = {};
-      const keys = new Set([
-        ...Object.keys(master ?? {}),
-        ...Object.keys(customer ?? {}),
-      ]);
-      for (const k of keys) {
-        const m = master?.[k];
-        const c = customer?.[k];
-        // Both arrays — merge per `value`. master ordering wins so newly-
-        // added master items appear in the place the user added them; any
-        // customer-only items go after.
-        if (Array.isArray(m) && Array.isArray(c)) {
-          const cByValue = new Map<string, CfgItem>();
-          for (const it of c as CfgItem[]) {
-            if (it && typeof it.value === "string") cByValue.set(it.value, it);
-          }
-          const merged: CfgItem[] = [];
-          const seen = new Set<string>();
-          for (const it of m as CfgItem[]) {
-            if (!it || typeof it.value !== "string") { merged.push(it); continue; }
-            const override = cByValue.get(it.value);
-            merged.push(override ?? it);
-            seen.add(it.value);
-          }
-          for (const it of c as CfgItem[]) {
-            if (it && typeof it.value === "string" && !seen.has(it.value)) {
-              merged.push(it);
-            }
-          }
-          out[k] = merged;
-          continue;
-        }
-        // Plain string-array category (e.g. `gaps`) — union, master order first.
-        if (Array.isArray(m) || Array.isArray(c)) {
-          const seen = new Set<string>();
-          const merged: unknown[] = [];
-          for (const arr of [m, c]) {
-            if (Array.isArray(arr)) for (const v of arr) {
-              const key = typeof v === "string" ? v : JSON.stringify(v);
-              if (seen.has(key)) continue;
-              seen.add(key);
-              merged.push(v);
-            }
-          }
-          out[k] = merged;
-          continue;
-        }
-        // Non-array (object) category — customer wins if present, else master.
-        out[k] = c ?? m;
-      }
-      return out;
-    };
+    // The merge itself now lives in src/lib/variants-config-merge.ts so the
+    // CO screens and the server apply the same rule (BUG-2026-11-30-642/643).
 
     let cancelled = false;
     if (!customerId) {
@@ -919,7 +865,7 @@ function CreateSalesOrderPage() {
         .catch(() => null),
     ]).then(([master, customer]) => {
       if (cancelled) return;
-      applyCfg(mergeCfg(master, customer));
+      applyCfg(mergeVariantsConfig(master, customer));
     });
 
     return () => { cancelled = true; };
@@ -1006,7 +952,8 @@ function CreateSalesOrderPage() {
       // Customer price list first (BUG-35), master product only as fallback.
       const cp = customerProductsMap.get(prod.id);
       const seats = (cp?.seatHeightPrices?.length ? cp.seatHeightPrices : prod.seatHeightPrices) ?? [];
-      let priceSen = cp?.basePriceSen || prod.costPriceSen || 0;
+      // Selling price — never the cost price (BUG-2026-11-30-648).
+      let priceSen = cp?.basePriceSen || prod.basePriceSen || 0;
       // If seat height already chosen, look up height-specific price
       if (template.seatHeight) {
         const tier = resolveSofaTierPrice(seats, template.seatHeight, template.fabricCode);
@@ -1134,6 +1081,25 @@ function CreateSalesOrderPage() {
             ...(newPrice !== null ? { basePriceSen: newPrice } : {}),
           };
         }
+        // Fabric change: re-resolve THIS sibling's own (height, tier) price —
+        // copying line 1's basePriceSen onto a different module showed the
+        // wrong price (BUG-2026-11-30-648; the server re-prices each line).
+        if ("fabricCode" in updates) {
+          const prod = products.find(p => p.id === item.productId);
+          const tiers = (item.seatHeightPrices && item.seatHeightPrices.length > 0)
+            ? item.seatHeightPrices
+            : prod?.seatHeightPrices;
+          const { basePriceSen: _ignored, ...rest } = updates;
+          void _ignored;
+          const newPrice = isServiceOrderMode
+            ? null
+            : resolveSofaTierPrice(tiers, item.seatHeight, updates.fabricCode as string);
+          return {
+            ...item,
+            ...rest,
+            ...(newPrice !== null ? { basePriceSen: newPrice } : {}),
+          };
+        }
         return { ...item, ...updates };
       });
     });
@@ -1198,9 +1164,11 @@ function CreateSalesOrderPage() {
     const sofaSeat = isSofa && def.seatHeight ? def.seatHeight : "";
     const sofaLegInches = isSofa && def.legHeight ? parseInches(def.legHeight) : null;
     const sofaLegPrice = isSofa && def.legHeight ? lookupLegSurcharge(def.legHeight) : 0;
-    const sofaSeatTier = (isSofa && sofaSeat && seedSeat.length > 0)
-      ? seedSeat.find((s) => s.height === sofaSeat)
-      : undefined;
+    // Tier-aware (BUG-2026-11-30-648): the default fabric's tier picks the
+    // (height, tier) cell, the same cell the server will bill.
+    const sofaSeatPriceSen = (isSofa && sofaSeat && seedSeat.length > 0)
+      ? resolveSofaTierPrice(seedSeat, sofaSeat, def.fabricCode ?? "")
+      : null;
     // Specials surcharge (re-using calcSpecialOrderSurcharge which already
     // handles the HB+Divan combined-cover rule so the prefill matches what
     // toggleSpecialOrder would produce).
@@ -1216,12 +1184,13 @@ function CreateSalesOrderPage() {
     // from price1Sen (Price 1 tier) or fall back to costPriceSen (Price 2).
     let bfBasePriceFromFabric = 0;
     if (isBF && defaultFabric) {
-      const tracking = fabricTrackings.find((ft) => ft.fabricCode === defaultFabric.code);
-      const tier = tracking?.bedframePriceTier ?? tracking?.priceTier ?? "PRICE_2";
-      bfBasePriceFromFabric =
-        tier === "PRICE_1"
-          ? (cp?.price1Sen ?? prod.price1Sen ?? 0)
-          : (cp?.basePriceSen ?? prod.basePriceSen ?? 0);
+      // Price 1 / 2 / 3 by the fabric's bedframe tier — the server's rule
+      // (bedframeTierPriceSen; Price 3 = Price 2 × 1.10, BUG-2026-11-30-644).
+      bfBasePriceFromFabric = bedframeLinePriceSen(
+        defaultFabric.code,
+        cp?.basePriceSen ?? prod.basePriceSen ?? null,
+        cp?.price1Sen ?? prod.price1Sen ?? null,
+      );
     }
 
     updateItem(idx, {
@@ -1241,7 +1210,7 @@ function CreateSalesOrderPage() {
       basePriceSen: isServiceOrderMode
         ? 0
         : isSofa
-          ? (sofaSeatTier?.priceSen ?? 0)
+          ? (sofaSeatPriceSen ?? 0)
           : bfBasePriceFromFabric,
       price1Sen: seedPrice1,
       seatHeightPrices: seedSeat,
@@ -1299,18 +1268,28 @@ function CreateSalesOrderPage() {
     seatHeight: string,
     fabricCode: string,
   ): number | null => {
-    if (!seatHeightPrices || seatHeightPrices.length === 0 || !seatHeight) return null;
+    // Shared with the server (src/lib/so-base-price.ts) so the screen shows
+    // exactly the cell the save bills. Falls back to the height's first cell
+    // (e.g. a PRICE_3 fabric on a SKU only priced at PRICE_2).
     const tracking = fabricTrackings.find((ft) => ft.fabricCode === fabricCode);
-    const tier =
-      tracking?.sofaPriceTier ?? tracking?.priceTier ?? "PRICE_2";
-    const cell = seatHeightPrices.find(
-      (s) => s.height === seatHeight && (s.tier ?? "PRICE_2") === tier,
+    return matchSeatTierSen(
+      seatHeightPrices,
+      seatHeight,
+      fabricTierForCategory(tracking, "SOFA"),
     );
-    if (cell) return cell.priceSen;
-    // Fallback: tier-agnostic match (e.g. PRICE_3 fabric on a SKU only
-    // priced at PRICE_2 — show the closest rather than zero).
-    const flat = seatHeightPrices.find((s) => s.height === seatHeight);
-    return flat?.priceSen ?? null;
+  };
+
+  // Bedframe base for its fabric's tier — Price 1 (else Price 2), Price 2,
+  // or Price 3 = Price 2 × 1.10. Same helper the server bills with.
+  const bedframeLinePriceSen = (
+    fabricCode: string,
+    price2Sen: number | null,
+    price1Sen: number | null,
+  ): number => {
+    const tracking = fabricTrackings.find((ft) => ft.fabricCode === fabricCode);
+    return (
+      bedframeTierPriceSen(fabricTierForCategory(tracking, "BEDFRAME"), price2Sen, price1Sen) ?? 0
+    );
   };
 
   // Picker writes only fabricCode — the canonical reference (= raw_materials.itemCode).
@@ -1353,17 +1332,16 @@ function CreateSalesOrderPage() {
       // Look up fabric priceTier from tracking data — bedframe context uses
       // the bedframePriceTier split column (migration 0069), falling back to
       // the legacy priceTier and then PRICE_2.
-      const tracking = fabricTrackings.find(ft => ft.fabricCode === fab.code);
-      const priceTier =
-        tracking?.bedframePriceTier ?? tracking?.priceTier ?? "PRICE_2";
       const prod = products.find(p => p.id === item.productId);
       let newPrice = item.basePriceSen;
       if (prod) {
         // Prefer customer-resolved prices; fall back to the master product.
-        const p1 = item.price1Sen ?? prod.price1Sen ?? null;
-        newPrice = priceTier === "PRICE_1" && p1
-          ? p1
-          : (customerProductsMap.get(prod.id)?.basePriceSen || prod.basePriceSen || 0);
+        // Price 3 fabrics bill Price 2 × 1.10 (BUG-2026-11-30-644).
+        newPrice = bedframeLinePriceSen(
+          fab.code,
+          customerProductsMap.get(prod.id)?.basePriceSen || prod.basePriceSen || null,
+          item.price1Sen ?? prod.price1Sen ?? null,
+        );
       }
       updateItem(idx, { fabricCode: fab.code, basePriceSen: newPrice });
     } else {
@@ -1456,7 +1434,10 @@ function CreateSalesOrderPage() {
       propagateSofaVariant(idx, { seatHeight: value, sizeLabel: value, sizeCode });
       return;
     }
-    const tier = tiers.find(t => t.height === value);
+    // Tier-aware (BUG-2026-11-30-648): a non-first sofa line keeps this
+    // price verbatim (propagateSofaVariant only re-resolves the first line),
+    // so it must already be the (height, tier) cell the server bills.
+    const seatPriceSen = resolveSofaTierPrice(tiers, value, item.fabricCode);
     // For sofa items, the "Size" column downstream (SO detail / production
     // sheet) reads item.sizeLabel. The module code already lives in the
     // productCode (e.g. "5530-2A(LHF)") so "Size" should carry the seat
@@ -1472,7 +1453,7 @@ function CreateSalesOrderPage() {
       // 0134 — Service Order mode: don't seed basePriceSen from the seat
       // tier matrix. Operator types Base Price; auto-seeding would
       // overwrite their input on each size change.
-      basePriceSen: isServiceOrderMode ? 0 : (tier?.priceSen || 0),
+      basePriceSen: isServiceOrderMode ? 0 : (seatPriceSen || 0),
     });
   };
 
@@ -1612,6 +1593,14 @@ function CreateSalesOrderPage() {
   // all surcharges (divan/leg/special) — it's a manual operator adjustment on top.
   const getLineTotal = (item: LineItem) =>
     Math.max(0, calculateLineTotal(getUnitPrice(item), item.quantity) - (item.discountSen || 0));
+  // Line total BEFORE the per-line discount. The combo preview must use this:
+  // the server combo pass (sofa-combo.ts lineTotalOf + sofa-combo-pass.ts)
+  // checks and distributes the combo on PRE-discount totals and subtracts each
+  // line's discount afterwards, so a post-discount preview showed a different
+  // subtotal (and could miss / invent a combo) vs what the save stores
+  // (BUG-2026-11-30-646). Server semantics are the source of truth.
+  const getGrossLineTotal = (item: LineItem) =>
+    calculateLineTotal(getUnitPrice(item), item.quantity);
 
   const getTotalHeight = (item: LineItem) => {
     const gap = item.gapInches || 0;
@@ -1653,7 +1642,10 @@ function CreateSalesOrderPage() {
     components: string[]; // for display
     affectedLineUids: string[];
   };
-  const todayDateStr = todayYmdMY();
+  // Combo rules as of the ORDER date — the server prices combos as of
+  // companySODate too (BUG-2026-11-30-645), so a back-dated order previews
+  // the rule that will actually be saved.
+  const todayDateStr = (companySODate || todayYmdMY()).slice(0, 10);
   // Greedy subset matcher (Wei Siang 2026-05-05).
   //
   // Rule semantic:
@@ -1765,7 +1757,8 @@ function CreateSalesOrderPage() {
         const comboTotal = best.r.pricesByHeight[seatHeight];
         if (typeof comboTotal !== "number" || comboTotal <= 0) continue;
         // Subset sum (not full group). Extras stay at master price entirely.
-        const subsetSum = best.subset.reduce((s, g) => s + getLineTotal(g), 0);
+        // Pre-discount, exactly like the server (BUG-2026-11-30-646).
+        const subsetSum = best.subset.reduce((s, g) => s + getGrossLineTotal(g), 0);
         const discount = subsetSum - comboTotal;
         if (discount <= 0) continue;
         out.push({
@@ -1781,7 +1774,7 @@ function CreateSalesOrderPage() {
       }
     }
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- getLineTotal is stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getGrossLineTotal is stable
   }, [items, sofaCombos, fabricTrackings, customerId]);
 
   const totalComboDiscountSen = comboMatches.reduce(
@@ -1866,7 +1859,8 @@ function CreateSalesOrderPage() {
         // renegotiation; surcharges (divan/leg/totalHeight/special) ride along.
         const newBases = distributeComboUnitPrices(
           groupLines.map((l) => ({
-            lineTotalSen: getLineTotal(l),
+            // Pre-discount — the server distributes the same way.
+            lineTotalSen: getGrossLineTotal(l),
             quantity: l.quantity,
             surchargesPerUnitSen:
               (l.divanPriceSen || 0) +

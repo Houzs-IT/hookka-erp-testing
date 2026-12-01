@@ -454,7 +454,7 @@ app.post("/send-quote", async (c) => {
   // unrelated customer's timeline.
   //
   // The allowed set is the customer's OWN addresses: the one on the customer
-  // record plus every address in their contact book. That is exactly what the
+  // record, every address in their contact book, and their delivery hubs'. That is exactly what the
   // legitimate flow uses — both callers in `pages/customers.tsx` prefill the
   // prompt from `customer.email` — so the normal send is unchanged. Sending to
   // a new person at that company means adding them under Contacts first, which
@@ -543,11 +543,12 @@ app.post("/send-quote", async (c) => {
 /**
  * Every email address this customer is reachable at, lower-cased.
  *
- * Two sources, both scoped to the caller's tenant so a customer id guessed from
- * another book resolves to an EMPTY set (refusal) rather than to that tenant's
- * addresses:
+ * Three sources, all scoped to the caller's tenant so a customer id guessed
+ * from another book resolves to an EMPTY set (refusal) rather than to that
+ * tenant's addresses:
  *   • `customers.email`          — the account's own address
  *   • `customer_contacts.email`  — the named people at that company
+ *   • `delivery_hubs.email`      — the customer's own delivery branches
  *
  * An empty set is a refusal, never a licence to use whatever the caller sent.
  */
@@ -573,6 +574,27 @@ async function recipientsForCustomer(
   for (const row of contacts.results ?? []) {
     const e = (row.email ?? "").trim().toLowerCase();
     if (e) out.add(e);
+  }
+
+  // Delivery-hub addresses are the customer's own too, and the quotation
+  // envelope pre-fills the Email prompt from the DEFAULT HUB first — so a
+  // hub-only address used to 403 on the very address the app suggested
+  // (BUG-2026-11-30-632). Hubs carry no org column we can trust on every
+  // row, so the tenant scope comes from joining the (org-scoped) customer:
+  // an id from another tenant still resolves to nothing.
+  if (cust) {
+    const hubs = await c.var.DB.prepare(
+      `SELECT h.email AS "email"
+         FROM delivery_hubs h
+         JOIN customers cu ON cu.id = h.customerId
+        WHERE h.customerId = ? AND cu.org_id = ?`,
+    )
+      .bind(customerId, orgId)
+      .all<{ email?: string | null }>();
+    for (const row of hubs.results ?? []) {
+      const e = (row.email ?? "").trim().toLowerCase();
+      if (e) out.add(e);
+    }
   }
   return out;
 }

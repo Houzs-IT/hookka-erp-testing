@@ -17,6 +17,7 @@
 // screen exposes NO stage mutation: "Change stage" only explains and deep-links to
 // the desktop Production board.
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Calendar, CalendarCheck, CalendarClock, CirclePause, History, Info, Route, ShoppingCart, ChevronRight } from "lucide-react";
@@ -90,7 +91,7 @@ export function ProductionDetailScreen() {
   const noFabCut = !jobCards.some((j) => str(j, "departmentCode") === "FAB_CUT");
 
   const soId = str(doc, "salesOrderId");
-  const soNo = str(doc, "companySO", "companySOId", "customerSO");
+  const soNo = soNumber(doc) || str(doc, "customerSO");
   const target = dateOnly(doc, "targetEndDate");
   const holdReason = statusKey === "ON_HOLD" ? str(doc, "holdReason", "hold_reason") : "";
   const holdMeta =

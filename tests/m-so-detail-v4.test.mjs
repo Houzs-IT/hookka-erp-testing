@@ -123,7 +123,7 @@ test("banners (On Hold / Cancelled) sit below the overview card, same conditions
   assert.ok(!plain.includes('role="status"'), "no banner for a normal order");
 });
 
-test("countdown: Hookka Expected DD only, 0–7 days, Confirmed / In Production / Ready; never late wording", async () => {
+test("countdown: Hookka Expected DD only, 0–7 days, Confirmed / In Production / Ready; past = N days late (BUG-2026-12-01-648)", async () => {
   // GOLDEN_NOW is 2026-10-26; the fixture's Expected DD is 2026-11-01 (6 days).
   for (const status of ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP"]) {
     const t = text(await render({ width: 390, fixture: soFixture({ status }) }));
@@ -136,11 +136,14 @@ test("countdown: Hookka Expected DD only, 0–7 days, Confirmed / In Production 
   const far = text(await render({ width: 390, fixture: soFixture({ status: "CONFIRMED", order: { hookkaExpectedDD: "2026-12-30" } }) }));
   assert.ok(!/In \d+ days?/.test(far), "beyond 7 days: nothing");
   const past = text(await render({ width: 390, fixture: soFixture({ status: "CONFIRMED", order: { hookkaExpectedDD: "2026-10-01" } }) }));
-  assert.ok(!/\b(past|late|overdue)\b/i.test(past), "a past Expected DD shows no late wording");
+  // Owner 2026-12-01: a past Hookka Expected DD reads "N days late" (red), 25 days here.
+  assert.ok(past.includes("25 days late"), "a past Expected DD shows how late it is");
+  const pastDelivered = text(await render({ width: 390, fixture: soFixture({ status: "DELIVERED", order: { hookkaExpectedDD: "2026-10-01" } }) }));
+  assert.ok(!/\blate\b/i.test(pastDelivered), "a delivered order is never late");
   // Customer DD never carries a countdown.
   const customerOnly = text(await render({ width: 390, fixture: soFixture({ status: "CONFIRMED", order: { hookkaExpectedDD: "", customerDeliveryDate: "2026-10-28" } }) }));
   assert.ok(!/In \d+ days?|Due today/.test(customerOnly), "Customer DD has no countdown");
-  assert.ok(!/\blate\b/i.test(detail.slice(detail.indexOf("const expectedCountdown"), detail.indexOf("const overviewBlock"))));
+  assert.match(detail, /color: countdownLate \? TXT\.DANGER : TXT\.WARNING/);
 });
 
 // ── The whole screen, element by element against Sales Order Detail v4 ─────────
@@ -154,7 +157,9 @@ test("Order progress: lifecycle stepper (position from soStage), production tile
   assert.ok(t.includes("Stage 2 of 7"));
   assert.equal(count(html, 'aria-label="Sales order lifecycle"'), 1);
   assert.equal(count(html, "— done") + count(html, "— current stage") + count(html, "— upcoming"), 7);
-  assert.ok(t.includes("Done: Draft") && t.includes("Next: Ready to Ship"));
+  // BUG-2026-12-01-657 (SO polish 4): the fixture's history never shows DRAFT, so stage 1 reads "Order created".
+  assert.ok(t.includes("Done: Order created") && t.includes("Next: Ready to Ship"));
+  assert.ok(!t.includes("Done: Draft"));
   assert.ok(t.includes("View all 7 stages"));
   assert.ok(t.includes("PRODUCTION") && t.includes("DELIVERY"));
   assert.ok(t.includes("0 of 1 Production Orders completed"));

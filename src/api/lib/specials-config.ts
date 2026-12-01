@@ -19,8 +19,41 @@
 // ---------------------------------------------------------------------------
 import type { CfgSpecial } from "../../lib/special-order-surcharge";
 import type { CfgHeight } from "../../lib/height-surcharge";
+import { mergeVariantsConfig } from "../../lib/variants-config-merge";
 
 const KV_CONFIG_KEY = "variants-config";
+
+/**
+ * The variants-config blob that applies to an order: master merged with the
+ * customer's own copy (`variants-config:<customerId>`) when one exists —
+ * the SAME merge the Sales Order screen applies (mergeVariantsConfig).
+ * BUG-2026-11-30-643: the server used to read master only, so a line that
+ * omitted a surcharge (scan-PO path) billed the master price even for a
+ * customer with its own Maintenance prices. null when neither row is readable.
+ */
+async function loadMergedVariantsConfig(
+  db: DbLike,
+  customerId?: string | null,
+): Promise<Record<string, unknown> | null> {
+  const read = async (key: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const row = await db
+        .prepare("SELECT value FROM kv_config WHERE key = ?")
+        .bind(key)
+        .first<{ value: string }>();
+      if (!row?.value) return null;
+      const v = JSON.parse(row.value) as unknown;
+      return v && typeof v === "object" && !Array.isArray(v)
+        ? (v as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const master = await read(KV_CONFIG_KEY);
+  const customer = customerId ? await read(`${KV_CONFIG_KEY}:${customerId}`) : null;
+  return mergeVariantsConfig(master, customer);
+}
 
 type DbLike = {
   prepare: (sql: string) => {
@@ -38,14 +71,11 @@ type DbLike = {
 export async function loadSpecialsConfig(
   db: DbLike,
   key: "specials" | "sofaSpecials" = "specials",
+  customerId?: string | null,
 ): Promise<CfgSpecial[] | null> {
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = ?")
-      .bind(KV_CONFIG_KEY)
-      .first<{ value: string }>();
-    if (!row?.value) return null;
-    const cfg = JSON.parse(row.value) as Record<string, unknown>;
+    const cfg = await loadMergedVariantsConfig(db, customerId);
+    if (!cfg) return null;
     const list = cfg[key];
     if (!Array.isArray(list)) return null;
     const out: CfgSpecial[] = [];
@@ -64,7 +94,7 @@ export async function loadSpecialsConfig(
 }
 
 /**
- * Load `variants-config.divanHeights` + `.legHeights` — the owner-editable
+ * Load `variants-config.divanHeights` + `.legHeights` + `.sofaLegHeights` — the owner-editable
  * height price lists the typed form uses (selectDivan / selectLeg in
  * sales/create.tsx). The scan paths post a height with no price, so the write
  * path derives from these; see src/lib/height-surcharge.ts for the trust model.
@@ -74,19 +104,21 @@ export async function loadSpecialsConfig(
  * i.e. exactly today's behaviour. A wedged config must never block order
  * creation, and under-charging is recoverable where a wrong charge is not.
  */
-export async function loadHeightsConfig(db: DbLike): Promise<{
+export async function loadHeightsConfig(
+  db: DbLike,
+  customerId?: string | null,
+): Promise<{
   divanHeights: CfgHeight[] | null;
   legHeights: CfgHeight[] | null;
+  /** SOFA leg list — the create page prices a sofa leg from this, never
+   *  from the bedframe legHeights (BUG-2026-11-30-643). */
+  sofaLegHeights: CfgHeight[] | null;
   totalHeights: CfgHeight[] | null;
 }> {
-  const empty = { divanHeights: null, legHeights: null, totalHeights: null };
+  const empty = { divanHeights: null, legHeights: null, sofaLegHeights: null, totalHeights: null };
   try {
-    const row = await db
-      .prepare("SELECT value FROM kv_config WHERE key = ?")
-      .bind(KV_CONFIG_KEY)
-      .first<{ value: string }>();
-    if (!row?.value) return empty;
-    const cfg = JSON.parse(row.value) as Record<string, unknown>;
+    const cfg = await loadMergedVariantsConfig(db, customerId);
+    if (!cfg) return empty;
     const pick = (key: string): CfgHeight[] | null => {
       const raw = cfg[key];
       if (!Array.isArray(raw)) return null;
@@ -104,6 +136,7 @@ export async function loadHeightsConfig(db: DbLike): Promise<{
     return {
       divanHeights: pick("divanHeights"),
       legHeights: pick("legHeights"),
+      sofaLegHeights: pick("sofaLegHeights"),
       totalHeights: pick("totalHeights"),
     };
   } catch {
