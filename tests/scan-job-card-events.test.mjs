@@ -134,7 +134,7 @@ test("every scan handler that updates a job card also records its events", () =>
     "utf8",
   );
   // The 3 scan endpoints write the card through the shared rollupScannedCard
-  // (BUG-2026-11-30-659); the pillow-carton fan-out
+  // (BUG-2026-11-30-692); the pillow-carton fan-out
   // (completeCartonPillows, 2026-11-20) still writes it inline.
   const cardUpdates = [
     ...source.split("UPDATE job_cards SET status = ?, completedDate = ?").slice(1),

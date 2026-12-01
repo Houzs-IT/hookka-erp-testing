@@ -31,6 +31,7 @@ import {
   buildCountSheets,
   countSheetLayout,
   financeCountAoa,
+  mergeCountLines,
   parseCountWorkbook,
   parseUomFactor,
   prevYm,
@@ -143,6 +144,9 @@ export default function StockTakePage() {
   // ── 2. Import the filled sheet ──────────────────────────────────────────
   const fileRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<{ file: string; parsed: ParsedCount } | null>(null);
+  // "merge" = update only the uploaded items, keep the rest of the saved count
+  // (owner 2026-12-01); "replace" = the file becomes the whole count.
+  const [saveMode, setSaveMode] = useState<"merge" | "replace">("replace");
   const [saving, setSaving] = useState(false);
   const master = useMemo(() => {
     const m = new Map<string, CountItem>();
@@ -163,6 +167,9 @@ export default function StockTakePage() {
         return;
       }
       setPreview({ file: f.name, parsed });
+      // A Usage file sent back with corrections updates just its items; a
+      // count sheet replaces the count (each can be switched before saving).
+      setSaveMode(parsed.layout === "usage" ? "merge" : "replace");
     } catch (e) {
       toast.error(humanizeError(e, "Could not read the file"));
     } finally {
@@ -179,26 +186,46 @@ export default function StockTakePage() {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [preview, master]);
   const unknownCodes = useMemo(() => (preview ? preview.parsed.lines.filter((l) => !master.has(itemCodeKey(l.code))).map((l) => l.code) : []), [preview, master]);
+  // A Usage file names its month; it must be the month on screen.
+  const wrongMonth = !!preview && preview.parsed.layout === "usage" && !!preview.parsed.usageMonth && preview.parsed.usageMonth !== ymLabel(ym);
+  const merging = !!preview && !!saved && saveMode === "merge";
+  const merged = useMemo(
+    () => (preview && saved && saveMode === "merge" ? mergeCountLines(saved.lines, preview.parsed.lines) : null),
+    [preview, saved, saveMode],
+  );
   const saveCount = async () => {
-    if (!preview || !preview.parsed.lines.length) return;
+    if (!preview || !preview.parsed.lines.length || wrongMonth) return;
     if (saved) {
-      const ok = await confirm({
-        title: `Replace the ${ymLabel(ym)} count?`,
-        message: `The count saved ${fmtWhen(saved.savedAt)}${saved.savedBy ? ` by ${saved.savedBy}` : ""} (${saved.lines.length} items) is replaced by ${preview.parsed.lines.length} items from ${preview.file}.`,
-        confirmLabel: "Replace",
-      });
+      const ok = await confirm(
+        merging && merged
+          ? {
+              title: `Update ${preview.parsed.lines.length} items in the ${ymLabel(ym)} count?`,
+              message: `${merged.updated} counted item${merged.updated === 1 ? "" : "s"} get the quantity from ${preview.file}${merged.added ? `, ${merged.added} new item${merged.added === 1 ? " is" : "s are"} added` : ""}. The other ${saved.lines.length - merged.updated} items saved ${fmtWhen(saved.savedAt)}${saved.savedBy ? ` by ${saved.savedBy}` : ""} stay as they are (${merged.lines.length} items in all).`,
+              confirmLabel: "Update",
+            }
+          : {
+              title: `Replace the ${ymLabel(ym)} count?`,
+              message: `The count saved ${fmtWhen(saved.savedAt)}${saved.savedBy ? ` by ${saved.savedBy}` : ""} (${saved.lines.length} items) is replaced by ${preview.parsed.lines.length} items from ${preview.file}.`,
+              confirmLabel: "Replace",
+            },
+      );
       if (!ok) return;
     }
+    const lines = merging && merged ? merged.lines : preview.parsed.lines;
     setSaving(true);
     try {
       const res = await fetch("/api/stock-count/count", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ym, file: preview.file, lines: preview.parsed.lines }),
+        body: JSON.stringify({ ym, file: merging ? (saved?.file || preview.file) : preview.file, lines }),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { lines: number } } | null;
       if (!res.ok || !j?.success) throw new Error(j?.error || `Save failed (${res.status})`);
-      toast.success(`Saved ${j.data?.lines ?? preview.parsed.lines.length} counted items for ${ymLabel(ym)}`);
+      toast.success(
+        merging && merged
+          ? `Updated ${preview.parsed.lines.length} items from ${preview.file} — ${j.data?.lines ?? merged.lines.length} counted items for ${ymLabel(ym)}`
+          : `Saved ${j.data?.lines ?? preview.parsed.lines.length} counted items for ${ymLabel(ym)}`,
+      );
       setPreview(null);
       refreshAll();
     } catch (e) {
@@ -391,15 +418,37 @@ export default function StockTakePage() {
             <div className="rounded border border-[#E2DDD8] bg-[#FAF9F7] p-3 space-y-2">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <p className="text-[#1F1D1B]">
-                  <b>{preview.file}</b>: {preview.parsed.sheetsRead} sheet{preview.parsed.sheetsRead === 1 ? "" : "s"} read · <b>{preview.parsed.lines.length}</b> items counted · {preview.parsed.blank} left blank (not counted)
+                  <b>{preview.file}</b>{preview.parsed.layout === "usage" ? " (Usage file — Closing column)" : ""}: {preview.parsed.sheetsRead} sheet{preview.parsed.sheetsRead === 1 ? "" : "s"} read · <b>{preview.parsed.lines.length}</b> items with a quantity · {preview.parsed.blank} left blank ({merging ? "left as saved" : "not counted"})
                 </p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => setPreview(null)} disabled={saving}>Cancel</Button>
-                  <Button size="sm" onClick={() => void saveCount()} disabled={saving || !preview.parsed.lines.length} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">
-                    {saving ? "Saving…" : `Save count for ${curLabel}`}
+                  <Button size="sm" onClick={() => void saveCount()} disabled={saving || !preview.parsed.lines.length || wrongMonth} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">
+                    {saving ? "Saving…" : merging ? `Update ${preview.parsed.lines.length} items in ${curLabel}` : `Save count for ${curLabel}`}
                   </Button>
                 </div>
               </div>
+              {wrongMonth && (
+                <p className="text-red-700" data-count-wrong-month>
+                  This Usage file is for {preview.parsed.usageMonth}, but the page is on {curLabel}. Pick {preview.parsed.usageMonth} in Month above, then import it again.
+                </p>
+              )}
+              {saved && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1" data-count-save-mode>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="count-save-mode" checked={saveMode === "merge"} onChange={() => setSaveMode("merge")} />
+                    Update only these items — keep the other {saved.lines.length} saved items
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="count-save-mode" checked={saveMode === "replace"} onChange={() => setSaveMode("replace")} />
+                    Replace the whole count with this file
+                  </label>
+                </div>
+              )}
+              {merging && merged && (
+                <p className="text-[#6B7280]">
+                  {merged.updated} saved item{merged.updated === 1 ? "" : "s"} updated{merged.added ? `, ${merged.added} added` : ""}; the count will hold {merged.lines.length} items. Blank rows leave the saved quantity as it is — write 0 for none.
+                </p>
+              )}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-[#6B7280]">
                 {previewByType.map(([g, n]) => <span key={g}>{g}: {n}</span>)}
               </div>

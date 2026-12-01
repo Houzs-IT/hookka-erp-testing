@@ -278,7 +278,7 @@ test("the self-apply DDL is idempotent, additive, and indexes the column", () =>
 
 test("the three scan endpoints stamp the full nowIso, not the truncated day", () => {
   // The three scan endpoints (/scan-complete, -dept, -shared) share ONE rollup
-  // since BUG-2026-11-30-659; it stamps both the date and the instant.
+  // since BUG-2026-11-30-692; it stamps both the date and the instant.
   const src = read(ROUTES) + "\n" + read(SCAN_ROLLUP);
   const roll = read(SCAN_ROLLUP);
   assert.match(roll, /mergedJc\.completedDate = opts\.today;/, "the shared rollup stamps the date-only completedDate");

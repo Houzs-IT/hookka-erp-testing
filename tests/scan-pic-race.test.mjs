@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// scan-pic-race.test.mjs — BUG-2026-11-30-659.
+// scan-pic-race.test.mjs — BUG-2026-11-30-692.
 //
 // Two workers scanning the last open piece in the same second. Before the fix
 // each scan handler checked `!slot.pic1Id` on a stale read and then wrote the
