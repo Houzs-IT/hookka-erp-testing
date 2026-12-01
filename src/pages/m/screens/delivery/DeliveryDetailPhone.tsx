@@ -9,15 +9,15 @@
 // status (lib/do-mobile.ts doDetailActions), through the same writes
 // (./actions.ts):
 //   DRAFT        Load & Generate DO                         → LOADED
-//   LOADED       Dispatch → IN_TRANSIT · Mark Delivered (secondary)
-//   IN_TRANSIT   Mark Delivered (proof of delivery first if none)
+//   LOADED       Mark In Transit → IN_TRANSIT · Mark Delivered (secondary)
+//   IN_TRANSIT   Mark Delivered (proof of delivery is optional, owner 11 Nov)
 //   DELIVERED    incomplete: Complete & invoice (/resolve-incomplete)
-//                otherwise: Convert to Invoice — a STATUS update only; the
-//                invoice itself is created on delivery (the confirm says so)
+//                otherwise: Convert to Invoice — opens New Invoice with this
+//                DO picked (POST /api/invoices), as desktop does
 // Lorry: DRAFT / LOADED. Capture POD: LOADED / IN_TRANSIT / DELIVERED w/o POD.
 // Customer notices follow a move to Dispatched / Delivered, as on the desktop
 // list; a toast says "emailed" only when the server queued one.
-// Edit / Cancel are desktop-only (desktop detail has neither either).
+// Edit / Cancel DO / Reverse status are on the desktop page only for now.
 // Actions show only with delivery-orders:update; the API still decides.
 //
 // Responsive: phone column; tablet = a centred column, or the right pane of
@@ -31,20 +31,23 @@ import {
   TriangleAlert, Undo2, User,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { parseRepairScope, repairPartsLabel } from "@/lib/repair-scope";
 import { usePermissions } from "@/lib/use-permission";
 import type { ProofOfDelivery } from "@/types";
-import { MobileHeader, QrModal, Sheet } from "../../components";
+import { FormSheet, MobileHeader, QrModal, Sheet } from "../../components";
 import { M, M_ACCENT } from "../../theme";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { resolveStatus, STATUS_MAPS } from "../../config/helpers";
 import {
-  ACTION_TARGET, actionConfirmLines, doDetailActions, doStatusLabel, fmtDate, fmtDateTime, fmtShort, m3, n, overdueBadgeDays,
+  ACTION_TARGET, actionConfirmLines, doDetailActions, doStatusLabel, fmtDate, fmtDateTime, fmtShort, lockInvoiceNo, m3, n, overdueBadgeDays, pickInvoiceId, podEarlierAttempts,
   rows, s, timeline, totalM3, totalQty,
   type DoActionKey, type RawRow,
 } from "../../lib/do-mobile";
 import { notifyCustomers, noticeToast, putLorry, putPod, putStatus, refreshDeliveryCaches, resolveIncomplete, type WriteResult } from "./actions";
 import { DeliveryPodSheet } from "./DeliveryPodSheet";
-import { BottomDock, FlagPill, Notice, PrimaryButton, RadioRow, SecondaryButton, SheetFooter, SheetSub, Surface, TilePill } from "./ui";
+import { newInvoiceSpec } from "../../config/forms";
+import type { FormSpec } from "../../config/form-types";
+import { FlagPill, Notice, RadioRow, SheetFooter, SheetSub, Surface, TilePill } from "./ui";
 import { DL, SHADOW_BLOCK, SHADOW_MENU, SHADOW_ROUND, SHADOW_SECTION, T, pill, sem, toneOf } from "./ui-tokens";
 import { useConfirmSheet, useCreditOverride, useMobileToast } from "./ui-hooks";
 
@@ -62,7 +65,7 @@ const ACTION_ICON: Record<DoActionKey, typeof Send> = {
 
 const CONFIRM_TITLE: Record<DoActionKey, string> = {
   LOAD: "Load & Generate DO",
-  DISPATCH: "Dispatch",
+  DISPATCH: "Mark In Transit",
   DELIVER: "Mark Delivered",
   RESOLVE: "Mark documents complete & invoice",
   CONVERT_INVOICE: "Convert to Invoice",
@@ -70,7 +73,7 @@ const CONFIRM_TITLE: Record<DoActionKey, string> = {
 
 const CONFIRM_LABEL: Record<DoActionKey, string> = {
   LOAD: "Load & Generate DO",
-  DISPATCH: "Dispatch",
+  DISPATCH: "Mark In Transit",
   DELIVER: "Mark Delivered",
   RESOLVE: "Complete & invoice",
   CONVERT_INVOICE: "Convert to Invoice",
@@ -97,6 +100,7 @@ export function DeliveryDetailPhone() {
   const [busy, setBusy] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [podOpen, setPodOpen] = useState(false);
+  const [invoiceSpec, setInvoiceSpec] = useState<FormSpec | null>(null);
   const [photosOpen, setPhotosOpen] = useState(false);
   const [lorryOpen, setLorryOpen] = useState(false);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
@@ -190,12 +194,25 @@ export function DeliveryDetailPhone() {
   const incomplete = doc.deliveryIncomplete === true;
   const pod = (doc.proofOfDelivery ?? null) as ProofOfDelivery | null;
   const podPhotos = pod?.photoDataUrls ?? [];
+  const earlierPods = podEarlierAttempts(doc);
   const acts = doDetailActions(status, incomplete, !!pod);
   const overdue = overdueBadgeDays(doc);
   const steps = timeline(doc);
   const items = rows(doc.items);
   const shownItems = allItems ? items : items.slice(0, ITEMS_PREVIEW);
   const lockReason = (env?.lockReason ?? null) as string | null;
+  // BUG-2026-12-01-651 (D-M3): link the invoice the lock reason names, as desktop does.
+  const invoiceNo = lockInvoiceNo(lockReason);
+  const openInvoice = async () => {
+    try {
+      const r = await fetch(`/api/invoices?search=${encodeURIComponent(invoiceNo)}`);
+      const j = (await r.json().catch(() => ({}))) as { data?: unknown };
+      const invId = pickInvoiceId(j.data, invoiceNo);
+      navigate(invId ? `/m/invoices/${encodeURIComponent(invId)}` : "/m/invoices");
+    } catch {
+      navigate("/m/invoices");
+    }
+  };
   const returns = rows(env?.linkedReturns);
   const soNos = Array.from(new Set(items.map((i) => s(i, "salesOrderNo")).filter(Boolean)));
   if (!soNos.length && s(doc, "companySOId", "companySO")) soNos.push(s(doc, "companySOId", "companySO"));
@@ -220,8 +237,14 @@ export function DeliveryDetailPhone() {
 
   const run = async (key: DoActionKey) => {
     if (busy) return;
-    if (key === "DELIVER" && !pod) {
-      setPodOpen(true);
+    // BUG-2026-12-01-642: proof of delivery is optional (owner, 11 Nov) — desktop
+    // marks a DO delivered without photos, so mobile no longer forces the POD sheet.
+    // "Add POD" stays available on the page for anyone who has photos.
+    // BUG-2026-12-01-642: Convert to Invoice opens the New Invoice form with this DO
+    // picked, so the invoice is really created (POST /api/invoices) — the same path
+    // desktop uses since BUG-2026-11-27-595. A bare PUT status=INVOICED is refused.
+    if (key === "CONVERT_INVOICE") {
+      setInvoiceSpec(newInvoiceSpec(docId));
       return;
     }
     const ok = await confirmSheet.confirm({ title: CONFIRM_TITLE[key], sub: doNo, lines: actionConfirmLines(key), confirmLabel: CONFIRM_LABEL[key] });
@@ -233,13 +256,13 @@ export function DeliveryDetailPhone() {
       await after(res, (st) => (st === "INVOICED" ? "Documents marked complete — invoice created." : "Documents marked complete."));
       return;
     }
-    const res = await putStatus(docId, ACTION_TARGET[key], credit.ask);
+    const res = await putStatus(docId, ACTION_TARGET[key], credit.ask, status);
+    if (!res.ok && res.error.startsWith("Someone else already moved")) refresh();
     setBusy(false);
-    const msg: Record<Exclude<DoActionKey, "RESOLVE">, (st: string) => string> = {
+    const msg: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE">, (st: string) => string> = {
       LOAD: () => `${doNo} dispatched`,
       DISPATCH: () => `${doNo} in transit`,
       DELIVER: (st) => (st === "INVOICED" ? `${doNo} delivered — invoice created` : `${doNo} delivered`),
-      CONVERT_INVOICE: () => `${doNo} marked Invoiced`,
     };
     await after(res, msg[key], key === "LOAD" ? "DISPATCHED" : key === "DELIVER" ? "DELIVERED" : undefined);
   };
@@ -297,7 +320,6 @@ export function DeliveryDetailPhone() {
   const contact = [s(doc, "contactPerson"), s(doc, "contactPhone")].filter(Boolean).join(" · ");
   const showActions = canUpdate && !!acts.primary;
   const viewOnly = !canUpdate && !["CANCELLED", "INVOICED"].includes(status);
-  const dockScope = layout.canSplitDetail ? "detail" : "content";
 
   // Prototype rows (3PL provider · Driver · Vehicle · Contact · Dispatched ·
   // Delivered) + desktop detail's Lorry row. driverName = the 3PL company.
@@ -317,7 +339,9 @@ export function DeliveryDetailPhone() {
     ...soNos.map<Node>((no) => ({ label: "Sales Order", doc: no, sub: "Source order", state: "linked", onClick: () => navigate(`/m/sales/${encodeURIComponent(no)}`) })),
     { label: "Delivery Order", doc: doNo, sub: "This delivery order", state: "current" },
     lockReason
-      ? { label: "Sales Invoice", doc: "Invoice raised", sub: "Open Invoices to find it", state: "linked", onClick: () => navigate("/m/invoices") }
+      ? invoiceNo
+        ? { label: "Sales Invoice", doc: invoiceNo, sub: "Open the invoice", state: "linked", onClick: () => void openInvoice() }
+        : { label: "Sales Invoice", doc: "Invoice raised", sub: "Open Invoices to find it", state: "linked", onClick: () => navigate("/m/invoices") }
       : {
           label: "Sales Invoice",
           doc: "Not created",
@@ -497,6 +521,30 @@ export function DeliveryDetailPhone() {
                 ) : null}
               </div>
             )}
+            {/* BUG-2026-12-01-653 (D-M4): the proof of an undone delivery is kept and shown, as on desktop. */}
+            {earlierPods.map((a, i) => (
+              <div key={i} aria-label="Earlier delivery attempt" style={{ marginTop: 12, paddingTop: 12, borderTop: `1px dashed ${DL.track}` }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: M.ink }}>
+                  Earlier delivery attempt{a.undoneAt ? ` · undone ${fmtDateTime(a.undoneAt)}` : ""}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginTop: 8 }}>
+                  <PodFact k="Receiver" v={a.receiverName || "—"} />
+                  <PodFact k="Delivered at" v={fmtDateTime(a.deliveredAt) || "—"} />
+                  {a.capturedBy ? <PodFact k="Captured by" v={a.capturedBy} /> : null}
+                </div>
+                {a.remarks ? <div style={{ fontSize: 12.5, color: M.raisin, marginTop: 8, lineHeight: 1.45 }}>{a.remarks}</div> : null}
+                {a.signatureDataUrl || a.photoDataUrls.length ? (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                    {a.signatureDataUrl ? (
+                      <img src={a.signatureDataUrl} alt="Earlier signature" className="m-no-invert" style={{ height: 48, background: "#FFFFFF", borderRadius: 6 }} />
+                    ) : null}
+                    {a.photoDataUrls.map((src, j) => (
+                      <img key={j} src={src} alt={`Earlier photo ${j + 1}`} className="m-no-invert" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6 }} />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ))}
           </Surface>
 
           {/* 5 · Items */}
@@ -544,30 +592,30 @@ export function DeliveryDetailPhone() {
             </Surface>
           ) : null}
 
-          {/* Room for the fixed action bar. */}
-          {showActions || viewOnly ? <div aria-hidden style={{ height: 84 }} /> : null}
         </>,
       )}
 
-      {showActions && acts.primary ? (
-        <BottomDock variant="detail" scope={dockScope}>
-          {acts.secondary ? (
-            <SecondaryButton onClick={() => void run(acts.secondary!.key)} disabled={busy}>
-              {acts.secondary.label}
-            </SecondaryButton>
-          ) : null}
-          <PrimaryButton icon={ACTION_ICON[acts.primary.key]} iconSize={17} onClick={() => void run(acts.primary!.key)} disabled={busy} style={{ flex: 1.4 }}>
-            {busy ? "Working…" : acts.primary.label}
-          </PrimaryButton>
-        </BottomDock>
-      ) : viewOnly ? (
-        <BottomDock variant="detail" scope={dockScope}>
-          <div style={{ flex: 1, textAlign: "center", fontSize: 12, color: M.ink, padding: "4px 0" }}>View only — actions depend on your permissions.</div>
-        </BottomDock>
-      ) : null}
-
-      {/* Documents & more */}
-      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Documents & more">
+      {/* Owner 2026-12-01: nothing floats over the detail. The status actions (Load / Mark In Transit /
+          Mark Delivered / Convert to Invoice …) are rows at the top of the ⋯ sheet. */}
+      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="Actions & documents">
+        {viewOnly ? <div style={{ fontSize: 12, color: M.ink, margin: "0 2px 10px" }}>View only — actions depend on your permissions.</div> : null}
+        {showActions && acts.primary ? (
+          <div aria-label="Delivery order actions" style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SHADOW_MENU, marginBottom: 12 }}>
+            {[acts.primary, acts.secondary].filter((a): a is NonNullable<typeof a> => !!a).map((a, i) => (
+              <MenuRow
+                key={a.key}
+                icon={ACTION_ICON[a.key]}
+                label={busy ? "Working…" : a.label}
+                first={i === 0}
+                disabled={busy}
+                onClick={() => {
+                  setMoreOpen(false);
+                  void run(a.key);
+                }}
+              />
+            ))}
+          </div>
+        ) : null}
         <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SHADOW_MENU }}>
           <MenuRow icon={QrCode} label="QR code" onClick={() => void openQr()} first />
           <MenuRow icon={Download} label="Download DO PDF" onClick={() => void downloadDo()} />
@@ -605,6 +653,8 @@ export function DeliveryDetailPhone() {
 
       <DeliveryPodSheet
         open={podOpen}
+        doId={docId}
+        doNo={doNo}
         onClose={() => setPodOpen(false)}
         onSubmit={submitPod}
         subtitle={`${doNo} · ${s(doc, "customerName")}`}
@@ -627,6 +677,18 @@ export function DeliveryDetailPhone() {
         }}
       />
 
+      <FormSheet
+        open={invoiceSpec != null}
+        onClose={() => setInvoiceSpec(null)}
+        spec={invoiceSpec}
+        onSaved={(to) => {
+          setInvoiceSpec(null);
+          refreshDeliveryCaches();
+          refresh();
+          toast.show(`Invoice created for ${doNo}`, "success");
+          if (to) navigate(to);
+        }}
+      />
       {confirmSheet.node}
       {credit.node}
       {toast.node}
@@ -678,6 +740,8 @@ function ItemCard({ it }: { it: RawRow }) {
   const packed = s(it, "packingStatus") === "PACKED";
   const spec = [s(it, "sizeLabel"), s(it, "fabricCode"), s(it, "poNo")].filter(Boolean).join(" · ");
   const warn = pill("warning");
+  // Mobile QA DO polish 1 (BUG-2026-12-01-658): a service-order line says what is repaired, as desktop's badge does.
+  const repair = repairPartsLabel(parseRepairScope(typeof it.repairScope === "string" ? it.repairScope : null));
   return (
     <div style={{ background: M.card, borderRadius: 16, padding: "13px 14px", boxShadow: SHADOW_BLOCK }}>
       <div style={{ display: "flex", gap: 10 }}>
@@ -685,6 +749,7 @@ function ItemCard({ it }: { it: RawRow }) {
           <div style={{ fontSize: 14.5, fontWeight: 700, color: M.raisin, lineHeight: 1.35, overflowWrap: "anywhere" }}>{s(it, "productName") || s(it, "productCode") || "—"}</div>
           {s(it, "productCode") ? <div style={{ fontSize: 12, fontWeight: 600, color: M.taupe, marginTop: 3 }}>{s(it, "productCode")}</div> : null}
           {spec ? <div style={{ fontSize: 12.5, color: M.ink, marginTop: 4, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{spec}</div> : null}
+          {repair ? <div style={{ fontSize: 12, fontWeight: 600, color: warn.fg, marginTop: 4, overflowWrap: "anywhere" }}>Repair: {repair}</div> : null}
         </div>
         <div style={{ flex: "none", textAlign: "right" }}>
           <div style={{ fontSize: 14.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap" }}>Qty {qty}</div>
@@ -752,12 +817,13 @@ function ChainRow({ node, nextPending, last }: { node: { label: string; doc: str
   );
 }
 
-function MenuRow({ icon: Icon, label, onClick, first }: { icon: typeof QrCode; label: string; onClick: () => void; first?: boolean }) {
+function MenuRow({ icon: Icon, label, onClick, first, disabled }: { icon: typeof QrCode; label: string; onClick: () => void; first?: boolean; disabled?: boolean }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, minHeight: 54, padding: "0 15px", background: "none", border: "none", borderTop: first ? "none" : `1px solid ${DL.track}`, fontFamily: "inherit", cursor: "pointer", textAlign: "left" }}
+      disabled={disabled}
+      style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, minHeight: 54, padding: "0 15px", background: "none", border: "none", borderTop: first ? "none" : `1px solid ${DL.track}`, fontFamily: "inherit", cursor: disabled ? "default" : "pointer", textAlign: "left", opacity: disabled ? 0.5 : 1 }}
     >
       <span style={{ width: 34, height: 34, flex: "none", borderRadius: 10, background: DL.tile, display: "flex", alignItems: "center", justifyContent: "center" }}>
         <Icon size={17} strokeWidth={1.9} color={M.taupe} />

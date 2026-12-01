@@ -70,6 +70,8 @@ export function SoLineEditor({ item, index, catalog, onChange, onChangeEdit, onR
   const sofa = item.category === "SOFA";
   const bed = item.category === "BEDFRAME";
   const qty = Number(item.qty);
+  // The catalog's codes for this category, offered as suggestions (a new line in the edit sheet).
+  const codes = catalog && item.category ? (bed ? catalog.bedframes : sofa ? catalog.sofas : catalog.accessories) ?? [] : [];
   return (
     <div style={{ padding: "10px 0", borderTop: index ? `1px solid ${M.divider}` : "none" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -80,7 +82,8 @@ export function SoLineEditor({ item, index, catalog, onChange, onChangeEdit, onR
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.4fr) minmax(0,1fr)", gap: 8 }}>
         <label style={{ minWidth: 0 }}>
           <span style={miniLabel}>PRODUCT CODE</span>
-          <input value={item.productCode} onChange={(e) => onChange({ productCode: e.target.value })} aria-label={`Item ${n} product code`} style={{ ...input(bad("productCode")?.kind), marginTop: 3, height: 38, fontWeight: 600, fontSize: 13.5 }} />
+          <input value={item.productCode} onChange={(e) => onChange({ productCode: e.target.value })} list={codes.length ? `so-codes-${item.key}` : undefined} aria-label={`Item ${n} product code`} style={{ ...input(bad("productCode")?.kind), marginTop: 3, height: 38, fontWeight: 600, fontSize: 13.5 }} />
+          {codes.length ? <datalist id={`so-codes-${item.key}`}>{codes.map((c) => <option key={c} value={c} />)}</datalist> : null}
         </label>
         <label style={{ minWidth: 0 }}>
           <span style={miniLabel}>CATEGORY</span>

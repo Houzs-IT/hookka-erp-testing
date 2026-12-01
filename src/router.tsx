@@ -87,6 +87,25 @@ function S({ children }: { children: React.ReactNode }) {
   )
 }
 
+// The phone app's own fallback: a plain page, not the desktop table skeleton,
+// which flashed a desktop layout on every phone load (mobile QA SO polish 6,
+// BUG-2026-12-01-657).
+function MobileLoading() {
+  return (
+    <div style={{ minHeight: '100dvh', background: 'var(--m-paper, #F6F3EE)' }}>
+      <span className="sr-only" role="status">Loading...</span>
+    </div>
+  )
+}
+
+function SM({ children }: { children: React.ReactNode }) {
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<MobileLoading />}>{children}</Suspense>
+    </ErrorBoundary>
+  )
+}
+
 // ── Router ────────────────────────────────────────────────────────────────
 
 export const router = createBrowserRouter([
@@ -134,7 +153,7 @@ export const router = createBrowserRouter([
     path: '/m',
     element: (
       <RequireAuth>
-        <S><MobileLayout /></S>
+        <SM><MobileLayout /></SM>
       </RequireAuth>
     ),
     errorElement: <ErrorFallback error={null} />,
