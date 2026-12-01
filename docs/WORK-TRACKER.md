@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile fluid layout added (branch `fix/mobile-fluid-layout`, PR #1674 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile SO number shows `companySOId` like desktop added (branch `fix/mobile-so-number-display`, PR #1673 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-11-27**: AI Connector process help (how_to guides, flows, module_overview, glossary, explain_error, onboarding, gap log) added (branch `feat/mcp-howto`, PR open, not merged, not deployed); follow-ups screen map (`feat/mcp-screen-guide`) and annotated screenshots (`feat/mcp-screen-shots`) tracked below; nothing else re-checked.
@@ -343,6 +344,23 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
+
+Ask: fix the mobile QA audit Batches 1–4 (Phase 1 H1, H2, H3, M1, M2, M3, M5; Phase 2 D-H1, D-H2, D-H3, D-M1). The owner finishes every page first, then commits and opens the PR(s) himself.
+State: uncommitted on the branch, nothing pushed, not deployed.
+1. 🔵 H1: an SO opened by its number (a DO's "Sales Order" row) showed Edit on a locked order and its actions 404'd. The detail page now switches to the real id once loaded (BUG-2026-12-01-641).
+2. 🔵 D-H1: DO "Convert to Invoice" did a bare status flip the server refuses. It now opens New Invoice with the DO picked, as desktop does (BUG-2026-12-01-642).
+3. 🔵 D-H2: "Mark Delivered" no longer forces a POD photo (owner 11 Nov: POD optional). "Add POD" stays (BUG-2026-12-01-642).
+4. 🔵 D-H3: the credit-override reason sheet opens only when the server allows an override; today it never does, so the error shows once (BUG-2026-12-01-643).
+5. 🔵 Batch 2 — H2 step 1: the SO detail shows a production order's current department and % whenever it has progress, even while its status is still PENDING, as desktop does (BUG-2026-12-01-644). H2 step 2 (summary line) waits for the owner's OK on wording.
+6. 🔵 Batch 3 — H3: both mobile SO edit paths send `expectedUpdatedAt`, so a save over someone else's change is refused like on desktop (BUG-2026-12-01-645). M5: the Sales list "All" total is Confirmed Sales, no Draft / On Hold (BUG-2026-12-01-646). M1 + D-M1: Sales and Delivery keep their search (Sales also chip / filters / sort) after Back (BUG-2026-12-01-647).
+7. 🔵 Batch 4 (owner's choices 2026-12-01) — M2: a passed Hookka Expected DD reads "N days late" in red on the card and detail (BUG-2026-12-01-648). H2 step 2: "Order progress" opens with a production summary — now at / done / left / target, red when late (BUG-2026-12-01-649). M3: the Sales list opens on a new "Open" chip (Confirmed → Ready to ship), empty dates last (BUG-2026-12-01-650). DO extras (invoice link D-M3, POD server time D-M2, more than one POD D-M4): owner undecided, not done.
+8. 🔵 Tests: `tests/mobile-so-open-by-number.test.mjs`, `mobile-po-progress`, `mobile-so-edit-conflict`, `mobile-so-revenue`, `mobile-list-keeps-search`, `mobile-production-headline`, `mobile-sales-open-chip`; `m-do-mobile`, `m-so-edit`, `mobile-sales-list`, `mobile-sales-filter` and the Sales golden list fingerprints updated.
+9. ⚪ After merge and deploy: from a DO tap its Sales Order (edit-eligibility 200, no Edit on a locked order); Convert to Invoice on a delivered DO opens New Invoice. Not seen on screen yet (no writes on prod; sandbox needed).
+10. 🔵 The rest (owner 2026-12-01 "finish the rest"): D-M3 invoice link (BUG-651); D-M2 server-stamped POD photos + server-stamped "captured by" (BUG-652); D-M4 earlier POD attempts shown (BUG-653); D-M6 stale-status guard on the phone (BUG-654); M4 Add item in SO edit (BUG-655); polish 7 status history names the real user (BUG-656); SO polish 1/2/4/5/6 (BUG-657); DO polish 1/2/4 (BUG-658).
+11. 🔵 Owner 2026-12-01: nothing floats over a detail page — SO and DO status actions are rows in the header ⋯ sheet.
+12. ⚪ Not done, owner's call: feature gaps (Clone, Edit Prices, Export, Reverse status, Cancel DO…); server PO status stuck at PENDING; DO default tab; desktop Packing List count; a server-side DO version check.
 
 ## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
 

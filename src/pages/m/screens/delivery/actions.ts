@@ -15,10 +15,10 @@
 // ===========================================================================
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { invalidateCachePrefix } from "@/lib/cached-fetch";
-import { isCreditBlock, type CreditBlockBody } from "./credit-block";
+import { isOverridableCreditBlock, type CreditBlockBody } from "./credit-block";
 import { sendCustomerNotice, type NoticeRow } from "@/lib/delivery-customer-notice";
 import type { ProofOfDelivery } from "@/types";
-import { acceptedAfter, rows, s, type BulkTarget, type DOStatus, type RawRow } from "../../lib/do-mobile";
+import { acceptedAfter, doStatusLabel, rows, s, staleStatusError, type BulkTarget, type DOStatus, type RawRow } from "../../lib/do-mobile";
 
 export type AskCredit = (body: CreditBlockBody) => Promise<string | null>;
 export type WriteResult = { ok: true; data: RawRow | null; warning?: string } | { ok: false; error: string };
@@ -74,7 +74,7 @@ async function verifiedPut(
     } catch {
       parsed = null;
     }
-    if (isCreditBlock(parsed)) {
+    if (isOverridableCreditBlock(parsed)) {
       const reason = await askCredit(parsed);
       if (!reason) return { ok: false, error: "" };
       result = await run({ ...body, creditOverride: { reason } });
@@ -87,7 +87,16 @@ async function verifiedPut(
   return { ok: false, error: `Save failed: ${result.details}` };
 }
 
-export function putStatus(id: string, target: DOStatus, askCredit: AskCredit): Promise<WriteResult> {
+/** `fromStatus` = the status the screen showed when the user tapped. BUG-2026-12-01-654
+ *  (mobile QA D-M6): a phone left open on an old copy could apply a move to a DO
+ *  someone else had already moved, because the DO PUT has no version check. The
+ *  DO is re-read first; if its status changed, nothing is written. */
+export async function putStatus(id: string, target: DOStatus, askCredit: AskCredit, fromStatus?: string): Promise<WriteResult> {
+  if (fromStatus) {
+    const now = await readDo(id).catch(() => null);
+    const stale = staleStatusError(fromStatus, now ? s(now, "status") : "", doStatusLabel);
+    if (stale) return { ok: false, error: stale };
+  }
   return verifiedPut(id, { status: target }, { status: acceptedAfter(target) }, askCredit, "Failed to update the status");
 }
 
@@ -171,7 +180,7 @@ export async function runBulk(
       let r = await put();
       if (r.status === 409 || r.status === 403) {
         const eb: unknown = await r.clone().json().catch(() => null);
-        if (isCreditBlock(eb)) {
+        if (isOverridableCreditBlock(eb)) {
           const reason = await askCredit(eb);
           if (reason) r = await put({ creditOverride: { reason } });
         }

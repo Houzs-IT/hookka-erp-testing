@@ -19,6 +19,7 @@ import { customerScopeSql, isCustomerScoped } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
+import { actorName } from "../lib/actor-name";
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 import {
   hasMixedSofaBedframe,
@@ -2651,6 +2652,9 @@ app.post("/:id/confirm", async (c) => {
   }
 
   const body = await c.req.json().catch(() => ({}) as Record<string, unknown>);
+  // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
+  // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
+  body.changedBy = await actorName(c, body.changedBy);
   const now = new Date().toISOString();
   const fromStatus = existing.status;
 
@@ -3316,6 +3320,9 @@ app.put("/:id", async (c) => {
     // handled below this guard, BEFORE the items/header re-write block.
     const lockMsg = await checkSalesOrderLocked(c.var.DB, id);
     const body = await c.req.json();
+    // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
+    // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
+    if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
     // Two people saving the same order: the form sends the updatedAt it loaded.
     const staleMsg = editConflictMessage(existing as { updated_at?: unknown; updatedAt?: unknown }, body?.expectedUpdatedAt, "sales order");
     if (staleMsg) return c.json({ success: false, error: staleMsg, conflict: true }, 409);
@@ -6587,6 +6594,9 @@ app.post("/batch-company", async (c) => {
 
   try {
     const body = await c.req.json();
+    // BUG-2026-12-01-656 (mobile QA polish 7): the status history names the signed-in user. Screens
+    // sent changedBy "Admin" (desktop bulk confirm) or nothing, so the timeline said "by Admin".
+    if (body && typeof body === "object") body.changedBy = await actorName(c, body.changedBy);
     const rawIds = Array.isArray(body.ids) ? body.ids : [];
     const ids = Array.from(
       new Set(

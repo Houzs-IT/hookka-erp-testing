@@ -4,6 +4,17 @@
 // and the two detail cases with no action — READY_TO_SHIP and DELIVERED without permissions — are untouched.)
 // (Re-captured 2026-12-01, BUG-2026-12-01-640: M_MAX_WIDTH 414 → 600 changes the phone header's inline
 // maxWidth only. Proven by re-running with 414: all 15 pass. A 390px screen looks the same under either cap.)
+// (Re-captured 2026-12-01, BUG-2026-12-01-646: list-390 / list-600 only. The "All" revenue no longer counts
+// the fixture's Draft order: RM 27,100.00 → 25,900.00. Proven by putting the old figure back: both hashes match.)
+// (Re-captured 2026-12-01, BUG-2026-12-01-650: the three list cases. The list now opens on a new "Open" chip
+// (owner's choice). Proven: rendered on "All" via ?v= with the Open chip removed, all three match the old hashes.)
+// (Re-captured 2026-12-01, BUG-2026-12-01-657: detail-390-IN_PRODUCTION only. Its stage line read "Done: Draft"
+// for an order whose history never shows DRAFT; it now reads "Done: Order created". Proven: with the label
+// forced back to "Draft", all 15 cases match the old hashes.)
+// (Re-captured 2026-12-01, owner: "anything floating in the detail, put in the option". The status action
+// bar and its note left the page for the header's ⋯ "More actions" sheet, so every detail case that showed
+// the bar changed (all but READY_TO_SHIP / DELIVERED). Proven: with HEAD's SalesOrderActionBar rendered back
+// in, all 15 cases match the previous hashes.)
 // The approved layout must not change while the tablet layouts are migrated. This server-renders the ENTRY screens in phone mode with
 // fixture data and compares the markup fingerprint with the one captured from
 // upstream/staging before the migration (tests/fixtures/m-sales-phone-golden.json).

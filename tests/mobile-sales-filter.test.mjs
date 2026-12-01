@@ -188,9 +188,11 @@ test("Sort & filter sheet: no Sort | Filter switch; the Sort section at every wi
   assert.ok(!screen.includes("withSort={tablet}"));
   assert.match(sheet, /withSort = false,/);
   assert.ok(sheet.includes("{withSort ? <SortBy columns={columns} sort={draftSort} onChange={setDraftSort} /> : null}"));
-  // The list still sorts exactly as before: same state, default and applySort.
-  assert.ok(screen.includes("const [sort, setSort] = useState<Sort>(source.defaultSort ?? null);"));
-  assert.ok(screen.includes("return applySort(filtered, source.columns, sort);"));
+  // The list still sorts exactly as before: same default and applySort. The sort now lives in the
+  // URL view state with the search and filters (BUG-2026-12-01-647), so Back keeps it.
+  assert.ok(screen.includes("q: \"\", chip: OPEN_CHIP, filters: {}, sort: source.defaultSort ?? null,"));
+  // Same applySort; rows with an empty sort value (no Expected DD) then go last (BUG-2026-12-01-650).
+  assert.ok(screen.includes("return emptyLast(applySort(filtered, source.columns, sort), sortCol ? (r) => sortCol.value(r) : null);"));
 });
 
 // ── Summary card layout ────────────────────────────────────────────────────
