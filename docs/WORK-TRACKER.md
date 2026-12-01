@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-01**: mobile fluid layout added (branch `fix/mobile-fluid-layout`, PR #1674 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile SO number shows `companySOId` like desktop added (branch `fix/mobile-so-number-display`, PR #1673 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-11-27**: AI Connector process help (how_to guides, flows, module_overview, glossary, explain_error, onboarding, gap log) added (branch `feat/mcp-howto`, PR open, not merged, not deployed); follow-ups screen map (`feat/mcp-screen-guide`) and annotated screenshots (`feat/mcp-screen-shots`) tracked below; nothing else re-checked.
 > **Last verified: 2026-11-27**: Final Batch 5 Planning + Inventory + R&D Projects + User Management phone redesign added (branch `redesign/mobile-final-modules-v3`, PR to `main`); nothing else re-checked.
@@ -342,6 +343,18 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
+
+Ask: the phone layout looked wrong when the screen was wider or narrower: the background looked cut, the bottom bar did not line up with the content, on tablets the left menu was a blank strip, and a very narrow window cut the content off. Plan a layout that fits every device (iPhone, Android, tablet, iPad, dual-screen, Z Fold) and start with Phase 1 (the shell).
+State: PR Houzs-IT/hookka-erp-testing#1674 to `main`, open, the owner merges it himself. Not deployed.
+1. 🔵 Cause (BUG-2026-12-01-640): the phone column was a fixed 414px, the bottom bar capped at 560px, Home's opaque full-screen glow (zIndex 0) painted over the tablet rail, and Home's two-column tiles and period picker did not fit at ~280px.
+2. 🔵 Phase 1 fix: one paper background on the isolated outer shell box; Home glow at zIndex -1; `M_MAX_WIDTH` 414 → 600 with the bottom bar following it; Home tiles and sales cards `auto-fit` (1 column on very narrow phones); period row wraps; 280px floor (narrower scrolls).
+3. 🔵 Test: `tests/mobile-fluid-layout.test.mjs`; the Sales phone golden fingerprints re-recorded (header maxWidth only, proven by re-running with 414). Full suite 9723 pass, 0 fail; `tsc -p tsconfig.app.json` clean. Checked on the dev server at 280–1180px.
+4. ⚪ Phase 2: standard size classes (<360, 360–599, 600–839, 840–1199, 1200+) instead of the single 719/720px switch, so an opened Z Fold does not sit on the line.
+5. ⚪ Phase 3: screen-by-screen pass, starting with screens that use `M_MAX_WIDTH` (sheets, QR modal, Delivery), which now open up to 600px on phones. Only Home was checked in the browser.
+6. ⚪ Phase 4 (optional): dual-screen / hinge support. Phase 5: screenshot tests at 320–1366px.
+7. ⚪ After merge and deploy: open `/m` on a wide phone and an iPad; content fills the screen, no cut background, the iPad shows the left rail.
 
 ## 🔵 Mobile SO number shows the real number like desktop (owner 2026-12-01, fix/mobile-so-number-display)
 
