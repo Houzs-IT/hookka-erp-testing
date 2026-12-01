@@ -17,7 +17,7 @@
 // this file touches a quantity, a price or stock.
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileText, Film, Image as ImageIcon, Paperclip, Trash2, Upload, X } from "lucide-react";
+import { Camera, FileText, Film, Image as ImageIcon, Paperclip, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -231,16 +231,18 @@ function FileTiles({
   );
 }
 
-/** Upload button + hidden picker (several files at once; phone opens camera / gallery). */
-function UploadButton({ disabled, onFiles, uploading }: { disabled?: boolean; uploading: boolean; onFiles: (f: File[]) => void }) {
+/** Upload button + hidden picker (several files at once; phone opens camera / gallery).
+ *  `camera` = a "Take photo" button that opens the phone's rear camera directly. */
+function UploadButton({ disabled, onFiles, uploading, camera }: { disabled?: boolean; uploading: boolean; onFiles: (f: File[]) => void; camera?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
     <>
       <input
         ref={ref}
         type="file"
-        multiple
-        accept={FLOW_FILE_ACCEPT}
+        multiple={!camera}
+        accept={camera ? "image/*" : FLOW_FILE_ACCEPT}
+        capture={camera ? "environment" : undefined}
         className="hidden"
         onChange={(e) => {
           const picked = Array.from(e.target.files ?? []);
@@ -249,8 +251,8 @@ function UploadButton({ disabled, onFiles, uploading }: { disabled?: boolean; up
         }}
       />
       <Button type="button" variant="outline" size="sm" disabled={disabled || uploading} onClick={() => ref.current?.click()}>
-        <Upload className="h-4 w-4" />
-        {uploading ? "Uploading…" : "Add files"}
+        {camera ? <Camera className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
+        {uploading ? "Uploading…" : camera ? "Take photo" : "Add files"}
       </Button>
     </>
   );
@@ -262,13 +264,21 @@ export function FlowFilesCard({
   resourceId,
   title = "Attachments",
   hint = "Photos, videos and PDFs for this document.",
+  camera = false,
+  readOnly = false,
 }: {
   resourceType: string;
   resourceId: string;
   title?: string;
   hint?: string;
+  /** Add a "Take photo" button (phone rear camera) beside "Add files". */
+  camera?: boolean;
+  /** View only — e.g. the DO's delivery photos shown on its invoice. */
+  readOnly?: boolean;
 }) {
-  const { canUpload, canDelete } = useFlowFileRights(resourceType);
+  const rights = useFlowFileRights(resourceType);
+  const canUpload = rights.canUpload && !readOnly;
+  const canDelete = rights.canDelete && !readOnly;
   const { toast } = useToast();
   const { confirm } = useConfirm();
   const [rows, setRows] = useState<FlowFileRow[]>([]);
@@ -315,19 +325,25 @@ export function FlowFilesCard({
           <div className="text-xs text-[#9CA3AF]">{hint}</div>
         </div>
         {canUpload && (
-          <UploadButton
-            uploading={uploading}
-            disabled={!resourceId}
-            onFiles={async (files) => {
-              setUploading(true);
-              try {
-                await uploadAll(files, resourceType, resourceId, toast);
-              } finally {
-                setUploading(false);
-              }
-              await load();
-            }}
-          />
+          <div className="flex gap-2">
+            {(camera ? [true, false] : [false]).map((cam) => (
+              <UploadButton
+                key={String(cam)}
+                camera={cam}
+                uploading={uploading}
+                disabled={!resourceId}
+                onFiles={async (files) => {
+                  setUploading(true);
+                  try {
+                    await uploadAll(files, resourceType, resourceId, toast);
+                  } finally {
+                    setUploading(false);
+                  }
+                  await load();
+                }}
+              />
+            ))}
+          </div>
         )}
       </div>
       {state === "loading" ? (
@@ -355,6 +371,34 @@ export function FlowFilesCard({
           }
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Pre- and post-delivery quality photos of one DO (owner YH 2026-11-30).
+ * Editable on the DO; `readOnly` on its invoice (DI). Optional — no status
+ * move waits on them. Viewing needs delivery-orders:read (files.ts flowGate).
+ */
+export function DeliveryQualityPhotos({ doId, readOnly = false }: { doId: string; readOnly?: boolean }) {
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <FlowFilesCard
+        resourceType="DO_PRE_DELIVERY"
+        resourceId={doId}
+        title="Pre-delivery photos"
+        hint="Goods condition at loading, before they leave."
+        camera
+        readOnly={readOnly}
+      />
+      <FlowFilesCard
+        resourceType="DO_POST_DELIVERY"
+        resourceId={doId}
+        title="Post-delivery photos"
+        hint="Goods condition on arrival at the customer."
+        camera
+        readOnly={readOnly}
+      />
     </div>
   );
 }
