@@ -71,8 +71,8 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 |---|---|---|
 | `ProductionPage` | `src/pages/production/index.tsx:701` | WIP board; every column/row branches on `activeTab` |
 | `filteredOrders` (memo) | `src/pages/production/index.tsx:3028` | Dept-narrow + overdue-set grid filter |
-| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5937 / 5896` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade) |
-| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5763 / 5738` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
+| `loadFgStickers` / `packingStickerUrl` | `src/pages/production/index.tsx:5949 / 5908` | Packing sticker set (pillow carton = one box per order, owner 2026-11-20; immediate paint → /p/ token upgrade) |
+| `handlePrintFibreStickers` / `loadPackingHeadersForFibre` | `src/pages/production/index.tsx:5799 / 5774` | Fibre tab Print All (HK-0159): 100×150 Fibre sticker, top half = the packing-sticker data for the PO (sofa SO siblings loaded for the WIP line), bottom = Fibre job-card QR + component + n/N within the SO. Layout `components/FibreStickerPage.tsx`, logic `fibre-sticker-set.ts`. Creates FG units at print time via `fetchFgStickersForOrders`, like Foam's packing pre-print |
 | `BOMManagementPage` | `src/pages/bom.tsx:5664` | BOM page shell (tabs, list) |
 | `EditBOMDialog` / `MasterTemplatesDialog` | `src/pages/bom.tsx:2638 / 3544` | L1+WIP editor / master variants |
 | `RawMaterialSelect` / `MaterialScalingEditor` | `src/components/bom/material-editor.tsx` | BOM material picker + scaling editor, shared with the product costing editor (`src/pages/products/costing-editor.tsx`); pure helpers in `src/lib/bom-material.ts` |

@@ -24,6 +24,7 @@ import {
   applyPurchaseReturnStockOut,
   issuePurchaseReturnDebitNote,
   purchaseReturnRestoreStatements,
+  resolveManualReturnLines,
   type PRCreateItem,
 } from "../lib/purchase-return-create";
 import { recomputePoStatusFromReceipts } from "./grn";
@@ -123,7 +124,7 @@ app.get("/:id", async (c) => {
   return c.json({ success: true, data: { ...header, items: items.results ?? [] } });
 });
 
-// POST /api/purchase-returns — create from a PI
+// POST /api/purchase-returns — create from a PI, a GRN, or (manual: true) no ERP document
 app.post("/", idempotent(), async (c) => {
   const denied = await requirePermission(c, "purchase-returns", "create");
   if (denied) return denied;
@@ -131,11 +132,18 @@ app.post("/", idempotent(), async (c) => {
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const purchaseInvoiceId = String(b.purchaseInvoiceId ?? b.purchase_invoice_id ?? "").trim();
   const grnId = String(b.grnId ?? b.grn_id ?? "").trim();
-  if (!purchaseInvoiceId && !grnId) {
+  // No PI / GRN in the ERP (old paper invoice or PO): pick the supplier, type
+  // the lines; `oldDocRef` keeps the paper document no. (owner 2026-11-30).
+  const manual = !purchaseInvoiceId && !grnId && b.manual === true;
+  const manualSupplierId = String(b.supplierId ?? "").trim();
+  if (!purchaseInvoiceId && !grnId && !manual) {
     return c.json({ success: false, error: "a source purchaseInvoiceId or grnId is required" }, 400);
   }
+  if (manual && !manualSupplierId) {
+    return c.json({ success: false, error: "Pick a supplier." }, 400);
+  }
   const rawItems = Array.isArray(b.items) ? (b.items as Record<string, unknown>[]) : [];
-  const items: PRCreateItem[] = rawItems
+  let items: PRCreateItem[] = rawItems
     .map((it) => ({
       purchaseInvoiceItemId: it.purchaseInvoiceItemId ? String(it.purchaseInvoiceItemId) : undefined,
       materialCode: (it.materialCode as string) ?? null,
@@ -159,7 +167,18 @@ app.post("/", idempotent(), async (c) => {
     supplierId: string;
     supplierName: string;
   };
-  if (purchaseInvoiceId) {
+  if (manual) {
+    const sup = await c.var.DB.prepare("SELECT id, name FROM suppliers WHERE id = ? AND orgId = ?")
+      .bind(manualSupplierId, getOrgId(c))
+      .first<{ id: string; name: string | null }>();
+    if (!sup) return c.json({ success: false, error: "Supplier not found" }, 404);
+    const resolved = await resolveManualReturnLines(c.var.DB, getOrgId(c), items);
+    if ("error" in resolved) return c.json({ success: false, error: resolved.error }, 400);
+    items = resolved.items;
+    // pi_no holds the paper document no.; purchase_invoice_id stays empty, so
+    // nothing reads it as an ERP invoice.
+    src = { piNo: String(b.oldDocRef ?? "").trim().slice(0, 100), supplierId: sup.id, supplierName: sup.name ?? "" };
+  } else if (purchaseInvoiceId) {
     const pi = await c.var.DB.prepare("SELECT * FROM purchase_invoices WHERE id = ?")
       .bind(purchaseInvoiceId)
       .first<Record<string, unknown>>();

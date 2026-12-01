@@ -100,7 +100,8 @@ export function KpiSection({
     <section
       aria-label="Sales totals"
       style={{
-        display: "grid", gridTemplateColumns: `repeat(${wide ? 4 : 2},minmax(0,1fr))`, gap: 10, margin: "-14px -6px 0", padding: "6px 12px 12px", borderRadius: "0 0 22px 22px",
+        // Phones: two columns while each card gets 140px, one column on very narrow screens (Z Fold cover).
+        display: "grid", gridTemplateColumns: wide ? "repeat(4,minmax(0,1fr))" : "repeat(auto-fit,minmax(140px,1fr))", gap: 10, margin: "-14px -6px 0", padding: "6px 12px 12px", borderRadius: "0 0 22px 22px",
         background: `linear-gradient(180deg, color-mix(in srgb, ${M.card} 66%, transparent), color-mix(in srgb, ${M.paper} 62%, transparent))`,
         backdropFilter: "blur(22px) saturate(170%)", WebkitBackdropFilter: "blur(22px) saturate(170%)",
         boxShadow: "inset 0 -1px 0 rgba(201,169,97,.18), 0 1px 2px rgba(31,29,27,.04), 0 10px 24px -14px rgba(107,92,50,.30), 0 28px 48px -30px rgba(31,29,27,.32)",

@@ -16,6 +16,7 @@
 // What each button asks and says is injected (`ask`, `info`, `notify`), so the same handlers serve the
 // phone, fold and tablet screens and can be run in a test. Permissions are enforced by the API; the
 // screen only hides what lib/so-actions.ts says the user cannot use.
+import { soNumber } from "./so-number";
 import { useState } from "react";
 import { getCurrentUser } from "@/lib/auth";
 import { invalidateCache } from "@/lib/cached-fetch";
@@ -95,7 +96,7 @@ export function useSalesOrderActions({
     if (busy) return;
     const ok = await ask({
       title: "Confirm Sales Order",
-      sub: str(doc ?? {}, "companySO", "companySOId") || undefined,
+      sub: soNumber(doc ?? {}) || undefined,
       lines: [
         { icon: "list", text: "This will create Production Orders for all line items and change the status to CONFIRMED." },
         { icon: "warning", text: "It starts production and purchasing, so check the order before you continue." },
@@ -148,7 +149,7 @@ export function useSalesOrderActions({
   const onCancel = async () => {
     const ok = await ask({
       title: "Cancel Order",
-      sub: str(doc ?? {}, "companySO", "companySOId") || undefined,
+      sub: soNumber(doc ?? {}) || undefined,
       lines: [{ icon: "warning", text: "Are you sure you want to cancel this order? This action cannot be easily undone." }],
       confirmLabel: "Cancel Order",
     });
@@ -205,7 +206,7 @@ export function useSalesOrderActions({
     if (busy) return;
     const ok = await ask({
       title: "Delete order?",
-      sub: str(doc ?? {}, "companySO", "companySOId") || undefined,
+      sub: soNumber(doc ?? {}) || undefined,
       lines: [
         { icon: "warning", text: "Delete this order?" },
         { icon: "info", text: "Only a draft can be deleted. Its linked production orders are deleted with it." },

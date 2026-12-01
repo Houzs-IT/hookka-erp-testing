@@ -134,6 +134,15 @@ export function soActionPlan(status: string, ctx?: SoActionCtx): SoActionPlan {
   return plan;
 }
 
+/** Owner 2026-12-01 (BUG-2026-12-01-657): the status actions live in the header's ⋯ "More actions"
+ *  sheet, not in a floating bar over the page. Same actions, forward action first. */
+export function soMenuActions(plan: SoActionPlan): SoActionKind[] {
+  return plan.rows.flat();
+}
+
+/** Actions that only open a sheet (they need not wait for a request in flight). */
+export const SO_SHEET_ONLY: SoActionKind[] = ["edit", "edit-draft", "override-edit", "issue-do", "hold", "generate-invoice", "service-case"];
+
 export const SO_ACTION_LABEL: Record<SoActionKind, string> = {
   "edit-draft": "Edit Draft",
   edit: "Edit",

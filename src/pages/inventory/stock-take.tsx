@@ -31,13 +31,17 @@ import {
   buildCountSheets,
   countSheetLayout,
   financeCountAoa,
+  mergeCountLines,
   parseCountWorkbook,
   parseUomFactor,
   prevYm,
+  filterUsage,
   usageExportLayout,
   usageNote,
   ymLabel,
   OTHER_SERIES,
+  USAGE_FILTERS,
+  type UsageFilter,
   type CountItem,
   type CountLine,
   type ParsedCount,
@@ -140,6 +144,9 @@ export default function StockTakePage() {
   // ── 2. Import the filled sheet ──────────────────────────────────────────
   const fileRef = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<{ file: string; parsed: ParsedCount } | null>(null);
+  // "merge" = update only the uploaded items, keep the rest of the saved count
+  // (owner 2026-12-01); "replace" = the file becomes the whole count.
+  const [saveMode, setSaveMode] = useState<"merge" | "replace">("replace");
   const [saving, setSaving] = useState(false);
   const master = useMemo(() => {
     const m = new Map<string, CountItem>();
@@ -160,6 +167,9 @@ export default function StockTakePage() {
         return;
       }
       setPreview({ file: f.name, parsed });
+      // A Usage file sent back with corrections updates just its items; a
+      // count sheet replaces the count (each can be switched before saving).
+      setSaveMode(parsed.layout === "usage" ? "merge" : "replace");
     } catch (e) {
       toast.error(humanizeError(e, "Could not read the file"));
     } finally {
@@ -176,26 +186,46 @@ export default function StockTakePage() {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [preview, master]);
   const unknownCodes = useMemo(() => (preview ? preview.parsed.lines.filter((l) => !master.has(itemCodeKey(l.code))).map((l) => l.code) : []), [preview, master]);
+  // A Usage file names its month; it must be the month on screen.
+  const wrongMonth = !!preview && preview.parsed.layout === "usage" && !!preview.parsed.usageMonth && preview.parsed.usageMonth !== ymLabel(ym);
+  const merging = !!preview && !!saved && saveMode === "merge";
+  const merged = useMemo(
+    () => (preview && saved && saveMode === "merge" ? mergeCountLines(saved.lines, preview.parsed.lines) : null),
+    [preview, saved, saveMode],
+  );
   const saveCount = async () => {
-    if (!preview || !preview.parsed.lines.length) return;
+    if (!preview || !preview.parsed.lines.length || wrongMonth) return;
     if (saved) {
-      const ok = await confirm({
-        title: `Replace the ${ymLabel(ym)} count?`,
-        message: `The count saved ${fmtWhen(saved.savedAt)}${saved.savedBy ? ` by ${saved.savedBy}` : ""} (${saved.lines.length} items) is replaced by ${preview.parsed.lines.length} items from ${preview.file}.`,
-        confirmLabel: "Replace",
-      });
+      const ok = await confirm(
+        merging && merged
+          ? {
+              title: `Update ${preview.parsed.lines.length} items in the ${ymLabel(ym)} count?`,
+              message: `${merged.updated} counted item${merged.updated === 1 ? "" : "s"} get the quantity from ${preview.file}${merged.added ? `, ${merged.added} new item${merged.added === 1 ? " is" : "s are"} added` : ""}. The other ${saved.lines.length - merged.updated} items saved ${fmtWhen(saved.savedAt)}${saved.savedBy ? ` by ${saved.savedBy}` : ""} stay as they are (${merged.lines.length} items in all).`,
+              confirmLabel: "Update",
+            }
+          : {
+              title: `Replace the ${ymLabel(ym)} count?`,
+              message: `The count saved ${fmtWhen(saved.savedAt)}${saved.savedBy ? ` by ${saved.savedBy}` : ""} (${saved.lines.length} items) is replaced by ${preview.parsed.lines.length} items from ${preview.file}.`,
+              confirmLabel: "Replace",
+            },
+      );
       if (!ok) return;
     }
+    const lines = merging && merged ? merged.lines : preview.parsed.lines;
     setSaving(true);
     try {
       const res = await fetch("/api/stock-count/count", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ym, file: preview.file, lines: preview.parsed.lines }),
+        body: JSON.stringify({ ym, file: merging ? (saved?.file || preview.file) : preview.file, lines }),
       });
       const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: { lines: number } } | null;
       if (!res.ok || !j?.success) throw new Error(j?.error || `Save failed (${res.status})`);
-      toast.success(`Saved ${j.data?.lines ?? preview.parsed.lines.length} counted items for ${ymLabel(ym)}`);
+      toast.success(
+        merging && merged
+          ? `Updated ${preview.parsed.lines.length} items from ${preview.file} — ${j.data?.lines ?? merged.lines.length} counted items for ${ymLabel(ym)}`
+          : `Saved ${j.data?.lines ?? preview.parsed.lines.length} counted items for ${ymLabel(ym)}`,
+      );
       setPreview(null);
       refreshAll();
     } catch (e) {
@@ -211,22 +241,13 @@ export default function StockTakePage() {
 
   // ── 3. Usage ────────────────────────────────────────────────────────────
   const usage = usageQ.data?.data ?? null;
-  const [onlyCheck, setOnlyCheck] = useState(false);
-  const shownGroups = useMemo(() => {
-    if (!usage) return [];
-    const want = new Set(types);
-    return usage.groups
-      .filter((g) => want.has(g.group))
-      .map((g) => ({
-        ...g,
-        series: g.series
-          .map((s) => ({ ...s, rows: onlyCheck ? s.rows.filter((r) => r.flags.length > 0) : s.rows }))
-          .filter((s) => s.rows.length),
-      }))
-      .filter((g) => g.series.length);
-  }, [usage, types, onlyCheck]);
+  // "Show" filter (owner 2026-12-01): narrow the table — and its Excel — to the
+  // rows the warehouse must verify. "all" keeps every row.
+  const [usageFilter, setUsageFilter] = useState<UsageFilter>("all");
+  const shownUsage = useMemo(() => (usage ? filterUsage(usage, types, usageFilter) : null), [usage, types, usageFilter]);
+  const shownGroups = shownUsage?.groups ?? [];
   const shownSummary = useMemo(() => {
-    const t = { items: 0, withUsage: 0, negatives: 0, units: 0 };
+    const t = { items: 0, withUsage: 0, negatives: 0, units: 0, boughtNone: 0 };
     if (!usage) return t;
     for (const g of usage.groups) {
       if (!types.includes(g.group)) continue;
@@ -234,14 +255,15 @@ export default function StockTakePage() {
       t.withUsage += g.withUsage;
       t.negatives += g.negatives;
       t.units += g.units;
+      for (const s of g.series) t.boughtNone += s.rows.filter((r) => r.flags.includes("boughtNone")).length;
     }
     return t;
   }, [usage, types]);
+  const filterLabel = USAGE_FILTERS.find((f) => f.key === usageFilter)?.label ?? "";
   const exportUsage = async () => {
-    if (!usage) return;
-    const want = new Set(types);
-    const filtered: UsageResult = { ...usage, groups: usage.groups.filter((g) => want.has(g.group)) };
-    await exportStyledWorkbookXlsx(`stock-usage-${ym}.xlsx`, [{
+    if (!usage || !shownUsage) return;
+    const filtered: UsageResult = shownUsage;
+    await exportStyledWorkbookXlsx(`stock-usage-${ym}${usageFilter === "all" ? "" : `-${usageFilter}`}.xlsx`, [{
       name: `Usage ${ym}`,
       ...usageExportLayout(filtered, {
         company: COMPANY_NAME,
@@ -396,15 +418,37 @@ export default function StockTakePage() {
             <div className="rounded border border-[#E2DDD8] bg-[#FAF9F7] p-3 space-y-2">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <p className="text-[#1F1D1B]">
-                  <b>{preview.file}</b>: {preview.parsed.sheetsRead} sheet{preview.parsed.sheetsRead === 1 ? "" : "s"} read · <b>{preview.parsed.lines.length}</b> items counted · {preview.parsed.blank} left blank (not counted)
+                  <b>{preview.file}</b>{preview.parsed.layout === "usage" ? " (Usage file — Closing column)" : ""}: {preview.parsed.sheetsRead} sheet{preview.parsed.sheetsRead === 1 ? "" : "s"} read · <b>{preview.parsed.lines.length}</b> items with a quantity · {preview.parsed.blank} left blank ({merging ? "left as saved" : "not counted"})
                 </p>
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => setPreview(null)} disabled={saving}>Cancel</Button>
-                  <Button size="sm" onClick={() => void saveCount()} disabled={saving || !preview.parsed.lines.length} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">
-                    {saving ? "Saving…" : `Save count for ${curLabel}`}
+                  <Button size="sm" onClick={() => void saveCount()} disabled={saving || !preview.parsed.lines.length || wrongMonth} className="bg-[#6B5C32] text-white hover:bg-[#5a4d2a]">
+                    {saving ? "Saving…" : merging ? `Update ${preview.parsed.lines.length} items in ${curLabel}` : `Save count for ${curLabel}`}
                   </Button>
                 </div>
               </div>
+              {wrongMonth && (
+                <p className="text-red-700" data-count-wrong-month>
+                  This Usage file is for {preview.parsed.usageMonth}, but the page is on {curLabel}. Pick {preview.parsed.usageMonth} in Month above, then import it again.
+                </p>
+              )}
+              {saved && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1" data-count-save-mode>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="count-save-mode" checked={saveMode === "merge"} onChange={() => setSaveMode("merge")} />
+                    Update only these items — keep the other {saved.lines.length} saved items
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input type="radio" name="count-save-mode" checked={saveMode === "replace"} onChange={() => setSaveMode("replace")} />
+                    Replace the whole count with this file
+                  </label>
+                </div>
+              )}
+              {merging && merged && (
+                <p className="text-[#6B7280]">
+                  {merged.updated} saved item{merged.updated === 1 ? "" : "s"} updated{merged.added ? `, ${merged.added} added` : ""}; the count will hold {merged.lines.length} items. Blank rows leave the saved quantity as it is — write 0 for none.
+                </p>
+              )}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-[#6B7280]">
                 {previewByType.map(([g, n]) => <span key={g}>{g}: {n}</span>)}
               </div>
@@ -447,9 +491,17 @@ export default function StockTakePage() {
             <CardTitle>3 · Usage — {curLabel} (quantities)</CardTitle>
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">
-                <input type="checkbox" checked={onlyCheck} onChange={(e) => setOnlyCheck(e.target.checked)} /> Only rows to check
+                Show
+                <select
+                  data-usage-filter
+                  value={usageFilter}
+                  onChange={(e) => setUsageFilter(e.target.value as UsageFilter)}
+                  className="border border-[#E2DDD8] rounded-md px-2 py-1 text-xs text-[#1F1D1B] bg-white"
+                >
+                  {USAGE_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
               </label>
-              <Button variant="outline" size="sm" onClick={() => void exportUsage()} disabled={!usage || !shownSummary.items}>
+              <Button variant="outline" size="sm" onClick={() => void exportUsage()} disabled={!usage || (!shownGroups.length && !shownUsage?.unknown.length)}>
                 <Download className="h-3.5 w-3.5" /> Export usage (Excel)
               </Button>
             </div>
@@ -469,22 +521,45 @@ export default function StockTakePage() {
                 <p><span className="text-[#1F1D1B] font-medium">Closing ({curLabel}):</span> {sourceText(usage.closing, ym)}</p>
                 <p>Usage = opening + purchased − closing. Purchased = purchase-invoice quantity dated in {curLabel} × the item&apos;s unit factor. An item missing from either count has no usage.</p>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[
-                  { label: "Items listed", value: shownSummary.items },
-                  { label: "With a usage", value: shownSummary.withUsage },
-                  { label: "Negative usage", value: shownSummary.negatives, tone: shownSummary.negatives ? "text-red-700" : "" },
-                  { label: "Unit? to check", value: shownSummary.units, tone: shownSummary.units ? "text-amber-800" : "" },
-                ].map((k) => (
-                  <div key={k.label} className="rounded border border-[#E2DDD8] px-3 py-2">
-                    <div className="text-[10px] uppercase text-[#6B7280]">{k.label}</div>
-                    <div className={`text-xl font-semibold tabular-nums ${k.tone || "text-[#1F1D1B]"}`}>{qtyFmt.format(k.value)}</div>
-                  </div>
-                ))}
+                  { label: "Items listed", value: shownSummary.items, filter: "all" as UsageFilter },
+                  { label: "With a usage", value: shownSummary.withUsage, filter: null },
+                  { label: "Negative usage", value: shownSummary.negatives, tone: shownSummary.negatives ? "text-red-700" : "", filter: "negative" as UsageFilter },
+                  { label: "Bought, none counted", value: shownSummary.boughtNone, tone: shownSummary.boughtNone ? "text-red-700" : "", filter: "boughtNone" as UsageFilter },
+                  { label: "Unit? to check", value: shownSummary.units, tone: shownSummary.units ? "text-amber-800" : "", filter: "units" as UsageFilter },
+                ].map((k) => {
+                  const body = (
+                    <>
+                      <div className="text-[10px] uppercase text-[#6B7280]">{k.label}</div>
+                      <div className={`text-xl font-semibold tabular-nums ${k.tone || "text-[#1F1D1B]"}`}>{qtyFmt.format(k.value)}</div>
+                    </>
+                  );
+                  // A tile with a filter shows just its rows when clicked.
+                  return k.filter ? (
+                    <button
+                      key={k.label}
+                      type="button"
+                      onClick={() => setUsageFilter(k.filter as UsageFilter)}
+                      title={k.filter === "all" ? "Show all rows" : `Show only: ${k.label}`}
+                      className={`rounded border px-3 py-2 text-left hover:bg-[#FAF8F5] ${usageFilter === k.filter ? "border-[#6B5C32] bg-[#FAF8F5]" : "border-[#E2DDD8]"}`}
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div key={k.label} className="rounded border border-[#E2DDD8] px-3 py-2">{body}</div>
+                  );
+                })}
               </div>
-              {!shownGroups.length ? (
+              {usageFilter !== "all" && (
+                <p className="text-xs text-[#6B7280]" data-usage-filter-note>
+                  Showing: <span className="text-[#1F1D1B] font-medium">{filterLabel}</span> — Export usage downloads just these rows.{" "}
+                  <button type="button" className="underline" onClick={() => setUsageFilter("all")}>Show all</button>
+                </p>
+              )}
+              {!shownGroups.length && !shownUsage?.unknown.length ? (
                 <p className="text-xs text-[#6B7280]">
-                  {onlyCheck ? "Nothing to check in the ticked types." : `No count or purchase in the ticked types for ${curLabel}.`}
+                  {usageFilter !== "all" ? `Nothing to show for "${filterLabel}" in the ticked types.` : `No count or purchase in the ticked types for ${curLabel}.`}
                 </p>
               ) : (
                 <div className="overflow-x-auto rounded border border-[#E2DDD8]">
@@ -514,11 +589,11 @@ export default function StockTakePage() {
                           saveFactor={saveFactor}
                         />
                       ))}
-                      {!onlyCheck && usage.unknown.length > 0 && (
+                      {shownUsage && shownUsage.unknown.length > 0 && (
                         <UsageGroupRows
                           group="Not in item master"
-                          meta={`${usage.unknown.length} counted codes the item master does not know`}
-                          series={[{ series: OTHER_SERIES, rows: usage.unknown, total: null }]}
+                          meta={`${shownUsage.unknown.length} counted codes the item master does not know`}
+                          series={[{ series: OTHER_SERIES, rows: shownUsage.unknown, total: null }]}
                           canSave={false}
                           factorEdit={null}
                           setFactorEdit={setFactorEdit}
@@ -633,7 +708,7 @@ function SeriesRows(props: {
             </td>
             <td className="py-1 px-2 text-right tabular-nums text-[#1F1D1B]">{fmtQty(r.closing)}</td>
             <td className={`py-1 px-2 text-right tabular-nums ${neg(r.usage)}`}>{fmtQty(r.usage)}</td>
-            <td className={`py-1 px-2 ${r.flags.includes("units") || r.flags.includes("unitChanged") ? "text-amber-800" : "text-[#6B7280]"}`}>{usageNote(r)}</td>
+            <td className={`py-1 px-2 ${r.flags.includes("negative") || r.flags.includes("boughtNone") ? "text-red-700" : r.flags.includes("units") || r.flags.includes("unitChanged") ? "text-amber-800" : "text-[#6B7280]"}`}>{usageNote(r)}</td>
           </tr>
         );
       })}

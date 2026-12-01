@@ -24,3 +24,14 @@ export function isCreditBlock(body: unknown): body is CreditBlockBody {
   const code = (body as CreditBlockBody | null)?.code;
   return code === "CREDIT_LIMIT_EXCEEDED" || code === "PAYMENT_OVERDUE";
 }
+
+/**
+ * A credit block the user may override with a reason. BUG-2026-12-01-643: the
+ * server never reads `creditOverride` today (nothing in src/api does), so asking
+ * for a reason and retrying just failed a second time with the same error. Only
+ * offer the reason sheet when the server says so (`overrideAllowed: true`);
+ * otherwise the caller shows the server's error once, as desktop does.
+ */
+export function isOverridableCreditBlock(body: unknown): body is CreditBlockBody {
+  return isCreditBlock(body) && (body as CreditBlockBody).overrideAllowed === true;
+}

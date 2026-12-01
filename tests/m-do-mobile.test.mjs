@@ -110,7 +110,6 @@ test("every action target is an edge the server allows", () => {
     LOAD: ["DRAFT", "LOADED"],
     DISPATCH: ["LOADED", "IN_TRANSIT"],
     DELIVER: ["IN_TRANSIT", "DELIVERED"],
-    CONVERT_INVOICE: ["DELIVERED", "INVOICED"],
   };
   for (const [key, [from, to]] of Object.entries(edges)) {
     assert.equal(ACTION_TARGET[key], to);
@@ -122,14 +121,23 @@ test("every action target is an edge the server allows", () => {
   assert.deepEqual(acceptedAfter("LOADED"), ["LOADED"]);
 });
 
-test("Convert to Invoice copy says it is a status update, not a new invoice", () => {
+test("Convert to Invoice opens New Invoice, never a bare status flip (BUG-2026-12-01-642)", () => {
+  // The server refuses DELIVERED → INVOICED unless invoices already bill the whole DO
+  // (BUG-2026-11-27-595), so mobile must not PUT it. It opens the invoice form instead.
+  assert.equal(ACTION_TARGET.CONVERT_INVOICE, undefined);
+  assert.match(HELPERS, /bareInvoicedFlipRefusal\(existing\.doNo, billing\)/);
+  const PHONE = read("src/pages/m/screens/delivery/DeliveryDetailPhone.tsx");
+  assert.match(PHONE, /key === "CONVERT_INVOICE"\) \{\s*setInvoiceSpec\(newInvoiceSpec\(docId\)\)/);
+  // Desktop does the same: it navigates to the New Invoice dialog with the DO picked.
+  assert.match(DETAIL, /navigate\(invoiceFromDoPath\(order\.id\)\)/);
   const lines = actionConfirmLines("CONVERT_INVOICE").map((l) => l.text).join(" ");
-  assert.match(lines, /status to Invoiced/);
-  assert.match(lines, /does not create an invoice/);
-  // The server agrees: the flip is bare, and refused while paperwork is open.
-  assert.match(HELPERS, /DELIVERED → INVOICED is a bare status flip that does NOT create an\s+\/\/ invoice row/);
-  assert.match(HELPERS, /body\.status === "INVOICED" && wasIncomplete/);
-  assert.ok(!/creates the (sales )?invoice from/i.test(lines));
+  assert.match(lines, /Opens New Invoice/);
+});
+
+test("Mark Delivered does not force a proof of delivery (BUG-2026-12-01-642)", () => {
+  // Owner, 11 Nov: POD is optional; desktop delivers without photos.
+  const PHONE = read("src/pages/m/screens/delivery/DeliveryDetailPhone.tsx");
+  assert.doesNotMatch(PHONE, /key === "DELIVER" && !pod/);
 });
 
 test("overdue is desktop calculateOverdueDays on deliveryDate", () => {
@@ -285,7 +293,7 @@ test("phone list reads what desktop reads (POs from /ready-planning, counts from
 test("create sheets use desktop's endpoints, idempotency and credit retry", () => {
   assert.match(SHEETS, /mutateJson<[^>]*>\("\/api\/delivery-orders", "POST", b, \{ "Idempotency-Key": key \}\)/);
   assert.match(SHEETS, /"\/api\/delivery-orders\/packing-list-first",\s*"POST",\s*\{ productionOrderIds: openKey\.split\(","\), preview: true \}/);
-  assert.match(SHEETS, /isCreditBlock\(res\.body\)/);
+  assert.match(SHEETS, /isOverridableCreditBlock\(res\.body\)/);
   assert.match(SHEETS, /creditOverride: \{ reason \}/);
   assert.match(SHEETS, /"\/api\/packing-lists", "POST"/);
   assert.match(SHEETS, /setErr\("Pick a 3PL provider first"\)/);
@@ -301,8 +309,8 @@ test("writes: read-back verified, bulk is sequential, notices only claimed when 
   // (The desktop Delivery page is not changed in this PR, so "desktop imports the shared notice helper" is not asserted here.)
 });
 
-test("detail: POD before delivery, Convert to Invoice copy, no Edit / Cancel", () => {
-  assert.match(PHONE_DETAIL, /if \(key === "DELIVER" && !pod\) \{\s*setPodOpen\(true\);/);
+test("detail: POD optional, Convert to Invoice opens the form, no Edit / Cancel", () => {
+  assert.doesNotMatch(PHONE_DETAIL, /key === "DELIVER" && !pod/);
   assert.match(PHONE_DETAIL, /actionConfirmLines\(key\)/);
   assert.match(PHONE_DETAIL, /hasPermission\("delivery-orders", "update"\)/);
   // Creating a return = POST /api/delivery-returns, gated delivery-returns:update.
@@ -346,7 +354,8 @@ test("design fidelity pins (Delivery.dc.html)", () => {
   assert.ok(!/position: "sticky"/.test(dock), "the bottom bar is not sticky");
   assert.equal((UI.match(/position: "sticky"/g) ?? []).length, 1, "only the sheet footer is sticky");
   assert.match(SCREEN, /<BottomDock variant="list"/);
-  assert.match(PHONE_DETAIL, /<BottomDock variant="detail"/);
+  // Owner 2026-12-01: the detail's actions moved into the ⋯ sheet; nothing floats over the page.
+  assert.doesNotMatch(PHONE_DETAIL, /<BottomDock/);
   // List cards: no meta icons; prototype pill colours.
   assert.ok(!/icon=\{/.test(code("src/pages/m/screens/delivery/DeliveryCards.tsx")), "no icons in card metas");
   assert.match(THEME, /--dl-pill-warning-bg: #FAEFCB; --dl-pill-warning-fg: #85600F;/);

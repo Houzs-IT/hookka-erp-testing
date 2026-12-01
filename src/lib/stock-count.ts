@@ -188,6 +188,14 @@ export type ParsedCount = {
   skippedSheets: string[];
   /** Items whose UOM on the sheet is not the item master's (only when the master's units were given). */
   unitChanges: { code: string; from: string; to: string }[];
+  /**
+   * "usage" = the Usage export sent back with the Closing column corrected
+   * (owner 2026-12-01: operations verify the flagged rows and upload just
+   * those); "count" = the count sheet. `usageMonth` is the month named in the
+   * usage file's Closing header ("Nov 2026"), "" when none.
+   */
+  layout: "count" | "usage";
+  usageMonth: string;
 };
 
 const QTY_HEADERS = ["Counted Qty", "Count Qty", "Balance Qty", "Qty", "Quantity"];
@@ -218,17 +226,32 @@ export function parseCountWorkbook(sheets: { name: string; aoa: unknown[][] }[],
   const units = masterUnits ? new Map(Object.entries(masterUnits).map(([k, u]) => [itemCodeKey(k), String(u ?? "").trim()])) : null;
   let blank = 0;
   let sheetsRead = 0;
+  let layout: ParsedCount["layout"] = "count";
+  let usageMonth = "";
   for (const sh of sheets) {
     const aoa = Array.isArray(sh.aoa) ? sh.aoa : [];
     let h = -1, cCode = -1, cQty = -1, cRemark = -1, cUom = -1;
     for (let i = 0; i < Math.min(aoa.length, 40); i++) {
       const row = Array.isArray(aoa[i]) ? aoa[i] : [];
       const code = findHeaderIndex(row, "Item Code");
+      if (code < 0) continue;
       const qty = findHeaderIndex(row, ...QTY_HEADERS);
-      if (code >= 0 && qty >= 0) {
+      if (qty >= 0) {
         h = i; cCode = code; cQty = qty;
         cRemark = findHeaderIndex(row, "Remark", "Remarks", "Note", "Notes");
         cUom = units ? findHeaderIndex(row, "UOM", "Base UOM", "Unit") : -1;
+        break;
+      }
+      // The Usage export: "Closing (Nov 2026)" is the counted quantity. Its
+      // "Note" column is the system's own note, never a remark.
+      const cells = row.map((x) => String(x ?? "").trim());
+      const closing = cells.findIndex((x) => /^closing\b/i.test(x));
+      if (closing >= 0 && cells.some((x) => /^usage\b/i.test(x))) {
+        h = i; cCode = code; cQty = closing;
+        cRemark = findHeaderIndex(row, "Remark", "Remarks");
+        cUom = units ? findHeaderIndex(row, "UOM", "Base UOM", "Unit") : -1;
+        layout = "usage";
+        usageMonth = (/\(([^)]+)\)/.exec(cells[closing])?.[1] ?? "").trim();
         break;
       }
     }
@@ -270,7 +293,24 @@ export function parseCountWorkbook(sheets: { name: string; aoa: unknown[][] }[],
       if (uom && master && !unitChanges.some((u) => itemCodeKey(u.code) === key)) unitChanges.push({ code, from: master, to: uom });
     }
   }
-  return { lines: [...byKey.values()], problems, duplicates: [...dup], blank, sheetsRead, skippedSheets, unitChanges };
+  return { lines: [...byKey.values()], problems, duplicates: [...dup], blank, sheetsRead, skippedSheets, unitChanges, layout, usageMonth };
+}
+
+/**
+ * "Update only these items" (owner 2026-12-01 「我上传其中几个就replace那几个」):
+ * the saved count with each uploaded item's line put in its place (matched by
+ * item code), new items added; every other saved line kept as it was.
+ */
+export function mergeCountLines(saved: CountLine[], uploaded: CountLine[]): { lines: CountLine[]; updated: number; added: number } {
+  const byKey = new Map<string, CountLine>();
+  for (const l of saved) byKey.set(itemCodeKey(l.code), l);
+  let updated = 0, added = 0;
+  for (const l of uploaded) {
+    const k = itemCodeKey(l.code);
+    if (byKey.has(k)) updated++; else added++;
+    byKey.set(k, l);
+  }
+  return { lines: [...byKey.values()], updated, added };
 }
 
 /** The server's check of a count about to be saved: every line a code and a number ≥ 0; the same item added up. */
@@ -356,7 +396,7 @@ export function countUnitsFromLines(record: unknown, countedOnly: boolean): Reco
   return out;
 }
 
-export type UsageFlag = "noOpening" | "noClosing" | "units" | "unitChanged" | "negative";
+export type UsageFlag = "noOpening" | "noClosing" | "units" | "unitChanged" | "negative" | "boughtNone";
 export type UsageRow = {
   code: string;
   description: string;
@@ -430,6 +470,10 @@ export function buildUsage(input: {
       : [];
     if (countedUnits.length) flags.push("unitChanged");
     if (usage !== null && usage < 0) flags.push("negative");
+    // Bought this month, yet the month's count has none of it (counted 0 or
+    // left out) — owner 2026-12-01 「这个月purchase 但closing stock 零的…我要
+    // 他们verify一下」. Only when this month has a count on file.
+    if (closing && raw > 0 && (c === null || c === 0)) flags.push("boughtNone");
     return { code: it ? it.code.trim() : key, description: it?.description ?? "", uom: it?.uom ?? "", group: it?.group ?? "", opening: o, purchasedRaw: raw, factor, purchased, closing: c, usage, flags, countedUnits };
   };
 
@@ -489,8 +533,50 @@ export function usageNote(r: Pick<UsageRow, "flags" | "uom" | "countedUnits">): 
     units: "Unit? Bought at prices over 3× apart — the invoice unit may not be the count unit",
     unitChanged: `Counted in ${(r.countedUnits ?? []).join("/")} — item unit ${r.uom || "not set"}`,
     negative: "Negative usage",
+    boughtNone: "Bought this month but none in the count",
   };
   return r.flags.map((f) => words[f]).join("; ");
+}
+
+/**
+ * The usage table's "Show" filter (owner 2026-12-01: rows bought this month
+ * with nothing counted, and negative usage, go back to the warehouse to
+ * verify). "check" = any note at all, the old "Only rows to check".
+ */
+export const USAGE_FILTERS = [
+  { key: "all", label: "All rows" },
+  { key: "verify", label: "To verify: negative or bought but none counted" },
+  { key: "negative", label: "Negative usage" },
+  { key: "boughtNone", label: "Bought this month, none counted" },
+  { key: "units", label: "Unit? to check" },
+  { key: "noClosing", label: "Not counted this month" },
+  { key: "check", label: "Any note" },
+] as const;
+export type UsageFilter = (typeof USAGE_FILTERS)[number]["key"];
+
+export function usageRowMatches(r: Pick<UsageRow, "flags">, f: UsageFilter): boolean {
+  const has = (x: UsageFlag) => r.flags.includes(x);
+  switch (f) {
+    case "all": return true;
+    case "verify": return has("negative") || has("boughtNone");
+    case "negative": return has("negative");
+    case "boughtNone": return has("boughtNone");
+    case "units": return has("units") || has("unitChanged");
+    case "noClosing": return has("noClosing");
+    case "check": return r.flags.length > 0;
+  }
+}
+
+/** The usage narrowed to the chosen types and filter; empty series and types drop out. */
+export function filterUsage(u: UsageResult, types: readonly string[], f: UsageFilter): UsageResult {
+  const want = new Set(types);
+  const keep = (rows: UsageRow[]) => rows.filter((r) => usageRowMatches(r, f));
+  const groups = u.groups
+    .filter((g) => want.has(g.group))
+    // A family's total is only meaningful over all its rows.
+    .map((g) => ({ ...g, series: g.series.map((s) => ({ ...s, rows: keep(s.rows), total: f === "all" ? s.total : null })).filter((s) => s.rows.length) }))
+    .filter((g) => g.series.length);
+  return { ...u, groups, unknown: keep(u.unknown) };
 }
 
 /** The usage table for Excel — the two counts it used, then one row per item — with each row's kind. */

@@ -3655,6 +3655,11 @@ export default function ProductionPage({
       (name as string) ||
       (typeof id === "string" ? workerNameById.get(id) ?? "" : "") ||
       "";
+    const sentChangePending = (jcId: string): boolean => {
+      if (pendingJcPatchesRef.current.has(jcId)) return true;
+      const pin = recentlyPatchedRef.current.get(jcId);
+      return !!pin && pin.expiry > Date.now() && "distributedAt" in pin.expect;
+    };
     const rows: DeptRow[] = baseRows
       .filter((r) => r._deptCode === activeTab)
       .map((r, i) => {
@@ -3676,6 +3681,11 @@ export default function ProductionPage({
           dueDate: (jc.dueDate as string) || "",
           completedDate: (jc.completedDate as string) || "",
           distributedAt,
+          // While a Sent change is in flight the server has not stamped the new
+          // sender yet, so show no name rather than the previous sender's.
+          distributedBy: sentChangePending(clean.jobCardId)
+            ? null
+            : ((jc.distributedBy as string | null | undefined) ?? null),
           sent: distributedAt ? "Yes" : "No",
           pic1: picName(jc.pic1Name, jc.pic1Id),
           pic2: picName(jc.pic2Name, jc.pic2Id),
@@ -4085,9 +4095,11 @@ export default function ProductionPage({
           <input
             type="checkbox"
             checked={isSent}
+            // The "by" name comes from the server, so it appears after the next
+            // list refresh, not on the optimistic tick. Full history: audit_events.
             title={
               isSent && row.distributedAt
-                ? `Sent at ${new Date(row.distributedAt).toLocaleString()}`
+                ? `Sent at ${new Date(row.distributedAt).toLocaleString()}${row.distributedBy ? ` by ${row.distributedBy}` : ""}`
                 : "Tick when handed to the floor"
             }
             onChange={() => {

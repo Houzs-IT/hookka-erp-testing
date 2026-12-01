@@ -23,6 +23,8 @@ export type JobCard = {
   // sheet (/production/department/<dept>). NULL until handed to floor.
   // Optional for legacy cached payloads.
   distributedAt?: string | null;
+  // Who ticked Sent (set by the server). Null for rows sent before 2026-11-30.
+  distributedBy?: string | null;
   // Server-derived expected dueDate under the *current* leadtime config:
   //   expectedDueDate = parentPO.targetEndDate - leadDaysFor(category, deptCode)
   // The Production overview cell flips to teal text when this differs
@@ -203,6 +205,7 @@ export type DeptRow = {
   // NULL until the operator hands the printed sheet to the production
   // worker. Drives the leftmost Sent column on the dept grid.
   distributedAt: string | null;
+  distributedBy: string | null;
   // Derived "Yes"/"No" so the column-level Values filter can group
   // rows by sent-state. Without this the filter sees only the
   // ISO-timestamp string and dumps every row into "(blank)".

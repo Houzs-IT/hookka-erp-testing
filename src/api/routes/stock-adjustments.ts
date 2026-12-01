@@ -207,6 +207,29 @@ app.get("/", async (c) => {
 //   caseId?: string,        // service_cases.id — SERVICE_REPLACEMENT backlink
 // }
 // ---------------------------------------------------------------------------
+// The batch is one transaction. A subtraction that would leave less than zero
+// raises (the CAST of a value naming a column cannot be folded early), so the
+// whole batch rolls back — same marker pattern as grn.ts GRN_LINE_RACE_MARKER.
+const STOCK_SHORT_MARKER = "stock_adj_short";
+function outGuarded(
+  db: D1Database,
+  table: string,
+  col: string,
+  id: string,
+  qty: number,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE ${table}
+          SET ${col} = CASE
+                WHEN ${col} >= ? THEN ${col} - ?
+                ELSE CAST('${STOCK_SHORT_MARKER}:' || id AS DOUBLE PRECISION)
+              END
+        WHERE id = ?`,
+    )
+    .bind(qty, qty, id);
+}
+
 app.post("/", idempotent(), async (c) => {
   const denied = await requirePermission(c, "inventory", "create");
   if (denied) return denied;
@@ -487,13 +510,18 @@ app.post("/", idempotent(), async (c) => {
       );
     }
 
-    // 4. UPDATE the parent item's qty + (for RM IN) create FIFO batch
+    // 4. UPDATE the parent item's qty + (for RM IN) create FIFO batch.
+    // A subtraction re-checks the on-hand qty inside the batch (outGuarded):
+    // the guard above read it before the batch, so two saves at once could
+    // both pass it and take the qty below zero.
+    const qtyUpdate = (table: string, col: string): D1PreparedStatement =>
+      direction === "OUT"
+        ? outGuarded(c.var.DB, table, col, itemId, -qtyDelta)
+        : c.var.DB.prepare(
+            `UPDATE ${table} SET ${col} = ${col} + ? WHERE id = ?`,
+          ).bind(qtyDelta, itemId);
     if (type === "RM") {
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ?`,
-        ).bind(qtyDelta, itemId),
-      );
+      stmts.push(qtyUpdate("raw_materials", "balanceQty"));
       // Positive delta on RM = new FIFO cost layer.
       if (direction === "IN") {
         stmts.push(
@@ -524,34 +552,37 @@ app.post("/", idempotent(), async (c) => {
         for (const layer of fifoPlan) {
           if (!layer.batchId) continue;
           stmts.push(
-            c.var.DB.prepare(
-              `UPDATE rm_batches SET remainingQty = remainingQty - ? WHERE id = ?`,
-            ).bind(layer.qty, layer.batchId),
+            outGuarded(c.var.DB, "rm_batches", "remainingQty", layer.batchId, layer.qty),
           );
         }
       }
     } else if (type === "WIP") {
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE wip_items SET stockQty = stockQty + ? WHERE id = ?`,
-        ).bind(qtyDelta, itemId),
-      );
+      stmts.push(qtyUpdate("wip_items", "stockQty"));
     } else {
       // FG: adjust the batch's remaining qty
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE fg_batches SET remainingQty = remainingQty + ? WHERE id = ?`,
-        ).bind(qtyDelta, itemId),
-      );
+      stmts.push(qtyUpdate("fg_batches", "remainingQty"));
     }
 
-    await withDocNoRetry(async (tryNo) => {
-      if (tryNo > 0) {
-        adjNo = await nextAdjNo(c.var.DB);
-        stmts.splice(0, 3, ...docNoGuardStatements(c.var.DB, "stock_adjustments", adjNo), headerInsert(adjNo));
+    try {
+      await withDocNoRetry(async (tryNo) => {
+        if (tryNo > 0) {
+          adjNo = await nextAdjNo(c.var.DB);
+          stmts.splice(0, 3, ...docNoGuardStatements(c.var.DB, "stock_adjustments", adjNo), headerInsert(adjNo));
+        }
+        await c.var.DB.batch(stmts);
+      });
+    } catch (e) {
+      if (String(e instanceof Error ? e.message : e).includes(STOCK_SHORT_MARKER)) {
+        return c.json(
+          {
+            success: false,
+            error: `Cannot subtract ${Math.abs(qtyDelta)} from ${itemCode} — another save just took that stock. Nothing was saved. Reload and try again.`,
+          },
+          409,
+        );
       }
-      await c.var.DB.batch(stmts);
-    });
+      throw e;
+    }
 
     const created = await c.var.DB
       .prepare(`SELECT * FROM stock_adjustments WHERE id = ?`)

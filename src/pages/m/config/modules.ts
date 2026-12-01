@@ -14,6 +14,7 @@
 // L2 detail routes resolve to /m/<slug>/:id — Phase 3 supplies the detail
 // screen; today they land on a ComingSoon detail (see MobileLayout).
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import {
   type ModuleConfig,
   type DataSource,
@@ -285,7 +286,7 @@ const salesSource: DataSource = {
   //   code · customer · items summary · [Cust PO · Cust SO · Hub · Exp DD]
   toVM: (r): RowVM => ({
     id: str(r, "id", "companySOId", "companySO"),
-    code: str(r, "companySO", "companySOId") || "—",
+    code: soNumber(r) || "—",
     title: str(r, "customerName") || "—",
     items: summariseItems(r),
     metas: [
@@ -297,7 +298,7 @@ const salesSource: DataSource = {
     status: resolveStatus(str(r, "status"), STATUS_MAPS.so),
   }),
   columns: [
-    textCol("companySO", "Company SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Company SO", soNumber),
     textCol("customerSO", "Customer SO", (r) => str(r, "customerSO", "customerSOId")),
     textCol("customerPO", "Customer PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
@@ -326,7 +327,7 @@ const salesSource: DataSource = {
 const salesDetail: DetailConfig = {
   url: (id) => `/api/sales-orders/${encodeURIComponent(id)}`,
   selectDoc: selectDocData,
-  code: (d) => str(d, "companySO", "companySOId") || "—",
+  code: (d) => soNumber(d) || "—",
   title: (d) => str(d, "customerName") || "—",
   status: (d) => resolveStatus(str(d, "status"), STATUS_MAPS.so),
   flow: {
@@ -529,14 +530,14 @@ const deliveryOrdersSource: DataSource = {
       metas: [
         when,
         { label: "Expected DD", value: shortDate(dateOnly(r, "hookkaExpectedDD", "deliveryDate")) || "—" },
-        { label: "SO", value: str(r, "companySO", "companySOId") || "—" },
+        { label: "SO", value: soNumber(r) || "—" },
       ],
       status: resolveStatus(str(r, "status"), STATUS_MAPS.delivery),
     };
   },
   columns: [
     textCol("doNo", "Customer Delivery", (r) => str(r, "doNo")),
-    textCol("companySO", "Company SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Company SO", soNumber),
     // customerPO + reference kept searchable (owner 2026-07-04: "PO 也 search
     // 不到" — the DO tabs lacked these columns, so a PO/reference query missed).
     textCol("customerPO", "Customer PO", (r) => str(r, "customerPO", "customerPOId")),
@@ -598,7 +599,7 @@ const pendingSosSource: DataSource = {
     };
   },
   columns: [
-    textCol("companySO", "Company SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Company SO", soNumber),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
     textCol("customerPO", "Customer PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customerSO", "Customer SO", (r) => str(r, "customerSO", "customerSOId")),
@@ -694,7 +695,7 @@ const deliveryDetail: DetailConfig = {
     // A DO can consolidate several sales orders — the backend joins them into
     // salesOrderNos ("SO-x, SO-y") and aggregates the customer identifiers so a
     // consolidated DO no longer shows a blank header (owner 2026-07-11).
-    fld("Sales Order", (d) => str(d, "salesOrderNos", "companySO", "companySOId")),
+    fld("Sales Order", (d) => str(d, "salesOrderNos") || soNumber(d)),
     fld("Customer", (d) => str(d, "customerName")),
     fld("Customer PO", (d) => str(d, "customerPOId", "customerPO")),
     fld("Customer SO", (d) => str(d, "customerSO", "customerSOId")),
@@ -720,7 +721,7 @@ const deliveryDetail: DetailConfig = {
   relatedDocs: (d) => {
     const out: RelatedDocVM[] = [];
     const soId = str(d, "salesOrderId");
-    const soNo = str(d, "companySO", "companySOId");
+    const soNo = soNumber(d);
     if (soId || soNo) {
       out.push({
         id: soId || soNo,
@@ -781,7 +782,7 @@ export const deliveryConfig: ModuleConfig = {
   detailPath: (vm, row) =>
     str(row, "doNo")
       ? `/m/delivery/${encodeURIComponent(vm.id)}`
-      : str(row, "companySO", "companySOId")
+      : soNumber(row)
         ? `/m/sales/${encodeURIComponent(str(row, "id", "companySO", "companySOId"))}`
         : null,
   detail: deliveryDetail,
@@ -806,7 +807,7 @@ const invoicesSource: DataSource = {
     id: str(r, "id", "invoiceNo"),
     code: str(r, "invoiceNo") || "—",
     title: str(r, "customerName") || "—",
-    items: str(r, "companySO", "companySOId", "doNo") || undefined,
+    items: soNumber(r) || str(r, "doNo") || undefined,
     metas: [
       { label: "Due", value: shortDate(dateOnly(r, "dueDate")) || "—" },
       {
@@ -1522,7 +1523,7 @@ const productionSource: DataSource = {
   // dc13 (line ~1765): code · product · "customer · SO-..." · [Our SO · Cust PO · Cust SO · Ref]
   toVM: (r): RowVM => {
     const cust = str(r, "customerName");
-    const ourSO = str(r, "companySO", "companySOId");
+    const ourSO = soNumber(r);
     return {
       id: str(r, "id", "poNo"),
       code: str(r, "poNo") || "—",
@@ -1545,7 +1546,7 @@ const productionSource: DataSource = {
     // Cust SO / Ref) were DISPLAYED but not in the searchable columns, so a
     // customer PO/SO or Company SOID query missed. Add them so the operator can
     // find "what stage is this product at" by any of its reference numbers.
-    textCol("companySO", "Our SO", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Our SO", soNumber),
     textCol("customerPO", "Cust PO", (r) => str(r, "customerPO", "customerPOId")),
     textCol("customerSO", "Cust SO", (r) => str(r, "customerSO", "customerSOId")),
     textCol("reference", "Ref", (r) => str(r, "reference")),
@@ -1599,7 +1600,7 @@ const productionDetail: DetailConfig = {
   relatedDocs: (d) => {
     const out: RelatedDocVM[] = [];
     const soId = str(d, "salesOrderId");
-    const soNo = str(d, "companySO", "companySOId", "customerSO");
+    const soNo = soNumber(d) || str(d, "customerSO");
     if (soId || soNo) {
       out.push({
         id: soId || soNo,
@@ -1769,7 +1770,7 @@ const planningMasterSource: DataSource = {
     const items = [product, dept].filter(Boolean).join(" · ");
     return {
       id: str(r, "id", "poNo"),
-      code: str(r, "companySO", "companySOId", "poNo") || "—",
+      code: soNumber(r) || str(r, "poNo") || "—",
       title: str(r, "customerName") || "—",
       items: items || undefined,
       metas: [
@@ -1780,7 +1781,7 @@ const planningMasterSource: DataSource = {
     };
   },
   columns: [
-    textCol("companySO", "Reference", (r) => str(r, "companySO", "companySOId")),
+    textCol("companySO", "Reference", soNumber),
     textCol("customer", "Customer", (r) => str(r, "customerName")),
     dateCol("targetEndDate", "Expected DD", (r) => dateOnly(r, "targetEndDate")),
     enumCol("status", "Status", (r) => str(r, "status"), PROD_STATUSES),
@@ -3374,7 +3375,7 @@ export const customerDetail: DetailConfig = {
         title: `Recent Orders · ${sos.length}`,
         rows: sos.slice(0, 20).map((s) => ({
           id: str(s, "id", "companySO"),
-          title: str(s, "companySO", "companySOId") || "—",
+          title: soNumber(s) || "—",
           subLine: [shortDate(dateOnly(s, "companySODate")), str(s, "status")].filter(Boolean).join(" · ") || undefined,
           trailing: money(num(s, "totalSen")),
           href: `/m/sales/${encodeURIComponent(str(s, "id", "companySO"))}`,

@@ -7,10 +7,9 @@
 // MORE than the combo total is left alone), best-effort (any failure leaves
 // prices exactly as resolved — never blocks the save).
 //
-// resolveLineBasePriceSen(): the per-line base price chain used where a line
-// needs (re-)pricing — customer seat-height price → customer base → product
-// seat-height price → product base → 0. SOFA lines are force-re-derived on
-// every edit so a combo-split base can't stick once the set is broken.
+// Line base prices are resolved BEFORE this pass by the tier-aware
+// createLinePricer (src/api/lib/line-pricer.ts, BUG-2026-11-30-640/641) —
+// the old tier-blind resolveLineBasePriceSen that lived here was removed.
 // ---------------------------------------------------------------------------
 import {
   applySofaCombos,
@@ -22,7 +21,6 @@ import {
   calculateUnitPrice,
   calculateLineTotalWithDiscount,
 } from "../../lib/pricing";
-import { resolveCustomerPriceAsOf } from "../routes/customer-products";
 import { todayYmdMY } from "../../lib/utils";
 
 export type ComboPassItem = {
@@ -48,9 +46,11 @@ export type ComboPassItem = {
   // Same shape, other direction: the recompute below used to overwrite
   // lineTotalSen with a bare unit × qty, dropping the per-line discount the
   // caller had already subtracted — so a renegotiated sofa line stored MORE
-  // than the operator approved. The frontend's own combo preview
-  // (sales/create.tsx) feeds `getLineTotal`, i.e. discount included, so this
-  // is also what makes the screen and the save agree.
+  // than the operator approved. The combo itself is matched and distributed
+  // on PRE-discount totals (sofa-combo.ts lineTotalOf); the discount comes off
+  // afterwards. sales/create.tsx's preview mirrors this with getGrossLineTotal
+  // (BUG-2026-11-30-646) — before that it used post-discount totals and the
+  // screen disagreed with the save.
   discountSen?: number;
   specialOrderPriceSen: number;
   unitPriceSen: number;
@@ -73,68 +73,18 @@ export function seatHeightOf(
   return "";
 }
 
-/** Customer seat/base → product seat/base → fallbackSen. Never throws. */
-export async function resolveLineBasePriceSen(
-  db: D1Database,
-  opts: {
-    productId: string | null | undefined;
-    customerId: string | null | undefined;
-    asOf: string;
-    seatHeight: string;
-    fallbackSen: number;
-  },
-): Promise<number> {
-  const { productId, customerId, asOf, seatHeight, fallbackSen } = opts;
-  if (!productId) return fallbackSen;
-  try {
-    if (customerId) {
-      const cp = await resolveCustomerPriceAsOf(db, productId, customerId, asOf);
-      if (cp) {
-        if (cp.seatHeightPrices && cp.seatHeightPrices.length > 0 && seatHeight) {
-          const shp = cp.seatHeightPrices.find(
-            (p) => p.height === seatHeight || p.height === `${seatHeight}"`,
-          );
-          if (shp?.priceSen) return shp.priceSen;
-        }
-        if (cp.basePriceSen) return cp.basePriceSen;
-      }
-    }
-    // SELECT * — the d1-compat adapter doesn't translate explicit camelCase
-    // projections (BUG-2026-06-10-001).
-    const prod = await db
-      .prepare("SELECT * FROM products WHERE id = ?")
-      .bind(productId)
-      .first<{ basePriceSen: number | null; seatHeightPrices: unknown }>();
-    if (prod) {
-      let shp: Array<{ height: string; priceSen: number }> = [];
-      if (Array.isArray(prod.seatHeightPrices)) {
-        shp = prod.seatHeightPrices as typeof shp;
-      } else if (typeof prod.seatHeightPrices === "string") {
-        try {
-          shp = JSON.parse(prod.seatHeightPrices || "[]");
-        } catch {
-          shp = [];
-        }
-      }
-      if (seatHeight && shp.length > 0) {
-        const cell = shp.find(
-          (p) => p.height === seatHeight || p.height === `${seatHeight}"`,
-        );
-        if (cell?.priceSen) return cell.priceSen;
-      }
-      if (Number(prod.basePriceSen)) return Number(prod.basePriceSen);
-    }
-  } catch {
-    /* fall through */
-  }
-  return fallbackSen;
-}
-
 export async function runSofaComboPass(
   db: D1Database,
   customerId: string,
   items: ComboPassItem[],
   rawItems: Array<Record<string, unknown>>,
+  /**
+   * The ORDER's price date (companySODate / companyCODate, YYYY-MM-DD) — the
+   * same date the line base prices resolve at. Rules were loaded as of TODAY
+   * while bases used the order date, so a back/forward-dated order mixed two
+   * price lists (BUG-2026-11-30-645). Omitted → today (legacy callers).
+   */
+  asOf?: string,
 ): Promise<void> {
   try {
     const sofa = items.filter((i) => (i.itemCategory ?? "") === "SOFA");
@@ -169,9 +119,12 @@ export async function runSofaComboPass(
       for (const r of res.results ?? [])
         tierByFab.set(r.fabricCode, r.sofaPriceTier ?? r.priceTier ?? null);
     }
-    // Applicable rules: ALL of this customer's + company-wide, effective today
-    // (UTC — same clock the create page used). The helper picks the best.
-    const todayDateStr = todayYmdMY();
+    // Applicable rules: ALL of this customer's + company-wide, effective on
+    // the order's price date (BUG-2026-11-30-645). The helper picks the best.
+    const todayDateStr =
+      typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}/.test(asOf)
+        ? asOf.slice(0, 10)
+        : todayYmdMY();
     const rulesRes = await db
       .prepare(
         "SELECT * FROM sofa_combo_rules WHERE (customerId = ? OR customerId IS NULL) AND effectiveFrom <= ?",
