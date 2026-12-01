@@ -311,6 +311,9 @@ app.get("/", async (c) => {
     dWhere += ` AND status IN (${statusList.map(() => "?").join(", ")})`;
     dBinds.push(...statusList);
   }
+  // Same customer scope as the unpaginated path above (doClause).
+  dWhere += doClause;
+  dBinds.push(...doScope.binds);
 
   const [countRes, pageRes] = await Promise.all([
     db

@@ -26,7 +26,7 @@
 //   5. Route handlers — imported from routes/* (Supabase-backed).
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { customerScopeMiddleware } from "./lib/customer-scope";
+import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { cors } from "hono/cors";
 
@@ -1199,6 +1199,8 @@ app.use("/api/*", authMiddleware);
 // AFTER authMiddleware, because it needs userId and userRole on the context.
 // Roles outside SCOPED_ROLES pass through untouched.
 app.use("/api/*", customerScopeMiddleware);
+// The write half: a salesperson may not change another salesperson's SO / DO.
+app.use("/api/*", customerScopeWriteGuard);
 
 // Phase C #1 quick-win — resolves the authenticated user's orgId and stashes
 // it on the Hono context. Routes consume via getOrgId(c) / withOrgScope(c, ...)
