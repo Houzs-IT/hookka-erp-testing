@@ -436,7 +436,7 @@ export default function StockTakePage() {
                 <div className="flex flex-wrap gap-x-4 gap-y-1" data-count-save-mode>
                   <label className="flex items-center gap-1.5">
                     <input type="radio" name="count-save-mode" checked={saveMode === "merge"} onChange={() => setSaveMode("merge")} />
-                    Update only these items — keep the other {saved.lines.length} saved items
+                    Update only these items — keep the other {saved.lines.length - mergeCountLines(saved.lines, preview.parsed.lines).updated} saved items
                   </label>
                   <label className="flex items-center gap-1.5">
                     <input type="radio" name="count-save-mode" checked={saveMode === "replace"} onChange={() => setSaveMode("replace")} />

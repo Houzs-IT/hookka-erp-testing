@@ -433,5 +433,7 @@ test("Stock Take page: an upload can update only its items, and a Usage file mus
   assert.match(src, /mergeCountLines\(saved\.lines, preview\.parsed\.lines\)/);
   assert.match(src, /setSaveMode\(parsed\.layout === "usage" \? "merge" : "replace"\)/, "a Usage file defaults to update-only; a count sheet to replace");
   assert.match(src, /data-count-wrong-month/);
+  // "keep the other N" counts only the saved items the file does not touch.
+  assert.match(src, /keep the other \{saved\.lines\.length - mergeCountLines\(saved\.lines, preview\.parsed\.lines\)\.updated\} saved items/);
   assert.match(src, /disabled=\{saving \|\| !preview\.parsed\.lines\.length \|\| wrongMonth\}/);
 });
