@@ -15,6 +15,7 @@
 // keep the LeftRail. Width is capped at 560px and centred.
 import { useLocation, useNavigate } from "react-router-dom";
 import { M_TAB_BAR } from "../lib/tab-bar";
+import { M_MAX_WIDTH } from "../theme";
 import { TABS, activeTabFor } from "../nav";
 
 const ACTIVE_BG = "linear-gradient(145deg, #A08C5B, #6B5C32)";
@@ -36,7 +37,9 @@ export function BottomTabBar() {
         left: `calc(${M_TAB_BAR.side} + env(safe-area-inset-left, 0px))`,
         right: `calc(${M_TAB_BAR.side} + env(safe-area-inset-right, 0px))`,
         bottom: M_TAB_BAR.bottom,
-        maxWidth: 560,
+        // Same width as the content column (M_MAX_WIDTH less the side gaps), so
+        // the pill lines up with the cards above it on wide phones.
+        maxWidth: `calc(${M_MAX_WIDTH}px - 2 * ${M_TAB_BAR.side})`,
         marginInline: "auto",
         zIndex: 50,
         height: M_TAB_BAR.height,

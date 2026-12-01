@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
-import { isCreditBlock } from "./credit-block";
+import { isOverridableCreditBlock } from "./credit-block";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
 import { money } from "../../config/helpers";
@@ -239,7 +239,7 @@ export function CreateDoSheet({
     const post = (b: Record<string, unknown>) =>
       idem.withKey((key) => mutateJson<{ data?: { id?: string; doNo?: string } }>("/api/delivery-orders", "POST", b, { "Idempotency-Key": key }));
     let res = await post(body);
-    if (!res.ok && isCreditBlock(res.body)) {
+    if (!res.ok && isOverridableCreditBlock(res.body)) {
       const reason = await askCredit(res.body);
       if (!reason) {
         setBusy(false);
@@ -389,7 +389,7 @@ export function PlFirstSheet({
       "POST",
       body,
     );
-    if (!res.ok && (res.status === 409 || res.status === 403) && isCreditBlock(res.body)) {
+    if (!res.ok && (res.status === 409 || res.status === 403) && isOverridableCreditBlock(res.body)) {
       const reason = await askCredit(res.body);
       if (!reason) {
         setBusy(false);

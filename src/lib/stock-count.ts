@@ -356,7 +356,7 @@ export function countUnitsFromLines(record: unknown, countedOnly: boolean): Reco
   return out;
 }
 
-export type UsageFlag = "noOpening" | "noClosing" | "units" | "unitChanged" | "negative";
+export type UsageFlag = "noOpening" | "noClosing" | "units" | "unitChanged" | "negative" | "boughtNone";
 export type UsageRow = {
   code: string;
   description: string;
@@ -430,6 +430,10 @@ export function buildUsage(input: {
       : [];
     if (countedUnits.length) flags.push("unitChanged");
     if (usage !== null && usage < 0) flags.push("negative");
+    // Bought this month, yet the month's count has none of it (counted 0 or
+    // left out) — owner 2026-12-01 「这个月purchase 但closing stock 零的…我要
+    // 他们verify一下」. Only when this month has a count on file.
+    if (closing && raw > 0 && (c === null || c === 0)) flags.push("boughtNone");
     return { code: it ? it.code.trim() : key, description: it?.description ?? "", uom: it?.uom ?? "", group: it?.group ?? "", opening: o, purchasedRaw: raw, factor, purchased, closing: c, usage, flags, countedUnits };
   };
 
@@ -489,8 +493,50 @@ export function usageNote(r: Pick<UsageRow, "flags" | "uom" | "countedUnits">): 
     units: "Unit? Bought at prices over 3× apart — the invoice unit may not be the count unit",
     unitChanged: `Counted in ${(r.countedUnits ?? []).join("/")} — item unit ${r.uom || "not set"}`,
     negative: "Negative usage",
+    boughtNone: "Bought this month but none in the count",
   };
   return r.flags.map((f) => words[f]).join("; ");
+}
+
+/**
+ * The usage table's "Show" filter (owner 2026-12-01: rows bought this month
+ * with nothing counted, and negative usage, go back to the warehouse to
+ * verify). "check" = any note at all, the old "Only rows to check".
+ */
+export const USAGE_FILTERS = [
+  { key: "all", label: "All rows" },
+  { key: "verify", label: "To verify: negative or bought but none counted" },
+  { key: "negative", label: "Negative usage" },
+  { key: "boughtNone", label: "Bought this month, none counted" },
+  { key: "units", label: "Unit? to check" },
+  { key: "noClosing", label: "Not counted this month" },
+  { key: "check", label: "Any note" },
+] as const;
+export type UsageFilter = (typeof USAGE_FILTERS)[number]["key"];
+
+export function usageRowMatches(r: Pick<UsageRow, "flags">, f: UsageFilter): boolean {
+  const has = (x: UsageFlag) => r.flags.includes(x);
+  switch (f) {
+    case "all": return true;
+    case "verify": return has("negative") || has("boughtNone");
+    case "negative": return has("negative");
+    case "boughtNone": return has("boughtNone");
+    case "units": return has("units") || has("unitChanged");
+    case "noClosing": return has("noClosing");
+    case "check": return r.flags.length > 0;
+  }
+}
+
+/** The usage narrowed to the chosen types and filter; empty series and types drop out. */
+export function filterUsage(u: UsageResult, types: readonly string[], f: UsageFilter): UsageResult {
+  const want = new Set(types);
+  const keep = (rows: UsageRow[]) => rows.filter((r) => usageRowMatches(r, f));
+  const groups = u.groups
+    .filter((g) => want.has(g.group))
+    // A family's total is only meaningful over all its rows.
+    .map((g) => ({ ...g, series: g.series.map((s) => ({ ...s, rows: keep(s.rows), total: f === "all" ? s.total : null })).filter((s) => s.rows.length) }))
+    .filter((g) => g.series.length);
+  return { ...u, groups, unknown: keep(u.unknown) };
 }
 
 /** The usage table for Excel — the two counts it used, then one row per item — with each row's kind. */

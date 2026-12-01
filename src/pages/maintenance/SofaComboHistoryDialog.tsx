@@ -87,10 +87,20 @@ export function SofaComboHistoryDialog({
   rules,
   onClose,
   refresh,
+  scopeCustomer,
 }: {
   rules: SofaComboHistoryRule[];
   onClose: () => void;
   refresh: () => void;
+  /**
+   * Set when opened from a CUSTOMER's panel (customers.tsx). If the rows are
+   * a company-wide (Master) group, saving then creates a rule scoped to this
+   * customer instead of a new Master version, and Master rows can't be
+   * deleted from here — BUG-2026-11-30-630: a customer-page edit/delete used
+   * to change the combo price for EVERY customer. Omitted on the Maintenance
+   * page, where editing the Master is the point.
+   */
+  scopeCustomer?: { id: string; name: string };
 }) {
   const SEAT_HEIGHTS = useSofaSeatHeights();
   // Top-of-group canonical row — the Active one if it exists, otherwise
@@ -129,6 +139,9 @@ export function SofaComboHistoryDialog({
 
   if (!seedRule) return null;
 
+  // Opened from a customer's panel on a Master group → customer override mode.
+  const masterFromCustomer = !!scopeCustomer && !seedRule.customerId;
+
   async function saveScheduled() {
     if (!seedRule) return;
     setErrorMsg("");
@@ -159,7 +172,9 @@ export function SofaComboHistoryDialog({
         componentSizes: seedRule.componentSizes,
         fabricTier: seedRule.fabricTier,
         pricesByHeight,
-        customerId: seedRule.customerId,
+        // From a customer panel, a Master group saves as THIS customer's own
+        // rule — never as a new company-wide version (BUG-630).
+        customerId: masterFromCustomer ? scopeCustomer!.id : seedRule.customerId,
         effectiveFrom,
         notes: notes.trim() || null,
       };
@@ -182,13 +197,21 @@ export function SofaComboHistoryDialog({
       setNotes("");
       setEffectiveFrom(todayIso());
       refresh();
+      // The new customer rule forms its own group in the parent list; this
+      // dialog still shows the Master group, so close it to avoid confusion.
+      if (masterFromCustomer) onClose();
     } finally {
       setSaving(false);
     }
   }
 
   async function deleteRow(rowId: string) {
-    if (!(await confirm({ title: "Delete history entry", message: "Delete this combo history entry?", danger: true }))) return;
+    if (!(await confirm({
+      title: "Delete history entry",
+      message:
+        "Delete this one dated price entry?\n\nOnly this entry is removed. If it is the Active one, the previous entry (if any) becomes Active again.",
+      danger: true,
+    }))) return;
     const res = await fetch(`/api/sofa-combos/${rowId}`, { method: "DELETE" });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
@@ -203,7 +226,7 @@ export function SofaComboHistoryDialog({
     refresh();
   }
 
-  const customerLabel = seedRule.customerName ?? "Company-wide";
+  const customerLabel = seedRule.customerName ?? "Company-wide (Master)";
   const headerSubtitle = `${seedRule.baseModel} — ${renderSofaComboSizes(
     seedRule.componentSizes,
   )} — ${seedRule.fabricTier} — ${customerLabel}`;
@@ -223,6 +246,13 @@ export function SofaComboHistoryDialog({
               Schedule Combo Price Change
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5">{headerSubtitle}</p>
+            {masterFromCustomer && (
+              <p className="text-xs text-[#3E5A7E] mt-1">
+                This is the company-wide (Master) combo. Scheduling a price here
+                creates a price for {scopeCustomer!.name} only — the Master rule
+                and other customers are not changed.
+              </p>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -413,13 +443,22 @@ export function SofaComboHistoryDialog({
                           <span className="hidden">{isPast ? "" : ""}</span>
                         </td>
                         <td className="py-1.5 px-2 text-right align-top">
-                          <button
-                            onClick={() => void deleteRow(r.id)}
-                            className="p-1 rounded text-[#9A3A2D] hover:bg-[#FBE0DC]"
-                            title="Delete this entry"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {masterFromCustomer ? (
+                            <span
+                              className="p-1 text-[#D1D5DB]"
+                              title="Company-wide (Master) entry — manage it on Maintenance → Sofa Combos"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => void deleteRow(r.id)}
+                              className="p-1 rounded text-[#9A3A2D] hover:bg-[#FBE0DC]"
+                              title="Delete this entry"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );

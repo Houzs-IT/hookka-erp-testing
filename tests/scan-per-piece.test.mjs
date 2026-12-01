@@ -23,7 +23,7 @@ const PO =
   '\n\n' +
   readFileSync(resolve(process.cwd(), 'src/api/routes/production-orders/_helpers.ts'), 'utf8') +
   '\n\n' +
-  // The three scan handlers' slot fill + card rollup (BUG-2026-11-30-621).
+  // The three scan handlers' slot fill + card rollup (BUG-2026-11-30-659).
   readFileSync(resolve(process.cwd(), 'src/api/lib/scan-piece-claim.ts'), 'utf8');
 
 test('per-piece duplicate guard uses ONLY the piece slot (no card-level fallback)', () => {

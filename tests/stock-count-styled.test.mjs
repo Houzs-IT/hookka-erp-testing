@@ -267,7 +267,8 @@ test("the page exports both sheets with lines and passes the item units to the i
   assert.match(page, /exportStyledWorkbookXlsx\(\s*`stock-count-sheet-\$\{ym\}\.xlsx`/);
   // The count sheet prints black & white; the usage export keeps its colours.
   assert.match(page, /cols: COUNT_SHEET_COLS, writeCols: COUNT_SHEET_WRITE_COLS, mono: true/);
-  assert.match(page, /exportStyledWorkbookXlsx\(`stock-usage-\$\{ym\}\.xlsx`/);
+  // The file name carries the Show filter when one is on (owner 2026-12-01).
+  assert.match(page, /exportStyledWorkbookXlsx\(`stock-usage-\$\{ym\}\$\{usageFilter === "all" \? "" : `-\$\{usageFilter\}`\}\.xlsx`/);
   assert.match(page, /parseCountWorkbook\(await readWorkbook\(f\), masterUnits\)/);
   assert.match(page, /unitChanges/);
   const pkg = JSON.parse(read("package.json"));

@@ -1,7 +1,7 @@
 // Scan-complete slot fill + job-card rollup, shared by the three scan handlers
 // (/scan-complete, /scan-complete-dept, /scan-complete-shared).
 //
-// BUG-2026-11-30-621. Each handler read piece_pics, checked
+// BUG-2026-11-30-659. Each handler read piece_pics, checked
 // `!slot.pic1Id` in memory, then wrote `UPDATE piece_pics … WHERE id = ?`. Two
 // workers scanning the last open piece in the same second both saw it open:
 // the later write replaced the first worker's PIC (and the minutes the payslip
