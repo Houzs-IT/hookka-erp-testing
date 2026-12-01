@@ -32,6 +32,7 @@ import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { useFormDraft, clearFormDraft } from "@/lib/use-form-draft";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
 
 // fabric_trackings tier columns + the customer price row the CO screen reads.
@@ -276,6 +277,9 @@ function CreateConsignmentOrderPage() {
   );
   // In-app leave asks too (review pass 2 H3-1 / C2-2); post-save redirects call allowNext().
   const navGuard = useNavGuard(isDirty, "This consignment order is not saved. Leave without saving?");
+  // One key per save attempt, held across a lost response so a retry replays the
+  // same CO create (the /confirm route does not check its key yet).
+  const coIdem = useIdempotencyKey();
 
   // Form draft — auto-save the in-progress form to localStorage every 500ms
   // (debounced inside the hook). If the user navigates away mid-edit and
@@ -846,79 +850,78 @@ function CreateConsignmentOrderPage() {
         void _drop;
         return rest;
       });
-      // Idempotency key — a dropped create response otherwise lets a retry
-      // create a duplicate CO. Sales create already does this; bring consignment
-      // to parity. Same base key reused for the chained confirm below.
-      const idemKey = crypto.randomUUID();
-      const res = await fetch("/api/consignment-orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
-        body: JSON.stringify({
-          customerId, customerCOId, reference,
-          companyCODate, customerDeliveryDate, hookkaExpectedDD, notes,
-          items: itemsForServer,
-          status,
-          hubId: deliveryHubId || null,
-          hubName: pickedHub?.shortName ?? null,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id?: string } };
-
-      if (!res.ok || !data.success) {
-        setSaving(false);
-        toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
-        return;
-      }
-      invalidateCachePrefix("/api/consignment-orders");
-      invalidateCachePrefix("/api/production-orders");
-      const newId = data.data?.id;
-
-      // POST / always persists as DRAFT. If the user clicked "Create"
-      // (CONFIRMED branch), immediately fire /confirm to run the BOM
-      // guard + PO cascade. A 422 here leaves the SO as DRAFT on the
-      // server — we surface the BOM-incomplete modal and keep the user
-      // on the new SO's detail page.
-      if (status === "CONFIRMED" && newId) {
-        const confirmRes = await fetch(`/api/consignment-orders/${newId}/confirm`, {
+      await coIdem.withKey(async (idemKey) => {
+        const res = await fetch("/api/consignment-orders", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": `${idemKey}-confirm` },
-          body: JSON.stringify({ changedBy: "Admin" }),
+          headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+          body: JSON.stringify({
+            customerId, customerCOId, reference,
+            companyCODate, customerDeliveryDate, hookkaExpectedDD, notes,
+            items: itemsForServer,
+            status,
+            hubId: deliveryHubId || null,
+            hubName: pickedHub?.shortName ?? null,
+          }),
         });
-        const confirmData = (await confirmRes.json().catch(() => ({}))) as {
-          success?: boolean;
-          error?: string;
-          details?: { incompleteProducts?: Array<{ productCode: string; productName: string; reason: string }> };
-        };
-        setSaving(false);
-        if (confirmRes.status === 422 && confirmData.details?.incompleteProducts) {
-          setBomError({ open: true, incompleteProducts: confirmData.details.incompleteProducts, coId: newId });
-          return;
-        }
-        if (!confirmRes.ok || !confirmData.success) {
-          toast.error(confirmData.error || `Order created as DRAFT but confirm failed (HTTP ${confirmRes.status})`);
-          navGuard.allowNext();
-          navigate(`/consignment/${newId}`);
-          return;
+        const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id?: string } };
+
+        if (!res.ok || !data.success) {
+          setSaving(false);
+          toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
+          return res;
         }
         invalidateCachePrefix("/api/consignment-orders");
         invalidateCachePrefix("/api/production-orders");
-        // Successful confirm — wipe the draft so the next visit to /consignment/new
-        // starts fresh. Failure paths (DRAFT-only saves, BOM-incomplete) keep
-        // the draft alive in case the user wants to retry.
-        clearFormDraft(draftKey);
-        navGuard.allowNext();
-        navigate(`/consignment/${newId}`);
-        return;
-      }
+        const newId = data.data?.id;
 
-      setSaving(false);
-      if (newId) {
-        // Saved as DRAFT — also clear the draft since the form is now
-        // persisted server-side under a real SO id.
-        clearFormDraft(draftKey);
-        navGuard.allowNext();
-        navigate(`/consignment/${newId}`);
-      }
+        // POST / always persists as DRAFT. If the user clicked "Create"
+        // (CONFIRMED branch), immediately fire /confirm to run the BOM
+        // guard + PO cascade. A 422 here leaves the SO as DRAFT on the
+        // server — we surface the BOM-incomplete modal and keep the user
+        // on the new SO's detail page.
+        if (status === "CONFIRMED" && newId) {
+          const confirmRes = await fetch(`/api/consignment-orders/${newId}/confirm`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": `${idemKey}-confirm` },
+            body: JSON.stringify({ changedBy: "Admin" }),
+          });
+          const confirmData = (await confirmRes.json().catch(() => ({}))) as {
+            success?: boolean;
+            error?: string;
+            details?: { incompleteProducts?: Array<{ productCode: string; productName: string; reason: string }> };
+          };
+          setSaving(false);
+          if (confirmRes.status === 422 && confirmData.details?.incompleteProducts) {
+            setBomError({ open: true, incompleteProducts: confirmData.details.incompleteProducts, coId: newId });
+            return confirmRes;
+          }
+          if (!confirmRes.ok || !confirmData.success) {
+            toast.error(confirmData.error || `Order created as DRAFT but confirm failed (HTTP ${confirmRes.status})`);
+            navGuard.allowNext();
+            navigate(`/consignment/${newId}`);
+            return confirmRes;
+          }
+          invalidateCachePrefix("/api/consignment-orders");
+          invalidateCachePrefix("/api/production-orders");
+          // Successful confirm — wipe the draft so the next visit to /consignment/new
+          // starts fresh. Failure paths (DRAFT-only saves, BOM-incomplete) keep
+          // the draft alive in case the user wants to retry.
+          clearFormDraft(draftKey);
+          navGuard.allowNext();
+          navigate(`/consignment/${newId}`);
+          return confirmRes;
+        }
+
+        setSaving(false);
+        if (newId) {
+          // Saved as DRAFT — also clear the draft since the form is now
+          // persisted server-side under a real SO id.
+          clearFormDraft(draftKey);
+          navGuard.allowNext();
+          navigate(`/consignment/${newId}`);
+        }
+        return res;
+      });
     } catch (e) {
       setSaving(false);
       toast.error(e instanceof Error ? e.message : "Network error — order not saved");

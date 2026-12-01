@@ -10,6 +10,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { defaultBankCode } from "@/lib/default-bank";
 import { formatCurrency, formatDateDMY, formatRM, todayYmdMY } from "@/lib/utils";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
+import { useIdempotencyKeys } from "@/lib/idempotency-key";
 import { fmtFxRate, fxMonthOf, fxRateFor, type FxSettings } from "@/lib/fx";
 import { printVouchers } from "@/lib/print-voucher";
 import { buildSupplierPaymentVoucher } from "@/lib/supplier-payment-voucher";
@@ -29,7 +30,7 @@ import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 // purchase invoices (APPROVED / PARTIAL_PAID), pay one or many — MYR PIs in
 // RM, foreign PIs in their own currency + an FX rate — and post. The POST is
 // the highest-risk write in the module, so it carries an Idempotency-Key
-// header (a fresh crypto.randomUUID() per submit) to stop a network-retry
+// header (held across a lost response, see useIdempotencyKeys) to stop a network-retry
 // from double-posting.  Mirrors payments.tsx idioms throughout, including the
 // raw-string amount inputs (store what the operator typed; parse to sen only
 // at submit — the old toFixed(2) round-trip made values impossible to type).
@@ -127,6 +128,8 @@ type TfSourceRow = {
 // payments too).
 
 export default function SupplierPaymentsPage() {
+  // Repayment, payment and restate are separate attempts, so separate key slots.
+  const payIdem = useIdempotencyKeys();
   const { toast } = useToast();
   const { confirm } = useConfirm();
 
@@ -459,11 +462,11 @@ export default function SupplierPaymentsPage() {
       }
       setPosting(true);
       try {
-        const res = await fetch("/api/supplier-payments", {
+        const res = await payIdem.withKey("tf", (key) => fetch("/api/supplier-payments", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+          headers: { "Content-Type": "application/json", "Idempotency-Key": key },
           body: JSON.stringify({ supplierId: selectedSupplierId, payFrom, date, reference: reference || undefined, tfAllocations }),
-        });
+        }));
         const j = (await res.json()) as { success?: boolean; error?: string; data?: { paymentNo?: string } };
         if (res.ok && j.success) {
           toast.success(j.data?.paymentNo ? `Repayment ${j.data.paymentNo} recorded` : "Repayment recorded");
@@ -520,16 +523,15 @@ export default function SupplierPaymentsPage() {
 
     setPosting(true);
     try {
-      const res = await fetch(
+      const res = await payIdem.withKey(editingNo ? "restate" : "pay", (key) => fetch(
         editingNo ? `/api/supplier-payments/${encodeURIComponent(editingNo)}/restate` : "/api/supplier-payments",
         {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          // CRITICAL (money-safety): a fresh idempotency key per submit so a
-          // retry under a network blip can't double-pay the supplier. Mirrors
-          // payments.tsx's crypto.randomUUID() approach.
-          "Idempotency-Key": crypto.randomUUID(),
+          // CRITICAL (money-safety): the key is held across a lost response so a
+          // retry under a network blip can't double-pay the supplier.
+          "Idempotency-Key": key,
         },
         body: JSON.stringify({
           supplierId: selectedSupplierId,
@@ -541,7 +543,7 @@ export default function SupplierPaymentsPage() {
           // advance was fully allocated to invoices in this edit).
           ...(editingNo ? { advanceSen } : (advanceSen > 0 ? { advanceSen } : {})),
         }),
-      });
+      }));
       const j = (await res.json()) as { success?: boolean; error?: string; data?: { paymentNo?: string; totalBankSen?: number } };
       if (res.ok && j.success) {
         toast.success(editingNo ? "Payment updated" : j.data?.paymentNo ? `Payment ${j.data.paymentNo} recorded` : "Payment recorded");
