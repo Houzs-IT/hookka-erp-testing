@@ -390,8 +390,15 @@ export async function issuePurchaseReturnDebitNote(
   if (header.debit_note_id) return { ok: false, error: "a debit note was already issued" };
   // A GRN-sourced return (no PI) was never invoiced — there is no supplier AP to
   // debit, so no Debit Note is issued (the stock reversal already happened).
+  // A no-invoice return (old document not in the ERP) is a stock-only return,
+  // like a GRN one (owner 2026-11-30: "no need PI, standard GR").
   if (!String(header.purchase_invoice_id ?? "").trim()) {
-    return { ok: false, error: "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue" };
+    return {
+      ok: false,
+      error: String(header.grn_id ?? "").trim()
+        ? "this return is from a Goods Receipt (not invoiced) — no supplier Debit Note to issue"
+        : "this return has no purchase invoice in the ERP — no supplier Debit Note to issue",
+    };
   }
 
   const agg = await db
@@ -507,6 +514,39 @@ export async function checkPurchaseReturnQty(
     }
   }
   return null;
+}
+
+// A return with no PI / GRN in the ERP (old paper invoice or PO, owner
+// 2026-11-30). Lines are typed by hand, so each must name a real raw material
+// (confirm skips an unknown code without a word) and carry a cost > 0 (owner:
+// typed by hand from the old invoice). Source-line ids are dropped: there is
+// no ERP line to cap against or give receivedQty back to.
+// Returns the error text, or the cleaned lines (name taken from the master).
+export async function resolveManualReturnLines(
+  db: D1Database,
+  orgId: string | null,
+  items: PRCreateItem[],
+): Promise<{ error: string } | { items: PRCreateItem[] }> {
+  const out: PRCreateItem[] = [];
+  for (const it of items) {
+    const code = String(it.materialCode ?? "").trim();
+    if (!code) return { error: "Every line needs a material." };
+    const rm = await db
+      .prepare("SELECT itemCode, description FROM raw_materials WHERE itemCode = ? AND orgId = ? LIMIT 1")
+      .bind(code, orgId)
+      .first<{ itemCode: string; description: string | null }>();
+    if (!rm) return { error: `Material "${code}" is not in the material master.` };
+    if (!(Number(it.unitCostSen) > 0)) return { error: `Line "${code}": type the unit cost from the old invoice (more than 0).` };
+    out.push({
+      materialCode: rm.itemCode,
+      materialName: rm.description || it.materialName || "",
+      supplierSku: it.supplierSku ?? null,
+      quantity: it.quantity,
+      unitCostSen: it.unitCostSen,
+      problem: it.problem ?? "",
+    });
+  }
+  return { items: out };
 }
 
 // HK-0096 — grn_items.id → qty returned off the GRN BEFORE it was billed (a
