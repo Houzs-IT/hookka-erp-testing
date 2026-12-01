@@ -16,6 +16,7 @@ export type BulkGrnPoInput = {
   poNo: string;
   supplierName?: string | null;
   items: Array<{
+    id?: string | null;
     materialCode?: string | null;
     materialName?: string | null;
     quantity: number;
@@ -26,6 +27,8 @@ export type BulkGrnPoInput = {
 
 export type BulkGrnLine = {
   poItemIndex: number;
+  /** The PO line's own id — the server resolves by this first, so a heap-order change cannot swap lines. */
+  poItemId: string | null;
   materialCode: string;
   materialName: string;
   unit: string;
@@ -54,6 +57,7 @@ export function buildBulkGrnPlan(pos: BulkGrnPoInput[]): BulkGrnPlanPo[] {
       if (receive <= 0) return;
       lines.push({
         poItemIndex: idx,
+        poItemId: it.id ? String(it.id) : null,
         materialCode: String(it.materialCode ?? ""),
         materialName: String(it.materialName ?? ""),
         unit: String(it.unit ?? ""),
@@ -72,6 +76,7 @@ export function buildBulkGrnPlan(pos: BulkGrnPoInput[]): BulkGrnPlanPo[] {
 export function bulkGrnItems(p: BulkGrnPlanPo) {
   return p.lines.map((l) => ({
     poItemIndex: l.poItemIndex,
+    poItemId: l.poItemId,
     receivedQty: l.receive,
     acceptedQty: l.receive,
     rejectedQty: 0,

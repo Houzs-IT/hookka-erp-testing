@@ -19,6 +19,7 @@ import {
 } from "../../lib/do-cost-cascade";
 import { loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
 import { getOrgId } from "../../lib/tenant";
+import { denyForeignCustomerWrite } from "../../lib/customer-scope";
 import { emitAudit } from "../../lib/audit";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../../lib/status-cas";
 import { checkDeliveryOrderLocked, lockedResponse } from "../../lib/lock-helpers";
@@ -86,6 +87,7 @@ import { loadReturnedQtyByPo } from "../../lib/delivery-return-create";
 import { mytYymm } from "../../../lib/doc-number";
 import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../lib/pod-history";
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
+import { actorName } from "../../lib/actor-name";
 
 // HK-0118: creating a single-SO DO stamps its number on the SO
 // (hookkaDeliveryOrder). Deleting that DRAFT DO hands the stamp back to the
@@ -2347,7 +2349,7 @@ export type DoCreateOutcome =
       /** Single-SO id stamped onto the DO row (null for multi-SO DOs). */
       salesOrderId: string | null;
     }
-  | { ok: false; status: 400 | 409 | 500; body: Record<string, unknown> };
+  | { ok: false; status: 400 | 404 | 409 | 500; body: Record<string, unknown> };
 
 // Service-PO destination metadata. Service POs (production_orders.
 // serviceOrderId set, salesOrderId NULL) carry their delivery hub on the
@@ -2875,6 +2877,12 @@ export async function createDeliveryOrderForPOs(
         status: 400,
         body: { success: false, error: "Customer not found" },
       };
+    }
+    // A salesperson may not deliver another salesperson's customer (POST / and
+    // packing-list-first both create through here). The delivery agent passes a
+    // DB-only shim with no user (delivery-agent.ts): system work, not scoped.
+    if (typeof c.get === "function" && (await denyForeignCustomerWrite(c, customerRow.id))) {
+      return { ok: false, status: 404, body: { success: false, error: "Not found" } };
     }
 
     // Resolve the (optional) default delivery hub so address/contact default
@@ -4911,6 +4919,11 @@ export async function applyDeliveryOrderUpdate(
       const prevPod = parseJson<Record<string, unknown> | null>(existing.proofOfDelivery, null);
       // H3-8: a POD written after "Undo delivered" keeps the earlier one.
       const earlierAttempts = podEarlierForNewWrite(prevPod, existing.status);
+      // BUG-2026-12-01-652 (mobile QA D-M2): who captured the proof is the
+      // signed-in user, as the server knows it. Every client sent "" here, so
+      // no POD ever said who took it. The body value is only a fallback for
+      // callers with no user.
+      const podCapturedBy = await actorName(c, pod.capturedBy);
       nextProofOfDelivery = JSON.stringify({
         receiverName: pod.receiverName ?? "",
         receiverIC: pod.receiverIC ?? "",
@@ -4925,7 +4938,7 @@ export async function applyDeliveryOrderUpdate(
         // COGS and the invoice fallback, is left as it was — see PR notes.)
         deliveredAt: now,
         deviceDeliveredAt: typeof pod.deliveredAt === "string" ? pod.deliveredAt : null,
-        capturedBy: pod.capturedBy ?? "",
+        capturedBy: podCapturedBy,
         ...(earlierAttempts.length ? { earlierAttempts } : {}),
       });
     }

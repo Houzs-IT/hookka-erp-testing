@@ -18,6 +18,8 @@
 // Dependency-free (no React, no "@/" imports) so node:test can import it.
 // ===========================================================================
 
+import { soNumber } from "./so-number";
+
 export type RawRow = Record<string, unknown>;
 
 export type DOStatus = "DRAFT" | "LOADED" | "IN_TRANSIT" | "DELIVERED" | "INVOICED" | "CANCELLED";
@@ -151,7 +153,7 @@ export function matchesSearch(row: RawRow, keys: string[], q: string): boolean {
 /** Distinct SO numbers a DO covers (desktop mapDOToRow salesOrderNos). */
 export function salesOrderNos(d: RawRow): string {
   const fromItems = rows(d.items).map((i) => s(i, "salesOrderNo")).filter(Boolean);
-  const set = Array.from(new Set(fromItems.length ? fromItems : [s(d, "companySO", "companySOId")].filter(Boolean)));
+  const set = Array.from(new Set(fromItems.length ? fromItems : [soNumber(d)].filter(Boolean)));
   return set.join(", ");
 }
 
@@ -183,7 +185,8 @@ export function doDetailActions(status: string, deliveryIncomplete: boolean, has
   let secondary: DoAction | null = null;
   if (status === "DRAFT") primary = { key: "LOAD", label: "Load & Generate DO" };
   if (status === "LOADED") {
-    primary = { key: "DISPATCH", label: "Dispatch" };
+    // The status is already called "Dispatched" here, so the button names where it goes (DO polish 2).
+    primary = { key: "DISPATCH", label: "Mark In Transit" };
     secondary = { key: "DELIVER", label: "Mark Delivered" };
   }
   if (status === "IN_TRANSIT") primary = { key: "DELIVER", label: "Mark Delivered" };
@@ -202,13 +205,54 @@ export function doDetailActions(status: string, deliveryIncomplete: boolean, has
   };
 }
 
+/** BUG-2026-12-01-651 (mobile QA D-M3): the invoice number the server's lock
+ *  reason names ("… Invoice INV-2611-111 has been issued against it …"), so an
+ *  invoiced DO can link straight to its invoice, as desktop does. "" if none. */
+export function lockInvoiceNo(lockReason: string | null | undefined): string {
+  const m = /Invoice (\S+) has been issued/.exec(lockReason ?? "");
+  return m ? m[1] : "";
+}
+
+/** The id of the invoice whose number is exactly `invoiceNo` in a
+ *  GET /api/invoices?search= reply (the search is a partial match). */
+export function pickInvoiceId(list: unknown, invoiceNo: string): string {
+  const hit = rows(list).find((r) => s(r, "invoiceNo", "invoice_no") === invoiceNo);
+  return hit ? s(hit, "id") : "";
+}
+
+/** BUG-2026-12-01-653 (mobile QA D-M4): the earlier proofs of an undone
+ *  delivery (GET /:id podEarlierAttempts, H3-8), newest first, as desktop
+ *  lists them. The server keeps them; mobile used to show only the latest. */
+export type PodAttempt = { receiverName: string; deliveredAt: string; undoneAt: string; remarks: string; capturedBy: string; signatureDataUrl: string; photoDataUrls: string[] };
+export function podEarlierAttempts(doc: RawRow | null | undefined): PodAttempt[] {
+  return rows(doc?.podEarlierAttempts)
+    .map((a) => ({
+      receiverName: s(a, "receiverName"),
+      deliveredAt: s(a, "deliveredAt"),
+      undoneAt: s(a, "undoneAt"),
+      remarks: s(a, "remarks"),
+      capturedBy: s(a, "capturedBy"),
+      signatureDataUrl: s(a, "signatureDataUrl"),
+      photoDataUrls: Array.isArray(a.photoDataUrls) ? (a.photoDataUrls as unknown[]).filter((x): x is string => typeof x === "string") : [],
+    }))
+    .reverse();
+}
+
+/** BUG-2026-12-01-654 (D-M6): the message when the DO's live status is no
+ *  longer the one the screen showed, or null when it still is (or unknown). */
+export function staleStatusError(shown: string, live: string, label: (st: string) => string): string | null {
+  if (!shown || !live || shown === live) return null;
+  return `Someone else already moved this delivery order to ${label(live)}. Check the refreshed page before trying again.`;
+}
+
 /** The status each action PUTs (RESOLVE posts /resolve-incomplete instead). */
-export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE">, DOStatus> = {
+export const ACTION_TARGET: Record<Exclude<DoActionKey, "RESOLVE" | "CONVERT_INVOICE">, DOStatus> = {
   LOAD: "LOADED",
   DISPATCH: "IN_TRANSIT",
   DELIVER: "DELIVERED",
-  CONVERT_INVOICE: "INVOICED",
 };
+// CONVERT_INVOICE has no target status: it opens the New Invoice form
+// (BUG-2026-12-01-642). The server refuses a bare PUT status=INVOICED.
 
 /** Statuses the read-back accepts after each target (desktop advanceStatus:
  *  DELIVERED auto-creates the invoice and may land as INVOICED). */
@@ -234,8 +278,7 @@ export function actionConfirmLines(key: DoActionKey): ConfirmLine[] {
       return [{ icon: "receipt", text: "Delivering auto-creates the invoice, so this DO may move straight to Invoiced." }];
     case "CONVERT_INVOICE":
       return [
-        { icon: "receipt", text: "Updates this delivery order’s status to Invoiced." },
-        { icon: "info", text: "It does not create an invoice. The invoice is created when the order is delivered." },
+        { icon: "receipt", text: "Opens New Invoice with this delivery order picked." },
       ];
     case "RESOLVE":
       return [

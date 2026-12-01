@@ -27,7 +27,7 @@ type Row = {
 /** Recursively zero any surcharge amount, leaving the option itself intact. */
 const PRICE_KEYS = new Set(["priceSen", "surchargeSen", "amountSen", "price", "surcharge"]);
 
-function blankSurcharges(v: unknown): unknown {
+export function blankSurcharges(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(blankSurcharges);
   if (v && typeof v === "object") {
     const out: Record<string, unknown> = {};
@@ -37,6 +37,11 @@ function blankSurcharges(v: unknown): unknown {
     return out;
   }
   return v;
+}
+
+/** Master Maintenance blob or a customer's copy of it (`variants-config:<id>`). */
+export function isVariantsConfigKey(key: string): boolean {
+  return key === "variants-config" || key.startsWith("variants-config:");
 }
 
 // Finance figures kept in kv_config must not be readable by every login
@@ -81,7 +86,10 @@ app.get("/:key", async (c) => {
   // gets the options, not what they add to the price. Blanked to 0 rather than
   // deleted — every form that renders these reads `priceSen` and would show
   // NaN, and an option that silently vanished would look like missing data.
-  if (key === "variants-config" && !(await hasPermission(c, "product-pricing", "read"))) {
+  // The same applies to each customer's own copy, `variants-config:<customerId>`
+  // (Customers → Maintenance): it carries the customer's negotiated surcharge
+  // amounts and used to be served in full to every login (BUG-2026-11-30-619).
+  if (isVariantsConfigKey(key) && !(await hasPermission(c, "product-pricing", "read"))) {
     parsed = blankSurcharges(parsed);
   }
 

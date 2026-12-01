@@ -26,7 +26,7 @@
 //   5. Route handlers — imported from routes/* (Supabase-backed).
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
-import { customerScopeMiddleware } from "./lib/customer-scope";
+import { customerScopeMiddleware, customerScopeWriteGuard } from "./lib/customer-scope";
 import { isTransientDbError } from "./lib/supabase-compat";
 import { cors } from "hono/cors";
 
@@ -1199,6 +1199,8 @@ app.use("/api/*", authMiddleware);
 // AFTER authMiddleware, because it needs userId and userRole on the context.
 // Roles outside SCOPED_ROLES pass through untouched.
 app.use("/api/*", customerScopeMiddleware);
+// The write half: a salesperson may not change another salesperson's SO / DO.
+app.use("/api/*", customerScopeWriteGuard);
 
 // Phase C #1 quick-win — resolves the authenticated user's orgId and stashes
 // it on the Hono context. Routes consume via getOrgId(c) / withOrgScope(c, ...)
@@ -1298,6 +1300,7 @@ import publicRackWrite from "./routes/public-rack-write";
 // See routes/public-kpi-survey.ts.
 import publicKpiSurvey from "./routes/public-kpi-survey";
 import cncTemplates from "./routes/cnc-templates";
+import cncCutList from "./routes/cnc-cut-list";
 import invoices from "./routes/invoices";
 import docImport from "./routes/doc-import";
 import payments from "./routes/payments";
@@ -1531,6 +1534,7 @@ app.route("/api/public/rack-write", publicRackWrite);
 // no session), with the tightened public ceiling (30/min, 300/hr).
 app.route("/api/public/survey", publicKpiSurvey);
 app.route("/api/cnc-templates", cncTemplates);
+app.route("/api/cnc-cut-list", cncCutList);
 app.route("/api/invoices", invoices);
 // HK-0002 — the shared document importer (dry run + all-or-nothing apply).
 app.route("/api/doc-import", docImport);

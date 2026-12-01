@@ -11,8 +11,9 @@ import { SoLineEditor, Field } from "./so-ui";
 import { card, ghost, input, primary, sectionLabel } from "./so-style";
 import { SheetFrame } from "../dashboard/home-ui";
 import { TNUM } from "../dashboard/home-style";
-import { editHeaderFromDoc, editItemFromServer, soEditBlockers, soEditBody, splitSofaLine, type SoEditHeader } from "../../lib/so-edit";
-import { rmToSen, type ReviewItem } from "../../lib/scan-so";
+import { Plus } from "lucide-react";
+import { editHeaderFromDoc, editItemFromServer, newEditLine, soEditBlockers, soEditBody, soExpectedUpdatedAt, splitSofaLine, type SoEditHeader } from "../../lib/so-edit";
+import { rmToSen, type ReviewItem, type ScanCatalog } from "../../lib/scan-so";
 
 type Row = Record<string, unknown>;
 const rm = (n: number) => `RM ${n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -30,6 +31,10 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const customers = useCachedJson<{ data?: Row[] }>("/api/customers");
+  // The product codes for the "Add item" picker (the scan review's catalog). A role that cannot read
+  // it still edits; the code is then typed and the server checks it.
+  const cat = useCachedJson<{ success?: boolean; data?: ScanCatalog }>("/api/scan-po/catalog");
+  const catalog = cat.data?.success && cat.data.data ? cat.data.data : null;
   const draft = String(doc.status ?? "") === "DRAFT";
 
   const options = (customers.data?.data ?? []).map((c) => ({ id: String(c.id ?? ""), name: String(c.name ?? c.code ?? c.id ?? "") }));
@@ -52,7 +57,7 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
     const result = await verifiedSave<Row>({
       endpoint: url,
       method: "PUT",
-      body: soEditBody(header, items, overrideToken),
+      body: soEditBody(header, items, overrideToken, soExpectedUpdatedAt(doc)),
       readback: async () => {
         const r = await fetch(`${url}?_v=${Date.now()}`, { credentials: "include", cache: "no-store" });
         if (!r.ok) return null;
@@ -118,13 +123,21 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
               key={it.key}
               item={it}
               index={idx}
-              catalog={null}
+              catalog={it.edit ? null : catalog}
               onChange={(p) => patchItem(it.key, p)}
               onChangeEdit={(p) => patchExtra(it.key, p)}
               onRemove={() => setItems((list) => list.filter((x) => x.key !== it.key))}
               onSplit={() => setItems((list) => splitSofaLine(list, it.key))}
             />
           ))}
+          {/* BUG-2026-12-01-655 (M4): add a line, as desktop's edit page does. */}
+          <button
+            type="button"
+            onClick={() => setItems((list) => [...list, newEditLine(`new-${Date.now()}`)])}
+            style={{ ...ghost, width: "100%", height: 42, margin: "4px 0 12px", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 13 }}
+          >
+            <Plus size={16} strokeWidth={2} aria-hidden="true" /> Add item
+          </button>
         </div>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, marginTop: 10, padding: "0 4px" }}>
           <span style={{ fontSize: 12.5, color: M.ink }}>Base total (before surcharges and discounts)</span>

@@ -26,9 +26,10 @@
 // ADDITIVE: imported only by files under src/pages/m/. No backend changes.
 // ===========================================================================
 import { type FormSpec, type FormValues, type SelectOption } from "./form-types";
-import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, type SoEditHeader } from "../lib/so-edit";
+import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, soExpectedUpdatedAt, type SoEditHeader } from "../lib/so-edit";
 import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
 import { todayYmdMY } from "@/lib/utils";
+import { resultAnswered } from "@/lib/idempotency-key";
 
 // ---------------------------------------------------------------------------
 // Small shared helpers.
@@ -196,6 +197,8 @@ export type SOCreatePrefill = {
 };
 
 export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
+  // Held across a lost response so a retry replays the same SO (dropped once the server answers).
+  let idemKey = "";
   // Map OCR-extracted item shape onto the SO line shape FormSheet expects.
   // Empty array if no prefill items — Quick Action create flow stays unchanged.
   const items = (prefill?.items ?? []).map((it) => ({
@@ -212,7 +215,7 @@ export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
     title: prefill ? "New Sales Order · from scan" : "New Sales Order",
     submitLabel: "Create (Draft)",
     note:
-      "Creates a Draft Sales Order. Confirm it (which runs the BOM + PO cascade) from the desktop app.",
+      "Creates a Draft Sales Order. Open it and tap Confirm to start production (BOM + production orders).",
     fields: SO_FIELDS,
     lineItems: SO_LINE,
     initial: {
@@ -240,9 +243,11 @@ export function newSalesOrderSpec(prefill?: SOCreatePrefill): FormSpec {
         status: "DRAFT",
         isServiceOrder: false,
       };
+      idemKey ||= uuid();
       const res = await mutateJson("/api/sales-orders", "POST", body, {
-        "Idempotency-Key": uuid(),
+        "Idempotency-Key": idemKey,
       });
+      if (resultAnswered(res)) idemKey = "";
       if (!res.ok) return { ok: false, error: res.error };
       // OCR accuracy: report the FINAL imported values against the raw scan.
       // Overlay the comparable fields onto the raw extraction so the diff in
@@ -316,6 +321,8 @@ export function editSalesOrderSpec(doc: Record<string, unknown>, id: string): Fo
         hookkaExpectedDD: s(v.hookkaExpectedDD),
         notes: s(v.notes),
         items: soEditItemsBody(arr(v.items).map((l, i) => itemFromFormLine(l, i))),
+        // Refused (409) if someone else saved this order after it was opened (BUG-2026-12-01-645).
+        ...(soExpectedUpdatedAt(doc) ? { expectedUpdatedAt: soExpectedUpdatedAt(doc) } : {}),
       };
       const res = await mutateJson(`/api/sales-orders/${encodeURIComponent(id)}`, "PUT", body);
       if (!res.ok) return { ok: false, error: res.error };
@@ -608,14 +615,15 @@ const INVOICE_FIELDS = [
   { name: "notes", label: "Notes", kind: "textarea" as const, full: true },
 ];
 
-export function newInvoiceSpec(): FormSpec {
+/** `deliveryOrderId` pre-picks the DO (a DO page's "Convert to Invoice"). */
+export function newInvoiceSpec(deliveryOrderId = ""): FormSpec {
   return {
     title: "New Invoice",
     submitLabel: "Generate",
     note:
       "An Invoice is generated from a delivered Delivery Order — the customer, lines, Amount and due date are filled in automatically. Pick the delivered DO to bill.",
     fields: INVOICE_FIELDS,
-    initial: { deliveryOrderId: "", notes: "" },
+    initial: { deliveryOrderId, notes: "" },
     submit: async (v) => {
       const body: Record<string, unknown> = { deliveryOrderId: s(v.deliveryOrderId) };
       const notes = s(v.notes);

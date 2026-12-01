@@ -16,6 +16,7 @@ import { CircleAlert, ChevronRight, Copy, Info, Receipt, Wrench, Lock, Plus } fr
 import { getCurrentUser } from "@/lib/auth";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutateJson, newIdOf, refreshList, refreshOne } from "../../config/mutate";
 import { M } from "../../theme";
 import { Btn, Card, Msg, Note, SectionLabel } from "../cases/case-ui";
@@ -181,6 +182,7 @@ export function SvOrderForm() {
 // ---- the form ------------------------------------------------------------------------------------------------------------
 function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
   const navigate = useNavigate();
+  const svIdem = useIdempotencyKey();
   const isEdit = !!editId;
   const [base, setBase] = useState<{ header: SvHeader; lines: SvLine[] }>({ header: seed.header, lines: seed.lines });
   const [header, setHeader] = useState<SvHeader>(seed.header);
@@ -240,8 +242,8 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
     submitting.current = true;
     setBusy(andConfirm ? "confirm" : "draft");
     setErr("");
-    const r = await mutateJson<{ data?: { id?: string; companySOId?: string }; warning?: string }>(
-      "/api/sales-orders", "POST", createBody(header, lines, { caseId: seed.caseLink?.id }), { "Idempotency-Key": crypto.randomUUID() });
+    const r = await svIdem.withKey((key) => mutateJson<{ data?: { id?: string; companySOId?: string }; warning?: string }>(
+      "/api/sales-orders", "POST", createBody(header, lines, { caseId: seed.caseLink?.id }), { "Idempotency-Key": key }));
     if (!r.ok) {
       setBusy(""); submitting.current = false;
       setErr(r.error || `Failed to create the order (HTTP ${r.status}).`);

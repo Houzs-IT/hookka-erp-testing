@@ -360,8 +360,10 @@ test("the customer / hub / service-case sheets use the desktop requests and bodi
   assert.match(detail, /navigate\(`\/m\/servicecases\/\$\{encodeURIComponent\(caseId\)\}`\)/, "the real route slug is servicecases");
   assert.match(detail, /preset=\{\{ sourceType: "SO", sourceId: docId,/, "the case sheet is preset to this order");
   assert.match(detail, /const canChangeParty = hasPermission\("sales-orders", "update"\);/);
-  assert.match(detail, /disabled=\{!!locks\.customer\}/);
-  assert.match(detail, /disabled=\{!!locks\.hub\}/);
+  // BUG-2026-12-01-657 (SO polish 2): a locked pencil is not shown; both locked = no row at all.
+  assert.match(detail, /\{!locks\.customer \? <button type="button" onClick=\{\(\) => actions\.setCustomerOpen\(true\)\}/);
+  assert.match(detail, /\{!locks\.hub \? <button type="button" onClick=\{\(\) => actions\.setHubOpen\(true\)\}/);
+  assert.match(detail, /canChangeParty && \(!locks\.customer \|\| !locks\.hub\)/);
   assert.match(detail, /del: hasPermission\("sales-orders", "delete"\)/);
   assert.match(detail, /invoice: hasPermission\("invoices", "create"\)/);
   assert.match(detail, /serviceCase: hasPermission\("service-cases", "create"\)/);

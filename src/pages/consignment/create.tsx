@@ -27,10 +27,28 @@ import {
 } from "@/lib/pricing-options";
 import { calcSpecialsSurchargeSen, specialNameForCode, HB_DIVAN_TOP_COMBO_DISCOUNT_SEN } from "@/lib/special-order-surcharge";
 import { fetchVariantsConfig, getVariantsConfigSync } from "@/lib/kv-config";
+import { mergeVariantsConfig } from "@/lib/variants-config-merge";
+import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { useFormDraft, clearFormDraft } from "@/lib/use-form-draft";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
+
+// fabric_trackings tier columns + the customer price row the CO screen reads.
+type FabricTierRow = {
+  id: string;
+  fabricCode: string;
+  priceTier?: "PRICE_1" | "PRICE_2" | "PRICE_3" | null;
+  sofaPriceTier?: "PRICE_1" | "PRICE_2" | "PRICE_3" | null;
+  bedframePriceTier?: "PRICE_1" | "PRICE_2" | "PRICE_3" | null;
+};
+type CustomerPriceRow = {
+  productId: string;
+  basePriceSen: number | null;
+  price1Sen: number | null;
+  seatHeightPrices: { height: string; priceSen: number; tier?: "PRICE_1" | "PRICE_2" | "PRICE_3" }[] | null;
+};
 
 type SeatHeightTier = { height: string; priceSen: number };
 
@@ -185,7 +203,7 @@ function CreateConsignmentOrderPage() {
   // legacy FabricItem at the boundary so downstream picker logic is
   // unchanged.
   const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string }[] }>("/api/fabric-tracking");
-  const { data: fabricTrackingsResp } = useCachedJson<{ data?: {id: string; fabricCode: string; priceTier: "PRICE_1" | "PRICE_2"}[] }>("/api/fabric-tracking");
+  const { data: fabricTrackingsResp } = useCachedJson<{ data?: FabricTierRow[] }>("/api/fabric-tracking");
   const customers: Customer[] = useMemo(() => customersResp?.data || [], [customersResp]);
   const products: Product[] = useMemo(() => productsResp?.data || [], [productsResp]);
   const fabrics: FabricItem[] = useMemo(
@@ -200,7 +218,7 @@ function CreateConsignmentOrderPage() {
     })),
     [fabricsTrackingForPickerResp],
   );
-  const fabricTrackings: {id: string; fabricCode: string; priceTier: "PRICE_1" | "PRICE_2"}[] = useMemo(() => fabricTrackingsResp?.data || [], [fabricTrackingsResp]);
+  const fabricTrackings: FabricTierRow[] = useMemo(() => fabricTrackingsResp?.data || [], [fabricTrackingsResp]);
   const [saving, setSaving] = useState(false);
   const [isClone, setIsClone] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<"DRAFT" | "CONFIRMED">("DRAFT");
@@ -214,6 +232,30 @@ function CreateConsignmentOrderPage() {
   const [maintenanceConfig, setMaintenanceConfig] = useState<Record<string, MaintenanceConfigValue[]> | null>(null);
 
   const [customerId, setCustomerId] = useState("");
+
+  // Customer price list (BUG-2026-11-30-641) — the CO save bills the
+  // customer's own price, so the screen seeds from it too, exactly like
+  // sales/create.tsx; the master product is only the fallback.
+  const { data: customerProductsResp } = useCachedJson<{ data?: CustomerPriceRow[] }>(
+    customerId ? `/api/customer-products?customerId=${encodeURIComponent(customerId)}` : null,
+  );
+  const customerPriceByProduct = useMemo(
+    () => new Map((customerProductsResp?.data ?? []).map((cp) => [cp.productId, cp])),
+    [customerProductsResp],
+  );
+  // Tier-aware base for a line — the same rule the CO POST bills with
+  // (fabric tier -> seat cell / bedframe Price 1/2/3; never the cost price).
+  const tierBaseFor = (productId: string, fabricCode: string, seatHeight: string): number | null => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return null;
+    return tieredLineBasePriceSen({
+      category: prod.category,
+      fabric: fabricTrackings.find((ft) => ft.fabricCode === fabricCode) ?? null,
+      seatHeight,
+      customer: customerPriceByProduct.get(prod.id) ?? null,
+      master: prod,
+    });
+  };
   const [deliveryHubId, setDeliveryHubId] = useState("");
   const [customerCOId, setCustomerCOId] = useState("");
   const [reference, setReference] = useState("");
@@ -235,6 +277,9 @@ function CreateConsignmentOrderPage() {
   );
   // In-app leave asks too (review pass 2 H3-1 / C2-2); post-save redirects call allowNext().
   const navGuard = useNavGuard(isDirty, "This consignment order is not saved. Leave without saving?");
+  // One key per save attempt, held across a lost response so a retry replays the
+  // same CO create (the /confirm route does not check its key yet).
+  const coIdem = useIdempotencyKey();
 
   // Form draft — auto-save the in-progress form to localStorage every 500ms
   // (debounced inside the hook). If the user navigates away mid-edit and
@@ -354,11 +399,28 @@ function CreateConsignmentOrderPage() {
       }
     };
 
-    applyCfg(getVariantsConfigSync() as Record<string, unknown> | null);
-    void fetchVariantsConfig().then((cfg) =>
-      applyCfg(cfg as Record<string, unknown> | null),
+    // Customer's own Maintenance config merged over master — same rule as
+    // sales/create.tsx (BUG-2026-11-30-642; was master only).
+    let cancelled = false;
+    if (!customerId) {
+      applyCfg(getVariantsConfigSync() as Record<string, unknown> | null);
+      void fetchVariantsConfig().then((cfg) => {
+        if (!cancelled) applyCfg(cfg as Record<string, unknown> | null);
+      });
+      return () => { cancelled = true; };
+    }
+    const readKv = (key: string) =>
+      fetch(`/api/kv-config/${encodeURIComponent(key)}`)
+        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
+        .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
+        .catch(() => null);
+    void Promise.all([readKv("variants-config"), readKv(`variants-config:${customerId}`)]).then(
+      ([master, customer]) => {
+        if (!cancelled) applyCfg(mergeVariantsConfig(master, customer));
+      },
     );
-  }, []);
+    return () => { cancelled = true; };
+  }, [customerId]);
 
   // Load clone data from localStorage if navigated from Clone button.
   /* eslint-disable react-hooks/set-state-in-effect -- one-shot hydrate from localStorage clone payload on mount */
@@ -408,12 +470,9 @@ function CreateConsignmentOrderPage() {
       const prod = products.find(p => p.id === pid);
       if (!prod) return null;
       const isSofa = prod.category === "SOFA";
-      let priceSen = prod.costPriceSen || 0;
-      // If seat height already chosen, look up height-specific price
-      if (template.seatHeight && prod.seatHeightPrices) {
-        const tier = prod.seatHeightPrices.find(t => t.height === template.seatHeight);
-        if (tier) priceSen = tier.priceSen;
-      }
+      // Customer price first, tier-aware; selling never falls back to cost
+      // (BUG-2026-11-30-641/648).
+      const priceSen = tierBaseFor(prod.id, template.fabricCode, template.seatHeight) ?? 0;
       return {
         ...EMPTY_LINE,
         _uid: crypto.randomUUID(),
@@ -492,13 +551,15 @@ function CreateConsignmentOrderPage() {
         // For seat height: re-resolve the other line's basePrice from its
         // own cached seatHeightPrices (customer-specific when available,
         // global product otherwise). Prices can differ by module.
-        if ("seatHeight" in updates) {
-          const prod = products.find(p => p.id === item.productId);
-          const tiers = (item.seatHeightPrices && item.seatHeightPrices.length > 0)
-            ? item.seatHeightPrices
-            : prod?.seatHeightPrices;
-          const tier = tiers?.find(t => t.height === updates.seatHeight);
-          return { ...item, ...updates, basePriceSen: tier?.priceSen ?? item.basePriceSen };
+        // Seat height / fabric: re-resolve THIS line's own tier price
+        // (modules differ in price; never copy line 1's base).
+        if ("seatHeight" in updates || "fabricCode" in updates) {
+          const next = tierBaseFor(
+            item.productId,
+            (updates.fabricCode ?? item.fabricCode) as string,
+            (updates.seatHeight ?? item.seatHeight) as string,
+          );
+          return { ...item, ...updates, basePriceSen: next ?? item.basePriceSen };
         }
         return { ...item, ...updates };
       });
@@ -517,11 +578,18 @@ function CreateConsignmentOrderPage() {
       baseModel: prod.baseModel,
       sizeCode: prod.sizeCode,
       sizeLabel: prod.sizeLabel,
-      basePriceSen: 0, // Don't set base price yet — fabric determines Price 1 vs Price 2
-      // Seed price hints from the global product record. Customer-specific
-      // pricing is resolved server-side on SO create.
-      price1Sen: prod.price1Sen ?? null,
-      seatHeightPrices: prod.seatHeightPrices ?? [],
+      // Bedframe: fabric decides Price 1/2/3 — seed now only if a fabric is
+      // already on the line. Sofa: the seat size decides.
+      basePriceSen:
+        !isSofa && items[idx].fabricCode
+          ? (tierBaseFor(prod.id, items[idx].fabricCode, "") ?? 0)
+          : 0,
+      // Customer price first, master as fallback (BUG-2026-11-30-641).
+      price1Sen: customerPriceByProduct.get(prod.id)?.price1Sen ?? prod.price1Sen ?? null,
+      seatHeightPrices:
+        (customerPriceByProduct.get(prod.id)?.seatHeightPrices?.length
+          ? customerPriceByProduct.get(prod.id)?.seatHeightPrices
+          : prod.seatHeightPrices) ?? [],
       // Reset category-specific fields
       seatHeight: "",
       gapInches: isSofa ? null : items[idx].gapInches,
@@ -540,22 +608,14 @@ function CreateConsignmentOrderPage() {
     const item = items[idx];
 
     if (item?.itemCategory === "SOFA") {
-      propagateSofaVariant(idx, { fabricCode: fab.code });
+      // Tier-aware: the fabric's sofa tier picks the seat cell.
+      const next = item.seatHeight ? tierBaseFor(item.productId, fab.code, item.seatHeight) : null;
+      propagateSofaVariant(idx, { fabricCode: fab.code, ...(next ? { basePriceSen: next } : {}) });
     } else if (item?.itemCategory === "BEDFRAME" && item.productId) {
-      // Look up fabric priceTier from tracking data
-      const tracking = fabricTrackings.find(ft => ft.fabricCode === fab.code);
-      const priceTier = tracking?.priceTier || "PRICE_2";
-      const prod = products.find(p => p.id === item.productId);
-      let newPrice = item.basePriceSen;
-      if (prod) {
-        // Prefer customer-resolved price1Sen cached on the line; fall back
-        // to global product price1Sen, then global basePriceSen.
-        const p1 = item.price1Sen ?? prod.price1Sen ?? null;
-        newPrice = priceTier === "PRICE_1" && p1
-          ? p1
-          : (prod.basePriceSen || 0);
-      }
-      updateItem(idx, { fabricCode: fab.code, basePriceSen: newPrice });
+      // Bedframe tier (split bedframePriceTier column, then legacy) -> Price
+      // 1/2/3 from the customer price, else master (BUG-2026-11-30-641/644).
+      const next = tierBaseFor(item.productId, fab.code, "");
+      updateItem(idx, { fabricCode: fab.code, basePriceSen: next ?? item.basePriceSen });
     } else {
       updateItem(idx, { fabricCode: fab.code });
     }
@@ -640,7 +700,8 @@ function CreateConsignmentOrderPage() {
       propagateSofaVariant(idx, { seatHeight: value, sizeLabel: value, sizeCode });
       return;
     }
-    const tier = tiers.find(t => t.height === value);
+    // Tier-aware (BUG-2026-11-30-648).
+    const seatPriceSen = tierBaseFor(item.productId, item.fabricCode, value);
     // For sofa items, the "Size" column downstream (SO detail / production
     // sheet) reads item.sizeLabel. The module code already lives in the
     // productCode (e.g. "5530-2A(LHF)") so "Size" should carry the seat
@@ -653,7 +714,7 @@ function CreateConsignmentOrderPage() {
       seatHeight: value,
       sizeLabel: value,
       sizeCode,
-      basePriceSen: tier?.priceSen || 0,
+      basePriceSen: seatPriceSen || 0,
     });
   };
 
@@ -789,79 +850,78 @@ function CreateConsignmentOrderPage() {
         void _drop;
         return rest;
       });
-      // Idempotency key — a dropped create response otherwise lets a retry
-      // create a duplicate CO. Sales create already does this; bring consignment
-      // to parity. Same base key reused for the chained confirm below.
-      const idemKey = crypto.randomUUID();
-      const res = await fetch("/api/consignment-orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
-        body: JSON.stringify({
-          customerId, customerCOId, reference,
-          companyCODate, customerDeliveryDate, hookkaExpectedDD, notes,
-          items: itemsForServer,
-          status,
-          hubId: deliveryHubId || null,
-          hubName: pickedHub?.shortName ?? null,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id?: string } };
-
-      if (!res.ok || !data.success) {
-        setSaving(false);
-        toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
-        return;
-      }
-      invalidateCachePrefix("/api/consignment-orders");
-      invalidateCachePrefix("/api/production-orders");
-      const newId = data.data?.id;
-
-      // POST / always persists as DRAFT. If the user clicked "Create"
-      // (CONFIRMED branch), immediately fire /confirm to run the BOM
-      // guard + PO cascade. A 422 here leaves the SO as DRAFT on the
-      // server — we surface the BOM-incomplete modal and keep the user
-      // on the new SO's detail page.
-      if (status === "CONFIRMED" && newId) {
-        const confirmRes = await fetch(`/api/consignment-orders/${newId}/confirm`, {
+      await coIdem.withKey(async (idemKey) => {
+        const res = await fetch("/api/consignment-orders", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": `${idemKey}-confirm` },
-          body: JSON.stringify({ changedBy: "Admin" }),
+          headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+          body: JSON.stringify({
+            customerId, customerCOId, reference,
+            companyCODate, customerDeliveryDate, hookkaExpectedDD, notes,
+            items: itemsForServer,
+            status,
+            hubId: deliveryHubId || null,
+            hubName: pickedHub?.shortName ?? null,
+          }),
         });
-        const confirmData = (await confirmRes.json().catch(() => ({}))) as {
-          success?: boolean;
-          error?: string;
-          details?: { incompleteProducts?: Array<{ productCode: string; productName: string; reason: string }> };
-        };
-        setSaving(false);
-        if (confirmRes.status === 422 && confirmData.details?.incompleteProducts) {
-          setBomError({ open: true, incompleteProducts: confirmData.details.incompleteProducts, coId: newId });
-          return;
-        }
-        if (!confirmRes.ok || !confirmData.success) {
-          toast.error(confirmData.error || `Order created as DRAFT but confirm failed (HTTP ${confirmRes.status})`);
-          navGuard.allowNext();
-          navigate(`/consignment/${newId}`);
-          return;
+        const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { id?: string } };
+
+        if (!res.ok || !data.success) {
+          setSaving(false);
+          toast.error(data.error || `Failed to create order (HTTP ${res.status})`);
+          return res;
         }
         invalidateCachePrefix("/api/consignment-orders");
         invalidateCachePrefix("/api/production-orders");
-        // Successful confirm — wipe the draft so the next visit to /consignment/new
-        // starts fresh. Failure paths (DRAFT-only saves, BOM-incomplete) keep
-        // the draft alive in case the user wants to retry.
-        clearFormDraft(draftKey);
-        navGuard.allowNext();
-        navigate(`/consignment/${newId}`);
-        return;
-      }
+        const newId = data.data?.id;
 
-      setSaving(false);
-      if (newId) {
-        // Saved as DRAFT — also clear the draft since the form is now
-        // persisted server-side under a real SO id.
-        clearFormDraft(draftKey);
-        navGuard.allowNext();
-        navigate(`/consignment/${newId}`);
-      }
+        // POST / always persists as DRAFT. If the user clicked "Create"
+        // (CONFIRMED branch), immediately fire /confirm to run the BOM
+        // guard + PO cascade. A 422 here leaves the SO as DRAFT on the
+        // server — we surface the BOM-incomplete modal and keep the user
+        // on the new SO's detail page.
+        if (status === "CONFIRMED" && newId) {
+          const confirmRes = await fetch(`/api/consignment-orders/${newId}/confirm`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Idempotency-Key": `${idemKey}-confirm` },
+            body: JSON.stringify({ changedBy: "Admin" }),
+          });
+          const confirmData = (await confirmRes.json().catch(() => ({}))) as {
+            success?: boolean;
+            error?: string;
+            details?: { incompleteProducts?: Array<{ productCode: string; productName: string; reason: string }> };
+          };
+          setSaving(false);
+          if (confirmRes.status === 422 && confirmData.details?.incompleteProducts) {
+            setBomError({ open: true, incompleteProducts: confirmData.details.incompleteProducts, coId: newId });
+            return confirmRes;
+          }
+          if (!confirmRes.ok || !confirmData.success) {
+            toast.error(confirmData.error || `Order created as DRAFT but confirm failed (HTTP ${confirmRes.status})`);
+            navGuard.allowNext();
+            navigate(`/consignment/${newId}`);
+            return confirmRes;
+          }
+          invalidateCachePrefix("/api/consignment-orders");
+          invalidateCachePrefix("/api/production-orders");
+          // Successful confirm — wipe the draft so the next visit to /consignment/new
+          // starts fresh. Failure paths (DRAFT-only saves, BOM-incomplete) keep
+          // the draft alive in case the user wants to retry.
+          clearFormDraft(draftKey);
+          navGuard.allowNext();
+          navigate(`/consignment/${newId}`);
+          return confirmRes;
+        }
+
+        setSaving(false);
+        if (newId) {
+          // Saved as DRAFT — also clear the draft since the form is now
+          // persisted server-side under a real SO id.
+          clearFormDraft(draftKey);
+          navGuard.allowNext();
+          navigate(`/consignment/${newId}`);
+        }
+        return res;
+      });
     } catch (e) {
       setSaving(false);
       toast.error(e instanceof Error ? e.message : "Network error — order not saved");
