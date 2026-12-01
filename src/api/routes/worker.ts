@@ -29,6 +29,7 @@ import { dayKey } from "../lib/workforce-perf";
 import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
 import { computeMonthlyEfficiencyByWorker, helperWorkerIds, resolveEfficiencyAllowanceSen, monthBounds } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
+import { workerKpiPayoutsForPayroll } from "./kpi";
 import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import {
   calendarLeaveDays,
@@ -2585,6 +2586,14 @@ app.get("/payslips", async (c) => {
   const leadershipAllowanceSen = resolveLeadershipAllowanceSen(
     effCfg?.leadershipAllowanceSen,
   );
+  // KPI allowance (owner 2026-12-02) — the same to-date estimate shape as the
+  // efficiency allowance: this month's KPI payout so far, not pro-rated until
+  // the office generates the payslip. The worker sees the money only, never a
+  // KPI card. 0 for a worker without a KPI.
+  const kpiAllowanceSen =
+    (await workerKpiPayoutsForPayroll(c, period, [
+      { id: workerId, departmentCode: auth.worker.departmentCode ?? null },
+    ])).get(workerId) ?? 0;
 
   // The stored payslip for this period, if the office has generated one.
   // DRAFT (or none) → the numbers above are an estimate.
@@ -2619,8 +2628,9 @@ app.get("/payslips", async (c) => {
           otSen: labor.payroll.otPaySen,
           efficiencyAllowanceSen,
           leadershipAllowanceSen,
+          kpiAllowanceSen,
           estimatedGrossSen:
-            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen,
+            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen + kpiAllowanceSen,
           // Per-day detail so My Pay can show WHICH days were absent / had OT /
           // were late-or-short (each docked day + the hours docked).
           absentDates: dayDetail.absentDates,

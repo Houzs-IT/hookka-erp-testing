@@ -26,7 +26,6 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { getCurrentUser } from "@/lib/auth";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { drillHref, SETUP_FIELD_LABEL } from "@/lib/kpi-drill";
-import { todayYmdMY } from "@/lib/utils";
 
 /** The four per-field cuts offered under the setup_completeness drill link. */
 const SETUP_DRILL_FIELDS = (
@@ -56,10 +55,10 @@ type CardData = {
   /** Factory employee cards only (owner 2026-12-01). */
   subjectType?: "WORKER";
   worker?: { id: string; name: string; empNo: string; departmentCode: string; departmentName: string };
-  /** Worker cards: when the month was settled (it then pays on the payslip). */
-  settledAt?: string | null;
+  /** Worker cards: the payout after attendance, from the month's payslip. */
+  afterAttendance?: { workingDays: number; absentDays: number; amountSen: number; payslipStatus: string } | null;
   /** Worker cards: whose bonus settings apply (own, department, none, frozen). */
-  payoutSource?: "PERSONAL" | "DEPARTMENT" | "DEFAULT" | "SETTLED";
+  payoutSource?: "PERSONAL" | "DEPARTMENT" | "DEFAULT";
   rawScore: number | null; score: number | null;
   gateFailed: boolean; gateCap: number;
   weightMeasured: number; weightUnbuilt: number;
@@ -100,7 +99,7 @@ type PersonRow = {
   kpiCount: number; score: number | null; gateFailed: boolean;
   prevPeriod: string; prevScore: number | null; delta: number | null;
   subjectType?: "WORKER"; group?: string; departmentName?: string; empNo?: string;
-  settled?: boolean; earnedSen?: number;
+  earnedSen?: number;
 };
 /** A factory employee as the KPI page lists them: id is "worker:<workers.id>". */
 type WorkerOpt = {
@@ -273,8 +272,12 @@ export default function KpiPage() {
   // Who the assignment reaches. A department is a live rule: every current
   // worker of it and anyone who joins later; a worker picked on their own as
   // well gets a personal row that overrides the department's.
-  const [assignTo, setAssignTo] = useState<"office" | "factory">("office");
-  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  // One list (owner 2026-12-02: 「那些 worker portal 的人我选不到啊」): office
+  // accounts, then every department's factory employees, each department with
+  // a one-click "whole department" row. A search box narrows it.
+  const [peopleQuery, setPeopleQuery] = useState("");
+  const matchesQuery = (text: string) =>
+    !peopleQuery.trim() || text.toLowerCase().includes(peopleQuery.trim().toLowerCase());
   const pickedWorkerOnly = pickedDefs.some((k) => k.workerOnly);
   const chosenDepts = deptOpts.filter((d) => chosenPeople.has(d.id));
   const chosenDeptCodes = new Set(chosenDepts.map((d) => d.code));
@@ -499,66 +502,6 @@ export default function KpiPage() {
     });
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
     if (!r.ok || !j.success) setPayMsg(j.error || "Could not remove it");
-    invalidateCachePrefix("/api/kpi");
-  };
-
-  // Settling a finished month freezes it and is what puts the KPI payout on
-  // the worker's payslip as "KPI allowance" (owner 2026-12-01). A running
-  // month cannot be settled; the server refuses it too.
-  // Malaysia time: on the 1st before 08:00 the UTC month is still the old one.
-  const thisMonth = todayYmdMY().slice(0, 7);
-  const periodFinished = period < thisMonth;
-  const [settleMsg, setSettleMsg] = useState<string | null>(null);
-  const settle = async (subjectIds?: string[]) => {
-    const who = subjectIds ? cardUserName : "every factory employee who carries a KPI";
-    const ok = await confirm({
-      title: `Settle ${period}?`,
-      message: `This freezes ${period} for ${who}. Their KPI payout is then paid on the ${period} payslip as "KPI allowance" (regenerate the payslip if it is already drafted). It can be reopened only while that payslip is still a draft.`,
-      confirmLabel: "Settle",
-    });
-    if (!ok) return;
-    setSettleMsg(null);
-    const r = await fetch("/api/kpi/settle", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ period, subjectIds }),
-    });
-    const j = (await r.json().catch(() => ({}))) as {
-      success?: boolean; error?: string; settled?: Array<{ payoutSen: number }>; skipped?: number;
-      zeroPay?: Array<{ name: string; reason: string }>;
-      blocked?: Array<{ name: string; reason: string }>;
-    };
-    if (!r.ok || !j.success) setSettleMsg(j.error || "Could not settle");
-    else {
-      const total = (j.settled ?? []).reduce((sum, x) => sum + x.payoutSen, 0);
-      setSettleMsg(
-        `Settled ${(j.settled ?? []).length} worker(s), KPI allowance RM ${(total / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })} in total` +
-          (j.skipped ? ` · ${j.skipped} already settled or without KPIs` : "") + "." +
-          ((j.zeroPay ?? []).length
-            ? ` Settled at RM 0: ${(j.zeroPay ?? []).map((x) => `${x.name} (${x.reason})`).join(", ")}.`
-            : "") +
-          ((j.blocked ?? []).length
-            ? ` Not settled: ${(j.blocked ?? []).map((x) => `${x.name} (${x.reason})`).join(", ")}.`
-            : ""),
-      );
-    }
-    invalidateCachePrefix("/api/kpi");
-  };
-  const reopen = async () => {
-    const ok = await confirm({
-      title: `Reopen ${period}?`,
-      message: `${cardUserName}'s ${period} goes back to live figures and the KPI allowance comes off. Regenerate the ${period} payslip afterwards.`,
-      confirmLabel: "Reopen",
-      danger: true,
-    });
-    if (!ok) return;
-    const r = await fetch("/api/kpi/settle/reopen", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ period, subjectId: viewUserId }),
-    });
-    const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
-    setSettleMsg(!r.ok || !j.success ? j.error || "Could not reopen" : `Reopened ${period}. Regenerate the payslip.`);
     invalidateCachePrefix("/api/kpi");
   };
 
@@ -948,96 +891,27 @@ export default function KpiPage() {
                     {Math.round(weightTotal) === 100 ? " ✓" : " / 100"}
                   </span>
                 </div>
-                <div className="flex gap-1 mb-2" role="tablist" aria-label="Who to assign to">
-                  {([["office", "Office accounts"], ["factory", "Factory employees"]] as const).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      role="tab"
-                      aria-selected={assignTo === id}
-                      onClick={() => setAssignTo(id)}
-                      className={`rounded-md border px-2.5 py-1 text-[11px] ${
-                        assignTo === id ? "bg-[#6B5C32] text-white border-[#6B5C32] font-semibold" : "border-[#E2DDD8] bg-white"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {pickedWorkerOnly && assignTo === "office" && (
+                <input
+                  type="search"
+                  value={peopleQuery}
+                  onChange={(e) => setPeopleQuery(e.target.value)}
+                  placeholder="Find a person or department"
+                  aria-label="Find a person or department"
+                  className="mb-1.5 h-7 w-full rounded border border-[#E2DDD8] bg-white px-2 text-[11.5px]"
+                />
+                {pickedWorkerOnly && chosenOffice.length > 0 && (
                   <p className="mb-1.5 text-[11px] text-[#B5701A]">
-                    Worker KPIs are measured for factory employees only. Switch to Factory employees.
+                    Worker KPIs are measured for factory employees only. Untick the office accounts.
                   </p>
                 )}
                 {/* Scrolls inside the panel so Assign stays in view. */}
-                {assignTo === "factory" ? (
-                  <div className="max-h-[45vh] overflow-y-auto -mx-1 px-1 text-[11.5px]">
-                    <p className="font-semibold text-[#1F1D1B]">Whole department</p>
-                    <p className="text-[10.5px] text-[#9CA3AF] mb-1">
-                      Every active worker in it now, and anyone who joins later. Pick a worker below as well to give them their own target or weight.
-                    </p>
-                    {deptOpts.length === 0 && <p className="text-[#9CA3AF] py-1">No active factory employees.</p>}
-                    {deptOpts.map((d) => (
-                      <label key={d.id} className="flex items-center gap-2 py-1 cursor-pointer">
-                        <input type="checkbox" checked={chosenPeople.has(d.id)} onChange={() => togglePerson(d.id)} />
-                        <span className="flex-1 truncate">
-                          All of {d.name}{" "}
-                          <span className="text-[#9CA3AF]">· {d.activeWorkers} active worker{d.activeWorkers === 1 ? "" : "s"}</span>
-                        </span>
-                        {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === d.id)) && (
-                          <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
-                        )}
-                      </label>
-                    ))}
-                    <p className="font-semibold text-[#1F1D1B] mt-2.5">Individual employees</p>
-                    {workerGroups.map(([group, ws]) => {
-                      const isOpen = openGroups.has(group);
-                      const picked = ws.filter((w) => chosenPeople.has(w.id)).length;
-                      return (
-                        <div key={group} className="border-b border-[#F2EFE9] last:border-0">
-                          <button
-                            type="button"
-                            aria-expanded={isOpen}
-                            onClick={() => {
-                              const next = new Set(openGroups);
-                              if (next.has(group)) next.delete(group);
-                              else next.add(group);
-                              setOpenGroups(next);
-                            }}
-                            className="flex w-full items-center justify-between py-1.5 text-left text-[11px] text-[#5A5550]"
-                          >
-                            <span>{isOpen ? "▾" : "▸"} {group} <span className="text-[#9CA3AF]">({ws.length})</span></span>
-                            {picked > 0 && <span className="text-[10px] text-[#6B5C32]">{picked} picked</span>}
-                          </button>
-                          {isOpen && ws.map((w) => (
-                            <label key={w.id} className="flex items-center gap-2 py-1 pl-4 cursor-pointer">
-                              <input type="checkbox" checked={chosenPeople.has(w.id)} onChange={() => togglePerson(w.id)} />
-                              <span className="flex-1 truncate">
-                                {w.name} {w.empNo && <span className="text-[#9CA3AF]">· {w.empNo}</span>}
-                              </span>
-                              {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === w.id)) && (
-                                <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
-                              )}
-                            </label>
-                          ))}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                <div className="max-h-[45vh] overflow-y-auto -mx-1 px-1">
-                  {(usersResp?.data ?? []).map((u) => (
-                    <label key={u.id} className="flex items-center gap-2 py-1 text-[11.5px] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={chosenPeople.has(u.id)}
-                        onChange={() => {
-                          const next = new Set(chosenPeople);
-                          if (next.has(u.id)) next.delete(u.id);
-                          else next.add(u.id);
-                          setChosenPeople(next);
-                        }}
-                      />
+                <div className="max-h-[45vh] overflow-y-auto -mx-1 px-1 text-[11.5px]">
+                  <p className="pt-0.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[#6B5C32]">Office accounts</p>
+                  {(usersResp?.data ?? [])
+                    .filter((u) => matchesQuery(`${u.displayName ?? ""} ${u.email} ${u.role ?? ""}`))
+                    .map((u) => (
+                    <label key={u.id} className="flex items-center gap-2 py-1 cursor-pointer">
+                      <input type="checkbox" checked={chosenPeople.has(u.id)} onChange={() => togglePerson(u.id)} />
                       <span className="flex-1 truncate">
                         {u.displayName || u.email} <span className="text-[#9CA3AF]">· {u.role}</span>
                       </span>
@@ -1046,8 +920,42 @@ export default function KpiPage() {
                       )}
                     </label>
                   ))}
+                  {workerGroups.map(([group, ws]) => {
+                    const dept = deptOpts.find((d) => d.code === ws[0]?.departmentCode);
+                    const shown = ws.filter((w) => matchesQuery(`${w.name} ${w.empNo} ${group}`));
+                    if (!shown.length && !matchesQuery(group)) return null;
+                    return (
+                      <div key={group} className="mt-2">
+                        <p className="pt-1 pb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[#6B5C32] border-t border-[#F2EFE9]">
+                          {group}
+                        </p>
+                        {dept && (
+                          <label className="flex items-center gap-2 py-1 cursor-pointer">
+                            <input type="checkbox" checked={chosenPeople.has(dept.id)} onChange={() => togglePerson(dept.id)} />
+                            <span className="flex-1 truncate">
+                              <b>Whole department</b>{" "}
+                              <span className="text-[#9CA3AF]">· all {dept.activeWorkers} now, and anyone who joins</span>
+                            </span>
+                            {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === dept.id)) && (
+                              <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
+                            )}
+                          </label>
+                        )}
+                        {(shown.length ? shown : ws).map((w) => (
+                          <label key={w.id} className="flex items-center gap-2 py-1 pl-4 cursor-pointer">
+                            <input type="checkbox" checked={chosenPeople.has(w.id)} onChange={() => togglePerson(w.id)} />
+                            <span className="flex-1 truncate">
+                              {w.name} {w.empNo && <span className="text-[#9CA3AF]">· {w.empNo}</span>}
+                            </span>
+                            {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === w.id)) && (
+                              <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
+                            )}
+                          </label>
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
-                )}
                 {(chosenDepts.length > 0 || chosenWorkers.length > 0) && (
                   <p className="mt-2 rounded border border-[#E2DDD8] bg-white px-2 py-1.5 text-[11px] text-[#1F1D1B]">
                     Applies to <b>{reachTotal}</b> {reachTotal === 1 ? "person" : "people"} now
@@ -1152,25 +1060,14 @@ export default function KpiPage() {
                 <p className="text-sm font-bold">Factory employees</p>
                 <p className="text-[11px] text-[#9CA3AF]">active workers by department · click a row to open their card</p>
               </div>
-              {periodFinished ? (
-                <button
-                  type="button"
-                  onClick={() => settle()}
-                  className="rounded-md bg-[#6B5C32] px-3 py-1.5 text-[11.5px] font-semibold text-white"
-                >
-                  Settle {period}
-                </button>
-              ) : (
-                <span className="text-[11px] text-[#9CA3AF]">{period} is still running: it can be settled once the month is over</span>
-              )}
+              <span className="text-[11px] text-[#9CA3AF]">KPI pay goes into each worker's payslip Allowance automatically</span>
             </div>
-            {settleMsg && <p className="mt-1 text-[11px] text-[#5A5550]">{settleMsg}</p>}
           </div>
           {payOpen && payForm && payTarget && (
             <div className="border-b border-[#E2DDD8] bg-[#FCFBF8] px-4 py-3 space-y-2 text-[12px]">
               <p className="text-sm font-bold">Bonus for {payTarget.name}</p>
               <p className="text-[11px] text-[#5A5550]">
-                Every worker in the department uses this unless they have their own bonus set. Paid as KPI allowance on the payslip once the month is settled.
+                Every worker in the department uses this unless they have their own bonus set. Paid automatically in the payslip Allowance, × days worked ÷ working days.
               </p>
               <div className="flex gap-3 flex-wrap items-end">
                 <label>
@@ -1233,7 +1130,6 @@ export default function KpiPage() {
                       header={p.group !== all[i - 1]?.group ? p.group ?? "" : ""}
                       onOpen={() => openPerson(p.userId)}
                       onDeptBonus={() => openDeptPayout(String((p as PersonRow & { departmentCode?: string }).departmentCode ?? ""), p.departmentName ?? "")}
-                      periodFinished={periodFinished}
                     />
                   ))}
                 </tbody>
@@ -1283,11 +1179,11 @@ export default function KpiPage() {
               <CardContent className="p-4 space-y-3">
                 <div>
                   <p className="text-sm font-bold">
-                    Bonus for {payTarget?.name ?? cardUserName}
+                    Bonus for {cardUserName}
                   </p>
                   <p className="text-[11px] text-[#5A5550]">
-                    {payTarget
-                      ? "Every worker in the department uses this unless they have their own bonus set. Paid as KPI allowance on the payslip once the month is settled."
+                    {card?.worker
+                      ? "The score is weighted across their KPIs; the ladder turns that one score into money, paid automatically in the payslip Allowance × days worked ÷ working days."
                       : "The score is weighted across their KPIs; the ladder turns that one score into money."}
                   </p>
                 </div>
@@ -1450,31 +1346,6 @@ export default function KpiPage() {
                     <b className="text-[#1F1D1B]">{card.worker.name}</b>
                     {card.worker.empNo && <> · {card.worker.empNo}</>} · Factory · {card.worker.departmentName || "No department"}
                   </span>
-                  {card.locked ? (
-                    <>
-                      <span className="rounded border border-[#BFD9AE] bg-[#F2F7EE] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#3B6D11]">
-                        Settled · pays RM {((card.payout?.earnedSen ?? 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })} as KPI allowance on the {card.period} payslip
-                      </span>
-                      {isSuperAdmin && (
-                        <button type="button" onClick={reopen} className="text-[11px] text-[#9A3A2D] underline decoration-dotted">
-                          Reopen
-                        </button>
-                      )}
-                    </>
-                  ) : periodFinished ? (
-                    isSuperAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => settle([viewUserId])}
-                        className="rounded-md border border-[#6B5C32] px-2.5 py-1 text-[11px] font-semibold text-[#6B5C32]"
-                      >
-                        Settle {card.period}: pay on the payslip
-                      </button>
-                    )
-                  ) : (
-                    <span className="text-[11px] text-[#9CA3AF]">Live month: nothing is paid until it is settled</span>
-                  )}
-                  {settleMsg && <span className="text-[11px] text-[#5A5550]">{settleMsg}</span>}
                 </div>
               )}
               <Card className="bg-white rounded-xl">
@@ -1508,6 +1379,15 @@ export default function KpiPage() {
                             : `${card.payout.band.payPct}% band (${card.payout.band.minScore}+) of RM ${(card.payout.amountSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })}`
                           : "Below the lowest band — nothing is paid"}
                       </p>
+                      {card.worker && (
+                        // Workers: the efficiency allowance's attendance rule, then
+                        // straight into the payslip (owner 2026-12-02).
+                        <p className="text-[11px] font-semibold text-[#3B6D11] mt-1">
+                          {card.afterAttendance
+                            ? `After attendance (${Math.max(0, card.afterAttendance.workingDays - card.afterAttendance.absentDays)} of ${card.afterAttendance.workingDays} days): RM ${(card.afterAttendance.amountSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })} — paid in Allowance`
+                            : "Paid in the payslip Allowance × days worked ÷ working days, worked out when the payslip is made"}
+                        </p>
+                      )}
                       {card.payout.nextBand && !card.locked && (
                         <p className="text-[11px] text-[#B5701A] mt-0.5">
                           {card.payout.nextBand.minScore} points pays RM{" "}
@@ -1551,7 +1431,7 @@ export default function KpiPage() {
                         Weights add up to {Math.round(card.weightMeasured * 10) / 10}, not 100: the score is scaled to 100
                       </p>
                     )}
-                    {card.worker && card.payoutSource && card.payoutSource !== "SETTLED" && (
+                    {card.worker && card.payoutSource && (
                       <p className="mt-1 text-[11px] text-[#9CA3AF]">
                         {card.payoutSource === "DEPARTMENT"
                           ? `Bonus settings: the ${card.worker.departmentName} department's`
@@ -1809,8 +1689,8 @@ export default function KpiPage() {
  * URL around, or the first person to open it spends everyone's.
  */
 /** One People row for a factory employee, with its department heading. */
-function FactoryPersonRow({ p, header, onOpen, onDeptBonus, periodFinished }: {
-  p: PersonRow; header: string; onOpen: () => void; onDeptBonus: () => void; periodFinished: boolean;
+function FactoryPersonRow({ p, header, onOpen, onDeptBonus }: {
+  p: PersonRow; header: string; onOpen: () => void; onDeptBonus: () => void;
 }) {
   return (
     <>
@@ -1833,15 +1713,6 @@ function FactoryPersonRow({ p, header, onOpen, onDeptBonus, periodFinished }: {
       <tr onClick={onOpen} className="border-b border-[#F0ECE6] last:border-0 cursor-pointer hover:bg-[#FBF8F2]">
         <td className="px-4 py-2.5">
           <b>{p.name}</b> {p.empNo && <span className="text-[#9CA3AF]">· {p.empNo}</span>}
-          {p.settled ? (
-            <span className="ml-1.5 rounded border border-[#BFD9AE] bg-[#F2F7EE] px-1.5 text-[10px] font-semibold text-[#3B6D11]">
-              Settled · RM {((p.earnedSen ?? 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })}
-            </span>
-          ) : periodFinished && p.kpiCount > 0 ? (
-            <span className="ml-1.5 rounded border border-[#E2DDD8] bg-[#FAF9F7] px-1.5 text-[10px] text-[#9CA3AF]">
-              Not settled
-            </span>
-          ) : null}
         </td>
         <td className="px-3 py-2.5 text-right text-[#9CA3AF] tabular-nums">{p.kpiCount}</td>
         <td className="px-3 py-2.5 text-right tabular-nums text-[#9CA3AF]">

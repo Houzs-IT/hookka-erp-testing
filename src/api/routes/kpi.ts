@@ -70,7 +70,8 @@ import {
   WORKER_ONLY_FOR_USER,
 } from "../lib/kpi-worker-metrics";
 import { employedOnParams, employedOnSql } from "../../lib/employment";
-import { ensureKpiAllowanceColumn } from "../lib/kpi-allowance";
+import { prorateKpiPayoutSen } from "../lib/kpi-allowance";
+import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { todayYmdMY } from "../../lib/utils";
 import {
   newSurveyToken,
@@ -180,9 +181,9 @@ function loadActiveWorkers(c: Context<Env>): Promise<KpiWorker[]> {
 
 /**
  * The factory employees on the payroll for `period`: payslips.ts's own rule
- * (payrollEligibleInMonth). People and Settle use this, so a worker who
- * resigned during a past month is still listed and settled for it, and one who
- * joined after it is not.
+ * (payrollEligibleInMonth). People and the payroll KPI allowance use this, so a
+ * worker who resigned during a past month is still listed and paid for it,
+ * and one who joined after it is not.
  */
 function loadWorkersForMonth(c: Context<Env>, period: string): Promise<KpiWorker[]> {
   return memoPerRequest(c, `kpi:workers-in:${period}`, async () => {
@@ -207,26 +208,103 @@ function loadWorkersForMonth(c: Context<Env>, period: string): Promise<KpiWorker
   });
 }
 
-/** A worker's payslip status for the month, or null when none exists yet. */
-async function payslipStatusFor(c: Context<Env>, workerId: string, period: string): Promise<string | null> {
+/**
+ * "After attendance" for a worker's card: the payout × days worked ÷ working
+ * days, the rule the payslip applies (kpi-allowance.ts prorateKpiPayoutSen).
+ * Uses the month's payslip when one exists (its own working / absent days);
+ * otherwise the figure is worked out when the payslip is made.
+ */
+async function afterAttendanceFor(
+  c: Context<Env>,
+  workerId: string,
+  period: string,
+  earnedSen: number,
+): Promise<{ workingDays: number; absentDays: number; amountSen: number; payslipStatus: string } | null> {
   try {
     const row = await c.var.DB.prepare(
-      `SELECT status FROM payslips WHERE employeeId = ? AND period = ? AND status <> 'DRAFT' LIMIT 1`,
+      `SELECT status, workingDays, absentDays FROM payslips WHERE employeeId = ? AND period = ? LIMIT 1`,
     )
       .bind(workerId, period)
-      .first<{ status: string }>();
-    return row?.status ?? null;
+      .first<{ status: string; workingDays: number; absentDays: number }>();
+    if (!row) return null;
+    const att = { workingDays: Number(row.workingDays) || 0, absentDays: Number(row.absentDays) || 0 };
+    return { ...att, amountSen: prorateKpiPayoutSen(earnedSen, att), payslipStatus: String(row.status ?? "") };
   } catch {
     return null;
   }
 }
 
-/** Why a settled payout is RM 0, in plain words, or null when it pays. */
-function zeroPayReason(p: { mode: string; earnedSen: number; band: unknown; amountSen: number }): string | null {
-  if (p.earnedSen > 0) return null;
-  if (p.mode !== "MONTHLY_CASH") return "Score only: no monthly bonus set";
-  if (!p.band) return "Score below the lowest band";
-  return "No bonus amount set";
+/** The request's org, or the default org when the caller set none. */
+function orgIdOrDefault(c: Context<Env>): string {
+  const v = (c as unknown as { get: (k: string) => unknown }).get("orgId");
+  return typeof v === "string" && v ? v : DEFAULT_ORG_ID;
+}
+
+/** A worker row as payroll holds it (payslips.ts / labour-projection.ts / worker.ts). */
+export interface PayrollWorkerRef {
+  id: string;
+  name?: string | null;
+  empNo?: string | null;
+  departmentCode?: string | null;
+  joinDate?: string | null;
+  resignedAt?: string | null;
+  status?: string | null;
+}
+
+/**
+ * Each worker's KPI payout for the month, in sen, BEFORE attendance — for
+ * payroll (owner 2026-12-02: 「不要 settle，跟效率 allowance 一样自动」).
+ *
+ * Called while the payslip is generated (and for the projected estimate, the
+ * labour projection and the worker's own live estimate), exactly where the
+ * efficiency allowance is resolved; the caller pro-rates it with the same
+ * attendance (prorateKpiPayoutSen). Derived every time, never stored first,
+ * so a regenerate cannot pay it twice.
+ *
+ * Only workers who carry a KPI (their own row or their department's) are
+ * computed; with no worker KPI anywhere this is one read and returns an empty
+ * map, so payroll for everyone else is unchanged. Office accounts are never
+ * here: payroll passes workers only.
+ */
+export async function workerKpiPayoutsForPayroll(
+  c: Context<Env>,
+  period: string,
+  workers: PayrollWorkerRef[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  let holders: Set<string>;
+  try {
+    // Worker / department subjects exist only for the default org (workers
+    // have no org_id), so this read needs no org of its own.
+    const res = await c.var.DB.prepare(
+      `SELECT DISTINCT userId AS "subjectId" FROM kpi_assignments
+        WHERE isActive = TRUE AND (userId LIKE 'worker:%' OR userId LIKE 'dept:%')`,
+    ).all<{ subjectId: string }>();
+    holders = new Set((res.results ?? []).map((r) => String(r.subjectId)));
+  } catch {
+    return out; // no KPI tables yet: nobody carries a KPI
+  }
+  if (holders.size === 0) return out;
+  // Payroll may run without a request org (the onboarding hook, tests).
+  if (!(c as unknown as { get: (k: string) => unknown }).get("orgId")) {
+    (c as unknown as { set: (k: string, v: unknown) => void }).set("orgId", orgIdOrDefault(c));
+  }
+  await ensureKpiTables(c.var.DB);
+  const depts = await departmentNames(c);
+  for (const w of workers) {
+    const code = String(w.departmentCode ?? "");
+    if (!holders.has(workerSubjectId(w.id)) && !(code && holders.has(deptSubjectId(code)))) continue;
+    const kw = toKpiWorker(
+      {
+        id: w.id, name: w.name ?? null, empNo: w.empNo ?? null, departmentCode: code || null,
+        joinDate: w.joinDate ?? null, resignedAt: w.resignedAt ?? null, status: w.status ?? null,
+      },
+      depts,
+    );
+    const card = await buildCard(c, workerSubjectId(w.id), "WORKER", period, kw);
+    if (card.payout.earnedSen > 0) out.set(w.id, card.payout.earnedSen);
+  }
+  return out;
 }
 
 /** One worker by id, whatever their status (a past month stays viewable). */
@@ -338,38 +416,6 @@ interface CardLine {
   scoreParts?: { late: number; early: number; urgent: number };
   /** Delivery KPI only: one line per part, its orders, % and points. */
   breakdown?: string[];
-}
-
-/** A worker month's frozen payout, or null when the month is not settled. */
-async function loadSettlement(
-  c: Context<Env>,
-  subjectId: string,
-  period: string,
-): Promise<{ settings: PayoutSettings; payoutSen: number; settledAt: string | null } | null> {
-  const row = await c.var.DB.prepare(
-    `SELECT payout_mode AS "mode", payout_amount_sen AS "amountSen", payout_bands AS "bands",
-            payout_sen AS "payoutSen", settled_at AS "settledAt"
-       FROM kpi_settlements WHERE org_id = ? AND subject_id = ? AND period = ?`,
-  )
-    .bind(getOrgId(c), subjectId, period)
-    .first<{ mode: string; amountSen: number; bands: string | null; payoutSen: number; settledAt: string | null }>();
-  if (!row) return null;
-  let bands = DEFAULT_PAYOUT_BANDS;
-  try {
-    const parsed = row.bands ? JSON.parse(row.bands) : null;
-    if (Array.isArray(parsed) && parsed.length) bands = parsed;
-  } catch {
-    /* keep the default */
-  }
-  return {
-    settings: {
-      mode: row.mode === "MONTHLY_CASH" ? "MONTHLY_CASH" : "SCORE_ONLY",
-      amountSen: Number(row.amountSen) || 0,
-      bands,
-    },
-    payoutSen: Math.round(Number(row.payoutSen) || 0),
-    settledAt: row.settledAt ? String(row.settledAt) : null,
-  };
 }
 
 /**
@@ -496,12 +542,7 @@ async function buildCard(
   // person can be held to.
   //
   // Assigning nothing still shows an empty card rather than every default.
-  //
-  // A worker's SETTLED month is driven off its kpi_periods rows instead: a
-  // department rule switched off after settling must not empty a month that
-  // has already been paid on (office cards keep the original behaviour).
-  const workerSettled = Boolean(worker) && isLocked;
-  const offered = (workerSettled ? lockedRows.map((r) => String(r.kpiKey)) : [...assigned.keys()])
+  const offered = [...assigned.keys()]
     .map((k) => kpiByKey(k))
     .filter((d): d is KpiDef => Boolean(d))
     .map((d) => withRules(d, rules.get(d.key)));
@@ -509,6 +550,7 @@ async function buildCard(
 
   for (const def of offered) {
     const a = assigned.get(def.key);
+    if (!a) continue;
 
     // A settled month keeps what it was settled on: taking someone off a KPI
     // later must not change a score that was already agreed.
@@ -529,9 +571,6 @@ async function buildCard(
       });
       continue;
     }
-    // Office cards only ever offer assigned keys, so `a` exists there; a
-    // worker's settled month is served above even without one.
-    if (!a) continue;
     if (a.isActive === false) continue;
 
     if (!def.available) {
@@ -598,15 +637,11 @@ async function buildCard(
   const score = raw;
   const gateFailed = false;
 
-  // A worker's settled month pays what was frozen when it was settled — the
-  // same figure the payslip's KPI allowance reads (kpi-allowance.ts).
-  const settlement = workerSettled ? await loadSettlement(c, userId, period) : null;
-  const workerPayout = worker && !settlement ? await loadWorkerPayout(c, userId, worker) : null;
-  const payout = settlement
-    ? settlement.settings
-    : workerPayout
-      ? workerPayout.settings
-      : await loadPayout(c, userId);
+  // A worker's bonus: their own settings, else their department's (owner
+  // 2026-12-01). Office cards read their own row exactly as before.
+  const workerPayout = worker ? await loadWorkerPayout(c, userId, worker) : null;
+  const payout = workerPayout ? workerPayout.settings : await loadPayout(c, userId);
+  const earnedSen = payoutSen(score, payout);
 
   return {
     period,
@@ -615,9 +650,11 @@ async function buildCard(
     ...(worker
       ? {
           subjectType: "WORKER" as const,
-          settledAt: settlement?.settledAt ?? null,
-          // Where the bonus settings came from (settled months: frozen).
-          payoutSource: settlement ? ("SETTLED" as const) : (workerPayout?.source ?? "DEFAULT"),
+          // Where the bonus settings came from.
+          payoutSource: workerPayout?.source ?? "DEFAULT",
+          // The pay itself follows the efficiency allowance: × days worked ÷
+          // working days, paid automatically in the payslip's Allowance line.
+          afterAttendance: await afterAttendanceFor(c, worker.id, period, earnedSen),
           worker: {
             id: worker.id,
             name: worker.name,
@@ -632,7 +669,7 @@ async function buildCard(
       ...payout,
       // What this month's score is worth. SCORE_ONLY always pays 0 here — the
       // score still exists, it is simply settled elsewhere at year end.
-      earnedSen: settlement ? settlement.payoutSen : payoutSen(score, payout),
+      earnedSen,
       // The rung the score landed on, so the card can say "60% band" rather
       // than leaving the person to work out why 75 did not pay 75%.
       band: bandFor(score, payout.bands),
@@ -1319,197 +1356,6 @@ app.get("/people", async (c) => {
     });
   }
   return c.json({ success: true, period, data: out });
-});
-
-// ---- Settle a worker month (pays the KPI allowance) -------------------------
-//
-// Owner 2026-12-01: a worker's KPI payout reaches the payslip ONLY for a
-// settled month. Nothing settled a month before this, so the payslip would
-// otherwise never pay. Settling freezes the month: each line goes to
-// kpi_periods with locked_at (the card then serves it verbatim) and the payout
-// to kpi_settlements (what the payslip reads).
-//
-//   POST /api/kpi/settle         { period, subjectIds?: ["worker:W1", …] }
-//        No subjectIds = every active worker carrying a KPI that month.
-//        A month already settled for someone is left exactly as it is.
-//   POST /api/kpi/settle/reopen  { period, subjectId }
-//        Only while that worker's payslip for the month is still DRAFT (or
-//        not generated). Regenerate the payslip afterwards.
-//
-// Factory employees only: office accounts are not on worker payslips, and
-// leaving office cards un-settleable keeps their behaviour unchanged.
-
-/** The month just finished or earlier; a running month cannot be settled. */
-function settleablePeriod(period: string): boolean {
-  return /^\d{4}-(0[1-9]|1[0-2])$/.test(period) && period < todayYmdMY().slice(0, 7);
-}
-
-app.post("/settle", async (c) => {
-  const denied = requireSuperAdmin(c);
-  if (denied) return denied;
-  await ensureKpiTables(c.var.DB);
-  let body: { period?: string; subjectIds?: string[] };
-  try {
-    body = (await c.req.json()) as typeof body;
-  } catch {
-    return c.json({ success: false, error: "Invalid JSON body" }, 400);
-  }
-  const period = String(body.period ?? "");
-  if (!settleablePeriod(period)) {
-    return c.json({ success: false, error: "Only a finished month can be settled" }, 400);
-  }
-  if (!workerSubjectsAllowed(getOrgId(c))) {
-    return c.json({ success: false, error: "Factory employees are not available for this company" }, 400);
-  }
-  const orgId = getOrgId(c);
-  const actor = ctxGet(c, "userId");
-
-  // Who: the named workers (refused outright if one cannot be settled), or
-  // everyone on that month's payroll (those who cannot are skipped and listed).
-  const named = Array.isArray(body.subjectIds) && body.subjectIds.length > 0;
-  let targets: KpiWorker[];
-  if (named) {
-    targets = [];
-    for (const raw of body.subjectIds ?? []) {
-      const s = parseSubjectId(raw);
-      if (!s || s.type !== "worker") {
-        return c.json({ success: false, error: `Only factory employees can be settled: ${raw}` }, 400);
-      }
-      const w = await loadWorker(c, s.workerId);
-      if (!w) return c.json({ success: false, error: `Unknown worker: ${s.workerId}` }, 404);
-      targets.push(w);
-    }
-  } else {
-    targets = await loadWorkersForMonth(c, period);
-  }
-
-  const settled: Array<{ subjectId: string; name: string; score: number | null; payoutSen: number }> = [];
-  // Settled at RM 0, with the reason, so a missing bonus setting is caught now.
-  const zeroPay: Array<{ subjectId: string; name: string; reason: string }> = [];
-  // Not settled, and why (approved payslip, not on that month's payroll).
-  const blocked: Array<{ subjectId: string; name: string; reason: string }> = [];
-  let skipped = 0;
-  for (const w of targets) {
-    const subjectId = workerSubjectId(w.id);
-    // B3: only someone on that month's payroll can be paid for it.
-    if (!payrollEligibleInMonth(w, period)) {
-      const reason = `Not employed in ${period}`;
-      if (named) return c.json({ success: false, error: `${w.name}: ${reason.toLowerCase()}` }, 400);
-      blocked.push({ subjectId, name: w.name, reason });
-      continue;
-    }
-    // B2: an approved / paid payslip can no longer take the KPI allowance.
-    const slipStatus = await payslipStatusFor(c, w.id, period);
-    if (slipStatus) {
-      const reason = `The ${period} payslip is already ${slipStatus.toLowerCase()}; un-approve it first`;
-      if (named) return c.json({ success: false, error: `${w.name}: ${reason}` }, 400);
-      blocked.push({ subjectId, name: w.name, reason });
-      continue;
-    }
-    const card = await buildCard(c, subjectId, "WORKER", period, w);
-    // Already settled, or nothing to settle: leave it alone.
-    if (card.locked || card.lines.length === 0) {
-      skipped += 1;
-      continue;
-    }
-    const stmts = card.lines.map((l) =>
-      c.var.DB.prepare(
-        `INSERT INTO kpi_periods
-           (id, user_id, period, kpi_key, target, weight, actual, attainment, points, detail, locked_at, org_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)
-         ON CONFLICT (user_id, period, kpi_key) DO UPDATE
-           SET target = EXCLUDED.target, weight = EXCLUDED.weight, actual = EXCLUDED.actual,
-               attainment = EXCLUDED.attainment, points = EXCLUDED.points,
-               detail = EXCLUDED.detail, locked_at = EXCLUDED.locked_at`,
-      ).bind(
-        `kpip_${subjectId}_${period}_${l.key}`,
-        subjectId, period, l.key, l.target, l.weight,
-        l.actual, l.attainment, l.points, l.evidence, orgId,
-      ),
-    );
-    stmts.push(
-      c.var.DB.prepare(
-        `INSERT INTO kpi_settlements
-           (subject_id, period, org_id, score, payout_mode, payout_amount_sen, payout_bands, payout_sen, settled_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (org_id, subject_id, period) DO NOTHING`,
-      ).bind(
-        subjectId, period, orgId, card.score,
-        card.payout.mode, card.payout.amountSen, JSON.stringify(card.payout.bands),
-        card.payout.earnedSen, actor,
-      ),
-    );
-    // A DRAFT payslip already generated for the month takes the amount at once
-    // (only if it carries none yet), so it matches what a regenerate gives.
-    // KPI allowance is outside the statutory figures, so gross and net simply
-    // rise by it.
-    if (card.payout.earnedSen > 0) {
-      await ensureKpiAllowanceColumn(c.var.DB);
-      stmts.push(
-        c.var.DB.prepare(
-          `UPDATE payslips
-              SET allowancesSen = allowancesSen + ?, grossPaySen = grossPaySen + ?,
-                  netPaySen = netPaySen + ?, kpi_allowance_sen = ?
-            WHERE employeeId = ? AND period = ? AND status = 'DRAFT' AND kpi_allowance_sen = 0`,
-        ).bind(card.payout.earnedSen, card.payout.earnedSen, card.payout.earnedSen, card.payout.earnedSen, w.id, period),
-      );
-    }
-    // One worker's lines, payout and draft payslip land together or not at all.
-    await c.var.DB.batch(stmts);
-    settled.push({ subjectId, name: w.name, score: card.score, payoutSen: card.payout.earnedSen });
-    const why = zeroPayReason({ ...card.payout, earnedSen: card.payout.earnedSen });
-    if (why) zeroPay.push({ subjectId, name: w.name, reason: why });
-  }
-  return c.json({ success: true, period, settled, skipped, zeroPay, blocked });
-});
-
-app.post("/settle/reopen", async (c) => {
-  const denied = requireSuperAdmin(c);
-  if (denied) return denied;
-  await ensureKpiTables(c.var.DB);
-  let body: { period?: string; subjectId?: string };
-  try {
-    body = (await c.req.json()) as typeof body;
-  } catch {
-    return c.json({ success: false, error: "Invalid JSON body" }, 400);
-  }
-  const period = String(body.period ?? "");
-  const s = parseSubjectId(body.subjectId);
-  if (!/^\d{4}-\d{2}$/.test(period) || !s || s.type !== "worker") {
-    return c.json({ success: false, error: "period and a factory employee are required" }, 400);
-  }
-  const bad = await rejectBadSubject(c, s.id);
-  if (bad) return bad;
-  // A payslip that has been approved or paid has already paid this amount.
-  const slip = await c.var.DB.prepare(
-    `SELECT status FROM payslips WHERE employeeId = ? AND period = ? AND status <> 'DRAFT' LIMIT 1`,
-  )
-    .bind(s.workerId, period)
-    .first<{ status: string }>();
-  if (slip) {
-    return c.json(
-      { success: false, error: `The ${period} payslip is already ${slip.status.toLowerCase()}. Un-approve it first.` },
-      400,
-    );
-  }
-  const orgId = getOrgId(c);
-  await ensureKpiAllowanceColumn(c.var.DB);
-  await c.var.DB.batch([
-    c.var.DB.prepare(`DELETE FROM kpi_periods WHERE user_id = ? AND period = ? AND org_id = ?`).bind(s.id, period, orgId),
-    c.var.DB.prepare(`DELETE FROM kpi_settlements WHERE subject_id = ? AND period = ? AND org_id = ?`).bind(s.id, period, orgId),
-    // B5: the DRAFT payslip gives the KPI allowance back in the same step, so
-    // approving it without a regenerate can never pay an unsettled month.
-    // Every right-hand side reads the OLD row, so the subtraction is exact.
-    c.var.DB.prepare(
-      `UPDATE payslips
-          SET allowancesSen = allowancesSen - kpi_allowance_sen,
-              grossPaySen = grossPaySen - kpi_allowance_sen,
-              netPaySen = netPaySen - kpi_allowance_sen,
-              kpi_allowance_sen = 0
-        WHERE employeeId = ? AND period = ? AND status = 'DRAFT' AND kpi_allowance_sen <> 0`,
-    ).bind(s.workerId, period),
-  ]);
-  return c.json({ success: true, reopened: s.id, period, note: "The KPI allowance was taken off the draft payslip" });
 });
 
 // ---- People: factory employees ---------------------------------------------

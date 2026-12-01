@@ -345,7 +345,6 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
-<<<<<<< HEAD
 ## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
 
 Ask: fix the mobile QA audit Batches 1–4 (Phase 1 H1, H2, H3, M1, M2, M3, M5; Phase 2 D-H1, D-H2, D-H3, D-M1). The owner finishes every page first, then commits and opens the PR(s) himself.
@@ -362,32 +361,15 @@ State: uncommitted on the branch, nothing pushed, not deployed.
 10. 🔵 The rest (owner 2026-12-01 "finish the rest"): D-M3 invoice link (BUG-651); D-M2 server-stamped POD photos + server-stamped "captured by" (BUG-652); D-M4 earlier POD attempts shown (BUG-653); D-M6 stale-status guard on the phone (BUG-654); M4 Add item in SO edit (BUG-655); polish 7 status history names the real user (BUG-656); SO polish 1/2/4/5/6 (BUG-657); DO polish 1/2/4 (BUG-658).
 11. 🔵 Owner 2026-12-01: nothing floats over a detail page — SO and DO status actions are rows in the header ⋯ sheet.
 12. ⚪ Not done, owner's call: feature gaps (Clone, Edit Prices, Export, Reverse status, Cancel DO…); server PO status stuck at PENDING; DO default tab; desktop Packing List count; a server-side DO version check.
-=======
-## 🔵 KPIs for factory employees, by department (owner 2026-12-01, feat/worker-kpi)
 
-Ask: 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」 — assign KPIs like the office ones to factory employees (`workers`), organised by department. Admin side only: Super Admin sets and views them on the KPI page. The worker portal gets NO KPI view (「worker portal 不需要多 KPI, 他们的就是 allowance 已经有了」).
-<<<<<<< HEAD
-State: building on `feat/worker-kpi`; PR to `main` needs owner approval before merge.
-1. 🔵 Factory employees (active, grouped by department) in the Card dropdown, People tab and "Set bonus & bands".
-2. 🔵 Assign a KPI to a whole department (current and future workers) or to one worker; per-worker overrides.
-3. 🔵 Worker metrics: personal production efficiency, attendance, quality (QC fails + approved penalties), supervisor rating. Payout bands in sen like office.
-4. 🔵 Same engine: worker subject = `worker:<id>` in the existing `user_id` column, department = `dept:<CODE>`; `/api/kpi/me` unchanged and users-only; office card unchanged (regression tests).
-5. ⚪ Docs: `docs/features/worker-kpi.md`, CODEBASE-MAP KPI row; screenshots in `docs/screenshots/worker-kpi/`.
->>>>>>> 018d55a36 (feat(kpi): factory employees as KPI subjects, assignable by department)
-=======
-State: built on `feat/worker-kpi`, PR to `main` open, **owner approval needed before merge**. Not deployed. Details: `docs/features/worker-kpi.md`.
-1. 🔵 Factory employees (active, grouped by department) in the Card dropdown, People tab (separate Factory table) and "Set bonus & bands".
-2. 🔵 Assign a KPI to a whole department (live rule: current and future workers) or to one worker; worker's own row overrides, inactive own row excludes ("Remove for this worker" on the card).
-3. 🔵 Worker metrics: personal production efficiency (allowance figure), attendance (punches vs working days), quality (WIP QC fails on own job cards + approved penalties), supervisor rating. Payout bands in sen like office.
-4. 🔵 Same engine: subject `worker:<id>` / `dept:<CODE>` in the existing `user_id` column, no schema change; `/api/kpi/me` unchanged; office output deep-equal to `main` (one-off check) + regression test.
-5. 🔵 Tests `tests/kpi-worker-subjects.test.mjs`; screenshots (demo data) `docs/screenshots/worker-kpi/`; CODEBASE-MAP KPI rows updated.
-<<<<<<< HEAD
-6. ⚪ After owner approval, merge and deploy: open one real worker's card on prod and check attendance and efficiency against the Attendance page and the allowance figure.
->>>>>>> d2ca8e32d (feat(kpi): factory employees on the KPI page, assign by department)
-=======
-6. 🔵 Owner decisions 2026-12-01 (same PR): a worker's KPI payout pays automatically on the payslip as "KPI allowance" (non-statutory, after `calcStatutory`, like the efficiency allowance), only for a SETTLED month; new Settle / Reopen step on the KPI page (`kpi_settlements`), `payslips.kpi_allowance_sen`; both allowances stand; workers only. Tests `tests/kpi-allowance-payslip.test.mjs`; payslip screenshots `desktop-5` / `phone-5`.
-7. ⚪ After owner approval, merge and deploy: settle one real finished month for one worker, regenerate that worker's DRAFT payslip, and check the KPI allowance line, gross and unchanged EPF/SOCSO/EIS/PCB; check attendance and efficiency on the card against the Attendance page and the allowance figure.
->>>>>>> 4279bf278 (feat(kpi): settled worker KPI payout pays on the payslip as "KPI allowance")
+## 🔵 KPIs for factory employees, by department (owner 2026-12-01 / 2026-12-02, feat/worker-kpi, PR #1675)
+
+Ask: 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」, then 2026-12-02 「那些 worker portal 的人我选不到啊」 and 「我做给 chee 的 我也要做给 ann」: pick factory workers (e.g. ANN, Fabric Sewing) in the KPI Library "Who carries them" list, give them Department efficiency (scoped to a department) and Set bonus & bands exactly like Chee. Payout pays AUTOMATICALLY on the payslip like the efficiency allowance (「不要 settle，跟效率 allowance 一样自动」), pro-rated by days worked, inside the Allowance line. The worker portal gets no KPI card. #1681 (Employees dept-allowance fields) stays open but parked.
+State: rebased on `main`, reworking (no settle step). PR #1675, owner approval needed before merge. Not deployed. Details: `docs/features/worker-kpi.md`.
+1. 🔵 Library "Who carries them": factory workers grouped by department under the office accounts, plus a one-click whole-department row; Department efficiency assignable to workers with a department scope.
+2. 🔵 Payslip: KPI payout (worker's or inherited department bonus × band for the month's score) × days worked ÷ working days, non-statutory, after `calcStatutory`; worker card shows "Earns this month" and "After attendance … paid in Allowance"; My Pay shows a "KPI allowance" row. Settle / Reopen removed.
+3. 🔵 Named test: ANN, Fabric Sewing, Department efficiency ≥ 100%, RM 300, 24 of 26 days → RM 276.92.
+4. ⚪ Screenshots (ANN / Fabric Sewing demo data), docs, gates.
 
 ## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
 

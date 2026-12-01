@@ -30,7 +30,8 @@ import {
   monthBounds,
 } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
-import { ensureKpiAllowanceColumn, loadSettledKpiAllowanceSen } from "../lib/kpi-allowance";
+import { ensureKpiAllowanceColumn, prorateKpiPayoutSen } from "../lib/kpi-allowance";
+import { workerKpiPayoutsForPayroll } from "./kpi";
 import {
   // DEFAULT_PAY_RULES is deliberately NOT imported any more: it used to be
   // calcStatutory's default `rates` argument, and a defaulted rate set is how a
@@ -884,10 +885,10 @@ app.get("/projected", async (c) => {
   const penaltySenByWorker = await loadPeriodPenaltySen(c.var.DB, period);
   await syncScannedPieceRecords(c.var.DB, period);
   const pieceSenByWorker = await loadPeriodPieceSen(c.var.DB, period);
-  // Settled KPI payout per worker (owner 2026-12-01): 0 for any month not
-  // settled on the KPI page. Read, never accumulated, so a regenerate pays
-  // the same amount once (src/api/lib/kpi-allowance.ts).
-  const kpiSenByWorker = await loadSettledKpiAllowanceSen(c.var.DB, period); // workers are default-org only
+  // Worker KPI payout before attendance (owner 2026-12-02: automatic, like
+  // the efficiency allowance). Derived now, never accumulated, so a
+  // regenerate pays it once (kpi.ts workerKpiPayoutsForPayroll).
+  const kpiPayoutByWorker = await workerKpiPayoutsForPayroll(c, period, activeWorkers);
 
   // Month-cumulative efficiency per worker (job_cards production minutes ÷
   // production-dept working hours) — drives the efficiency allowance below.
@@ -988,7 +989,10 @@ app.get("/projected", async (c) => {
     const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
     // KPI allowance: non-statutory like the efficiency allowance. It joins the
     // allowances bucket, which is added to gross AFTER calcStatutory below.
-    const kpiSen = kpiSenByWorker.get(worker.id) ?? 0;
+    const kpiSen = prorateKpiPayoutSen(kpiPayoutByWorker.get(worker.id) ?? 0, {
+      workingDays: worker.workingDaysPerMonth,
+      absentDays: labor.payroll.absentDays,
+    });
     const allowances = efficiencyAllowance + leadershipAllowance + pieceSen + kpiSen;
     const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
     const stat = calcStatutory(
@@ -1346,10 +1350,10 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
     const penaltySenByWorker = await loadPeriodPenaltySen(c.var.DB, period);
     await syncScannedPieceRecords(c.var.DB, period);
     const pieceSenByWorker = await loadPeriodPieceSen(c.var.DB, period);
-    // Settled KPI payout per worker (owner 2026-12-01): 0 for any month not
-    // settled on the KPI page. Read, never accumulated, so a regenerate pays
-    // the same amount once (src/api/lib/kpi-allowance.ts).
-    const kpiSenByWorker = await loadSettledKpiAllowanceSen(c.var.DB, period); // workers are default-org only
+    // Worker KPI payout before attendance (owner 2026-12-02: automatic, like
+    // the efficiency allowance). Derived now, never accumulated, so a
+    // regenerate pays it once (kpi.ts workerKpiPayoutsForPayroll).
+    const kpiPayoutByWorker = await workerKpiPayoutsForPayroll(c, period, activeWorkers);
 
     // Month-cumulative efficiency per worker — the basis for the efficiency
     // allowance written into each generated payslip's allowancesSen.
@@ -1453,7 +1457,10 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
       const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
       // KPI allowance: non-statutory like the efficiency allowance. It joins the
       // allowances bucket, which is added to gross AFTER calcStatutory below.
-      const kpiSen = kpiSenByWorker.get(worker.id) ?? 0;
+      const kpiSen = prorateKpiPayoutSen(kpiPayoutByWorker.get(worker.id) ?? 0, {
+        workingDays: worker.workingDaysPerMonth,
+        absentDays: labor.payroll.absentDays,
+      });
       const allowances = efficiencyAllowance + leadershipAllowance + pieceSen + kpiSen;
       // Statutory deductions computed on the month's effective monthly salary
       // (= the worker's salary, day-weighted if it changed mid-month).

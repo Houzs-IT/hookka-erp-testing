@@ -1,40 +1,26 @@
 // ---------------------------------------------------------------------------
 // kpi-allowance.ts — a factory employee's KPI payout, on their payslip.
 //
-// Owner 2026-12-01 (PR #1675): the worker's KPI payout flows AUTOMATICALLY
-// into the payslip as its own line, "KPI allowance", exactly like the
-// efficiency allowance:
+// Owner 2026-12-01 / 2026-12-02 (PR #1675): the worker's KPI payout pays
+// AUTOMATICALLY when the payslip is generated, exactly like the efficiency
+// allowance (「不要 settle，跟效率 allowance 一样自动」):
 //
-//   - a PURE non-statutory bonus, added to gross AFTER calcStatutory, so it
-//     never moves EPF / SOCSO / EIS / PCB (the statutory basis in payslips.ts
-//     is labor.payroll.grossSen, which excludes every allowance);
-//   - paid ONLY for a SETTLED KPI month: the amount is read from
-//     kpi_settlements, the snapshot written when Super Admin settles the month
-//     on the KPI page. An open month has no row and pays 0;
-//   - DERIVED, never accumulated: every generate / regenerate reads the same
-//     settled figure, so regenerating a payslip cannot pay it twice;
-//   - both allowances stand: the efficiency allowance is untouched, and a
-//     production-efficiency KPI on the card also pays through here (owner:
-//     no dedupe);
-//   - workers only: the subject is "worker:<id>" (a worker covered by a
-//     department rule is settled under their own id). Office accounts are not
-//     on worker payslips.
-//
-// It rides INSIDE payslips.allowances_sen (so gross, net and every total that
-// reads allowances stay right), with kpi_allowance_sen saying how much of it
-// is KPI, the same arrangement piece wages use (outsource-piece.ts).
+//   - amount = the worker's bonus settings (their own, else their
+//     department's) × the band their month score reaches — the same
+//     "Earns this month" figure the KPI card shows (kpi.ts
+//     workerKpiPayoutsForPayroll);
+//   - pro-rated by days worked with the SAME attendance the efficiency
+//     allowance uses: × (workingDaysPerMonth − absentDays) ÷ workingDaysPerMonth;
+//   - a non-statutory bonus in the payslip's allowance bucket, added to gross
+//     AFTER calcStatutory, so EPF / SOCSO / EIS / PCB never move;
+//   - derived at generation time, never accumulated, so a regenerate pays it
+//     once. payslips.kpi_allowance_sen keeps the KPI share of allowances_sen
+//     for the screens that show it as its own line;
+//   - both allowances stand: the efficiency allowance is untouched.
 // ---------------------------------------------------------------------------
-import { DEFAULT_ORG_ID } from "./tenant";
-import { WORKER_SUBJECT_PREFIX } from "./kpi-subjects";
 
 interface DbLike {
-  prepare(sql: string): {
-    bind(...args: unknown[]): {
-      all<T = unknown>(): Promise<{ results?: T[] }>;
-      run(): Promise<unknown>;
-    };
-    run(): Promise<unknown>;
-  };
+  prepare(sql: string): { run(): Promise<unknown> };
 }
 
 /** Runtime self-apply for the payslip column (migrations are inert on deploy). */
@@ -56,37 +42,22 @@ export function _resetKpiAllowanceColumnMemoForTests(): void {
 }
 
 /**
- * workers.id → settled KPI payout in sen, for one month.
+ * The KPI payout after attendance, in sen.
  *
- * Only settled months have a row, so an open month returns an empty map and
- * every worker's KPI allowance is 0. A database where nobody has ever settled
- * a month has no kpi_settlements table yet; that reads as "nothing settled".
+ * The efficiency allowance's own proration (efficiency-allowance.ts): the
+ * payslip's absent days come off the working days; no attendance passed (the
+ * live estimate) = the full amount; zero working days = the full amount.
+ * Owner's example: RM 300 at 24 of 26 days = 30000 × 24 ÷ 26 = 27692 sen.
  */
-export async function loadSettledKpiAllowanceSen(
-  db: DbLike,
-  period: string,
-  orgId: string = DEFAULT_ORG_ID,
-): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  let rows: Array<{ subjectId: string; payoutSen: number | string | null }> = [];
-  try {
-    const res = await db
-      .prepare(
-        `SELECT subject_id AS "subjectId", payout_sen AS "payoutSen"
-           FROM kpi_settlements
-          WHERE org_id = ? AND period = ? AND subject_id LIKE 'worker:%'`,
-      )
-      .bind(orgId, period)
-      .all<{ subjectId: string; payoutSen: number | string | null }>();
-    rows = res.results ?? [];
-  } catch {
-    return out;
-  }
-  for (const r of rows) {
-    const id = String(r.subjectId ?? "");
-    if (!id.startsWith(WORKER_SUBJECT_PREFIX)) continue;
-    const sen = Math.round(Number(r.payoutSen) || 0);
-    if (sen > 0) out.set(id.slice(WORKER_SUBJECT_PREFIX.length), sen);
-  }
-  return out;
+export function prorateKpiPayoutSen(
+  earnedSen: number,
+  attendance?: { workingDays: number; absentDays: number },
+): number {
+  const amount = Math.max(0, Math.round(Number(earnedSen) || 0));
+  if (amount === 0 || !attendance) return amount;
+  const workingDays = Math.max(0, Math.round(Number(attendance.workingDays) || 0));
+  const absentDays = Math.max(0, Math.round(Number(attendance.absentDays) || 0));
+  if (workingDays <= 0) return amount;
+  const worked = Math.max(0, workingDays - absentDays);
+  return Math.round((amount * worked) / workingDays);
 }
