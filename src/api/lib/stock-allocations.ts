@@ -297,12 +297,45 @@ export function allocatableFromDept(dept: string | null): boolean {
   return at >= need;
 }
 
+/**
+ * The build spec beyond the product code (which already carries model + size).
+ * Owner 2026-11-30: a stock piece may only go to a line whose spec matches on
+ * ALL of these; a blank matches only a blank.
+ */
+export type LineSpec = {
+  fabricCode?: string | null;
+  gapInches?: number | null;
+  divanHeightInches?: number | null;
+  legHeightInches?: number | null;
+  specialOrder?: string | null;
+};
+
+const SPEC_KEYS = [
+  "fabricCode",
+  "gapInches",
+  "divanHeightInches",
+  "legHeightInches",
+  "specialOrder",
+] as const;
+
+const specValue = (v: unknown): string =>
+  v === null || v === undefined ? "" : String(v).trim().toUpperCase();
+
+export function specMatches(a: LineSpec, b: LineSpec): boolean {
+  return SPEC_KEYS.every((k) => specValue(a[k]) === specValue(b[k]));
+}
+
 export type AllocatablePO = {
   id: string;
   poNo: string | null;
   productCode: string;
   quantity: number;
   stockOriginSoId: string;
+  /** Filled by loadAllocatablePOs only. */
+  spec?: LineSpec;
+  rackingNumber?: string | null;
+  completedDate?: string | null;
+  createdAt?: string | null;
   /**
    * FALSE for a piece still on the floor. The pool offers both now, finished
    * first, so a caller that must not promise unfinished goods can still tell
@@ -349,7 +382,9 @@ export async function loadAllocatablePOs(
   const res = await db
     .prepare(
       `SELECT id, poNo, product_code, quantity, stock_origin_so_id,
-              status, current_department
+              status, current_department, fabric_code, gap_inches,
+              divan_height_inches, leg_height_inches, special_order,
+              racking_number, completed_date, created_at
          FROM production_orders
         WHERE is_stock = TRUE
           AND stock_origin_so_id IS NOT NULL
@@ -371,6 +406,14 @@ export async function loadAllocatablePOs(
       stock_origin_so_id?: string; stockOriginSoId?: string;
       status?: string | null;
       current_department?: string | null; currentDepartment?: string | null;
+      fabric_code?: string | null; fabricCode?: string | null;
+      gap_inches?: number | null; gapInches?: number | null;
+      divan_height_inches?: number | null; divanHeightInches?: number | null;
+      leg_height_inches?: number | null; legHeightInches?: number | null;
+      special_order?: string | null; specialOrder?: string | null;
+      racking_number?: string | null; rackingNumber?: string | null;
+      completed_date?: string | null; completedDate?: string | null;
+      created_at?: string | null; createdAt?: string | null;
     }>();
   return (res.results ?? [])
     .map((r) => {
@@ -382,6 +425,16 @@ export async function loadAllocatablePOs(
         productCode: (r.productCode ?? r.product_code) ?? "",
         quantity: Number(r.quantity ?? 0),
         stockOriginSoId: (r.stockOriginSoId ?? r.stock_origin_so_id) ?? "",
+        spec: {
+          fabricCode: r.fabricCode ?? r.fabric_code ?? null,
+          gapInches: r.gapInches ?? r.gap_inches ?? null,
+          divanHeightInches: r.divanHeightInches ?? r.divan_height_inches ?? null,
+          legHeightInches: r.legHeightInches ?? r.leg_height_inches ?? null,
+          specialOrder: r.specialOrder ?? r.special_order ?? null,
+        },
+        rackingNumber: r.rackingNumber ?? r.racking_number ?? null,
+        completedDate: r.completedDate ?? r.completed_date ?? null,
+        createdAt: r.createdAt ?? r.created_at ?? null,
         isFinished,
         currentDepartment: isFinished
           ? null
@@ -399,6 +452,56 @@ export async function loadAllocatablePOs(
     // whatever order the rows arrive in. `sort` is stable, so the oldest-first
     // tie-break the query applied inside each half survives untouched.
     .sort((a, b) => Number(b.isFinished) - Number(a.isFinished));
+}
+
+export type StockMatchLine = LineSpec & {
+  id: string;
+  lineNo?: number | null;
+  productCode?: string | null;
+  productName?: string | null;
+  quantity?: number | null;
+};
+
+export type StockMatch = {
+  soItemId: string;
+  lineNo: number | null;
+  productCode: string;
+  productName: string | null;
+  quantity: number;
+  candidates: AllocatablePO[];
+};
+
+/**
+ * Per order line, the free stock production orders that could fill it: same
+ * product code (model + size) AND same spec on every LineSpec field, and no
+ * larger than the line (a whole order is never split). Lines with no match are
+ * left out. Read-only; feeds the confirm modal.
+ */
+export async function loadStockMatches(
+  db: D1Database,
+  lines: StockMatchLine[],
+): Promise<StockMatch[]> {
+  const pool = new Map<string, AllocatablePO[]>();
+  const out: StockMatch[] = [];
+  for (const line of lines) {
+    const code = line.productCode ?? "";
+    const qty = Number(line.quantity) || 0;
+    if (!code || qty < 1) continue;
+    if (!pool.has(code)) pool.set(code, await loadAllocatablePOs(db, code));
+    const candidates = (pool.get(code) ?? []).filter(
+      (p) => p.quantity <= qty && specMatches(line, p.spec ?? {}),
+    );
+    if (candidates.length === 0) continue;
+    out.push({
+      soItemId: line.id,
+      lineNo: line.lineNo ?? null,
+      productCode: code,
+      productName: line.productName ?? null,
+      quantity: qty,
+      candidates,
+    });
+  }
+  return out;
 }
 
 export type OwnerTarget = {
@@ -527,6 +630,13 @@ export type AutoAllocationLine = {
   soItemId?: string | null;
   soLineNo?: number | null;
   quantity: number;
+  /** When given, only stock with this exact spec is taken. */
+  spec?: LineSpec;
+  /**
+   * When given, only these stock production orders may be taken: the ones a
+   * person checked as usable in the confirm modal. An empty list takes none.
+   */
+  pickedPoIds?: string[];
 };
 
 export type AutoAllocationPlan = {
@@ -625,8 +735,15 @@ export async function planAutoAllocation(
     // A manual decision wins: a product this order already holds from stock is
     // left exactly as the operator set it.
     if (heldCodes.has(line.productCode)) continue;
+    // The person looked and took nothing for this line.
+    if (line.pickedPoIds && line.pickedPoIds.length === 0) continue;
 
-    const candidates = pool.get(line.productCode) ?? [];
+    const all = pool.get(line.productCode) ?? [];
+    const candidates = all.filter(
+      (p) =>
+        (!line.spec || specMatches(line.spec, p.spec ?? {})) &&
+        (!line.pickedPoIds || line.pickedPoIds.includes(p.id)),
+    );
     const oversized = candidates[0]?.quantity ?? 0;
     const taken: AllocatablePO[] = [];
     let got = 0;
@@ -640,6 +757,9 @@ export async function planAutoAllocation(
       taken.push(next);
       got += next.quantity;
     }
+    // `candidates` is a filtered copy: spend the shared pool down too, so a
+    // later line of the same product cannot take the same orders.
+    pool.set(line.productCode, all.filter((p) => !taken.includes(p)));
     if (taken.length === 0) {
       // A9: "the loser is told." Losing a race is INVISIBLE from here — once
       // another order has taken the pieces they stop being offered, so an
@@ -699,7 +819,9 @@ export async function planAutoAllocation(
           sourcePoId: po.id,
           actor,
           occurredAt,
-          reason: "Auto-allocated on order confirmation",
+          reason: line.pickedPoIds
+            ? "Checked usable and taken from stock on order confirmation"
+            : "Auto-allocated on order confirmation",
           orgId,
         }),
       );

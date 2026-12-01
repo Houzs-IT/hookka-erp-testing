@@ -1936,6 +1936,23 @@ function CreateSalesOrderPage() {
           // Switch loading copy from "Creating..." to "Confirming..." so the
           // user sees both phases of the chained call.
           setPendingStatus("CONFIRMING");
+          // Owner 2026-11-30: exact-spec stock exists -> the user chooses it in
+          // the Confirm modal on the detail page, so do not confirm here.
+          const stock = await fetch(
+            `/api/stock-allocations/matches?salesOrderId=${encodeURIComponent(newId)}`,
+          )
+            .then((r) => (r.ok ? (r.json() as Promise<{ data?: unknown[] }>) : null))
+            .catch(() => null);
+          if (stock?.data?.length) {
+            setSaving(false);
+            clearFormDraft(draftKey);
+            toast.info(
+              "Existing stock matches this order. It is saved as a draft: press Confirm Order to check the stock and confirm.",
+            );
+            navGuard.allowNext();
+            navigate(`${basePath}/${newId}`);
+            return res;
+          }
           const confirmRes = await fetch(`/api/sales-orders/${newId}/confirm`, {
             method: "POST",
             headers: {
