@@ -381,8 +381,13 @@ State: built on `feat/worker-kpi`, PR to `main` open, **owner approval needed be
 3. 🔵 Worker metrics: personal production efficiency (allowance figure), attendance (punches vs working days), quality (WIP QC fails on own job cards + approved penalties), supervisor rating. Payout bands in sen like office.
 4. 🔵 Same engine: subject `worker:<id>` / `dept:<CODE>` in the existing `user_id` column, no schema change; `/api/kpi/me` unchanged; office output deep-equal to `main` (one-off check) + regression test.
 5. 🔵 Tests `tests/kpi-worker-subjects.test.mjs`; screenshots (demo data) `docs/screenshots/worker-kpi/`; CODEBASE-MAP KPI rows updated.
+<<<<<<< HEAD
 6. ⚪ After owner approval, merge and deploy: open one real worker's card on prod and check attendance and efficiency against the Attendance page and the allowance figure.
 >>>>>>> d2ca8e32d (feat(kpi): factory employees on the KPI page, assign by department)
+=======
+6. 🔵 Owner decisions 2026-12-01 (same PR): a worker's KPI payout pays automatically on the payslip as "KPI allowance" (non-statutory, after `calcStatutory`, like the efficiency allowance), only for a SETTLED month; new Settle / Reopen step on the KPI page (`kpi_settlements`), `payslips.kpi_allowance_sen`; both allowances stand; workers only. Tests `tests/kpi-allowance-payslip.test.mjs`; payslip screenshots `desktop-5` / `phone-5`.
+7. ⚪ After owner approval, merge and deploy: settle one real finished month for one worker, regenerate that worker's DRAFT payslip, and check the KPI allowance line, gross and unchanged EPF/SOCSO/EIS/PCB; check attendance and efficiency on the card against the Attendance page and the allowance figure.
+>>>>>>> 4279bf278 (feat(kpi): settled worker KPI payout pays on the payslip as "KPI allowance")
 
 ## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
 

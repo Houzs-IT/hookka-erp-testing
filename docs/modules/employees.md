@@ -69,23 +69,23 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12016` | 9-tab admin host (default export, at file tail) |
+| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12024` | 9-tab admin host (default export, at file tail) |
 | `WorkingHoursTab` | `src/pages/employees.tsx:1028` | Tab 1 — flat working-hours grid |
 | `EmployeeMasterTab` | `src/pages/employees.tsx:2507` | Tab 2 — worker master + salary |
-| `EfficiencyOverviewTab` | `src/pages/employees.tsx:3997` | Tab 3 — efficiency overview |
+| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4005` | Tab 3 — efficiency overview |
 | `DepartmentLaborTab` | `src/pages/employees.tsx:4609` | Dept labor cost breakdown |
 | `EmployeeDetailTab` | `src/pages/employees.tsx:5514` | Tab 4 — guard-unmounted detail |
 | `PayrollTab` | `src/pages/employees.tsx:6930` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8827` | Tab 5b — labor cost + DepartmentsManager |
-| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10630 / 11775` | Leave + attendance tabs |
+| `LaborCostTab` | `src/pages/employees.tsx:8837` | Tab 5b — labor cost + DepartmentsManager |
+| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10638 / 11783` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:587` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:438 / 412` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |
 | `countPublicHolidaysInMonth` | `src/lib/labor-engine.ts:109` | Holiday count for both divisors |
 | `computeAttendanceDayDetail` | `src/lib/labor-engine.ts:328` | Per-day absence/OT day-type detail |
 | `laborRatePerMinuteSen` | `src/lib/costing.ts:73` | Per-minute rate for product/BOM costing |
-| `computeMonthlyLabor` call sites | `src/api/routes/payslips.ts:924 / 1339` | Projected (all) + generate (per worker) |
-| `calcStatutory` / `buildDayDetailForPeriod` | `src/api/routes/payslips.ts:328 / 541` | EPF/SOCSO/EIS/PCB + per-day detail |
+| `computeMonthlyLabor` call sites | `src/api/routes/payslips.ts:936 / 1415` | Projected (all) + generate (per worker) |
+| `calcStatutory` / `buildDayDetailForPeriod` | `src/api/routes/payslips.ts:338 / 548` | EPF/SOCSO/EIS/PCB + per-day detail |
 | `WorkerPenaltyTab` | `src/components/worker-penalty-tab.tsx:153` | Worker Penalty tab (DEV-22) — list, editor, detail drawer |
 | `OutsourcePieceTab` | `src/components/outsource-piece-tab.tsx:126` | Outsource tab (HK-0130) — rates, import, wages report |
 | `payrollPeriodForApproval` / `findPenaltyDrift` / `postPenaltiesForPeriod` | `src/api/lib/worker-penalties.ts:303 / 449 / 502` | Penalty payroll month, approval drift guard, posting on payroll approval |

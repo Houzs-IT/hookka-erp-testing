@@ -101,6 +101,57 @@ No manual fallback was needed for attendance or quality: the data already exists
 Payout and bonus bands are the office mechanism unchanged (`kpi_user_settings` keyed by
 `worker:<id>`, integer sen, pot × band % or flat amount per rung).
 
+## KPI payout on the payslip: "KPI allowance"
+
+Owner decisions 2026-12-01 (same PR):
+
+1. **Automatic payslip line.** A worker's KPI payout goes onto their payslip as its own line,
+   **KPI allowance**, exactly like the efficiency allowance: a pure non-statutory bonus added to
+   gross **after** `calcStatutory`. EPF / SOCSO / EIS / PCB are computed on
+   `labor.payroll.grossSen` (basic earned + OT), which excludes every allowance, so they are
+   identical with or without it. Amount = the worker's KPI payout for the month (bands,
+   integer sen). It is **not** pro-rated by absence: attendance is already one of the KPIs.
+2. **Only a settled month pays.** Nothing ever locked a KPI month before this (no code wrote
+   `kpi_periods`), so a **Settle** step was added (below). An open month has no settlement and
+   pays 0, on the projected estimate and on the generated payslip alike (no live KPI estimate is
+   shown anywhere). Regenerating a payslip is idempotent: the amount is read from the settlement
+   every time, never added to a previous figure.
+3. **Both allowances stand.** The efficiency allowance is unchanged; a production-efficiency KPI
+   on the card also pays through the KPI allowance. No dedupe (owner's call).
+4. **Workers only.** Settlements exist only for `worker:<id>` subjects (a worker covered by a
+   department rule is settled under their own id). Office accounts are not on worker payslips
+   and cannot be settled, so the office card is unchanged.
+
+### Settling a month
+
+- **KPI page → People → Factory employees → "Settle <month>"** settles every active worker who
+  carries a KPI that month; a worker's card has **"Settle <month>: pay on the payslip"** for
+  one person. Only a finished month can be settled (the server refuses the running month).
+- Settling writes each card line to `kpi_periods` with `locked_at` (the card is then served
+  verbatim) and one row to **`kpi_settlements`** (new table, self-applied in
+  `ensure-kpi-tables.ts`): score, payout mode, pot, bands and **`payout_sen`**. The payslip reads
+  `payout_sen` and nothing else, so changing the ladder, a target or a rating afterwards cannot
+  move a settled month. Settling twice changes nothing.
+- **Reopen** (on the worker's card) clears the settlement, only while that worker's payslip for
+  the month is still DRAFT or not generated; regenerate the payslip afterwards.
+- A settled worker card shows "Settled · pays RM X as KPI allowance on the <month> payslip".
+
+### Where it shows
+
+| Place | What |
+| --- | --- |
+| `payslips.kpi_allowance_sen` | new column (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`, awaited in `generatePayslipsForPeriod` before the INSERT). The amount also rides inside `allowances_sen`, so gross, net and every total stay right (same arrangement as piece wages). |
+| Payroll (desktop), expanded row | "KPI allowance" line; "Allowances" shows the rest |
+| Printed payslip (office print and worker phone, `generatePayslipHTML`) | "KPI allowance" earnings row; "Allowance" shows the rest |
+| Office phone payslip detail | "KPI allowance" row |
+| Worker portal, finished months | "KPI allowance" row on the stored payslip (no KPI card in the portal). The running month's live estimate has no KPI line because an open month pays 0. |
+| Labour cost projection | adds the same settled amount |
+
+Code: `src/api/lib/kpi-allowance.ts` (`loadSettledKpiAllowanceSen`, `ensureKpiAllowanceColumn`),
+`POST /api/kpi/settle`, `POST /api/kpi/settle/reopen`. Tests: `tests/kpi-allowance-payslip.test.mjs`.
+Screenshots: `desktop-5-payslip-kpi-allowance.png`, `phone-5-payslip-kpi-allowance.png` (the real
+`generatePayslipHTML` with a demo slip, `scripts/demo/worker-kpi-payslip.mjs`).
+
 ## API (all Super Admin)
 
 | Route | Purpose |
@@ -109,6 +160,8 @@ Payout and bonus bands are the office mechanism unchanged (`kpi_user_settings` k
 | `GET /api/kpi/workers/:id` | one worker's card (`:id` with or without the `worker:` prefix) |
 | `GET /api/kpi/people/workers?period=` | every active worker's score, by department (separate from `/people` so the office list is unchanged and loads first) |
 | `PUT /api/kpi/kpi/:kpiKey/assignees` | now also accepts `worker:<id>` and `dept:<CODE>`; returns `appliesTo` when a department is in the body |
+| `POST /api/kpi/settle` | `{ period, subjectIds? }` settle a finished month for named workers or every active worker with KPIs |
+| `POST /api/kpi/settle/reopen` | `{ period, subjectId }` undo a settlement while the payslip is still a draft |
 
 ## Limitations (read before relying on it)
 
@@ -130,6 +183,12 @@ Payout and bonus bands are the office mechanism unchanged (`kpi_user_settings` k
 6. **Workers are default-org only** (no `org_id` on `workers`).
 7. The quality penalty (20 points per incident) is fixed in the catalogue, not editable from the
    Library.
-8. Not verified against the live database: the screenshots use demo data through the real route
+8. **The KPI allowance is treated as non-statutory, by the owner's decision**, the same way the
+   efficiency allowance is. Whether a performance bonus should attract EPF / PCB is a payroll
+   compliance question for the owner and the accountant; the code follows the instruction.
+9. A worker's settled payout is paid on the payslip of the **same month** it was settled for, so
+   a month must be settled before that month's payslip is generated (or the payslip regenerated
+   after settling, while it is still a draft).
+10. Not verified against the live database: the screenshots use demo data through the real route
    code. After merge and deploy, check one real worker's card (attendance counts against the
    Attendance page, efficiency against the allowance figure) before paying on it.

@@ -30,6 +30,7 @@ import {
   monthBounds,
 } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
+import { ensureKpiAllowanceColumn, loadSettledKpiAllowanceSen } from "../lib/kpi-allowance";
 import {
   // DEFAULT_PAY_RULES is deliberately NOT imported any more: it used to be
   // calcStatutory's default `rates` argument, and a defaulted rate set is how a
@@ -191,6 +192,10 @@ type PayslipRow = {
   // How much of allowancesSen is outsource piece wages (HK-0130).
   pieceWagesSen?: number | null;
   piece_wages_sen?: number | null;
+  // How much of allowancesSen is the settled KPI payout (worker KPIs, owner
+  // 2026-12-01). Self-applied by ensureKpiAllowanceColumn.
+  kpiAllowanceSen?: number | null;
+  kpi_allowance_sen?: number | null;
   bankAccount: string;
   paymentMethod: string | null;
   bankName: string | null;
@@ -245,6 +250,7 @@ function rowToPayslip(r: PayslipRow) {
     penaltyDeductionSen:
       Number(r.penaltyDeductionSen ?? r.penalty_deduction_sen ?? 0) || 0,
     pieceWagesSen: Number(r.pieceWagesSen ?? r.piece_wages_sen ?? 0) || 0,
+    kpiAllowanceSen: Number(r.kpiAllowanceSen ?? r.kpi_allowance_sen ?? 0) || 0,
     bankAccount: r.bankAccount,
     paymentMethod: normalizePaymentMethod(r.paymentMethod),
     bankName: r.bankName ?? "",
@@ -878,6 +884,10 @@ app.get("/projected", async (c) => {
   const penaltySenByWorker = await loadPeriodPenaltySen(c.var.DB, period);
   await syncScannedPieceRecords(c.var.DB, period);
   const pieceSenByWorker = await loadPeriodPieceSen(c.var.DB, period);
+  // Settled KPI payout per worker (owner 2026-12-01): 0 for any month not
+  // settled on the KPI page. Read, never accumulated, so a regenerate pays
+  // the same amount once (src/api/lib/kpi-allowance.ts).
+  const kpiSenByWorker = await loadSettledKpiAllowanceSen(c.var.DB, period); // workers are default-org only
 
   // Month-cumulative efficiency per worker (job_cards production minutes ÷
   // production-dept working hours) — drives the efficiency allowance below.
@@ -976,7 +986,10 @@ app.get("/projected", async (c) => {
       absentDays: labor.payroll.absentDays,
     });
     const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
-    const allowances = efficiencyAllowance + leadershipAllowance + pieceSen;
+    // KPI allowance: non-statutory like the efficiency allowance. It joins the
+    // allowances bucket, which is added to gross AFTER calcStatutory below.
+    const kpiSen = kpiSenByWorker.get(worker.id) ?? 0;
+    const allowances = efficiencyAllowance + leadershipAllowance + pieceSen + kpiSen;
     const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
     const stat = calcStatutory(
       effectiveSalarySen,
@@ -1051,6 +1064,7 @@ app.get("/projected", async (c) => {
       advanceDeductionSen: advanceSen,
       penaltyDeductionSen: penaltySen,
       pieceWagesSen: pieceSen,
+      kpiAllowanceSen: kpiSen,
       bankAccount: worker.bankAccount ?? "",
       paymentMethod: normalizePaymentMethod(worker.paymentMethod),
       bankName: worker.bankName ?? "",
@@ -1119,6 +1133,8 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
   // SELECT reads the three tax-profile columns. Migration 0229 is inert until
   // this runs.
   await ensurePayrollTaxColumns(c.var.DB);
+  // The INSERT below binds payslips.kpi_allowance_sen (worker KPIs, 2026-12-01).
+  await ensureKpiAllowanceColumn(c.var.DB);
   try {
     const { period, regenerate } = body;
     const onlyWorkerIds = Array.isArray(body.onlyWorkerIds)
@@ -1330,6 +1346,10 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
     const penaltySenByWorker = await loadPeriodPenaltySen(c.var.DB, period);
     await syncScannedPieceRecords(c.var.DB, period);
     const pieceSenByWorker = await loadPeriodPieceSen(c.var.DB, period);
+    // Settled KPI payout per worker (owner 2026-12-01): 0 for any month not
+    // settled on the KPI page. Read, never accumulated, so a regenerate pays
+    // the same amount once (src/api/lib/kpi-allowance.ts).
+    const kpiSenByWorker = await loadSettledKpiAllowanceSen(c.var.DB, period); // workers are default-org only
 
     // Month-cumulative efficiency per worker — the basis for the efficiency
     // allowance written into each generated payslip's allowancesSen.
@@ -1431,7 +1451,10 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
         absentDays: labor.payroll.absentDays,
       });
       const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
-      const allowances = efficiencyAllowance + leadershipAllowance + pieceSen;
+      // KPI allowance: non-statutory like the efficiency allowance. It joins the
+      // allowances bucket, which is added to gross AFTER calcStatutory below.
+      const kpiSen = kpiSenByWorker.get(worker.id) ?? 0;
+      const allowances = efficiencyAllowance + leadershipAllowance + pieceSen + kpiSen;
       // Statutory deductions computed on the month's effective monthly salary
       // (= the worker's salary, day-weighted if it changed mid-month).
       const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
@@ -1512,6 +1535,7 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
            socsoEmployeeSen, socsoEmployerSen, eisEmployeeSen, eisEmployerSen, pcbSen,
            pcb_status,
            totalDeductionsSen, netPaySen, advance_deduction_sen, penalty_deduction_sen, piece_wages_sen,
+           kpi_allowance_sen,
            bankAccount, paymentMethod, bankName, status
          ) VALUES (
            ?, ?, ?, ?, ?, ?,
@@ -1522,6 +1546,7 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
            ?, ?, ?, ?, ?,
            ?,
            ?, ?, ?, ?, ?,
+           ?,
            ?, ?, ?, 'DRAFT'
          )`,
       )
@@ -1561,6 +1586,7 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
           advanceSen,
           penaltySen,
           pieceSen,
+          kpiSen,
           bankAccount,
           paymentMethod,
           bankName,

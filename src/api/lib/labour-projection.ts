@@ -28,6 +28,7 @@ import {
   monthBounds,
 } from "./efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "./leadership-allowance";
+import { loadSettledKpiAllowanceSen } from "./kpi-allowance";
 import { resolvePayRulesAsOf } from "../../lib/pay-rules";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { calcStatutory } from "../routes/payslips";
@@ -191,6 +192,9 @@ export async function projectedPayslipsForMonth(
 
   const effBounds = monthBounds(period);
   const effByWorker = await computeMonthlyEfficiencyByWorker(db, effBounds.start, effBounds.end);
+  // Settled KPI payout (worker KPIs, 2026-12-01) — the same figure the payslip
+  // adds; 0 for a month not yet settled, which a running month never is.
+  const kpiSenByWorker = await loadSettledKpiAllowanceSen(db, period);
 
   const periodLastIso = periodEndYmd;
   const out: ProjectedPayslip[] = [];
@@ -254,7 +258,8 @@ export async function projectedPayslipsForMonth(
         worker.efficiencyThresholdPct,
         attendanceForAllowances,
       ) +
-      resolveLeadershipAllowanceSen(worker.leadershipAllowanceSen, attendanceForAllowances);
+      resolveLeadershipAllowanceSen(worker.leadershipAllowanceSen, attendanceForAllowances) +
+      (kpiSenByWorker.get(worker.id) ?? 0);
 
     // Employer statutory only — pcbEnabled:false keeps the PCB engine (and
     // its YTD context) entirely out of a cost projection.

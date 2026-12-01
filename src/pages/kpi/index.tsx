@@ -55,6 +55,8 @@ type CardData = {
   /** Factory employee cards only (owner 2026-12-01). */
   subjectType?: "WORKER";
   worker?: { id: string; name: string; empNo: string; departmentCode: string; departmentName: string };
+  /** Worker cards: when the month was settled (it then pays on the payslip). */
+  settledAt?: string | null;
   rawScore: number | null; score: number | null;
   gateFailed: boolean; gateCap: number;
   weightMeasured: number; weightUnbuilt: number;
@@ -95,6 +97,7 @@ type PersonRow = {
   kpiCount: number; score: number | null; gateFailed: boolean;
   prevPeriod: string; prevScore: number | null; delta: number | null;
   subjectType?: "WORKER"; group?: string; departmentName?: string; empNo?: string;
+  settled?: boolean; earnedSen?: number;
 };
 /** A factory employee as the KPI page lists them: id is "worker:<workers.id>". */
 type WorkerOpt = {
@@ -469,6 +472,57 @@ export default function KpiPage() {
     });
     const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
     if (!r.ok || !j.success) setPayMsg(j.error || "Could not remove it");
+    invalidateCachePrefix("/api/kpi");
+  };
+
+  // Settling a finished month freezes it and is what puts the KPI payout on
+  // the worker's payslip as "KPI allowance" (owner 2026-12-01). A running
+  // month cannot be settled; the server refuses it too.
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const periodFinished = period < thisMonth;
+  const [settleMsg, setSettleMsg] = useState<string | null>(null);
+  const settle = async (subjectIds?: string[]) => {
+    const who = subjectIds ? cardUserName : "every factory employee who carries a KPI";
+    const ok = await confirm({
+      title: `Settle ${period}?`,
+      message: `This freezes ${period} for ${who}. Their KPI payout is then paid on the ${period} payslip as "KPI allowance" (regenerate the payslip if it is already drafted). It can be reopened only while that payslip is still a draft.`,
+      confirmLabel: "Settle",
+    });
+    if (!ok) return;
+    setSettleMsg(null);
+    const r = await fetch("/api/kpi/settle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ period, subjectIds }),
+    });
+    const j = (await r.json().catch(() => ({}))) as {
+      success?: boolean; error?: string; settled?: Array<{ payoutSen: number }>; skipped?: number;
+    };
+    if (!r.ok || !j.success) setSettleMsg(j.error || "Could not settle");
+    else {
+      const total = (j.settled ?? []).reduce((sum, x) => sum + x.payoutSen, 0);
+      setSettleMsg(
+        `Settled ${(j.settled ?? []).length} worker(s), KPI allowance RM ${(total / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })} in total` +
+          (j.skipped ? ` · ${j.skipped} already settled or without KPIs` : "") + ".",
+      );
+    }
+    invalidateCachePrefix("/api/kpi");
+  };
+  const reopen = async () => {
+    const ok = await confirm({
+      title: `Reopen ${period}?`,
+      message: `${cardUserName}'s ${period} goes back to live figures and the KPI allowance comes off. Regenerate the ${period} payslip afterwards.`,
+      confirmLabel: "Reopen",
+      danger: true,
+    });
+    if (!ok) return;
+    const r = await fetch("/api/kpi/settle/reopen", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ period, subjectId: viewUserId }),
+    });
+    const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    setSettleMsg(!r.ok || !j.success ? j.error || "Could not reopen" : `Reopened ${period}. Regenerate the payslip.`);
     invalidateCachePrefix("/api/kpi");
   };
 
@@ -1057,8 +1111,24 @@ export default function KpiPage() {
       {isSuperAdmin && tab === "people" && (
         <Card className="bg-white rounded-xl overflow-hidden">
           <div className="px-4 py-2.5 border-b border-[#E2DDD8]">
-            <p className="text-sm font-bold">Factory employees</p>
-            <p className="text-[11px] text-[#9CA3AF]">active workers by department · click a row to open their card</p>
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+              <div>
+                <p className="text-sm font-bold">Factory employees</p>
+                <p className="text-[11px] text-[#9CA3AF]">active workers by department · click a row to open their card</p>
+              </div>
+              {periodFinished ? (
+                <button
+                  type="button"
+                  onClick={() => settle()}
+                  className="rounded-md bg-[#6B5C32] px-3 py-1.5 text-[11.5px] font-semibold text-white"
+                >
+                  Settle {period}
+                </button>
+              ) : (
+                <span className="text-[11px] text-[#9CA3AF]">{period} is still running: it can be settled once the month is over</span>
+              )}
+            </div>
+            {settleMsg && <p className="mt-1 text-[11px] text-[#5A5550]">{settleMsg}</p>}
           </div>
           {workerPeopleLoading && !workerPeopleResp ? (
             <Skeleton height={180} />
@@ -1291,10 +1361,37 @@ export default function KpiPage() {
           ) : (
             <>
               {card.worker && (
-                <p className="text-[12px] text-[#5A5550]">
-                  <b className="text-[#1F1D1B]">{card.worker.name}</b>
-                  {card.worker.empNo && <> · {card.worker.empNo}</>} · Factory · {card.worker.departmentName || "No department"}
-                </p>
+                <div className="flex items-center gap-2 flex-wrap text-[12px] text-[#5A5550]">
+                  <span>
+                    <b className="text-[#1F1D1B]">{card.worker.name}</b>
+                    {card.worker.empNo && <> · {card.worker.empNo}</>} · Factory · {card.worker.departmentName || "No department"}
+                  </span>
+                  {card.locked ? (
+                    <>
+                      <span className="rounded border border-[#BFD9AE] bg-[#F2F7EE] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#3B6D11]">
+                        Settled · pays RM {((card.payout?.earnedSen ?? 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })} as KPI allowance on the {card.period} payslip
+                      </span>
+                      {isSuperAdmin && (
+                        <button type="button" onClick={reopen} className="text-[11px] text-[#9A3A2D] underline decoration-dotted">
+                          Reopen
+                        </button>
+                      )}
+                    </>
+                  ) : periodFinished ? (
+                    isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => settle([viewUserId])}
+                        className="rounded-md border border-[#6B5C32] px-2.5 py-1 text-[11px] font-semibold text-[#6B5C32]"
+                      >
+                        Settle {card.period}: pay on the payslip
+                      </button>
+                    )
+                  ) : (
+                    <span className="text-[11px] text-[#9CA3AF]">Live month: nothing is paid until it is settled</span>
+                  )}
+                  {settleMsg && <span className="text-[11px] text-[#5A5550]">{settleMsg}</span>}
+                </div>
               )}
               <Card className="bg-white rounded-xl">
                 <CardContent className="p-5 flex items-center gap-6 flex-wrap">
@@ -1602,6 +1699,11 @@ function FactoryPersonRow({ p, header, onOpen }: { p: PersonRow; header: string;
       <tr onClick={onOpen} className="border-b border-[#F0ECE6] last:border-0 cursor-pointer hover:bg-[#FBF8F2]">
         <td className="px-4 py-2.5">
           <b>{p.name}</b> {p.empNo && <span className="text-[#9CA3AF]">· {p.empNo}</span>}
+          {p.settled && (
+            <span className="ml-1.5 rounded border border-[#BFD9AE] bg-[#F2F7EE] px-1.5 text-[10px] font-semibold text-[#3B6D11]">
+              settled{(p.earnedSen ?? 0) > 0 ? ` · RM ${((p.earnedSen ?? 0) / 100).toLocaleString("en-MY", { minimumFractionDigits: 2 })}` : ""}
+            </span>
+          )}
         </td>
         <td className="px-3 py-2.5 text-right text-[#9CA3AF] tabular-nums">{p.kpiCount}</td>
         <td className="px-3 py-2.5 text-right tabular-nums text-[#9CA3AF]">

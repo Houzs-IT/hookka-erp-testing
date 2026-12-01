@@ -92,6 +92,7 @@ type PayData = {
     advanceDeductionSen?: number;
     advanceDays?: Array<{ date: string; amountSen: number; note: string }>;
     pieceWagesSen?: number;
+    kpiAllowanceSen?: number;
     status?: string;
   }>;
 };
@@ -151,6 +152,7 @@ function asPayslipRow(v: unknown): PayslipRow | null {
           .filter((d) => d.date)
       : [],
     pieceWagesSen: asNumber(v.pieceWagesSen) ?? 0,
+    kpiAllowanceSen: asNumber(v.kpiAllowanceSen) ?? 0,
     status: asString(v.status) ?? undefined,
   };
 }
@@ -648,6 +650,12 @@ function CurrentMonthBreakdown({
   );
 }
 
+/** The KPI share of a stored allowance, trusted only when it fits inside it. */
+const kpiShareSen = (slip: { allowancesSen?: number; kpiAllowanceSen?: number }) =>
+  (slip.kpiAllowanceSen ?? 0) > 0 && (slip.kpiAllowanceSen ?? 0) <= (slip.allowancesSen ?? 0)
+    ? (slip.kpiAllowanceSen ?? 0)
+    : 0;
+
 // A finalised (generated) payslip for a past month — the locked-in figures.
 function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
   return (
@@ -683,11 +691,15 @@ function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
           />
         ) : null}
         <Row label={t("pay.basicEarned")} value={rm(slip.basicSen)} />
-        {slip.allowancesSen ? (
+        {kpiShareSen(slip) > 0 ? (
+          <Row label={t("pay.kpiAllowance")} value={rm(kpiShareSen(slip))} />
+        ) : null}
+        {(slip.allowancesSen ?? 0) - kpiShareSen(slip) > 0 ? (
           // Combined efficiency + leadership allowance (payslip's single
           // allowancesSen bucket — see generate-payslip-pdf.ts), so this row
-          // uses the generic label, not the efficiency-only one above.
-          <Row label={t("pay.allowance")} value={rm(slip.allowancesSen)} />
+          // uses the generic label, not the efficiency-only one above. The KPI
+          // allowance inside the bucket has its own row just above.
+          <Row label={t("pay.allowance")} value={rm((slip.allowancesSen ?? 0) - kpiShareSen(slip))} />
         ) : null}
         {slip.overtimeSen ? (
           <Row

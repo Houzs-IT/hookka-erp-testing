@@ -2188,6 +2188,8 @@ type PayslipRow = {
   advance_deduction_sen?: number | null;
   pieceWagesSen?: number | null;
   piece_wages_sen?: number | null;
+  kpiAllowanceSen?: number | null;
+  kpi_allowance_sen?: number | null;
   status?: string | null;
 };
 
@@ -2395,6 +2397,10 @@ app.get("/payslips", async (c) => {
     advanceDeductionSen: Number(r.advanceDeductionSen ?? r.advance_deduction_sen ?? 0) || 0,
     advanceDays: advancesByPeriod.get(r.period) ?? [],
     pieceWagesSen: Number(r.pieceWagesSen ?? r.piece_wages_sen ?? 0) || 0,
+    // The settled KPI payout inside allowancesSen (2026-12-01), shown as its
+    // own line. The running month's live estimate has none: a KPI month pays
+    // only once it is settled, which a running month never is.
+    kpiAllowanceSen: Number(r.kpiAllowanceSen ?? r.kpi_allowance_sen ?? 0) || 0,
     // DRAFT until the office approves it; the per-day card tags it Estimate.
     status: r.status ?? null,
   }));
@@ -2873,6 +2879,8 @@ app.get("/payslip/:period", async (c) => {
       otPHAmount: num("otPhAmtSen"),
       totalOT: num("totalOtSen"),
       allowances: num("allowancesSen"),
+      // The settled KPI payout inside allowances, printed on its own line.
+      kpiAllowanceSen: Number(row.kpiAllowanceSen ?? row.kpi_allowance_sen ?? 0) || 0,
       grossPay: num("grossPaySen"),
       epfEmployee: num("epfEmployeeSen"),
       epfEmployer: num("epfEmployerSen"),
