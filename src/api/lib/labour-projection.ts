@@ -28,6 +28,14 @@ import {
   monthBounds,
 } from "./efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "./leadership-allowance";
+import {
+  deptAllowanceConfig,
+  hasDeptAllowance,
+  loadDeptEfficiencyByCode,
+  resolveDeptEfficiencyAllowanceSen,
+} from "./dept-efficiency-allowance";
+import { ensurePaymentColumns } from "./payment-columns";
+import { DEFAULT_ORG_ID } from "./tenant";
 import { resolvePayRulesAsOf } from "../../lib/pay-rules";
 import { loadPayRuleVersions } from "./pay-rules-store";
 import { calcStatutory } from "../routes/payslips";
@@ -81,6 +89,8 @@ type ProjWorkerRow = {
   efficiencyAllowanceSen: number | null;
   efficiencyThresholdPct: number | null;
   leadershipAllowanceSen: number | null;
+  deptEfficiencyAllowanceSen?: number | null;
+  deptEfficiencyThresholdPct?: number | null;
   payMode: string | null;
   dailyRateSen: number | null;
 };
@@ -111,10 +121,12 @@ export async function projectedPayslipsForMonth(
 ): Promise<ProjectedPayslip[]> {
   if (!/^\d{4}-\d{2}$/.test(period)) return [];
   const [pYear, pMonth] = period.split("-").map(Number);
+  // The SELECT below reads the department efficiency allowance columns.
+  await ensurePaymentColumns(db);
 
   const wres = await db
     .prepare(
-      "SELECT id, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
+      "SELECT id, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, deptEfficiencyAllowanceSen, deptEfficiencyThresholdPct, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
     )
     .bind(`${period}-%`)
     .all<ProjWorkerRow>();
@@ -191,6 +203,10 @@ export async function projectedPayslipsForMonth(
 
   const effBounds = monthBounds(period);
   const effByWorker = await computeMonthlyEfficiencyByWorker(db, effBounds.start, effBounds.end);
+  // Department efficiency allowance — same as payslips.ts (read only if set).
+  const deptEffByCode = workers.some((w) => hasDeptAllowance(w))
+    ? await loadDeptEfficiencyByCode(db, DEFAULT_ORG_ID, period)
+    : new Map<string, number | null>();
 
   const periodLastIso = periodEndYmd;
   const out: ProjectedPayslip[] = [];
@@ -254,7 +270,13 @@ export async function projectedPayslipsForMonth(
         worker.efficiencyThresholdPct,
         attendanceForAllowances,
       ) +
-      resolveLeadershipAllowanceSen(worker.leadershipAllowanceSen, attendanceForAllowances);
+      resolveLeadershipAllowanceSen(worker.leadershipAllowanceSen, attendanceForAllowances) +
+      resolveDeptEfficiencyAllowanceSen(
+        deptEffByCode.get(worker.departmentCode ?? ""),
+        deptAllowanceConfig(worker).allowanceSen,
+        deptAllowanceConfig(worker).thresholdPct,
+        attendanceForAllowances,
+      );
 
     // Employer statutory only — pcbEnabled:false keeps the PCB engine (and
     // its YTD context) entirely out of a cost projection.

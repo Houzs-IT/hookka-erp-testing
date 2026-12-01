@@ -48,11 +48,20 @@ const STMT = /SELECT\s+([A-Za-z0-9_,\s]+?)\s+FROM\s+([a-z_][a-z0-9_]*)/gi;
 test("every SELECTed column exists on the table it is read from", () => {
   const bad = [];
   const seen = new Set();
+  // A column a route self-applies (`ALTER TABLE t ADD COLUMN IF NOT EXISTS c`,
+  // the repo's prescribed path to prod) exists by the time it is read, though
+  // the prod snapshot predates it. Same rule as the customers check below.
+  const selfApplied = {};
+  for (const file of walk("src/api")) {
+    for (const [, t, col] of readFileSync(file, "utf8").matchAll(/ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)/gi)) {
+      (selfApplied[t.toLowerCase()] ??= []).push(col);
+    }
+  }
   for (const file of walk("src/api")) {
     const src = readFileSync(file, "utf8");
     for (const m of src.matchAll(STMT)) {
       const table = m[2].toLowerCase();
-      const known = SCHEMA[table];
+      const known = SCHEMA[table] && [...SCHEMA[table], ...(selfApplied[table] ?? [])];
       if (!known) continue; // CTE, alias, temp table, or a table not in prod
       const cols = m[1]
         .split(",")

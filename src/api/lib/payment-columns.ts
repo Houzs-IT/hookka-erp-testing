@@ -48,6 +48,10 @@ export async function ensurePaymentColumns(db: EnsureDbLike): Promise<void> {
     // get no personal efficiency and no efficiency allowance, and production
     // efficiency leaves them out. Defaults false, so nobody changes until ticked.
     "ALTER TABLE workers ADD COLUMN IF NOT EXISTS is_helper BOOLEAN NOT NULL DEFAULT FALSE",
+    // Department efficiency allowance (owner 2026-12-01,
+    // dept-efficiency-allowance.ts). 0 / 0 = off, so nobody changes until set.
+    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS dept_efficiency_allowance_sen INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE workers ADD COLUMN IF NOT EXISTS dept_efficiency_threshold_pct DOUBLE PRECISION NOT NULL DEFAULT 0",
   ]) {
     await db.prepare(sql).run();
   }

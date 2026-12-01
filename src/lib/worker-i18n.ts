@@ -993,6 +993,14 @@ const dict: Dict = {
     zh: '效率津贴',
     my: 'ထိရောက်မှုကြေး',
   },
+  // Department efficiency allowance (2026-12-01) — paid on the home
+  // department's efficiency, like the office department efficiency KPI.
+  'pay.deptEfficiencyAllowance': {
+    en: 'Department efficiency allowance',
+    ms: 'Elaun kecekapan jabatan',
+    zh: '部门效率津贴',
+    my: 'ဌာနထိရောက်မှုကြေး',
+  },
   // Leadership allowance (migration 0233, DEV-06) — flat bonus, no threshold.
   'pay.leadershipAllowance': {
     en: 'Leadership allowance',

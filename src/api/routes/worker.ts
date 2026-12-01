@@ -29,6 +29,13 @@ import { dayKey } from "../lib/workforce-perf";
 import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
 import { computeMonthlyEfficiencyByWorker, helperWorkerIds, resolveEfficiencyAllowanceSen, monthBounds } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
+import {
+  deptAllowanceConfig,
+  hasDeptAllowance,
+  loadDeptEfficiencyByCode,
+  resolveDeptEfficiencyAllowanceSen,
+} from "../lib/dept-efficiency-allowance";
+import { ensurePaymentColumns } from "../lib/payment-columns";
 import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import {
   calendarLeaveDays,
@@ -2558,14 +2565,19 @@ app.get("/payslips", async (c) => {
     effStart,
     effEnd,
   );
+  // The SELECT reads the department efficiency allowance columns (self-applied).
+  await ensurePaymentColumns(db);
   const effCfg = await db.prepare(
-    "SELECT efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen FROM workers WHERE id = ?",
+    "SELECT efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, deptEfficiencyAllowanceSen, deptEfficiencyThresholdPct, departmentCode FROM workers WHERE id = ?",
   )
     .bind(workerId)
     .first<{
       efficiencyAllowanceSen: number | null;
       efficiencyThresholdPct: number | null;
       leadershipAllowanceSen: number | null;
+      deptEfficiencyAllowanceSen: number | null;
+      deptEfficiencyThresholdPct: number | null;
+      departmentCode: string | null;
     }>();
   const efficiencyAllowanceSen = resolveEfficiencyAllowanceSen(
     effByWorker.get(workerId),
@@ -2579,6 +2591,19 @@ app.get("/payslips", async (c) => {
   const leadershipAllowanceSen = resolveLeadershipAllowanceSen(
     effCfg?.leadershipAllowanceSen,
   );
+  // Department efficiency allowance (owner 2026-12-01) — the same to-date
+  // estimate shape: the home department's month figure so far, no proration
+  // until the office finalises the payslip. Read only when it is set.
+  let deptEfficiencyAllowanceSen = 0;
+  if (effCfg && hasDeptAllowance(effCfg)) {
+    const byCode = await loadDeptEfficiencyByCode(db, DEFAULT_ORG_ID, period);
+    const cfg = deptAllowanceConfig(effCfg);
+    deptEfficiencyAllowanceSen = resolveDeptEfficiencyAllowanceSen(
+      byCode.get(effCfg.departmentCode ?? ""),
+      cfg.allowanceSen,
+      cfg.thresholdPct,
+    );
+  }
 
   // The stored payslip for this period, if the office has generated one.
   // DRAFT (or none) → the numbers above are an estimate.
@@ -2613,8 +2638,9 @@ app.get("/payslips", async (c) => {
           otSen: labor.payroll.otPaySen,
           efficiencyAllowanceSen,
           leadershipAllowanceSen,
+          deptEfficiencyAllowanceSen,
           estimatedGrossSen:
-            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen,
+            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen + deptEfficiencyAllowanceSen,
           // Per-day detail so My Pay can show WHICH days were absent / had OT /
           // were late-or-short (each docked day + the hours docked).
           absentDates: dayDetail.absentDates,

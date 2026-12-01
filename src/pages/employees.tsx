@@ -164,6 +164,10 @@ type Worker = {
   efficiencyThresholdPct?: number;
   /** Leadership allowance (migration 0233, DEV-06) — flat bonus, no threshold. */
   leadershipAllowanceSen?: number;
+  /** Department efficiency allowance (2026-12-01): sen paid when the HOME
+   *  department's month efficiency >= deptEfficiencyThresholdPct. 0/0 = off. */
+  deptEfficiencyAllowanceSen?: number;
+  deptEfficiencyThresholdPct?: number;
   // How this worker is paid (default; a payroll run snapshots it per month).
   paymentMethod?: string | null;
   bankName?: string | null;
@@ -2406,6 +2410,9 @@ type WorkerFormData = {
   efficiencyThresholdPct: number;
   /** Leadership allowance — flat bonus in sen, no threshold. */
   leadershipAllowanceSen: number;
+  /** Department efficiency allowance — sen, and the department % to reach. */
+  deptEfficiencyAllowanceSen: number;
+  deptEfficiencyThresholdPct: number;
   paymentMethod: string;
   bankName: string;
   bankAccount: string;
@@ -2458,6 +2465,8 @@ const emptyForm: WorkerFormData = {
   efficiencyAllowanceSen: 0,
   efficiencyThresholdPct: 0,
   leadershipAllowanceSen: 0,
+  deptEfficiencyAllowanceSen: 0,
+  deptEfficiencyThresholdPct: 0,
   // Bank transfer is the default; the bank fields stay blank until the office
   // fills them, and the payslip then says so rather than printing a made-up
   // account (which is what the old code did).
@@ -2503,6 +2512,17 @@ type BulkModalState = {
   skipped: number;
   error: string | null;
 };
+
+
+/** Department efficiency allowance guard — the same rule and words as the
+ *  server (workers.ts deptAllowanceError): amount >= 0, threshold 0–100. */
+function deptAllowanceDraftError(d: { deptEfficiencyAllowanceSen: number; deptEfficiencyThresholdPct: number }): string | null {
+  if (d.deptEfficiencyThresholdPct < 0 || d.deptEfficiencyThresholdPct > 100) {
+    return "Department efficiency threshold must be between 0 and 100.";
+  }
+  if (d.deptEfficiencyAllowanceSen < 0) return "Department efficiency allowance cannot be negative.";
+  return null;
+}
 
 function EmployeeMasterTab({
   workers,
@@ -2754,6 +2774,8 @@ function EmployeeMasterTab({
       efficiencyAllowanceSen: w.efficiencyAllowanceSen ?? 0,
       efficiencyThresholdPct: w.efficiencyThresholdPct ?? 0,
       leadershipAllowanceSen: w.leadershipAllowanceSen ?? 0,
+      deptEfficiencyAllowanceSen: w.deptEfficiencyAllowanceSen ?? 0,
+      deptEfficiencyThresholdPct: w.deptEfficiencyThresholdPct ?? 0,
       epfEnabled: w.epfEnabled !== false,
       socsoEnabled: w.socsoEnabled !== false,
       eisEnabled: w.eisEnabled !== false,
@@ -2830,6 +2852,8 @@ function EmployeeMasterTab({
       toast.error("Leadership allowance cannot be negative.");
       return;
     }
+    const deptErr = deptAllowanceDraftError(draft); // same guard as the server
+    if (deptErr) { toast.error(deptErr); return; }
     // Backend rejects a non-empty resignedAt unless the worker is a leaver.
     const resignedAt = isLeaver ? draft.resignedAt || "" : "";
     // A salary change is recorded with an EFFECTIVE DATE via a follow-up
@@ -3170,6 +3194,35 @@ function EmployeeMasterTab({
           <span className="font-medium">
               {row.leadershipAllowanceSen ? formatRM(row.leadershipAllowanceSen) : "—"}
             </span>,
+      },
+      {
+        // Department efficiency allowance (owner 2026-12-01): flat bonus paid
+        // when the worker's HOME department reaches the threshold below for the
+        // month — the same figure as Dashboard Experimental > People >
+        // Efficiency for that department. Pro-rated by attendance like the
+        // efficiency allowance.
+        key: "deptEfficiencyAllowanceSen",
+        defaultHidden: true,
+        label: "Dept Eff. Allowance (RM)",
+        align: "right",
+        sortable: true,
+        render: (_value, row) =>
+          <span className="font-medium">
+              {row.deptEfficiencyAllowanceSen ? formatRM(row.deptEfficiencyAllowanceSen) : "—"}
+            </span>,
+      },
+      {
+        key: "deptEfficiencyThresholdPct",
+        defaultHidden: true,
+        label: "Dept Eff. Threshold %",
+        align: "center",
+        width: "130px",
+        render: (_value, row) => {
+          const pct = row.deptEfficiencyThresholdPct ?? 0;
+          return <span title="Department efficiency % required to earn the allowance">
+              {pct ? `${pct}%` : "—"}
+            </span>;
+        },
       },
       {
         // How this worker is paid. Cash hides the bank fields entirely rather
@@ -7853,7 +7906,7 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                     <th className="h-10 px-2 text-right font-medium text-[#374151] whitespace-nowrap">OT Sun</th>
                     <th className="h-10 px-2 text-right font-medium text-[#374151] whitespace-nowrap">OT PH</th>
                     <th className="h-10 px-3 text-right font-medium text-[#374151] whitespace-nowrap">OT Amt</th>
-                    <th className="h-10 px-3 text-right font-medium text-[#374151] whitespace-nowrap" title="Efficiency + leadership allowance combined">Allowance</th>
+                    <th className="h-10 px-3 text-right font-medium text-[#374151] whitespace-nowrap" title="Efficiency + leadership + department efficiency allowance combined">Allowance</th>
                     <th className="h-10 px-3 text-right font-medium text-[#374151] whitespace-nowrap">Gross</th>
                     <th className="h-10 px-2 text-right font-medium text-[#374151] whitespace-nowrap">EPF EE</th>
                     <th className="h-10 px-2 text-right font-medium text-[#374151] whitespace-nowrap">EPF ER</th>

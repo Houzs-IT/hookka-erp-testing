@@ -1433,6 +1433,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       { name: "otMultiplier", label: "OT Multiplier", kind: "number" as const },
       { name: "efficiencyAllowanceSen", label: "Efficiency Allowance (RM)", kind: "money" as const, full: true },
       { name: "leadershipAllowanceSen", label: "Leadership Allowance (RM)", kind: "money" as const, full: true },
+      { name: "deptEfficiencyAllowanceSen", label: "Dept Efficiency Allowance (RM)", kind: "money" as const, full: true },
+      { name: "deptEfficiencyThresholdPct", label: "Dept Efficiency Threshold %", kind: "number" as const, full: true },
       { name: "status", label: "Status", kind: "select" as const, options: WORKER_STATUS_OPTS, full: true },
       { name: "resignedAt", label: "Resigned Date (if RESIGNED)", kind: "date" as const, full: true },
     ],
@@ -1447,6 +1449,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       otMultiplier: n(doc.otMultiplier) || 1.5,
       efficiencyAllowanceSen: n(doc.efficiencyAllowanceSen),
       leadershipAllowanceSen: n(doc.leadershipAllowanceSen),
+      deptEfficiencyAllowanceSen: n(doc.deptEfficiencyAllowanceSen),
+      deptEfficiencyThresholdPct: n(doc.deptEfficiencyThresholdPct),
       status: s(doc.status) || "ACTIVE",
       resignedAt: s(doc.resignedAt),
     },
@@ -1454,6 +1458,10 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
       if (s(v.status) === "RESIGNED" && !s(v.resignedAt)) {
         return "Resigned date is required when status is RESIGNED.";
       }
+      if (n(v.deptEfficiencyThresholdPct) < 0 || n(v.deptEfficiencyThresholdPct) > 100) {
+        return "Department efficiency threshold must be between 0 and 100.";
+      }
+      if (n(v.deptEfficiencyAllowanceSen) < 0) return "Department efficiency allowance cannot be negative.";
       return null;
     },
     submit: async (v) => {
@@ -1468,6 +1476,8 @@ export function editEmployeeSpec(doc: Record<string, unknown>, id: string): Form
         otMultiplier: n(v.otMultiplier) || 1.5,
         efficiencyAllowanceSen: n(v.efficiencyAllowanceSen),
         leadershipAllowanceSen: n(v.leadershipAllowanceSen),
+        deptEfficiencyAllowanceSen: n(v.deptEfficiencyAllowanceSen),
+        deptEfficiencyThresholdPct: n(v.deptEfficiencyThresholdPct),
         status: s(v.status) || "ACTIVE",
         resignedAt: s(v.resignedAt) || null,
         // Preserve existing arrays/flags the backend expects in PUT.

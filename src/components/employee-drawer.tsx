@@ -51,6 +51,10 @@ export type EmployeeDraft = {
   efficiencyThresholdPct: number;
   // Leadership allowance (migration 0233, DEV-06) — flat bonus, no threshold.
   leadershipAllowanceSen: number;
+  // Department efficiency allowance (2026-12-01) — paid on the home
+  // department's month efficiency reaching the threshold.
+  deptEfficiencyAllowanceSen: number;
+  deptEfficiencyThresholdPct: number;
   epfEnabled: boolean;
   socsoEnabled: boolean;
   eisEnabled: boolean;
@@ -472,6 +476,32 @@ export function EmployeeDrawer({
                 max={100}
                 value={draft.efficiencyThresholdPct}
                 onChange={(e) => set("efficiencyThresholdPct", parseFloat(e.target.value) || 0)}
+                className="mt-0.5 h-8 text-xs"
+              />
+            </Field>
+            {/* Department efficiency allowance (owner 2026-12-01): the same
+                rule as the efficiency allowance, on the HOME department's
+                efficiency for the month (Dashboard Experimental figure). */}
+            <Field label="Dept eff. allowance (RM)">
+              <Input
+                type="number"
+                value={rm(draft.deptEfficiencyAllowanceSen)}
+                onChange={(e) =>
+                  set(
+                    "deptEfficiencyAllowanceSen",
+                    moneyFieldToSen(e.target.value) ?? draft.deptEfficiencyAllowanceSen,
+                  )
+                }
+                className="mt-0.5 h-8 text-xs"
+              />
+            </Field>
+            <Field label="Dept eff. threshold %">
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                value={draft.deptEfficiencyThresholdPct}
+                onChange={(e) => set("deptEfficiencyThresholdPct", parseFloat(e.target.value) || 0)}
                 className="mt-0.5 h-8 text-xs"
               />
             </Field>

@@ -13,6 +13,7 @@ import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
+import { deptAllowanceConfig, type DeptAllowanceFields } from "../lib/dept-allowance-config";
 import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 // PCB tax-declaration columns (migration 0229). Migrations are inert on
 // deploy here, so the PUT below can only bind tax_residency / tax_category /
@@ -84,6 +85,12 @@ type WorkerRow = {
   // pro-rated by attendance — NO threshold/performance gate (owner decision:
   // "不设门槛,只按出勤比例"). Default 0 on existing rows ⇒ no bonus until set.
   leadershipAllowanceSen: number;
+  // Department efficiency allowance (owner 2026-12-01, dept-efficiency-
+  // allowance.ts): flat bonus (sen) paid when the worker's HOME department's
+  // efficiency for the month reaches the threshold %. 0 / 0 = off. Self-applied
+  // by ensurePaymentColumns.
+  deptEfficiencyAllowanceSen?: number | null;
+  deptEfficiencyThresholdPct?: number | null;
   // How this worker is paid — the DEFAULT the payroll run copies each month.
   paymentMethod: string | null;
   bankName: string | null;
@@ -243,6 +250,8 @@ function rowToWorker(row: WorkerRow) {
     efficiencyAllowanceSen: row.efficiencyAllowanceSen ?? 0,
     efficiencyThresholdPct: row.efficiencyThresholdPct ?? 0,
     leadershipAllowanceSen: row.leadershipAllowanceSen ?? 0,
+    deptEfficiencyAllowanceSen: Number(row.deptEfficiencyAllowanceSen ?? (row as { dept_efficiency_allowance_sen?: number }).dept_efficiency_allowance_sen ?? 0) || 0,
+    deptEfficiencyThresholdPct: Number(row.deptEfficiencyThresholdPct ?? (row as { dept_efficiency_threshold_pct?: number }).dept_efficiency_threshold_pct ?? 0) || 0,
     paymentMethod: normalizePaymentMethod(row.paymentMethod),
     bankName: row.bankName ?? "",
     bankAccount: row.bankAccount ?? "",
@@ -254,6 +263,17 @@ function rowToWorker(row: WorkerRow) {
     payMode: String(row.payMode ?? row.pay_mode ?? "MONTHLY") || "MONTHLY",
     dailyRateSen: Number(row.dailyRateSen ?? row.daily_rate_sen ?? 0),
   };
+}
+
+/** Same guard as the efficiency allowance: amount >= 0, threshold 0–100. */
+function deptAllowanceError(allowanceSen: number, thresholdPct: number): string | null {
+  if (!Number.isFinite(allowanceSen) || allowanceSen < 0) {
+    return "Department efficiency allowance must be 0 or more.";
+  }
+  if (!Number.isFinite(thresholdPct) || thresholdPct < 0 || thresholdPct > 100) {
+    return "Department efficiency threshold must be between 0 and 100.";
+  }
+  return null;
 }
 
 function genId(): string {
@@ -312,6 +332,8 @@ app.post("/", async (c) => {
       efficiencyAllowanceSen,
       efficiencyThresholdPct,
       leadershipAllowanceSen,
+      deptEfficiencyAllowanceSen,
+      deptEfficiencyThresholdPct,
       paymentMethod,
       bankName,
       bankAccount,
@@ -354,6 +376,14 @@ app.post("/", async (c) => {
         400,
       );
     }
+
+    // Department efficiency allowance — the same guard as the efficiency one.
+    const deptAllowanceSen =
+      deptEfficiencyAllowanceSen == null ? 0 : Math.round(Number(deptEfficiencyAllowanceSen));
+    const deptThresholdPct =
+      deptEfficiencyThresholdPct == null ? 0 : Number(deptEfficiencyThresholdPct);
+    const deptErr = deptAllowanceError(deptAllowanceSen, deptThresholdPct);
+    if (deptErr) return c.json({ success: false, error: deptErr }, 400);
 
     const department = await c.var.DB.prepare(
       "SELECT id, code, workingHoursPerDay FROM departments WHERE id = ?",
@@ -400,8 +430,9 @@ app.post("/", async (c) => {
          epfEnabled, socsoEnabled, eisEnabled, pcbEnabled,
          joinDate, icNumber, passportNumber, nationality,
          efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen,
+         dept_efficiency_allowance_sen, dept_efficiency_threshold_pct,
          paymentMethod, bankName, bankAccount, isHelper)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         id,
@@ -432,6 +463,8 @@ app.post("/", async (c) => {
         effAllowanceSen,
         effThresholdPct,
         leadAllowanceSen,
+        deptAllowanceSen,
+        deptThresholdPct,
         // Cash needs no bank; storing them anyway leaves a stale account behind
         // the moment someone is switched to cash.
         normalizePaymentMethod(paymentMethod),
@@ -649,6 +682,19 @@ app.put("/:id", async (c) => {
       );
     }
 
+    // Department efficiency allowance — same partial-update shape and guard.
+    const existingDept = deptAllowanceConfig(existing as DeptAllowanceFields);
+    const nextDeptAllowanceSen =
+      body.deptEfficiencyAllowanceSen == null
+        ? existingDept.allowanceSen
+        : Math.round(Number(body.deptEfficiencyAllowanceSen));
+    const nextDeptThresholdPct =
+      body.deptEfficiencyThresholdPct == null
+        ? existingDept.thresholdPct
+        : Number(body.deptEfficiencyThresholdPct);
+    const deptErr = deptAllowanceError(nextDeptAllowanceSen, nextDeptThresholdPct);
+    if (deptErr) return c.json({ success: false, error: deptErr }, 400);
+
     const merged = {
       // Payment defaults — an omitted field keeps what is already stored, so a
       // partial PUT from another screen can't silently blank someone's bank.
@@ -715,6 +761,8 @@ app.put("/:id", async (c) => {
       efficiencyAllowanceSen: nextEffAllowanceSen,
       efficiencyThresholdPct: nextEffThresholdPct,
       leadershipAllowanceSen: nextLeadAllowanceSen,
+      deptEfficiencyAllowanceSen: nextDeptAllowanceSen,
+      deptEfficiencyThresholdPct: nextDeptThresholdPct,
       // Per-worker leave entitlement overrides. NULL means "no override — use
       // the system default" (8 annual / 14 medical), which is what every row
       // holds today, so leaving these alone changes nobody's balance.
@@ -744,7 +792,8 @@ app.put("/:id", async (c) => {
          efficiencyAllowanceSen = ?, efficiencyThresholdPct = ?, leadershipAllowanceSen = ?,
          paymentMethod = ?, bankName = ?, bankAccount = ?,
          isOutsource = ?, payMode = ?, dailyRateSen = ?, isHelper = ?,
-         annual_leave_entitlement_days = ?, medical_leave_entitlement_days = ?
+         annual_leave_entitlement_days = ?, medical_leave_entitlement_days = ?,
+         dept_efficiency_allowance_sen = ?, dept_efficiency_threshold_pct = ?
        WHERE id = ?`,
     )
       .bind(
@@ -795,6 +844,8 @@ app.put("/:id", async (c) => {
         merged.isHelper === true || merged.isHelper === 1,
         merged.annualLeaveEntitlementDays,
         merged.medicalLeaveEntitlementDays,
+        merged.deptEfficiencyAllowanceSen,
+        merged.deptEfficiencyThresholdPct,
         id,
       )
       .run();

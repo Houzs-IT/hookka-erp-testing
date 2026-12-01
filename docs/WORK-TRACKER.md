@@ -345,6 +345,15 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Department efficiency allowance for workers (owner 2026-12-01, feat/dept-efficiency-allowance)
+
+Ask: 「他还有一个 department 效率的，类似 Chee 的，我 set 不到给他」. The personal efficiency allowance already covers a worker's own efficiency; add a DEPARTMENT efficiency allowance on the same figure as Chee's `department_efficiency` KPI, mirroring the efficiency allowance exactly. (Replaces the parked worker-KPI PR #1675.)
+State: PR to `main`, owner approval needed before merge. Not deployed. Details: `docs/features/dept-efficiency-allowance.md`.
+1. 🔵 Two worker fields (`dept_efficiency_allowance_sen`, `dept_efficiency_threshold_pct`, self-applied in `ensurePaymentColumns`), Employees grid columns + drawer + phone form.
+2. 🔵 Paid automatically on payslip generation in the same non-statutory allowance bucket (after `calcStatutory`), same proration; labour projection and the worker's live estimate include it.
+3. 🔵 Tests `tests/dept-efficiency-allowance.test.mjs`; screenshots `docs/screenshots/dept-efficiency-allowance/`.
+4. ⚪ After merge + deploy: set it for one worker, regenerate a DRAFT payslip, compare the department figure with Dashboard Experimental > People > Efficiency for that department and month.
+
 ## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
 
 Ask: fix the mobile QA audit Batches 1–4 (Phase 1 H1, H2, H3, M1, M2, M3, M5; Phase 2 D-H1, D-H2, D-H3, D-M1). The owner finishes every page first, then commits and opens the PR(s) himself.

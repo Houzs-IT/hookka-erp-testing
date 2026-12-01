@@ -125,6 +125,8 @@ export type LiveMonth = {
   otDays?: LateDay[];
   efficiencyAllowanceSen: number;
   leadershipAllowanceSen: number;
+  /** Department efficiency allowance estimate (2026-12-01); absent = 0. */
+  deptEfficiencyAllowanceSen?: number;
   estimatedGrossSen: number;
   advanceSen?: number;
   advanceDays?: Array<{ date: string; amountSen: number; note?: string }>;
@@ -162,6 +164,9 @@ export function liveMonthCard(c: LiveMonth, t: Translate): PayCardData | null {
       },
       { label: t("pay.efficiencyAllowance"), amountSen: c.efficiencyAllowanceSen },
       { label: t("pay.leadershipAllowance"), amountSen: c.leadershipAllowanceSen },
+      ...((c.deptEfficiencyAllowanceSen ?? 0) > 0
+        ? [{ label: t("pay.deptEfficiencyAllowance"), amountSen: c.deptEfficiencyAllowanceSen ?? 0 }]
+        : []),
     ],
     deductions: [
       { label: t("pay.salaryAdvance"), amountSen: c.advanceSen ?? 0, chips: advanceChips(c.advanceDays) },

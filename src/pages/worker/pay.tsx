@@ -56,6 +56,7 @@ type PayData = {
     otSen: number;
     efficiencyAllowanceSen: number;
     leadershipAllowanceSen: number;
+    deptEfficiencyAllowanceSen?: number;
     estimatedGrossSen: number;
     // Per-day detail behind the Absent / OT figures (optional — older backend
     // responses omit them; the UI then falls back to a plain, non-tappable row).
@@ -170,6 +171,7 @@ function asPayData(v: unknown): PayData | null {
   const otSen = asNumber(v.current.otSen);
   const efficiencyAllowanceSen = asNumber(v.current.efficiencyAllowanceSen) ?? 0;
   const leadershipAllowanceSen = asNumber(v.current.leadershipAllowanceSen) ?? 0;
+  const deptEfficiencyAllowanceSen = asNumber(v.current.deptEfficiencyAllowanceSen) ?? 0;
   const estimatedGrossSen = asNumber(v.current.estimatedGrossSen);
   const absentDates = Array.isArray(v.current.absentDates)
     ? v.current.absentDates.filter((x): x is string => typeof x === "string")
@@ -214,6 +216,7 @@ function asPayData(v: unknown): PayData | null {
       otSen,
       efficiencyAllowanceSen,
       leadershipAllowanceSen,
+      deptEfficiencyAllowanceSen,
       estimatedGrossSen,
       absentDates,
       otDays,
@@ -640,6 +643,14 @@ function CurrentMonthBreakdown({
           label={t("pay.leadershipAllowance")}
           value={rm(c.leadershipAllowanceSen)}
         />
+        {/* Department efficiency allowance — listed only for a worker who has
+            one set and earns it, so nobody else's breakdown changes. */}
+        {(c.deptEfficiencyAllowanceSen ?? 0) > 0 && (
+          <Row
+            label={t("pay.deptEfficiencyAllowance")}
+            value={rm(c.deptEfficiencyAllowanceSen ?? 0)}
+          />
+        )}
         <div className="pt-2 mt-2 border-t border-white/10">
           <Row label={t("pay.gross")} value={rm(c.estimatedGrossSen)} bold />
         </div>

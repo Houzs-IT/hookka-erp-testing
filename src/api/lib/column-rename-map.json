@@ -208,6 +208,8 @@
   "efficiencyAllowanceSen": "efficiency_allowance_sen",
   "efficiencyPct": "efficiency_pct",
   "efficiencyThresholdPct": "efficiency_threshold_pct",
+  "deptEfficiencyAllowanceSen": "dept_efficiency_allowance_sen",
+  "deptEfficiencyThresholdPct": "dept_efficiency_threshold_pct",
   "eisEmployee": "eis_employee",
   "eisEmployeeSen": "eis_employee_sen",
   "eisEmployer": "eis_employer",

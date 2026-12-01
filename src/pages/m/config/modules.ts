@@ -2768,6 +2768,11 @@ const employeeDetail: DetailConfig = {
     fld("Basic Salary", (d) => money(num(d, "basicSalarySen"))),
     fld("Efficiency Allowance", (d) => money(num(d, "efficiencyAllowanceSen"))),
     fld("Leadership Allowance", (d) => money(num(d, "leadershipAllowanceSen"))),
+    fld("Dept Efficiency Allowance", (d) => {
+      const amt = num(d, "deptEfficiencyAllowanceSen");
+      const pct = num(d, "deptEfficiencyThresholdPct");
+      return amt > 0 && pct > 0 ? `${money(amt)} at ${pct}%` : "—";
+    }),
     fld("OT Multiplier", (d) => {
       const ot = num(d, "otMultiplier");
       return ot > 0 ? `${ot}×` : "—";

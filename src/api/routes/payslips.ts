@@ -31,6 +31,13 @@ import {
 } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
 import {
+  deptAllowanceConfig,
+  hasDeptAllowance,
+  loadDeptEfficiencyByCode,
+  resolveDeptEfficiencyAllowanceSen,
+} from "../lib/dept-efficiency-allowance";
+import { DEFAULT_ORG_ID } from "../lib/tenant";
+import {
   // DEFAULT_PAY_RULES is deliberately NOT imported any more: it used to be
   // calcStatutory's default `rates` argument, and a defaulted rate set is how a
   // caller silently prices a month against the wrong effective-dated rules.
@@ -137,6 +144,10 @@ type WorkerRow = {
   // Per-worker leadership allowance (migration 0233, DEV-06). Flat bonus (sen)
   // pro-rated by attendance — no threshold. Default 0 on legacy rows ⇒ no bonus.
   leadershipAllowanceSen?: number | null;
+  // Department efficiency allowance (owner 2026-12-01). Flat bonus (sen) paid
+  // when the HOME department's month efficiency reaches the threshold; 0/0 off.
+  deptEfficiencyAllowanceSen?: number | null;
+  deptEfficiencyThresholdPct?: number | null;
   // How this worker is paid — the DEFAULT; a payslip may override it per month.
   paymentMethod?: string | null;
   bankName?: string | null;
@@ -328,6 +339,13 @@ export type StatutoryResult = {
   pcbMissing: PcbMissingInput[];
   pcbNote: string;
 };
+
+/** The request's org, or the default org when the caller set none (the worker
+ *  onboarding hook and the tests). Workers are default-org only (0087). */
+function orgIdOrDefault(c: Context<Env>): string {
+  const v = (c as unknown as { get: (k: string) => unknown }).get("orgId");
+  return typeof v === "string" && v ? v : DEFAULT_ORG_ID;
+}
 
 export function calcStatutory(
   basicSalarySen: number,
@@ -776,6 +794,8 @@ app.get("/", async (c) => {
 // ---------------------------------------------------------------------------
 app.get("/projected", async (c) => {
   const denied = await requirePermission(c, "payslips", "read");
+  // The worker SELECT below reads the department efficiency allowance columns.
+  await ensurePaymentColumns(c.var.DB);
   if (denied) return denied;
   const period = c.req.query("period");
   if (!period || !/^\d{4}-\d{2}$/.test(period)) {
@@ -788,7 +808,7 @@ app.get("/projected", async (c) => {
 
   // Same worker scope as POST: ACTIVE, plus RESIGNED in their final month.
   const wres = await c.var.DB.prepare(
-    "SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
+    "SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, deptEfficiencyAllowanceSen, deptEfficiencyThresholdPct, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'",
   )
     .bind(`${period}-%`)
     .all<WorkerRow>();
@@ -889,6 +909,12 @@ app.get("/projected", async (c) => {
     effBounds.start,
     effBounds.end,
   );
+  // Department efficiency per home department (owner 2026-12-01): the same
+  // figure as the department_efficiency KPI. Read only when somebody has the
+  // department allowance set, so everyone else's payslip costs nothing extra.
+  const deptEffByCode = activeWorkers.some((w) => hasDeptAllowance(w))
+    ? await loadDeptEfficiencyByCode(c.var.DB, orgIdOrDefault(c), period)
+    : new Map<string, number | null>();
 
   // LHDN's monthly deduction is CUMULATIVE across the year — it projects the
   // annual tax and spreads what is still owed over the months that remain, so
@@ -975,8 +1001,17 @@ app.get("/projected", async (c) => {
       workingDays: worker.workingDaysPerMonth,
       absentDays: labor.payroll.absentDays,
     });
+    // Department efficiency allowance: the efficiency allowance's own gate and
+    // proration (same absentDays) on the home department's month figure.
+    const deptCfg = deptAllowanceConfig(worker);
+    const deptEfficiencyAllowance = resolveDeptEfficiencyAllowanceSen(
+      deptEffByCode.get(worker.departmentCode ?? ""),
+      deptCfg.allowanceSen,
+      deptCfg.thresholdPct,
+      { workingDays: worker.workingDaysPerMonth, absentDays: labor.payroll.absentDays },
+    );
     const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
-    const allowances = efficiencyAllowance + leadershipAllowance + pieceSen;
+    const allowances = efficiencyAllowance + leadershipAllowance + deptEfficiencyAllowance + pieceSen;
     const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
     const stat = calcStatutory(
       effectiveSalarySen,
@@ -1203,7 +1238,7 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
       // partial, month) — the existing absence math prorates the days after
       // they left. Later months exclude them because resignedAt no longer
       // matches the period. Earlier months were generated while still ACTIVE.
-      `SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'${
+      `SELECT id, empNo, name, departmentCode, status, basicSalarySen, workingDaysPerMonth, workingHoursPerDay, otMultiplier, epfEnabled, socsoEnabled, eisEnabled, pcbEnabled, taxResidency, taxCategory, taxChildReliefSen, resignedAt, joinDate, efficiencyAllowanceSen, efficiencyThresholdPct, leadershipAllowanceSen, deptEfficiencyAllowanceSen, deptEfficiencyThresholdPct, paymentMethod, bankName, bankAccount, payMode, dailyRateSen FROM workers WHERE (status = 'ACTIVE' OR (status IN ('RESIGNED','INACTIVE') AND resignedAt LIKE ?)) AND empNo NOT LIKE 'TEST%'${
         only ? ` AND id IN (${onlyWorkerIds.map(() => "?").join(",")})` : ""
       }`,
     )
@@ -1339,6 +1374,12 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
       effBounds.start,
       effBounds.end,
     );
+    // Department efficiency per home department (owner 2026-12-01): the same
+    // figure as the department_efficiency KPI. Read only when somebody has the
+    // department allowance set, so everyone else's payslip costs nothing extra.
+    const deptEffByCode = activeWorkers.some((w) => hasDeptAllowance(w))
+      ? await loadDeptEfficiencyByCode(c.var.DB, orgIdOrDefault(c), period)
+      : new Map<string, number | null>();
 
     const nextId = await nextPayslipId(c.var.DB, period);
     const firstId = draftDeletions.length > 0 && !only ? nextId.replace(/\d+$/, "001") : nextId;
@@ -1430,8 +1471,17 @@ export async function generatePayslipsForPeriod(c: Context<Env>, body: GenerateB
         workingDays: worker.workingDaysPerMonth,
         absentDays: labor.payroll.absentDays,
       });
+      // Department efficiency allowance: the efficiency allowance's own gate and
+      // proration (same absentDays) on the home department's month figure.
+      const deptCfg = deptAllowanceConfig(worker);
+      const deptEfficiencyAllowance = resolveDeptEfficiencyAllowanceSen(
+        deptEffByCode.get(worker.departmentCode ?? ""),
+        deptCfg.allowanceSen,
+        deptCfg.thresholdPct,
+        { workingDays: worker.workingDaysPerMonth, absentDays: labor.payroll.absentDays },
+      );
       const pieceSen = pieceSenByWorker.get(worker.id) ?? 0;
-      const allowances = efficiencyAllowance + leadershipAllowance + pieceSen;
+      const allowances = efficiencyAllowance + leadershipAllowance + deptEfficiencyAllowance + pieceSen;
       // Statutory deductions computed on the month's effective monthly salary
       // (= the worker's salary, day-weighted if it changed mid-month).
       const ytd = ytdPcbInputs.get(worker.id) ?? NO_YTD;
