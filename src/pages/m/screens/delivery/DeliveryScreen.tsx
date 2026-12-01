@@ -30,6 +30,7 @@ import { ChevronLeft, ChevronRight, CircleCheck, PackageCheck, Search, Send, X }
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { useUrlBatch, useUrlState, useUrlStateNumber } from "@/lib/use-url-state";
+import { useUrlViewState } from "../../lib/use-url-view-state";
 import { pageSlice } from "@/lib/delivery-list-filters";
 import { MobileHeader, ResponsiveGrid } from "../../components";
 import { M } from "../../theme";
@@ -83,7 +84,9 @@ export function DeliveryScreen() {
   const isPL = tab === "packing_list";
   const doTabStatuses = TAB_DO_STATUSES[tab];
 
-  const [q, setQ] = useState("");
+  // BUG-2026-12-01-647: the search lives in the URL (?q=…) like the tab, so
+  // opening a DO and pressing Back keeps it.
+  const [q, setQ] = useUrlViewState<string>("q", "");
   const dq = useDebounced(q).trim();
   const searching = !!dq;
 

@@ -17,6 +17,7 @@
 // ADDITIVE: reached via a sales special-case in MobileLayout; the generic
 // DocumentDetailScreen is untouched for every other module.
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -102,7 +103,7 @@ export function SalesDetailTablet() {
   };
   const onCancel = async () => {
     if (busy) return;
-    if (!(await confirm({ title: "Cancel order", danger: true, confirmLabel: "Cancel order", cancelLabel: "Keep order", message: `Cancel ${str(doc ?? {}, "companySO") || "this order"}? You can undo this from the order page.` }))) return;
+    if (!(await confirm({ title: "Cancel order", danger: true, confirmLabel: "Cancel order", cancelLabel: "Keep order", message: `Cancel ${soNumber(doc) || "this order"}? You can undo this from the order page.` }))) return;
     setBusy(true);
     const r = await mutateJson(url, "PUT", { status: "CANCELLED" });
     setBusy(false);
@@ -158,7 +159,7 @@ export function SalesDetailTablet() {
   const balance = total - paid;
 
   const info: [string, string][] = [
-    ["Company SO", str(doc, "companySO", "companySOId") || "—"],
+    ["Company SO", soNumber(doc) || "—"],
     ["Customer PO", str(doc, "customerPO", "customerPOId") || "—"],
     ["Customer PO Date", dateOnly(doc, "customerPODate") || "—"],
     ["Customer SO", str(doc, "customerSO", "customerSOId") || "—"],
@@ -214,7 +215,7 @@ export function SalesDetailTablet() {
             marginTop: phone ? 0 : 7,
           }}
         >
-          {str(doc, "companySO", "companySOId")}
+          {soNumber(doc)}
           {str(doc, "customerSO", "customerSOId") ? ` · Cust SO ${str(doc, "customerSO", "customerSOId")}` : ""}
         </div>
         <div style={{ fontSize: 18, fontWeight: 700, color: M.ink, letterSpacing: "-0.3px", marginTop: 1 }}>

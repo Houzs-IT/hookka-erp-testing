@@ -1,4 +1,4 @@
--- BUG-2026-11-30-622 — READ-ONLY. Lists the supplier_payment GL legs that the
+-- BUG-2026-12-01-679 — READ-ONLY. Lists the supplier_payment GL legs that the
 -- old PI "Mark Paid" posted under the PURCHASE INVOICE id instead of the
 -- payment no. Supplier Payments › Void cannot reverse these. Run on prod by
 -- the owner/admin only; it changes nothing.

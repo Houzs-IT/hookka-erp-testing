@@ -188,6 +188,35 @@ export type Draft = {
 };
 
 /** Seed the sheet from the applied filters + the main chip (chip shows as a selected status). */
+// ---------------------------------------------------------------------------
+// "Open" chip (owner 2026-12-01, mobile QA M3, BUG-2026-12-01-650): the list opens
+// on the orders still being worked on, soonest Expected DD first, empty dates last.
+// ---------------------------------------------------------------------------
+export const OPEN_CHIP = "OPEN";
+export const OPEN_STATUSES: readonly string[] = ["CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP"];
+
+/** The statuses a main chip lists; null = every status ("all"). */
+export function chipStatuses(chip: string): readonly string[] | null {
+  if (chip === "all") return null;
+  return chip === OPEN_CHIP ? OPEN_STATUSES : [chip];
+}
+
+/** Does a row with this status belong under the chip? */
+export function chipMatches(status: string, chip: string): boolean {
+  const set = chipStatuses(chip);
+  return !set || set.includes(status);
+}
+
+/** Rows whose sort value is empty (e.g. no Expected DD) go to the end, whatever the direction. */
+export function emptyLast<R>(rows: R[], valueOf: ((r: R) => unknown) | null): R[] {
+  if (!valueOf) return rows;
+  const blank = (r: R) => {
+    const v = valueOf(r);
+    return v == null || String(v).trim() === "";
+  };
+  return [...rows.filter((r) => !blank(r)), ...rows.filter(blank)];
+}
+
 export function seedDraft(
   filters: Record<string, Filter>,
   chip: string,
@@ -195,7 +224,7 @@ export function seedDraft(
   today: string,
 ): Draft {
   const st = filters[STATUS_KEY];
-  const status = st?.type === "enum" && st.selected.length ? [...st.selected] : chip !== "all" ? [chip] : [];
+  const status = st?.type === "enum" && st.selected.length ? [...st.selected] : [...(chipStatuses(chip) ?? [])];
   const ef = filters[EXP_KEY];
   const expPreset = detectExpPreset(ef, today);
   const af = filters[AMT_KEY];
@@ -274,6 +303,16 @@ export function splitStatus(
     const rest = { ...filters };
     delete rest[STATUS_KEY];
     return { chip: "all", filters: rest };
+  }
+  // Exactly the Open set → the Open chip, so Apply without changes keeps it.
+  if (
+    chipKeys.includes(OPEN_CHIP) &&
+    st.selected.length === OPEN_STATUSES.length &&
+    OPEN_STATUSES.every((s) => st.selected.includes(s))
+  ) {
+    const rest = { ...filters };
+    delete rest[STATUS_KEY];
+    return { chip: OPEN_CHIP, filters: rest };
   }
   if (st.selected.length === 1 && chipKeys.includes(st.selected[0])) {
     const rest = { ...filters };

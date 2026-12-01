@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// BUG-2026-11-30-622 — Purchase Invoice "Mark Paid" (PUT status PAID)
+// BUG-2026-12-01-679 — Purchase Invoice "Mark Paid" (PUT status PAID)
 // kept its own copy of supplier-payment creation and keyed the settle legs by
 // the PI id. Supplier Payments › Void works by payment no., so it reversed no
 // legs (AP + bank stayed wrong) while rolling the PI back to CONFIRMED with

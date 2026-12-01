@@ -2768,7 +2768,7 @@ app.put("/:id", async (c) => {
         // Mark Paid = a one-allocation, full-settlement supplier payment from
         // the ONE shared builder, so its rows and GL legs are keyed by the
         // payment no. exactly like Supplier Payments (whose Void reverses by
-        // payment no.). BUG-2026-11-30-622: the old inline copy keyed
+        // payment no.). BUG-2026-12-01-679: the old inline copy keyed
         // the legs by the PI id, so a Void reversed nothing.
         // Phase 3.6 / #1646 — a FOREIGN PI needs the payment-day rate: AP
         // clears at the BOOKED MYR, the bank pays foreign × payFxRate, the
