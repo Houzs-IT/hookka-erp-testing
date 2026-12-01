@@ -118,7 +118,7 @@ test("PO card numbers: outstanding (desktop list), late expected date", () => {
 
 test("PO actions per status match detail.tsx", () => {
   assert.match(PO_DETAIL, /const canEmail = \["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"\]/);
-  assert.match(PO_DETAIL, /const canCancelWithReason = \["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"\]/);
+  assert.match(PO_DETAIL, /const canCancelWithReason =\s*\["SUBMITTED", "CONFIRMED", "PARTIAL_RECEIVED"\]\.includes\(po\.status\) && !hasPostedGrn/);
   assert.match(PO_DETAIL, /const canPrintGRN = \["PARTIAL_RECEIVED", "RECEIVED"\]/);
   // The posted-GRN lock and the edit rule are the shared helpers (BUG-2026-11-27-593).
   assert.match(PO_DETAIL, /hasReceivingGrn\(relatedGrns\)/);
@@ -142,6 +142,8 @@ test("PO actions per status match detail.tsx", () => {
   assert.deepEqual([confPosted.primary, confPosted.secondary], ["RECEIVE_GOODS", "MARK_RECEIVED"]);
   assert.ok(confPosted.menu.includes("MARK_PARTIAL"));
   assert.ok(!confPosted.menu.includes("EDIT"), "locked once anything is received");
+  assert.ok(!confPosted.menu.includes("CANCEL"), "no Cancel once a GRN is posted");
+  assert.ok(confPosted.menu.includes("CLOSE"), "Close PO instead");
 
   const partial = poActions(po("PARTIAL_RECEIVED", [item(5, 2)]), [], []);
   assert.equal(partial.primary, "CREATE_GRN");
