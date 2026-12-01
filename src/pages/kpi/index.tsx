@@ -47,9 +47,14 @@ type Line = {
   daily?: Array<{ date: string; pct: number }>;
   scoreParts?: { late: number; early: number; urgent: number };
   breakdown?: string[];
+  /** Worker cards only: the worker's own row, or their department's. */
+  source?: "PERSONAL" | "DEPARTMENT";
 };
 type CardData = {
   period: string; locked: boolean; lines: Line[];
+  /** Factory employee cards only (owner 2026-12-01). */
+  subjectType?: "WORKER";
+  worker?: { id: string; name: string; empNo: string; departmentCode: string; departmentName: string };
   rawScore: number | null; score: number | null;
   gateFailed: boolean; gateCap: number;
   weightMeasured: number; weightUnbuilt: number;
@@ -73,13 +78,41 @@ type LibItem = {
   penaltyPerPct?: number; earlyStepPct?: number; earlyBonusPerStep?: number; earlyMaxBonus?: number;
   urgentDays?: number; urgentBasePoints?: number; urgentStepPct?: number;
   urgentPointsPerStep?: number; urgentFullPoints?: number;
-  assignedTo: Array<{ userId: string; name: string; role: string; scope?: string }>;
+  /** Factory employees only — the figure is the worker's own. */
+  workerOnly?: boolean;
+  assignedTo: Holder[];
+};
+/** Someone carrying a KPI: an office account, a worker, or a whole department. */
+type Holder = {
+  userId: string; name: string; role: string; scope?: string;
+  subjectType?: "WORKER" | "DEPT";
+  departmentName?: string;
+  reach?: { total: number; excluded: number; applies: number };
+  excluded?: Array<{ userId: string; name: string }>;
 };
 type PersonRow = {
   userId: string; name: string; email: string; role: string;
   kpiCount: number; score: number | null; gateFailed: boolean;
   prevPeriod: string; prevScore: number | null; delta: number | null;
+  subjectType?: "WORKER"; group?: string; departmentName?: string; empNo?: string;
 };
+/** A factory employee as the KPI page lists them: id is "worker:<workers.id>". */
+type WorkerOpt = {
+  id: string; workerId: string; name: string; empNo: string;
+  departmentCode: string; departmentName: string; group: string;
+};
+type DeptOpt = { id: string; code: string; name: string; activeWorkers: number };
+
+const isWorkerId = (id: string) => id.startsWith("worker:");
+
+/** Workers grouped under "Factory · <department>", groups and names sorted. */
+function groupWorkers(ws: WorkerOpt[]): Array<[string, WorkerOpt[]]> {
+  const m = new Map<string, WorkerOpt[]>();
+  for (const w of ws) m.set(w.group, [...(m.get(w.group) ?? []), w]);
+  return [...m.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([g, list]) => [g, [...list].sort((a, b) => a.name.localeCompare(b.name))]);
+}
 
 const fmt = (v: number | null, unit: string): string => {
   if (v === null || !Number.isFinite(v)) return "—";
@@ -140,11 +173,24 @@ export default function KpiPage() {
   const { data: peopleResp, loading: peopleLoading } = useCachedJson<{ data?: PersonRow[] }>(
     isSuperAdmin && tab === "people" ? `/api/kpi/people?period=${period}` : "",
   );
+  // Factory employees (owner 2026-12-01). Super Admin only; the worker portal
+  // has no KPI view at all.
+  const { data: workersResp } = useCachedJson<{ data?: WorkerOpt[]; departments?: DeptOpt[] }>(
+    isSuperAdmin ? "/api/kpi/workers" : "",
+  );
+  const workerOpts = useMemo(() => workersResp?.data ?? [], [workersResp]);
+  const workerGroups = useMemo(() => groupWorkers(workerOpts), [workerOpts]);
+  const deptOpts = workersResp?.departments ?? [];
+  const { data: workerPeopleResp, loading: workerPeopleLoading } = useCachedJson<{ data?: PersonRow[] }>(
+    isSuperAdmin && tab === "people" ? `/api/kpi/people/workers?period=${period}` : "",
+  );
 
   const cardUrl =
     tab === "mine"
       ? viewUserId
-        ? `/api/kpi/users/${viewUserId}?period=${period}`
+        ? isWorkerId(viewUserId)
+          ? `/api/kpi/workers/${encodeURIComponent(viewUserId.slice("worker:".length))}?period=${period}`
+          : `/api/kpi/users/${viewUserId}?period=${period}`
         : `/api/kpi/me?period=${period}`
       : "";
   const { data: cardResp, loading: cardLoading } = useCachedJson<{ data?: CardData }>(cardUrl);
@@ -158,6 +204,7 @@ export default function KpiPage() {
   const cardUserName =
     (usersResp?.data ?? []).find((u) => u.id === cardUserId)?.displayName ||
     (usersResp?.data ?? []).find((u) => u.id === cardUserId)?.email?.split("@")[0] ||
+    workerOpts.find((w) => w.id === cardUserId)?.name ||
     "this person";
 
   // ---- Library multi-select ------------------------------------------------
@@ -217,12 +264,39 @@ export default function KpiPage() {
   const weightOf = (k: LibItem) => kpiWeights[k.key] ?? k.defaultWeight;
   const weightTotal = pickedDefs.reduce((sum, k) => sum + weightOf(k), 0);
 
+  // Who the assignment reaches. A department is a live rule: every current
+  // worker of it and anyone who joins later; a worker picked on their own as
+  // well gets a personal row that overrides the department's.
+  const [assignTo, setAssignTo] = useState<"office" | "factory">("office");
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
+  const pickedWorkerOnly = pickedDefs.some((k) => k.workerOnly);
+  const chosenDepts = deptOpts.filter((d) => chosenPeople.has(d.id));
+  const chosenDeptCodes = new Set(chosenDepts.map((d) => d.code));
+  const chosenOffice = [...chosenPeople].filter((id) => !id.startsWith("worker:") && !id.startsWith("dept:"));
+  const chosenWorkers = workerOpts.filter((w) => chosenPeople.has(w.id));
+  const reachWorkers = new Set([
+    ...workerOpts.filter((w) => chosenDeptCodes.has(w.departmentCode)).map((w) => w.id),
+    ...chosenWorkers.map((w) => w.id),
+  ]);
+  const reachTotal = chosenOffice.length + reachWorkers.size;
+  const togglePerson = (id: string) => {
+    const next = new Set(chosenPeople);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setChosenPeople(next);
+  };
+
   const saveBulk = async () => {
     setSaving(true);
     setMsg(null);
     try {
       const people = [...chosenPeople];
       if (!people.length) throw new Error("Pick at least one person");
+      // Same refusal as the server: a worker KPI has no meaning for an office account.
+      const workerOnlyDef = pickedDefs.find((k) => k.workerOnly);
+      if (workerOnlyDef && chosenOffice.length) {
+        throw new Error(`${workerOnlyDef.label} is for factory employees only`);
+      }
       for (const def of pickedDefs) {
         const r = await fetch(`/api/kpi/kpi/${def.key}/assignees`, {
           method: "PUT",
@@ -245,7 +319,14 @@ export default function KpiPage() {
         const j = (await r.json()) as { success?: boolean; error?: string };
         if (!r.ok || !j.success) throw new Error(j.error || `Failed on ${def.label}`);
       }
-      setMsg(`Assigned ${pickedDefs.length} KPI(s) to ${people.length} person(s).`);
+      setMsg(
+        chosenDepts.length || chosenWorkers.length
+          ? `Assigned ${pickedDefs.length} KPI(s) to ${reachTotal} person(s) now` +
+              (chosenDepts.length
+                ? `, including everyone in ${chosenDepts.map((d) => d.name).join(", ")} (and anyone who joins later).`
+                : ".")
+          : `Assigned ${pickedDefs.length} KPI(s) to ${people.length} person(s).`,
+      );
       setPicked(new Set());
       setEffScopes([]);
       setDeptEffScopes([]);
@@ -264,7 +345,10 @@ export default function KpiPage() {
   const unassign = async (k: LibItem, a: LibItem["assignedTo"][number]) => {
     const ok = await confirm({
       title: "Remove from KPI?",
-      message: `Take ${a.name} off "${k.label}"? Months already settled keep their score.`,
+      message:
+        a.subjectType === "DEPT"
+          ? `Take ${a.name} off "${k.label}"? It stops for ${a.reach?.applies ?? 0} worker(s) and for anyone who joins later; workers set individually keep theirs. Months already settled keep their score.`
+          : `Take ${a.name} off "${k.label}"? Months already settled keep their score.`,
       danger: true,
       confirmLabel: "Remove",
     });
@@ -369,6 +453,25 @@ export default function KpiPage() {
     invalidateCachePrefix("/api/kpi");
   };
 
+  // Per-worker override from the card: switch this one worker off a KPI that
+  // their department carries. The department keeps it for everyone else.
+  const excludeFromDept = async (l: Line) => {
+    const ok = await confirm({
+      title: "Remove for this worker?",
+      message: `"${l.label}" stays on the rest of the department. ${cardUserName} stops carrying it from this month. Months already settled keep their score.`,
+      confirmLabel: "Remove for this worker",
+    });
+    if (!ok) return;
+    const r = await fetch(`/api/kpi/kpi/${l.key}/assignees`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ assignees: [{ userId: viewUserId, target: l.target, weight: 0, isActive: false }] }),
+    });
+    const j = (await r.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!r.ok || !j.success) setPayMsg(j.error || "Could not remove it");
+    invalidateCachePrefix("/api/kpi");
+  };
+
   const openPerson = (userId: string) => {
     setViewUserId(userId);
     setTab("mine");
@@ -430,11 +533,18 @@ export default function KpiPage() {
             {libLoading && !lib.length ? (
               <Skeleton height={200} />
             ) : (
-              lib.map((k) => {
+              lib.map((k, i) => {
                 const open = expanded === k.key;
+                // The worker KPIs sit at the end of the catalogue; head them.
+                const firstFactory = k.workerOnly && !lib[i - 1]?.workerOnly;
                 return (
+                  <div key={k.key}>
+                  {firstFactory && (
+                    <div className="px-4 py-2 bg-[#F7F4EF] border-b border-[#EFEBE4] text-[10.5px] font-semibold uppercase tracking-wide text-[#6B5C32]">
+                      Factory employees · the worker&apos;s own figures
+                    </div>
+                  )}
                   <div
-                    key={k.key}
                     className={`border-b border-[#EFEBE4] last:border-0 ${
                       picked.has(k.key) ? "bg-[#FBF8F2]" : ""
                     }`}
@@ -478,8 +588,26 @@ export default function KpiPage() {
                         </span>
                       ) : (
                         k.assignedTo.map((a) => (
-                          <span key={a.userId} className="inline-flex items-center rounded-full bg-[#EDE7DA] pl-2 text-[10px] text-[#5A5550]">
+                          <span
+                            key={a.userId}
+                            className={`inline-flex items-center rounded-full pl-2 text-[10px] ${
+                              a.subjectType === "DEPT"
+                                ? "bg-[#E6EEF2] text-[#11566D]"
+                                : a.subjectType === "WORKER"
+                                  ? "bg-[#EEF2E8] text-[#3B5A1F]"
+                                  : "bg-[#EDE7DA] text-[#5A5550]"
+                            }`}
+                          >
                             {a.name}
+                            {a.subjectType === "DEPT" && a.reach && (
+                              <span className="ml-1 opacity-80">
+                                · {a.reach.applies} worker{a.reach.applies === 1 ? "" : "s"}
+                                {a.excluded?.length ? ` (excluded: ${a.excluded.map((e) => e.name).join(", ")})` : ""}
+                              </span>
+                            )}
+                            {a.subjectType === "WORKER" && a.departmentName && (
+                              <span className="ml-1 opacity-70">· {a.departmentName}</span>
+                            )}
                             {a.scope && <span className="ml-1 text-[#8A8178]">· {scopeLabel(a.scope, k.key)}</span>}
                             <button
                               type="button"
@@ -588,6 +716,7 @@ export default function KpiPage() {
                         )}
                       </div>
                     )}
+                  </div>
                   </div>
                 );
               })
@@ -729,7 +858,83 @@ export default function KpiPage() {
                     {Math.round(weightTotal) === 100 ? " ✓" : " / 100"}
                   </span>
                 </div>
+                <div className="flex gap-1 mb-2" role="tablist" aria-label="Who to assign to">
+                  {([["office", "Office accounts"], ["factory", "Factory employees"]] as const).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={assignTo === id}
+                      onClick={() => setAssignTo(id)}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] ${
+                        assignTo === id ? "bg-[#6B5C32] text-white border-[#6B5C32] font-semibold" : "border-[#E2DDD8] bg-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {pickedWorkerOnly && assignTo === "office" && (
+                  <p className="mb-1.5 text-[11px] text-[#B5701A]">
+                    Worker KPIs are measured for factory employees only. Switch to Factory employees.
+                  </p>
+                )}
                 {/* Scrolls inside the panel so Assign stays in view. */}
+                {assignTo === "factory" ? (
+                  <div className="max-h-[45vh] overflow-y-auto -mx-1 px-1 text-[11.5px]">
+                    <p className="font-semibold text-[#1F1D1B]">Whole department</p>
+                    <p className="text-[10.5px] text-[#9CA3AF] mb-1">
+                      Every active worker in it now, and anyone who joins later. Pick a worker below as well to give them their own target or weight.
+                    </p>
+                    {deptOpts.length === 0 && <p className="text-[#9CA3AF] py-1">No active factory employees.</p>}
+                    {deptOpts.map((d) => (
+                      <label key={d.id} className="flex items-center gap-2 py-1 cursor-pointer">
+                        <input type="checkbox" checked={chosenPeople.has(d.id)} onChange={() => togglePerson(d.id)} />
+                        <span className="flex-1 truncate">
+                          All of {d.name}{" "}
+                          <span className="text-[#9CA3AF]">· {d.activeWorkers} active worker{d.activeWorkers === 1 ? "" : "s"}</span>
+                        </span>
+                        {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === d.id)) && (
+                          <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
+                        )}
+                      </label>
+                    ))}
+                    <p className="font-semibold text-[#1F1D1B] mt-2.5">Individual employees</p>
+                    {workerGroups.map(([group, ws]) => {
+                      const isOpen = openGroups.has(group);
+                      const picked = ws.filter((w) => chosenPeople.has(w.id)).length;
+                      return (
+                        <div key={group} className="border-b border-[#F2EFE9] last:border-0">
+                          <button
+                            type="button"
+                            aria-expanded={isOpen}
+                            onClick={() => {
+                              const next = new Set(openGroups);
+                              if (next.has(group)) next.delete(group);
+                              else next.add(group);
+                              setOpenGroups(next);
+                            }}
+                            className="flex w-full items-center justify-between py-1.5 text-left text-[11px] text-[#5A5550]"
+                          >
+                            <span>{isOpen ? "▾" : "▸"} {group} <span className="text-[#9CA3AF]">({ws.length})</span></span>
+                            {picked > 0 && <span className="text-[10px] text-[#6B5C32]">{picked} picked</span>}
+                          </button>
+                          {isOpen && ws.map((w) => (
+                            <label key={w.id} className="flex items-center gap-2 py-1 pl-4 cursor-pointer">
+                              <input type="checkbox" checked={chosenPeople.has(w.id)} onChange={() => togglePerson(w.id)} />
+                              <span className="flex-1 truncate">
+                                {w.name} {w.empNo && <span className="text-[#9CA3AF]">· {w.empNo}</span>}
+                              </span>
+                              {pickedDefs.every((k) => k.assignedTo.some((a) => a.userId === w.id)) && (
+                                <span className="shrink-0 rounded-full bg-[#F2F7EE] px-1.5 text-[10px] text-[#3B6D11]">has it</span>
+                              )}
+                            </label>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
                 <div className="max-h-[45vh] overflow-y-auto -mx-1 px-1">
                   {(usersResp?.data ?? []).map((u) => (
                     <label key={u.id} className="flex items-center gap-2 py-1 text-[11.5px] cursor-pointer">
@@ -752,6 +957,17 @@ export default function KpiPage() {
                     </label>
                   ))}
                 </div>
+                )}
+                {(chosenDepts.length > 0 || chosenWorkers.length > 0) && (
+                  <p className="mt-2 rounded border border-[#E2DDD8] bg-white px-2 py-1.5 text-[11px] text-[#1F1D1B]">
+                    Applies to <b>{reachTotal}</b> {reachTotal === 1 ? "person" : "people"} now
+                    {chosenOffice.length > 0 && <> ({chosenOffice.length} office)</>}
+                    {chosenDepts.length > 0 && (
+                      <>, including all of {chosenDepts.map((d) => `${d.name} (${d.activeWorkers})`).join(", ")} and anyone who joins later</>
+                    )}
+                    .
+                  </p>
+                )}
                 <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
@@ -837,6 +1053,44 @@ export default function KpiPage() {
         </Card>
       )}
 
+      {/* ---------------- People: factory employees ---------------- */}
+      {isSuperAdmin && tab === "people" && (
+        <Card className="bg-white rounded-xl overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-[#E2DDD8]">
+            <p className="text-sm font-bold">Factory employees</p>
+            <p className="text-[11px] text-[#9CA3AF]">active workers by department · click a row to open their card</p>
+          </div>
+          {workerPeopleLoading && !workerPeopleResp ? (
+            <Skeleton height={180} />
+          ) : (workerPeopleResp?.data ?? []).length === 0 ? (
+            <p className="px-4 py-3 text-[12px] text-[#9CA3AF]">No active factory employees.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-[#E2DDD8] text-[10px] uppercase tracking-wide text-[#9CA3AF]">
+                    <th className="text-left px-4 py-2 font-semibold">Employee</th>
+                    <th className="text-right px-3 py-2 font-semibold">KPIs</th>
+                    <th className="text-right px-3 py-2 font-semibold">Last month</th>
+                    <th className="text-right px-4 py-2 font-semibold">Score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(workerPeopleResp?.data ?? []).map((p, i, all) => (
+                    <FactoryPersonRow
+                      key={p.userId}
+                      p={p}
+                      header={p.group !== all[i - 1]?.group ? p.group ?? "" : ""}
+                      onOpen={() => openPerson(p.userId)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* ---------------- One card ---------------- */}
       {tab === "mine" && (
         <>
@@ -847,8 +1101,17 @@ export default function KpiPage() {
               className="h-8 rounded-md border border-[#E2DDD8] bg-white px-2 text-xs"
             >
               <option value="">My own card</option>
-              {(usersResp?.data ?? []).map((u) => (
-                <option key={u.id} value={u.id}>{u.displayName || u.email} · {u.role}</option>
+              <optgroup label="Office accounts">
+                {(usersResp?.data ?? []).map((u) => (
+                  <option key={u.id} value={u.id}>{u.displayName || u.email} · {u.role}</option>
+                ))}
+              </optgroup>
+              {workerGroups.map(([group, ws]) => (
+                <optgroup key={group} label={group}>
+                  {ws.map((w) => (
+                    <option key={w.id} value={w.id}>{w.name}{w.empNo ? ` · ${w.empNo}` : ""}</option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           )}
@@ -868,7 +1131,7 @@ export default function KpiPage() {
               <CardContent className="p-4 space-y-3">
                 <div>
                   <p className="text-sm font-bold">
-                    Bonus for {(usersResp?.data ?? []).find((u) => u.id === viewUserId)?.displayName ?? "this person"}
+                    Bonus for {cardUserName}
                   </p>
                   <p className="text-[11px] text-[#5A5550]">
                     The score is weighted across their KPIs; the ladder turns that one score into money.
@@ -1027,6 +1290,12 @@ export default function KpiPage() {
             </Card>
           ) : (
             <>
+              {card.worker && (
+                <p className="text-[12px] text-[#5A5550]">
+                  <b className="text-[#1F1D1B]">{card.worker.name}</b>
+                  {card.worker.empNo && <> · {card.worker.empNo}</>} · Factory · {card.worker.departmentName || "No department"}
+                </p>
+              )}
               <Card className="bg-white rounded-xl">
                 <CardContent className="p-5 flex items-center gap-6 flex-wrap">
                   <div>
@@ -1111,6 +1380,20 @@ export default function KpiPage() {
                             <Badge kind={l.scoring}>
                               {SCORING_LABEL[l.scoring] ?? "auto"}
                             </Badge>
+                          )}
+                          {l.source === "DEPARTMENT" && (
+                            <span className="rounded border border-[#AECBD9] bg-[#EEF4F7] px-1.5 text-[10px] font-semibold text-[#11566D]">
+                              from {card.worker?.departmentName || "department"}
+                            </span>
+                          )}
+                          {isSuperAdmin && l.source === "DEPARTMENT" && !card.locked && (
+                            <button
+                              type="button"
+                              onClick={() => excludeFromDept(l)}
+                              className="text-[10.5px] font-normal text-[#9A3A2D] underline decoration-dotted"
+                            >
+                              Remove for this worker
+                            </button>
                           )}
                         </div>
                         {l.key === "customer_delivery_date" ? (
@@ -1305,6 +1588,38 @@ export default function KpiPage() {
  * ONE month. Generate a fresh one per customer rather than forwarding the same
  * URL around, or the first person to open it spends everyone's.
  */
+/** One People row for a factory employee, with its department heading. */
+function FactoryPersonRow({ p, header, onOpen }: { p: PersonRow; header: string; onOpen: () => void }) {
+  return (
+    <>
+      {header && (
+        <tr className="bg-[#F7F4EF]">
+          <td colSpan={4} className="px-4 py-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-[#6B5C32]">
+            {header}
+          </td>
+        </tr>
+      )}
+      <tr onClick={onOpen} className="border-b border-[#F0ECE6] last:border-0 cursor-pointer hover:bg-[#FBF8F2]">
+        <td className="px-4 py-2.5">
+          <b>{p.name}</b> {p.empNo && <span className="text-[#9CA3AF]">· {p.empNo}</span>}
+        </td>
+        <td className="px-3 py-2.5 text-right text-[#9CA3AF] tabular-nums">{p.kpiCount}</td>
+        <td className="px-3 py-2.5 text-right tabular-nums text-[#9CA3AF]">
+          {p.prevScore == null ? "—" : p.prevScore}
+          {p.delta != null && (
+            <span style={{ color: p.delta >= 0 ? "#3B6D11" : "#9A3A2D" }}>
+              {" "}{p.delta >= 0 ? "↑" : "↓"}{Math.abs(p.delta)}
+            </span>
+          )}
+        </td>
+        <td className="px-4 py-2.5 text-right font-bold tabular-nums" style={{ color: scoreColour(p.score) }}>
+          {p.score ?? "—"}
+        </td>
+      </tr>
+    </>
+  );
+}
+
 function SurveyLinkMaker({
   kpiKey, period, assignedTo,
 }: {

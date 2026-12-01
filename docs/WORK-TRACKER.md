@@ -366,6 +366,7 @@ State: uncommitted on the branch, nothing pushed, not deployed.
 ## 🔵 KPIs for factory employees, by department (owner 2026-12-01, feat/worker-kpi)
 
 Ask: 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」 — assign KPIs like the office ones to factory employees (`workers`), organised by department. Admin side only: Super Admin sets and views them on the KPI page. The worker portal gets NO KPI view (「worker portal 不需要多 KPI, 他们的就是 allowance 已经有了」).
+<<<<<<< HEAD
 State: building on `feat/worker-kpi`; PR to `main` needs owner approval before merge.
 1. 🔵 Factory employees (active, grouped by department) in the Card dropdown, People tab and "Set bonus & bands".
 2. 🔵 Assign a KPI to a whole department (current and future workers) or to one worker; per-worker overrides.
@@ -373,6 +374,15 @@ State: building on `feat/worker-kpi`; PR to `main` needs owner approval before m
 4. 🔵 Same engine: worker subject = `worker:<id>` in the existing `user_id` column, department = `dept:<CODE>`; `/api/kpi/me` unchanged and users-only; office card unchanged (regression tests).
 5. ⚪ Docs: `docs/features/worker-kpi.md`, CODEBASE-MAP KPI row; screenshots in `docs/screenshots/worker-kpi/`.
 >>>>>>> 018d55a36 (feat(kpi): factory employees as KPI subjects, assignable by department)
+=======
+State: built on `feat/worker-kpi`, PR to `main` open, **owner approval needed before merge**. Not deployed. Details: `docs/features/worker-kpi.md`.
+1. 🔵 Factory employees (active, grouped by department) in the Card dropdown, People tab (separate Factory table) and "Set bonus & bands".
+2. 🔵 Assign a KPI to a whole department (live rule: current and future workers) or to one worker; worker's own row overrides, inactive own row excludes ("Remove for this worker" on the card).
+3. 🔵 Worker metrics: personal production efficiency (allowance figure), attendance (punches vs working days), quality (WIP QC fails on own job cards + approved penalties), supervisor rating. Payout bands in sen like office.
+4. 🔵 Same engine: subject `worker:<id>` / `dept:<CODE>` in the existing `user_id` column, no schema change; `/api/kpi/me` unchanged; office output deep-equal to `main` (one-off check) + regression test.
+5. 🔵 Tests `tests/kpi-worker-subjects.test.mjs`; screenshots (demo data) `docs/screenshots/worker-kpi/`; CODEBASE-MAP KPI rows updated.
+6. ⚪ After owner approval, merge and deploy: open one real worker's card on prod and check attendance and efficiency against the Attendance page and the allowance figure.
+>>>>>>> d2ca8e32d (feat(kpi): factory employees on the KPI page, assign by department)
 
 ## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
 
