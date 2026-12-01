@@ -34,6 +34,8 @@ import { calcSpecialsSurchargeSen, specialCodeForName, specialNameForCode } from
 import { deriveTotalHeightSurchargeSen } from "@/lib/total-height-surcharge";
 import type { CfgHeight } from "@/lib/height-surcharge";
 import { fetchVariantsConfig, getVariantsConfigSync } from "@/lib/kv-config";
+import { mergeVariantsConfig } from "@/lib/variants-config-merge";
+import { tieredLineBasePriceSen } from "@/lib/order-line-tier-price";
 import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
@@ -165,7 +167,7 @@ export default function EditSalesOrderPage() {
   // POs with orphan fabricCodes. We map the tracking shape back to the
   // legacy FabricItem at the boundary so downstream picker logic is
   // unchanged.
-  const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string }[] }>("/api/fabric-tracking");
+  const { data: fabricsTrackingForPickerResp } = useCachedJson<{ data?: { id: string; fabricCode: string; fabricDescription?: string; fabricCategory?: string; priceTier?: string | null; sofaPriceTier?: string | null; bedframePriceTier?: string | null }[] }>("/api/fabric-tracking");
   const customers: Customer[] = useMemo(() => customersResp?.data || [], [customersResp]);
   const products: Product[] = useMemo(() => productsResp?.data || [], [productsResp]);
   const fabrics: FabricItem[] = useMemo(
@@ -231,9 +233,50 @@ export default function EditSalesOrderPage() {
   // In-app leave asks too (review pass 2 H3-1 / C2-2).
   const navGuard = useNavGuard(isDirty, "Your changes to this consignment order are not saved. Leave without saving?");
 
+  // Customer's own Maintenance config merged over master — same rule as
+  // sales/create.tsx (BUG-2026-11-30-642; was master only).
   useEffect(() => {
-    fetchVariantsConfig().then(setMaintenanceConfig).catch(() => { /* ignore */ });
-  }, []);
+    let cancelled = false;
+    if (!customerId) {
+      fetchVariantsConfig()
+        .then((cfg) => { if (!cancelled) setMaintenanceConfig(cfg); })
+        .catch(() => { /* ignore */ });
+      return () => { cancelled = true; };
+    }
+    const readKv = (key: string) =>
+      fetch(`/api/kv-config/${encodeURIComponent(key)}`)
+        .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown }>)
+        .then((j) => (j?.success ? (j.data as Record<string, unknown> | null) : null))
+        .catch(() => null);
+    void Promise.all([readKv("variants-config"), readKv(`variants-config:${customerId}`)]).then(
+      ([master, customer]) => {
+        if (!cancelled) setMaintenanceConfig(mergeVariantsConfig(master, customer) as typeof maintenanceConfig);
+      },
+    );
+    return () => { cancelled = true; };
+  }, [customerId]);
+
+  // Customer price list (BUG-2026-11-30-641): the CO PUT bills the
+  // customer's own price, so the screen seeds from it; master as fallback.
+  const { data: customerProductsResp } = useCachedJson<{
+    data?: { productId: string; basePriceSen: number | null; price1Sen?: number | null; seatHeightPrices: { height: string; priceSen: number; tier?: string | null }[] | null }[];
+  }>(customerId ? `/api/customer-products?customerId=${encodeURIComponent(customerId)}` : null);
+  const customerPriceByProduct = useMemo(
+    () => new Map((customerProductsResp?.data ?? []).map((cp) => [cp.productId, cp])),
+    [customerProductsResp],
+  );
+  // Tier-aware base — the rule the CO PUT bills with (BUG-2026-11-30-648).
+  const tierBaseFor = (productId: string, fabricCode: string, seatHeight: string): number | null => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return null;
+    return tieredLineBasePriceSen({
+      category: prod.category,
+      fabric: (fabricsTrackingForPickerResp?.data ?? []).find((t) => t.fabricCode === fabricCode) ?? null,
+      seatHeight,
+      customer: customerPriceByProduct.get(prod.id) ?? null,
+      master: prod,
+    });
+  };
 
   // Surcharge lookup from maintenance config
   const getConfigSurcharge = (key: string, value: string, fallback: number): number => {
@@ -469,7 +512,9 @@ export default function EditSalesOrderPage() {
       baseModel: prod.baseModel,
       sizeCode: prod.sizeCode,
       sizeLabel: prod.sizeLabel,
-      basePriceSen: prod.costPriceSen || 0,
+      // Selling price, never cost (BUG-2026-11-30-648); tier-aware for a
+      // bedframe whose fabric is already chosen.
+      basePriceSen: tierBaseFor(prod.id, items[idx].fabricCode, "") ?? 0,
       seatHeight: "",
       gapInches: isSofa ? null : items[idx].gapInches,
       divanHeightInches: isSofa ? null : items[idx].divanHeightInches,
@@ -485,9 +530,13 @@ export default function EditSalesOrderPage() {
   // fabricId is a UI-only artifact deprecated 2026-05-09.
   const selectFabric = (idx: number, fabricCode: string) => {
     const fab = fabrics.find(f => f.code === fabricCode);
-    if (fab) {
-      updateItem(idx, { fabricCode: fab.code });
-    }
+    if (!fab) return;
+    const item = items[idx];
+    // Re-price on fabric change: the fabric's tier decides what the PUT bills.
+    const next = item?.productId
+      ? tierBaseFor(item.productId, fab.code, item.seatHeight || item.sizeCode || "")
+      : null;
+    updateItem(idx, { fabricCode: fab.code, ...(next ? { basePriceSen: next } : {}) });
   };
 
   // For sofa, propagate seat-height into sizeLabel + sizeCode so the "Size"
@@ -508,13 +557,14 @@ export default function EditSalesOrderPage() {
       updateItem(idx, { seatHeight: value, sizeLabel: value, sizeCode });
       return;
     }
-    const tier = prod.seatHeightPrices.find(t => t.height === value);
+    // Tier-aware, customer price first (BUG-2026-11-30-648).
+    const seatPriceSen = tierBaseFor(item.productId, item.fabricCode, value);
     const sizeCode = value.replace(/"/g, "").trim();
     updateItem(idx, {
       seatHeight: value,
       sizeLabel: value,
       sizeCode,
-      basePriceSen: tier?.priceSen || 0,
+      basePriceSen: seatPriceSen || 0,
     });
   };
 

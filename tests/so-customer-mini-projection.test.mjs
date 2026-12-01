@@ -59,7 +59,7 @@ function recentOrders(rows, cid, cname) {
     heading: `Recent Orders · ${sos.length}`,
     rows: sos.slice(0, 20).map((s) => ({
       id: str(s, "id", "companySO"),
-      title: str(s, "companySO", "companySOId") || "—",
+      title: str(s, "companySOId", "companySO") || "—", // soNumber(): number before label
       dateKey: str(s, "companySODate"),
       status: str(s, "status"),
       totalSen: num(s, "totalSen"),

@@ -47,7 +47,10 @@ test("batched resolver exists, uses bulk IN queries, and shares the price math",
   assert.match(body, /FROM product_prices/, "must bulk-load master effective-dated prices");
   assert.match(body, /FROM customer_product_prices/, "must bulk-load customer price history");
   // Same coalescer as the per-product path → prices can't diverge.
-  assert.match(body, /resolvePrices\(/, "must reuse the shared resolvePrices (identical price math)");
+  // coalesceCustomerPrice is the shared chain (also used by /by-product) and
+  // itself calls resolvePrices — BUG-2026-11-30-616.
+  assert.match(body, /coalesceCustomerPrice\(/, "must reuse the shared coalesceCustomerPrice (identical price math)");
+  assert.match(products, /function coalesceCustomerPrice[\s\S]{0,1200}?return resolvePrices\(/, "the shared chain must end in resolvePrices");
 });
 
 test("quotation output shape is unchanged (same fields pushed)", () => {

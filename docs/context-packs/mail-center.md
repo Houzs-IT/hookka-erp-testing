@@ -88,7 +88,7 @@ the answer has gone. The 5-minute GitHub tick runs the delivery refresh too.
 - **Waiting badge.** `GET /waiting-count`: open, not trashed threads whose last message is inbound,
   assigned to me, or unassigned in a mailbox assigned to me, and that I have not read since that
   last message (same per-person rule as the list, `myUnreadSql`). Shown on the **Mail Center** menu
-  item. Reading a thread clears it from the badge (BUG-2026-11-30-615).
+  item. Reading a thread clears it from the badge (BUG-2026-11-30-659).
 
 ## Disabling a member (Houzs row 25)
 
