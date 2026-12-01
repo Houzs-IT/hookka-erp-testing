@@ -221,7 +221,8 @@ test("the posting reads the accounts: supplier payment, its restate, PI Mark Pai
   assert.match(sp, /legNo: 3, accountCode: fxLegAccount\(totalFx, await getFxSettings\(db\)\), debitSen: totalFx < 0 \? -totalFx : 0, creditSen: totalFx > 0 \? totalFx : 0,/);
   const pi = read("src/api/routes/purchase-invoices.ts");
   assert.doesNotMatch(pi, /FX_GAIN_ACCT/);
-  assert.match(pi, /accountCode: fxLegAccount\(fxDiff, await getFxSettings\(db\)\),\n\s+debitSen: fxDiff < 0 \? -fxDiff : 0,/);
+  // Mark Paid posts through the shared builder above (BUG-2026-12-01-679).
+  assert.match(pi, /await buildSupplierPaymentCreate\(db, \{/);
   const worker = read("src/api/worker.ts");
   assert.match(worker, /app\.route\("\/api\/fx", fx\);/);
 });
