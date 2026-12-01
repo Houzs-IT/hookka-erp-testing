@@ -34,10 +34,13 @@ import {
   parseCountWorkbook,
   parseUomFactor,
   prevYm,
+  filterUsage,
   usageExportLayout,
   usageNote,
   ymLabel,
   OTHER_SERIES,
+  USAGE_FILTERS,
+  type UsageFilter,
   type CountItem,
   type CountLine,
   type ParsedCount,
@@ -211,22 +214,13 @@ export default function StockTakePage() {
 
   // ── 3. Usage ────────────────────────────────────────────────────────────
   const usage = usageQ.data?.data ?? null;
-  const [onlyCheck, setOnlyCheck] = useState(false);
-  const shownGroups = useMemo(() => {
-    if (!usage) return [];
-    const want = new Set(types);
-    return usage.groups
-      .filter((g) => want.has(g.group))
-      .map((g) => ({
-        ...g,
-        series: g.series
-          .map((s) => ({ ...s, rows: onlyCheck ? s.rows.filter((r) => r.flags.length > 0) : s.rows }))
-          .filter((s) => s.rows.length),
-      }))
-      .filter((g) => g.series.length);
-  }, [usage, types, onlyCheck]);
+  // "Show" filter (owner 2026-12-01): narrow the table — and its Excel — to the
+  // rows the warehouse must verify. "all" keeps every row.
+  const [usageFilter, setUsageFilter] = useState<UsageFilter>("all");
+  const shownUsage = useMemo(() => (usage ? filterUsage(usage, types, usageFilter) : null), [usage, types, usageFilter]);
+  const shownGroups = shownUsage?.groups ?? [];
   const shownSummary = useMemo(() => {
-    const t = { items: 0, withUsage: 0, negatives: 0, units: 0 };
+    const t = { items: 0, withUsage: 0, negatives: 0, units: 0, boughtNone: 0 };
     if (!usage) return t;
     for (const g of usage.groups) {
       if (!types.includes(g.group)) continue;
@@ -234,14 +228,15 @@ export default function StockTakePage() {
       t.withUsage += g.withUsage;
       t.negatives += g.negatives;
       t.units += g.units;
+      for (const s of g.series) t.boughtNone += s.rows.filter((r) => r.flags.includes("boughtNone")).length;
     }
     return t;
   }, [usage, types]);
+  const filterLabel = USAGE_FILTERS.find((f) => f.key === usageFilter)?.label ?? "";
   const exportUsage = async () => {
-    if (!usage) return;
-    const want = new Set(types);
-    const filtered: UsageResult = { ...usage, groups: usage.groups.filter((g) => want.has(g.group)) };
-    await exportStyledWorkbookXlsx(`stock-usage-${ym}.xlsx`, [{
+    if (!usage || !shownUsage) return;
+    const filtered: UsageResult = shownUsage;
+    await exportStyledWorkbookXlsx(`stock-usage-${ym}${usageFilter === "all" ? "" : `-${usageFilter}`}.xlsx`, [{
       name: `Usage ${ym}`,
       ...usageExportLayout(filtered, {
         company: COMPANY_NAME,
@@ -447,9 +442,17 @@ export default function StockTakePage() {
             <CardTitle>3 · Usage — {curLabel} (quantities)</CardTitle>
             <div className="flex items-center gap-3">
               <label className="flex items-center gap-1.5 text-xs text-[#6B7280]">
-                <input type="checkbox" checked={onlyCheck} onChange={(e) => setOnlyCheck(e.target.checked)} /> Only rows to check
+                Show
+                <select
+                  data-usage-filter
+                  value={usageFilter}
+                  onChange={(e) => setUsageFilter(e.target.value as UsageFilter)}
+                  className="border border-[#E2DDD8] rounded-md px-2 py-1 text-xs text-[#1F1D1B] bg-white"
+                >
+                  {USAGE_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
               </label>
-              <Button variant="outline" size="sm" onClick={() => void exportUsage()} disabled={!usage || !shownSummary.items}>
+              <Button variant="outline" size="sm" onClick={() => void exportUsage()} disabled={!usage || (!shownGroups.length && !shownUsage?.unknown.length)}>
                 <Download className="h-3.5 w-3.5" /> Export usage (Excel)
               </Button>
             </div>
@@ -469,22 +472,45 @@ export default function StockTakePage() {
                 <p><span className="text-[#1F1D1B] font-medium">Closing ({curLabel}):</span> {sourceText(usage.closing, ym)}</p>
                 <p>Usage = opening + purchased − closing. Purchased = purchase-invoice quantity dated in {curLabel} × the item&apos;s unit factor. An item missing from either count has no usage.</p>
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[
-                  { label: "Items listed", value: shownSummary.items },
-                  { label: "With a usage", value: shownSummary.withUsage },
-                  { label: "Negative usage", value: shownSummary.negatives, tone: shownSummary.negatives ? "text-red-700" : "" },
-                  { label: "Unit? to check", value: shownSummary.units, tone: shownSummary.units ? "text-amber-800" : "" },
-                ].map((k) => (
-                  <div key={k.label} className="rounded border border-[#E2DDD8] px-3 py-2">
-                    <div className="text-[10px] uppercase text-[#6B7280]">{k.label}</div>
-                    <div className={`text-xl font-semibold tabular-nums ${k.tone || "text-[#1F1D1B]"}`}>{qtyFmt.format(k.value)}</div>
-                  </div>
-                ))}
+                  { label: "Items listed", value: shownSummary.items, filter: "all" as UsageFilter },
+                  { label: "With a usage", value: shownSummary.withUsage, filter: null },
+                  { label: "Negative usage", value: shownSummary.negatives, tone: shownSummary.negatives ? "text-red-700" : "", filter: "negative" as UsageFilter },
+                  { label: "Bought, none counted", value: shownSummary.boughtNone, tone: shownSummary.boughtNone ? "text-red-700" : "", filter: "boughtNone" as UsageFilter },
+                  { label: "Unit? to check", value: shownSummary.units, tone: shownSummary.units ? "text-amber-800" : "", filter: "units" as UsageFilter },
+                ].map((k) => {
+                  const body = (
+                    <>
+                      <div className="text-[10px] uppercase text-[#6B7280]">{k.label}</div>
+                      <div className={`text-xl font-semibold tabular-nums ${k.tone || "text-[#1F1D1B]"}`}>{qtyFmt.format(k.value)}</div>
+                    </>
+                  );
+                  // A tile with a filter shows just its rows when clicked.
+                  return k.filter ? (
+                    <button
+                      key={k.label}
+                      type="button"
+                      onClick={() => setUsageFilter(k.filter as UsageFilter)}
+                      title={k.filter === "all" ? "Show all rows" : `Show only: ${k.label}`}
+                      className={`rounded border px-3 py-2 text-left hover:bg-[#FAF8F5] ${usageFilter === k.filter ? "border-[#6B5C32] bg-[#FAF8F5]" : "border-[#E2DDD8]"}`}
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div key={k.label} className="rounded border border-[#E2DDD8] px-3 py-2">{body}</div>
+                  );
+                })}
               </div>
-              {!shownGroups.length ? (
+              {usageFilter !== "all" && (
+                <p className="text-xs text-[#6B7280]" data-usage-filter-note>
+                  Showing: <span className="text-[#1F1D1B] font-medium">{filterLabel}</span> — Export usage downloads just these rows.{" "}
+                  <button type="button" className="underline" onClick={() => setUsageFilter("all")}>Show all</button>
+                </p>
+              )}
+              {!shownGroups.length && !shownUsage?.unknown.length ? (
                 <p className="text-xs text-[#6B7280]">
-                  {onlyCheck ? "Nothing to check in the ticked types." : `No count or purchase in the ticked types for ${curLabel}.`}
+                  {usageFilter !== "all" ? `Nothing to show for "${filterLabel}" in the ticked types.` : `No count or purchase in the ticked types for ${curLabel}.`}
                 </p>
               ) : (
                 <div className="overflow-x-auto rounded border border-[#E2DDD8]">
@@ -514,11 +540,11 @@ export default function StockTakePage() {
                           saveFactor={saveFactor}
                         />
                       ))}
-                      {!onlyCheck && usage.unknown.length > 0 && (
+                      {shownUsage && shownUsage.unknown.length > 0 && (
                         <UsageGroupRows
                           group="Not in item master"
-                          meta={`${usage.unknown.length} counted codes the item master does not know`}
-                          series={[{ series: OTHER_SERIES, rows: usage.unknown, total: null }]}
+                          meta={`${shownUsage.unknown.length} counted codes the item master does not know`}
+                          series={[{ series: OTHER_SERIES, rows: shownUsage.unknown, total: null }]}
                           canSave={false}
                           factorEdit={null}
                           setFactorEdit={setFactorEdit}
@@ -633,7 +659,7 @@ function SeriesRows(props: {
             </td>
             <td className="py-1 px-2 text-right tabular-nums text-[#1F1D1B]">{fmtQty(r.closing)}</td>
             <td className={`py-1 px-2 text-right tabular-nums ${neg(r.usage)}`}>{fmtQty(r.usage)}</td>
-            <td className={`py-1 px-2 ${r.flags.includes("units") || r.flags.includes("unitChanged") ? "text-amber-800" : "text-[#6B7280]"}`}>{usageNote(r)}</td>
+            <td className={`py-1 px-2 ${r.flags.includes("negative") || r.flags.includes("boughtNone") ? "text-red-700" : r.flags.includes("units") || r.flags.includes("unitChanged") ? "text-amber-800" : "text-[#6B7280]"}`}>{usageNote(r)}</td>
           </tr>
         );
       })}

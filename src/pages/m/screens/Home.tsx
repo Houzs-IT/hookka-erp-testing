@@ -36,6 +36,7 @@
 // Delivery + Outstanding are point-in-time "live" figures (no prior-period
 // source on the dashboard either), so no delta — matching the dashboard.
 // ===========================================================================
+import { soNumber } from "../lib/so-number";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -1441,7 +1442,7 @@ export default function MobileHome() {
       onSeeAll={() => navigate("/m/sales")}
       rows={ordersDue.map(({ so, overdue }) => ({
         id: so.id,
-        so: so.companySO || so.companySOId,
+        so: soNumber(so),
         customer: so.customerName,
         status: so.status,
         dd: (so.hookkaExpectedDD || "").slice(0, 10),
@@ -2834,7 +2835,7 @@ function OrderDueCard({
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {so.companySO || so.companySOId}
+          {soNumber(so)}
         </span>
         <StatusPill style={sem} label={so.status} size="sm" />
       </div>

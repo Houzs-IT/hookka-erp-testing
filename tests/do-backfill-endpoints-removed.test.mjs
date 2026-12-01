@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// do-backfill-endpoints-removed.test.mjs — BUG-2026-11-30-622.
+// do-backfill-endpoints-removed.test.mjs — BUG-2026-11-30-690.
 //
 // Seven one-off "Temporary migration endpoint; delete once…" handlers lived in
 // src/api/routes/delivery-orders.ts. They voided SENT invoices, reissued them,

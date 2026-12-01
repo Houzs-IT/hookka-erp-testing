@@ -168,7 +168,7 @@ test("an invoice with an issued note is locked: no edit, no cancel, no price imp
   // The price import moved to the shared importer (HK-0002): it reads the notes into the plan.
   assert.match(read("src/api/lib/doc-import-invoice.ts"), /notes: notesById\.get\(str\(r\.id\)\)/);
   assert.match(read("src/lib/doc-import/invoice.ts"), /invoiceNotes: meta\.notes,/);
-  // The DO void-and-reissue backfill that also checked noteLocked was deleted (BUG-2026-11-30-622).
+  // The DO void-and-reissue backfill that also checked noteLocked was deleted (BUG-2026-11-30-690).
   // The price import refuses a line whose invoice carries a note.
   const plan = planInvoicePriceImport(
     [{ lineId: "l-1", invoiceNo: "INV-1", exportedUnit: 100, base: 120 }],

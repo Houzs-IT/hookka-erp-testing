@@ -29,7 +29,8 @@
 // Order: header → overview → payments → notes → progress (production + delivery) →
 // items → documents / more details / history (collapsed).
 // ===========================================================================
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { poCurrentDept, poProgressPct } from "../lib/po-progress";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -58,6 +59,14 @@ import {
   Truck,
   Wallet,
   Warehouse,
+  Pencil,
+  CircleCheck,
+  CirclePlay,
+  CircleX,
+  Undo2,
+  ReceiptText,
+  Trash2,
+  ShieldAlert,
   type LucideIcon,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
@@ -65,12 +74,11 @@ import { useContainerLayout, useResponsiveLayout } from "../lib/responsive-layou
 import { getCurrentUser } from "@/lib/auth";
 import { usePermissions } from "@/lib/use-permission";
 import { useSalesOrderActions, type SoInfo } from "../lib/use-so-actions";
-import { soActionPlan, soEditLocks, type SoEligibility } from "../lib/so-actions";
+import { SO_ACTION_LABEL, SO_SHEET_ONLY, soActionPlan, soEditLocks, soMenuActions, type SoActionKind, type SoEligibility } from "../lib/so-actions";
 import { CustomerChangeSheet, HubChangeSheet } from "./so/so-change-sheets";
 import { QuickReport } from "./cases/QuickReport";
 import { hasBalanceDue, soFinancials, type SoFinancials } from "../lib/so-financials";
 import { useConfirmSheet, useMobileToast } from "./delivery/ui-hooks";
-import { SalesOrderActionBar } from "./SalesOrderActionBar";
 import { StageTimeline } from "../components/StageTimeline";
 import { HoldSheet, InfoSheet, OverrideSheet } from "./so/so-action-sheets";
 import { SoEditSheet } from "./so/SoEditSheet";
@@ -99,6 +107,8 @@ import {
   surcharges,
   titleCase,
   poStages,
+  productionHeadline,
+  doneStageLabel,
   type SpecChip,
 } from "../lib/so-detail";
 
@@ -199,6 +209,20 @@ const ITEMS_PREVIEW = 2;
 // statuses outside them, and the production tile names. The stage POSITION comes from
 // soStage (lib/so-card.ts), the same mapping the list card uses; nothing here is a status
 // or a transition.
+const SO_ACTION_ICON: Record<SoActionKind, LucideIcon> = {
+  "edit-draft": Pencil,
+  edit: Pencil,
+  "override-edit": ShieldAlert,
+  confirm: CircleCheck,
+  hold: CirclePause,
+  resume: CirclePlay,
+  cancel: CircleX,
+  "undo-cancel": Undo2,
+  "issue-do": Truck,
+  "generate-invoice": ReceiptText,
+  "service-case": LifeBuoy,
+  "delete-draft": Trash2,
+};
 const STAGE_LABELS = ["Draft", "In Production", "Ready to Ship", "Shipped", "Delivered", "Invoiced", "Closed"];
 const STAGE_DONE = "var(--m-inv-success)";
 const OFF_FLOW_TEXT: Record<string, string> = {
@@ -224,6 +248,15 @@ export function SalesOrderDetail() {
   // The route id may be a companySOId (the GET resolves it); audit + files
   // are keyed on the real row id, as desktop does.
   const docId = doc ? str(doc, "id") || id : "";
+  // BUG-2026-12-01-641: a link may open the order by its SO number (a DO's
+  // "Sales Order" row, a deep link). The GET resolves it, but every action
+  // (edit-eligibility, confirm, cancel, hold, delete, edit) only accepts the
+  // real row id and 404s on the number. Once the row is loaded, swap the
+  // address to the real id so the page behaves exactly as when opened from the list.
+  const realId = doc ? str(doc, "id") : "";
+  useEffect(() => {
+    if (realId && realId !== id) navigate(`/m/sales/${encodeURIComponent(realId)}`, { replace: true });
+  }, [realId, id, navigate]);
 
   const [prodSel, setProdSel] = useState<string | null>(null);
   const [stagesOpen, setStagesOpen] = useState(false);
@@ -262,7 +295,7 @@ export function SalesOrderDetail() {
   const { hasPermission } = usePermissions();
   // Edit lock / cancel lock verdict (desktop reads the same endpoint). Only in-flight orders need it.
   const liveStatus = doc ? str(doc, "status") : "";
-  const eligibility = useCachedJson<NonNullable<SoEligibility>>(docId && (liveStatus === "CONFIRMED" || liveStatus === "IN_PRODUCTION") ? `${url}/edit-eligibility` : null);
+  const eligibility = useCachedJson<NonNullable<SoEligibility>>(docId && docId === id && (liveStatus === "CONFIRMED" || liveStatus === "IN_PRODUCTION") ? `${url}/edit-eligibility` : null);
   const actions = useSalesOrderActions({
     url,
     id,
@@ -397,8 +430,11 @@ export function SalesOrderDetail() {
 
   const totalSplit = /^RM\s*(.*)$/.exec(money(num(doc, "totalSen")));
   // Display only: a countdown to Hookka Expected DD for Confirmed / In Production / Ready
-  // to Ship, 0–7 days out (same rule as the list card). Never "late", never on Customer DD.
-  const expectedCountdown = soCountdown(str(doc, "hookkaExpectedDD"), status, localToday()).text;
+  // to Ship, 0–7 days out, or "N days late" once it has passed (same rule as the list card,
+  // BUG-2026-12-01-648). Judged on Hookka DD, never on Customer DD.
+  const expectedCd = soCountdown(str(doc, "hookkaExpectedDD"), status, localToday());
+  const expectedCountdown = expectedCd.text;
+  const expectedLate = expectedCd.tone === "late";
 
   const overviewBlock = (
     <>
@@ -427,6 +463,7 @@ export function SalesOrderDetail() {
                   label="Hookka Expected DD"
                   value={fmtDate(str(doc, "hookkaExpectedDD"))}
                   countdown={expectedCountdown}
+                  countdownLate={expectedLate}
                 />
                 <DateFact
                   icon={<Warehouse size={14} strokeWidth={1.9} color="var(--m-inv-icon)" aria-hidden />}
@@ -437,13 +474,16 @@ export function SalesOrderDetail() {
                   span
                 />
               </div>
-              {canChangeParty ? (
+              {/* Mobile QA SO polish 2 (BUG-2026-12-01-657): a locked pencil is not shown at all, and once
+                  both are locked (goods shipped / invoiced) the whole row goes — it used to show two dead
+                  buttons and a paragraph on every invoiced order. The lock reason is kept as the hint. */}
+              {canChangeParty && (!locks.customer || !locks.hub) ? (
                 <div style={{ display: "grid", gap: 8, marginTop: 14 }} aria-label="Change customer or hub">
                   <div style={{ display: "flex", gap: 8 }}>
-                    <button type="button" onClick={() => actions.setCustomerOpen(true)} disabled={!!locks.customer} aria-label="Change customer" style={changeBtn(!!locks.customer)}>Change customer</button>
-                    <button type="button" onClick={() => actions.setHubOpen(true)} disabled={!!locks.hub} aria-label="Change delivery hub" style={changeBtn(!!locks.hub)}>Change hub</button>
+                    {!locks.customer ? <button type="button" onClick={() => actions.setCustomerOpen(true)} aria-label="Change customer" style={changeBtn(false)}>Change customer</button> : null}
+                    {!locks.hub ? <button type="button" onClick={() => actions.setHubOpen(true)} aria-label="Change delivery hub" style={changeBtn(false)}>Change hub</button> : null}
                   </div>
-                  {locks.customer || locks.hub ? <div style={{ fontSize: 11.5, color: M.muted, lineHeight: 1.4 }}>{[locks.customer, locks.hub].filter(Boolean).join(" ")}</div> : <div style={{ fontSize: 11.5, color: M.muted }}>Editable until goods leave the warehouse (the customer also until an invoice is issued).</div>}
+                  {locks.customer ? <div style={{ fontSize: 11.5, color: M.muted, lineHeight: 1.4 }}>{locks.customer}</div> : null}
                 </div>
               ) : null}
             </Surface>
@@ -474,6 +514,8 @@ export function SalesOrderDetail() {
   // 4 · Order progress (Claude Design v4): lifecycle stepper (position from soStage — the
   // same mapping the list card uses), production tiles and delivery orders, all real data.
   const stage = soStage(status);
+  // Owner 2026-12-01 (BUG-2026-12-01-649): where production is, in words, first thing in the card.
+  const prodHead = productionHeadline(pos, localToday());
   const prodTiles = (["COMPLETED", "IN_PROGRESS", "PENDING", "ON_HOLD", "PAUSED", "CANCELLED"] as const)
     .map((k) => ({ status: k, n: prod.counts.find((c) => c.status === k)?.count ?? 0, label: PROD_TILE_LABEL[k] }))
     .filter((t) => t.n > 0 || t.status === "COMPLETED" || t.status === "IN_PROGRESS" || t.status === "PENDING");
@@ -533,6 +575,18 @@ export function SalesOrderDetail() {
                 <span style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap" }}>Order progress</span>
               </div>
 
+              {prodHead ? (
+                <div role="status" aria-label="Production summary" style={{ marginTop: 12, padding: "10px 12px", borderRadius: 12, background: M.paper }}>
+                  {prodHead.now ? <div style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>{prodHead.now}</div> : null}
+                  {prodHead.left ? <div style={{ fontSize: 12.5, color: M.ink, marginTop: 3 }}>{prodHead.left}</div> : null}
+                  {prodHead.target ? (
+                    <div style={{ fontSize: 12.5, fontWeight: prodHead.late ? 700 : 500, color: prodHead.late ? TXT.DANGER : M.ink, marginTop: 3, fontVariantNumeric: "tabular-nums" }}>
+                      {prodHead.target}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               {stage ? (
                 <div style={{ marginTop: 14 }}>
                   <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 10 }}>
@@ -570,7 +624,7 @@ export function SalesOrderDetail() {
                       {stage.n > 1 ? (
                         <>
                           <Check size={13} strokeWidth={2.6} color={STAGE_DONE} aria-hidden />
-                          Done: {STAGE_LABELS[stage.n - 2]}
+                          Done: {doneStageLabel(STAGE_LABELS[stage.n - 2], history)}
                         </>
                       ) : null}
                     </span>
@@ -690,14 +744,14 @@ export function SalesOrderDetail() {
                       <div style={{ marginTop: 8, borderRadius: 12, background: M.paper, padding: "4px 12px" }}>
                         {prodList.map((p, i) => {
                           const st = str(p, "status").toUpperCase();
-                          const dept = str(p, "currentDepartment").replace(/_/g, " ");
+                          const dept = poCurrentDept(st, str(p, "currentDepartment"));
                           const sub = [
                             str(p, "productName"),
                             st === "COMPLETED" && str(p, "completedDate") ? `Completed ${fmtDate(str(p, "completedDate"))}` : "",
-                            st === "IN_PROGRESS" && dept ? `Current dept: ${titleCase(dept)}` : "",
+                            dept ? `Current dept: ${titleCase(dept)}` : "",
                             str(p, "deliveryDoNo") ? `On ${str(p, "deliveryDoNo")}` : "",
                           ].filter(Boolean).join(" · ");
-                          const pct = st === "IN_PROGRESS" && p.progress != null ? num(p, "progress") : null;
+                          const pct = poProgressPct(st, p.progress);
                           return (
                             <div key={str(p, "id") || i} style={{ padding: "6px 0", borderTop: i ? `1px solid ${M.divider}` : "none" }}>
                               <div style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44 }}>
@@ -1255,7 +1309,22 @@ export function SalesOrderDetail() {
     const note = rows.length === 0 && fullPlan.note === "No further status actions for this state." ? undefined : fullPlan.note;
     return { ...fullPlan, rows, note };
   })();
-  const hasBar = plan.rows.length > 0 || !!plan.note;
+  // Owner 2026-12-01: no floating action bar over the page — the status actions are rows in the ⋯ sheet.
+  const menuActions = soMenuActions(plan);
+  const onAction: Record<SoActionKind, () => void> = {
+    "edit-draft": actions.openEdit,
+    edit: actions.openEdit,
+    "override-edit": () => actions.setOverrideOpen(true),
+    confirm: actions.onConfirm,
+    hold: () => actions.setHoldOpen(true),
+    resume: actions.onResume,
+    cancel: actions.onCancel,
+    "undo-cancel": actions.onUndoCancel,
+    "issue-do": actions.openIssueDo,
+    "generate-invoice": actions.openGenerateInvoice,
+    "service-case": () => actions.setCaseOpen(true),
+    "delete-draft": actions.onDelete,
+  };
 
   return (
     <>
@@ -1264,28 +1333,10 @@ export function SalesOrderDetail() {
         onBack={() => navigate(-1)}
         trailing={<HeaderMore label="More actions" onClick={() => setMoreOpen(true)} />}
       />
-      <div style={{ padding: hasBar ? (wide ? "14px 16px 108px" : "14px 16px 224px") : wide ? "14px 16px 108px" : "14px 16px 28px" }}>
+      <div style={{ padding: wide ? "14px 16px 108px" : "14px 16px 28px" }}>
         {headerBlock}
         {sections}
       </div>
-      <SalesOrderActionBar
-        plan={plan}
-        busy={actions.busy}
-        on={{
-          "edit-draft": actions.openEdit,
-          edit: actions.openEdit,
-          "override-edit": () => actions.setOverrideOpen(true),
-          confirm: actions.onConfirm,
-          hold: () => actions.setHoldOpen(true),
-          resume: actions.onResume,
-          cancel: actions.onCancel,
-          "undo-cancel": actions.onUndoCancel,
-          "issue-do": actions.openIssueDo,
-          "generate-invoice": actions.openGenerateInvoice,
-          "service-case": () => actions.setCaseOpen(true),
-          "delete-draft": actions.onDelete,
-        }}
-      />
       <QuickReport
         open={actions.caseOpen}
         preset={{ sourceType: "SO", sourceId: docId, sourceNo: companySOId || docId, customerName: str(doc, "customerName") }}
@@ -1330,6 +1381,42 @@ export function SalesOrderDetail() {
       {/* "⋯" — Download PDF (same generator as desktop) and, once goods have shipped, Open Service Case. */}
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More actions">
         <div style={{ fontSize: 12, color: M.ink, margin: "-2px 0 10px", fontVariantNumeric: "tabular-nums" }}>{companySOId}</div>
+        {plan.note ? <div style={{ fontSize: 12, color: M.muted, lineHeight: 1.45, margin: "0 2px 10px" }}>{plan.note}</div> : null}
+        {menuActions.length ? (
+          <div aria-label="Order actions" style={{ background: M.card, borderRadius: 16, overflow: "hidden", marginBottom: 12, boxShadow: "0 1px 2px rgba(31,29,27,.05),0 8px 22px -12px rgba(31,29,27,.18)" }}>
+            {menuActions.map((kind, i) => {
+              const why = plan.disabled?.[kind];
+              const disabled = !!why || (actions.busy && !SO_SHEET_ONLY.includes(kind));
+              const danger = kind === "cancel" || kind === "delete-draft";
+              const Icon = SO_ACTION_ICON[kind];
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onAction[kind]();
+                  }}
+                  style={{
+                    width: "100%", display: "flex", alignItems: "center", gap: 12, minHeight: 56, padding: "0 15px", background: "none", border: "none",
+                    borderTop: i ? `1px solid ${M.divider}` : "none", fontFamily: "inherit", cursor: disabled ? "default" : "pointer", textAlign: "left",
+                    opacity: disabled ? 0.5 : 1, WebkitTapHighlightColor: "transparent",
+                  }}
+                >
+                  <span aria-hidden style={{ width: 36, height: 36, flex: "none", borderRadius: 11, background: "var(--m-inv-tile-bg)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                    <Icon size={18} strokeWidth={1.9} color={danger ? "var(--m-inv-danger, #9A3A2D)" : M.taupe} />
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: "block", fontSize: 14, fontWeight: 700, color: danger ? "var(--m-inv-danger, #9A3A2D)" : M.raisin }}>{SO_ACTION_LABEL[kind]}</span>
+                    {why ? <span style={{ display: "block", fontSize: 12, color: M.ink, marginTop: 2 }}>{why}</span> : null}
+                  </span>
+                  <ChevronRight size={18} strokeWidth={1.9} color="var(--m-inv-icon)" aria-hidden />
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
         <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: "0 1px 2px rgba(31,29,27,.05),0 8px 22px -12px rgba(31,29,27,.18)" }}>
           <button
             type="button"
@@ -1522,6 +1609,7 @@ function DateFact({
   label,
   value,
   countdown,
+  countdownLate,
   empty = "Not set",
   wrap,
   span,
@@ -1530,6 +1618,8 @@ function DateFact({
   label: string;
   value: string;
   countdown?: string;
+  /** Past Hookka Expected DD: the countdown reads "N days late" in red. */
+  countdownLate?: boolean;
   empty?: string;
   wrap?: boolean;
   span?: boolean;
@@ -1554,7 +1644,7 @@ function DateFact({
         <div style={{ fontSize: 15, lineHeight: 1.4, fontWeight: 500, color: M.muted, marginTop: 4 }}>{empty}</div>
       )}
       {countdown ? (
-        <div style={{ fontSize: 12, fontWeight: 700, color: TXT.WARNING, marginTop: 2, whiteSpace: "nowrap" }}>{countdown}</div>
+        <div style={{ fontSize: 12, fontWeight: 700, color: countdownLate ? TXT.DANGER : TXT.WARNING, marginTop: 2, whiteSpace: "nowrap" }}>{countdown}</div>
       ) : null}
     </div>
   );
