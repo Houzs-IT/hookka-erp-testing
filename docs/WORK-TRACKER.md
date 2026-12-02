@@ -7965,3 +7965,9 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 
 ## 2026-12-01 — Stock Take import: "keep the other N" counted the updated items too (owner 「修那个小字」)
 1. DONE (branch `fix/stock-count-merge-label`): the update-only option now says how many saved items the file leaves untouched (saved − updated), e.g. 117 of 119 when 2 are updated. Wording only; saving was already right.
+
+## 2026-12-02 — P&L purchases by goods received (owner 「可以帮我生成多一份P&L吗？…加多一份switch的按钮」)
+1. DONE (branch `feat/pl-purchase-by-received`): `purchase_invoices.received_date` (snake_case, self-applied, NULL = same as invoice date) and `PUT /api/purchase-invoices/:id/received-date` (permission-gated, org-scoped, audited). The PI detail page shows "Goods received" with Set / Change / Clear.
+2. DONE: `GET /api/accounting/pl-statement?basis=received` dates each invoice's STOCKED purchase by its received date. Only the PURCHASE lines move; the stock take, ledger and AP are unchanged. The response lists the moved invoices (`receiptShifts`).
+3. DONE: the P&L statement has a "Purchases: By invoice date / By goods received" switch, plus a note listing the moved invoices.
+4. NOT DONE: no received date is set on prod. SMI2611/005 (PI-2611-071) waits for the warehouse to confirm the delivery date and for the owner's OK.

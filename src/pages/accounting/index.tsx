@@ -6835,6 +6835,73 @@ function PlDrillPanel({ period, account, line }: { period: string; account: stri
   );
 }
 
+type PurchaseBasis = "invoice" | "received";
+type ReceiptShift = { piNo: string; supplierName: string; invoiceDate: string; receivedDate: string; amountSen: number };
+
+// The P&L's purchase basis (owner 2026-12-02). "Goods received" dates a
+// supplier invoice by its received date where one is set, so a delivery
+// counted at a month-end but invoiced the next month lands in the count's month.
+function PurchaseBasisSwitch({ value, onChange }: { value: PurchaseBasis; onChange: (v: PurchaseBasis) => void }) {
+  const opts: { v: PurchaseBasis; label: string }[] = [
+    { v: "invoice", label: "By invoice date" },
+    { v: "received", label: "By goods received" },
+  ];
+  return (
+    <div data-pl-purchase-basis role="group" aria-label="Purchases" className="inline-flex items-center gap-1.5">
+      <span className="text-[12px] text-[#6B7280]">Purchases</span>
+      <div className="inline-flex rounded-lg border border-[#E2DDD8] bg-white p-0.5">
+        {opts.map((o) => (
+          <button
+            key={o.v}
+            type="button"
+            aria-pressed={value === o.v}
+            onClick={() => onChange(o.v)}
+            className={`h-[26px] rounded-md px-2.5 text-[12.5px] font-semibold ${value === o.v ? "bg-[#6B5C32] text-white" : "text-[#1F1D1B] hover:bg-[#F5F2EF]"}`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ReceiptShiftsNote({ shifts }: { shifts: ReceiptShift[] }) {
+  return (
+    <div data-pl-receipt-shifts className="rounded-[10px] border border-[#E2DDD8] bg-[#FAF8F5] px-3.5 py-2.5 text-[13px]">
+      <p className="font-semibold text-[#1F1D1B]">
+        Purchases by goods received: {shifts.length === 0
+          ? "no invoice in this period has a received date in another month, so the figures are the same as by invoice date."
+          : `${shifts.length} invoice${shifts.length === 1 ? "" : "s"} counted in the month the goods arrived, not the invoice month.`}
+      </p>
+      {shifts.length > 0 && (
+        <table className="mt-2 w-full text-[12.5px]">
+          <thead>
+            <tr className="text-left text-[#6B7280]">
+              <th className="py-0.5 pr-3 font-medium">Invoice</th>
+              <th className="py-0.5 pr-3 font-medium">Supplier</th>
+              <th className="py-0.5 pr-3 font-medium">Invoice date</th>
+              <th className="py-0.5 pr-3 font-medium">Goods received</th>
+              <th className="py-0.5 text-right font-medium">Purchase (RM)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shifts.map((s) => (
+              <tr key={s.piNo} className="border-t border-[#F0ECE9]">
+                <td className="py-0.5 pr-3 tabular-nums">{s.piNo}</td>
+                <td className="py-0.5 pr-3">{s.supplierName}</td>
+                <td className="py-0.5 pr-3 tabular-nums">{s.invoiceDate}</td>
+                <td className="py-0.5 pr-3 tabular-nums">{s.receivedDate}</td>
+                <td className="py-0.5 text-right tabular-nums">{fmtAmt(s.amountSen)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function PLStatementTab({ line }: { line: PlLine }) {
   const today = todayYmdMY();
   const [period, setPeriod] = useState(() => today.slice(0, 7));
@@ -6843,7 +6910,10 @@ function PLStatementTab({ line }: { line: PlLine }) {
   // period starts with everything closed.
   const [drillOpen, setDrillOpen] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [data, setData] = useState<{ rows: PnlStmtRow[]; netSalesSen: number; ytdNetSalesSen?: number; fyLabel: string; periodLabel: string; materialWarnings?: PnlMaterialWarnings } | null>(null);
+  const [data, setData] = useState<{ rows: PnlStmtRow[]; netSalesSen: number; ytdNetSalesSen?: number; fyLabel: string; periodLabel: string; materialWarnings?: PnlMaterialWarnings; purchaseBasis?: PurchaseBasis; receiptShifts?: ReceiptShift[] } | null>(null);
+  // Purchases by invoice date (the ledger) or by when the goods arrived (owner
+  // 2026-12-02: goods counted at a month-end but invoiced the next month).
+  const [basis, setBasis] = useState<PurchaseBasis>("invoice");
   const loading = data === null;
   const { toast } = useToast();
   const [edit, setEdit] = useState(false);
@@ -6861,13 +6931,13 @@ function PLStatementTab({ line }: { line: PlLine }) {
   };
 
   const load = () => {
-    fetch(`/api/accounting/pl-statement?period=${period}&line=${line}${edit ? "&editable=1" : ""}`)
+    fetch(`/api/accounting/pl-statement?period=${period}&line=${line}${edit ? "&editable=1" : ""}${basis === "received" ? "&basis=received" : ""}`)
       .then((r) => r.json() as Promise<{ success?: boolean; data?: NonNullable<typeof data> }>)
       .then((j) => { if (!j?.success || !j.data) return; setData(j.data); setCollapsed(collapseForLevel(j.data.rows, level)); })
       .catch(() => {});
   };
   /* eslint-disable react-hooks/exhaustive-deps */
-  useEffect(() => { load(); }, [period, line, edit]);
+  useEffect(() => { load(); }, [period, line, edit, basis]);
   useEffect(() => { if (edit) fetch("/api/accounting/pnl/section-map").then((r) => r.json() as Promise<{ data?: { map?: Record<string, string> } }>).then((j) => setPmap(j?.data?.map ?? {})).catch(() => {}); }, [edit]);
   /* eslint-enable react-hooks/exhaustive-deps */
 
@@ -6924,8 +6994,8 @@ function PLStatementTab({ line }: { line: PlLine }) {
   const exportTitle = `P&L ${lineName}`;
   // The period's own words (a financial-year key reads "Q1 FY 2026/27"),
   // and a file name without the key's ":" (item 9).
-  const exportSub = `Period: ${periodLabel(period, "")} · ${data?.fyLabel ?? ""}`;
-  const fileBase = `PL-${line}-${period.replace(/[^0-9A-Za-z-]+/g, "_")}`;
+  const exportSub = `Period: ${periodLabel(period, "")} · ${data?.fyLabel ?? ""}${basis === "received" ? " · Purchases by goods received" : ""}`;
+  const fileBase = `PL-${line}-${period.replace(/[^0-9A-Za-z-]+/g, "_")}${basis === "received" ? "-received" : ""}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, exportTitle.slice(0, 28), buildExport()); } },
     { label: "Print / PDF", onSelect: () => { void exportReportPdf(`${fileBase}.pdf`, exportTitle, exportSub, buildExport(), { print: true }); } },
@@ -6957,9 +7027,12 @@ function PLStatementTab({ line }: { line: PlLine }) {
       <ReportToolbar>
         <PeriodStepper value={period} options={periodOptions} onChange={setPeriod} today={today} />
         <EditLayoutToggle on={edit} onToggle={() => { const ne = !edit; setEdit(ne); if (ne) { setLevel(4); setCollapsed(new Set()); } }} />
+        {!edit && <PurchaseBasisSwitch value={basis} onChange={setBasis} />}
         {!edit && <DetailLevels levels={[1, 2, 3, 4]} value={level} onChange={(L) => applyLevel(rows, L)} />}
         {!loading && rows.length > 0 && <DownloadMenu items={downloads} />}
       </ReportToolbar>
+
+      {basis === "received" && data && <ReceiptShiftsNote shifts={data.receiptShifts ?? []} />}
 
       {hasMatWarnings && (
         <div data-fin-warn className="rounded-[10px] border border-[#E8D597] bg-[#FAEFCB] px-3.5 py-2.5">

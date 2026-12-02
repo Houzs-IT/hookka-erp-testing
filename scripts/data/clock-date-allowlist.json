@@ -73,7 +73,7 @@
     },
     {
       "file": "src/api/routes/accounting.ts",
-      "src": "const matData = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));",
+      "src": "const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));",
       "reason": "money: accounting period / as-of defaults (UTC month). Moving them moves which month a finance report picks in the first 8 h of a month — needs the owner yes (money), fix as one batch"
     },
     {

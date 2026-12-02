@@ -15,7 +15,8 @@
 import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
+import { runSelfApply, memoizeSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import type { Env } from "../worker";
 import { requirePermission, requireFinance, hasPermission, getRolePermissions } from "../lib/rbac";
@@ -8134,6 +8135,10 @@ type MaterialCostData = {
   // uses this for the trading-account PURCHASE line INSTEAD of GRN receipts;
   // OPENING/CLOSING stay GRN/FIFO and CONSUMED re-balances. See materialWindow.
   piPurchaseCum: Map<string, Map<string, number>>;
+  // The same purchase, dated by when the goods arrived (purchase_invoices.received_date,
+  // falling back to the invoice date) — the P&L's "By goods received" view
+  // (owner 2026-12-02). See src/api/lib/pi-received-date.ts.
+  piPurchaseCumReceived: Map<string, Map<string, number>>;
   // Month-end stock-take (owner periodic option): group → ym → closing value sen.
   // materialWindow uses it as the period closing (override FIFO) where present.
   stockTakeByGroupYm: Map<string, Map<string, number>>;
@@ -8365,9 +8370,12 @@ async function loadMaterialCostDataUntimed(
   //     Separately, EVERY PI STOCKED line feeds the purchase total (= whole purchase
   //     ledger), cumulated after the replay into piPurchaseCum.
   const piPurchaseByGroupYm = new Map<string, Map<string, number>>();
+  const piPurchaseByGroupYmRecv = new Map<string, Map<string, number>>();
+  await selfApplyForRead("pi-received-date", () => ensurePiReceivedDate(db));
   const piRowsRes = await db
     .prepare(
-      `SELECT pi.invoiceDate AS invoiceDate, pii.materialCode AS materialCode,
+      `SELECT pi.invoiceDate AS invoiceDate, (to_jsonb(pi) ->> 'received_date') AS "receivedDate",
+              pii.materialCode AS materialCode,
               pii.qty AS qty, pii.lineTotalSen AS lineTotalSen, pii.grn_item_id
          FROM purchase_invoice_items pii
          JOIN purchase_invoices pi ON pi.id = pii.piId
@@ -8375,8 +8383,22 @@ async function loadMaterialCostDataUntimed(
           AND pii.materialCode IS NOT NULL`,
     )
     .bind(orgId)
-    .all<{ invoiceDate: string | null; materialCode: string | null; qty: number | null; lineTotalSen: number | null; grnItemId?: string | null; grn_item_id?: string | null }>();
+    .all<{ invoiceDate: string | null; receivedDate?: string | null; materialCode: string | null; qty: number | null; lineTotalSen: number | null; grnItemId?: string | null; grn_item_id?: string | null }>();
   for (const r of piRowsRes.results ?? []) {
+    // The received-date view first: an invoice dated just after matEndIso whose
+    // goods arrived before it still belongs in the window.
+    {
+      const rd = purchaseDateFor("received", r.invoiceDate, r.receivedDate);
+      const code = r.materialCode ?? "";
+      const rmId = code ? rmIdByCode.get(code) : undefined;
+      const g = rmId ? groupOf.get(rmId) : undefined;
+      if (rd && rd > cutoverIso && rd <= matEndIso && g) {
+        let m = piPurchaseByGroupYmRecv.get(g);
+        if (!m) { m = new Map(); piPurchaseByGroupYmRecv.set(g, m); }
+        const ym = rd.slice(0, 7);
+        m.set(ym, (m.get(ym) ?? 0) + Math.round(Number(r.lineTotalSen) || 0));
+      }
+    }
     const date = (r.invoiceDate ?? "").slice(0, 10);
     if (!date || date <= cutoverIso || date > matEndIso) continue;
     const code = r.materialCode ?? "";
@@ -8584,6 +8606,7 @@ async function loadMaterialCostDataUntimed(
   // checkpoints. Purchase = whole purchase ledger; OPENING/CLOSING stay GRN/FIFO;
   // CONSUMED re-balances (opening+purchase−closing).
   for (const g of piPurchaseByGroupYm.keys()) allGroups.add(g);
+  for (const g of piPurchaseByGroupYmRecv.keys()) allGroups.add(g);
   // Cumulative-by-ym across the same monthsYm axis the checkpoints use, so every
   // ym (even PI-less months) carries the running total → cum(end)−cum(prev) works.
   const piPurchaseCum = new Map<string, Map<string, number>>();
@@ -8592,6 +8615,13 @@ async function loadMaterialCostDataUntimed(
     let run = 0;
     for (const ym of monthsYm) { run += perYm.get(ym) ?? 0; cum.set(ym, run); }
     piPurchaseCum.set(g, cum);
+  }
+  const piPurchaseCumReceived = new Map<string, Map<string, number>>();
+  for (const [g, perYm] of piPurchaseByGroupYmRecv) {
+    const cum = new Map<string, number>();
+    let run = 0;
+    for (const ym of monthsYm) { run += perYm.get(ym) ?? 0; cum.set(ym, run); }
+    piPurchaseCumReceived.set(g, cum);
   }
 
   // Periodic-inventory mode + per-group opening seed (owner rule 2026-07-03).
@@ -8645,6 +8675,7 @@ async function loadMaterialCostDataUntimed(
     groups: [...allGroups],
     groupCum,
     piPurchaseCum,
+    piPurchaseCumReceived,
     stockTakeByGroupYm,
     rmValuationMode,
     fgValuationMode,
@@ -9832,7 +9863,19 @@ async function plStatementResponse(c: AccountingCtx) {
   const fyStartYm = fyWin.startIso.slice(0, 7);
   const orgId = getOrgId(c);
   // FIFO checkpoints once — period end is the latest month either window needs.
-  const matData = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));
+  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, endYm ?? new Date().toISOString().slice(0, 7));
+  // Purchase basis (owner 2026-12-02): "received" dates each supplier invoice's
+  // purchase by when its goods arrived (received_date, else the invoice date),
+  // so goods counted at a month-end but invoiced in the next month land in the
+  // same month as the count. Only the PURCHASE lines move; everything else —
+  // the stock take, the ledger, AP — is unchanged.
+  const purchaseBasis = parsePurchaseBasis(c.req.query("basis"));
+  const matData: MaterialCostData = purchaseBasis === "received"
+    ? { ...matLoaded, piPurchaseCum: matLoaded.piPurchaseCumReceived }
+    : matLoaded;
+  const receiptShifts = purchaseBasis === "received" && startYm && endYm
+    ? await loadReceiptShifts(c.var.DB, orgId, startYm, endYm)
+    : [];
   const dc = await loadDocDateResolver(c.var.DB); // once per request
   // Task 3.2 — load historical and check if the period window should be swapped.
   const [historical, openingDateRaw] = await Promise.all([
@@ -9879,8 +9922,47 @@ async function plStatementResponse(c: AccountingCtx) {
       ytdNetSalesSen: y.netSalesSen,
       rows: buildPnlRows(p, y, editable),
       materialWarnings,
+      purchaseBasis,
+      receiptShifts,
     },
   });
+}
+
+// Supplier invoices whose goods arrived in a different month from the invoice
+// date, touching [startYm, endYm] from either side — the list under the P&L's
+// "By goods received" view, so the moved purchases are visible, not silent.
+export type ReceiptShift = { piNo: string; supplierName: string; invoiceDate: string; receivedDate: string; amountSen: number };
+async function loadReceiptShifts(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  startYm: string,
+  endYm: string,
+): Promise<ReceiptShift[]> {
+  await selfApplyForRead("pi-received-date", () => ensurePiReceivedDate(db));
+  const res = await db
+    .prepare(
+      `SELECT pi.piNo AS "piNo", pi.supplierName AS "supplierName", pi.invoiceDate AS "invoiceDate",
+              (to_jsonb(pi) ->> 'received_date') AS "receivedDate",
+              COALESCE((SELECT SUM(pii.lineTotalSen) FROM purchase_invoice_items pii
+                         WHERE pii.piId = pi.id AND pii.lineType = 'STOCKED'), 0) AS "amountSen"
+         FROM purchase_invoices pi
+        WHERE pi.orgId = ? AND pi.status NOT IN ('DRAFT','CANCELLED','VOID')
+          AND (to_jsonb(pi) ->> 'received_date') IS NOT NULL`,
+    )
+    .bind(orgId)
+    .all<{ piNo: string; supplierName: string | null; invoiceDate: string | null; receivedDate: string | null; amountSen: number | string | null }>();
+  const inWin = (ym: string) => ym >= startYm && ym <= endYm;
+  return (res.results ?? [])
+    .map((r) => ({
+      piNo: String(r.piNo ?? ""),
+      supplierName: String(r.supplierName ?? ""),
+      invoiceDate: String(r.invoiceDate ?? "").slice(0, 10),
+      receivedDate: purchaseDateFor("received", r.invoiceDate, r.receivedDate),
+      amountSen: Math.round(Number(r.amountSen) || 0),
+    }))
+    .filter((r) => r.receivedDate.slice(0, 7) !== r.invoiceDate.slice(0, 7)
+      && (inWin(r.receivedDate.slice(0, 7)) || inWin(r.invoiceDate.slice(0, 7))))
+    .sort((a, b) => a.receivedDate.localeCompare(b.receivedDate) || a.piNo.localeCompare(b.piNo));
 }
 
 // An official receipt's payer and description, for the drills: its header
