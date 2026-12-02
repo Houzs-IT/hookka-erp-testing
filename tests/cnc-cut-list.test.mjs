@@ -180,3 +180,17 @@ test("sofa layouts are the library templates that carry a .plt", needsSqlite, as
     { productCode: "S500", sizeLabel: "2S", name: "S500 2S", metres: 10 },
   ]);
 });
+
+test("a downloaded .plt keeps its uploaded name, not the marker id", async () => {
+  const { withDownloadName } = await import("../src/api/lib/supabase-storage.ts");
+  assert.equal(
+    withDownloadName("https://x/object/sign/b/k?token=t", "(B) DEMO 46MTR.plt"),
+    "https://x/object/sign/b/k?token=t&download=(B)%20DEMO%2046MTR.plt",
+  );
+  assert.equal(withDownloadName("https://x/k", ""), "https://x/k?download=download");
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/api/routes/cnc-cut-list.ts", import.meta.url), "utf8");
+  assert.match(src, /c\.redirect\(withDownloadName\(url, m\.fileName\), 302\)/);
+  const tpl = readFileSync(new URL("../src/api/routes/cnc-templates.ts", import.meta.url), "utf8");
+  assert.match(tpl, /c\.redirect\(withDownloadName\(url, filename\), 302\)/, "template library downloads keep their name too");
+});

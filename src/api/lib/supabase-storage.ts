@@ -234,6 +234,15 @@ export async function getFile(
 }
 
 /**
+ * Make a signed URL save under `fileName` instead of its storage key.
+ * Supabase signed URLs honour a `download` query param.
+ */
+export function withDownloadName(url: string, fileName: string): string {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}download=${encodeURIComponent(fileName || "download")}`;
+}
+
+/**
  * Generate a short-lived presigned download URL via the Supabase Storage
  * sign endpoint. `ttlSeconds` defaults to 5 minutes — the browser only
  * needs enough time to follow a 302 redirect. Returns null on any

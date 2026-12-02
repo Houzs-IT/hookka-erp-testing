@@ -44,6 +44,7 @@ import {
   putFile,
   getFile,
   signedDownloadUrl,
+  withDownloadName,
   deleteFile,
 } from "../lib/supabase-storage";
 import { requirePermission, hasPermission } from "../lib/rbac";
@@ -608,9 +609,7 @@ app.get("/:id/download", async (c) => {
       // presigned URL serves the object under its storage key, so the file
       // downloaded as a raw UUID (e.g. "a8793c72-…") instead of its name.
       // Supabase signed URLs honour a `download` query param.
-      const sep = url.includes("?") ? "&" : "?";
-      const named = `${url}${sep}download=${encodeURIComponent(row.filename || "download")}`;
-      return c.redirect(named, 302);
+      return c.redirect(withDownloadName(url, row.filename), 302);
     }
     // Presigning unavailable on this runtime — fall through to stream proxy.
     return c.redirect(`/api/files/${id}/stream${inline ? "?inline=1" : ""}`, 302);

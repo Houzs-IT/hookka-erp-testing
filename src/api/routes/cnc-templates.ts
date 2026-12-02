@@ -37,6 +37,7 @@ import {
   putFile,
   getFile,
   signedDownloadUrl,
+  withDownloadName,
   deleteFile,
 } from "../lib/supabase-storage";
 
@@ -828,13 +829,13 @@ app.get("/:id/file/:kind", async (c) => {
   }
 
   try {
+    const filename = `${safeBasename(row.displayName || row.id)}.${kind}`;
     const url = await signedDownloadUrl(c.env, DEFAULT_BUCKET, key, 300);
-    if (url) return c.redirect(url, 302);
+    if (url) return c.redirect(withDownloadName(url, filename), 302);
 
     // Signing unavailable on this runtime — stream the bytes via the worker.
     const obj = await getFile(c.env, DEFAULT_BUCKET, key);
     if (!obj) return c.json({ success: false, error: "File not found." }, 404);
-    const filename = `${safeBasename(row.displayName || row.id)}.${kind}`;
     return new Response(obj.body, {
       headers: {
         "Content-Type": obj.contentType || "application/octet-stream",

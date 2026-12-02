@@ -19,6 +19,7 @@ import {
   putFile,
   getFile,
   signedDownloadUrl,
+  withDownloadName,
   deleteFile,
 } from "../lib/supabase-storage";
 import {
@@ -149,7 +150,7 @@ app.get("/markers/:id/file", async (c) => {
   if (!m) return c.json({ success: false, error: "Marker not found." }, 404);
   try {
     const url = await signedDownloadUrl(c.env, DEFAULT_BUCKET, m.storageKey, 300);
-    if (url) return c.redirect(url, 302);
+    if (url) return c.redirect(withDownloadName(url, m.fileName), 302);
     const obj = await getFile(c.env, DEFAULT_BUCKET, m.storageKey);
     if (!obj) return c.json({ success: false, error: "File not found." }, 404);
     return new Response(obj.body, {
