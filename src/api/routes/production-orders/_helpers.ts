@@ -2503,19 +2503,29 @@ export async function ensurePiecePicsForJc(
           `INSERT INTO piece_pics
              (jobCardId, pieceNo, pic1Id, pic1Name, pic2Id, pic2Name,
               completedAt, lastScanAt, boundStickerKey)
-           VALUES (?, ?, NULL, '', NULL, '', NULL, NULL, NULL)`,
+           VALUES (?, ?, NULL, '', NULL, '', NULL, NULL, NULL)
+           ON CONFLICT DO NOTHING`,
         )
         .bind(jc.id, i),
     );
   }
   if (inserts.length > 0) {
+    // Two first scans of a card both see no slots and both insert. The loser
+    // hits piece_pics_jc_piece_uniq; DO NOTHING lets it read the winner's rows
+    // instead of a 500 (BUG-2026-12-02-704).
     await db.batch(inserts);
   }
   const refreshed = await db
     .prepare("SELECT * FROM piece_pics WHERE jobCardId = ? ORDER BY pieceNo")
     .bind(jc.id)
     .all<PiecePicRow>();
-  return refreshed.results ?? [];
+  const rows2 = refreshed.results ?? [];
+  // DO NOTHING has no target, so it also swallows a primary-key clash (a
+  // stale id sequence). Fail loudly then, instead of scanning against no slots.
+  if (rows2.length === 0) {
+    throw new Error(`piece_pics slots were not created for job card ${jc.id}`);
+  }
+  return rows2;
 }
 
 // Month-based SOH counter.
