@@ -1004,6 +1004,8 @@ const dict: Dict = {
   // (efficiency + leadership summed into one allowancesSen figure) — see
   // generate-payslip-pdf.ts's matching generic "Allowance" fallback.
   'pay.allowance': { en: 'Allowance', ms: 'Elaun', zh: '津贴', my: 'ကြေး' },
+  // The settled KPI payout, its own payslip line (2026-12-01).
+  'pay.kpiAllowance': { en: 'KPI allowance', ms: 'Elaun KPI', zh: 'KPI 津贴', my: 'KPI ကြေး' },
   // Outsource workers paid per finished order (HK-0162).
   'pay.pieceWages': { en: 'Piece wages', ms: 'Upah kerja sepotong', zh: '计件工资', my: 'အပိုင်းလိုက်လုပ်ခ' },
   'pay.rateNotSet': {

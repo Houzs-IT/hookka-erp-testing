@@ -56,6 +56,7 @@ type PayData = {
     otSen: number;
     efficiencyAllowanceSen: number;
     leadershipAllowanceSen: number;
+    kpiAllowanceSen?: number;
     estimatedGrossSen: number;
     // Per-day detail behind the Absent / OT figures (optional — older backend
     // responses omit them; the UI then falls back to a plain, non-tappable row).
@@ -92,6 +93,7 @@ type PayData = {
     advanceDeductionSen?: number;
     advanceDays?: Array<{ date: string; amountSen: number; note: string }>;
     pieceWagesSen?: number;
+    kpiAllowanceSen?: number;
     status?: string;
   }>;
 };
@@ -151,6 +153,7 @@ function asPayslipRow(v: unknown): PayslipRow | null {
           .filter((d) => d.date)
       : [],
     pieceWagesSen: asNumber(v.pieceWagesSen) ?? 0,
+    kpiAllowanceSen: asNumber(v.kpiAllowanceSen) ?? 0,
     status: asString(v.status) ?? undefined,
   };
 }
@@ -170,6 +173,7 @@ function asPayData(v: unknown): PayData | null {
   const otSen = asNumber(v.current.otSen);
   const efficiencyAllowanceSen = asNumber(v.current.efficiencyAllowanceSen) ?? 0;
   const leadershipAllowanceSen = asNumber(v.current.leadershipAllowanceSen) ?? 0;
+  const kpiAllowanceSen = asNumber(v.current.kpiAllowanceSen) ?? 0;
   const estimatedGrossSen = asNumber(v.current.estimatedGrossSen);
   const absentDates = Array.isArray(v.current.absentDates)
     ? v.current.absentDates.filter((x): x is string => typeof x === "string")
@@ -214,6 +218,7 @@ function asPayData(v: unknown): PayData | null {
       otSen,
       efficiencyAllowanceSen,
       leadershipAllowanceSen,
+      kpiAllowanceSen,
       estimatedGrossSen,
       absentDates,
       otDays,
@@ -640,6 +645,11 @@ function CurrentMonthBreakdown({
           label={t("pay.leadershipAllowance")}
           value={rm(c.leadershipAllowanceSen)}
         />
+        {/* KPI allowance (2026-12-02) — listed for a worker who earns one, like
+            the efficiency allowance above; nobody else's breakdown changes. */}
+        {(c.kpiAllowanceSen ?? 0) > 0 && (
+          <Row label={t("pay.kpiAllowance")} value={rm(c.kpiAllowanceSen ?? 0)} />
+        )}
         <div className="pt-2 mt-2 border-t border-white/10">
           <Row label={t("pay.gross")} value={rm(c.estimatedGrossSen)} bold />
         </div>
@@ -647,6 +657,12 @@ function CurrentMonthBreakdown({
     </div>
   );
 }
+
+/** The KPI share of a stored allowance, trusted only when it fits inside it. */
+const kpiShareSen = (slip: { allowancesSen?: number; kpiAllowanceSen?: number }) =>
+  (slip.kpiAllowanceSen ?? 0) > 0 && (slip.kpiAllowanceSen ?? 0) <= (slip.allowancesSen ?? 0)
+    ? (slip.kpiAllowanceSen ?? 0)
+    : 0;
 
 // A finalised (generated) payslip for a past month — the locked-in figures.
 function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
@@ -683,11 +699,15 @@ function FinalisedBreakdown({ slip, t }: { slip: PayslipRow; t: Translate }) {
           />
         ) : null}
         <Row label={t("pay.basicEarned")} value={rm(slip.basicSen)} />
-        {slip.allowancesSen ? (
+        {kpiShareSen(slip) > 0 ? (
+          <Row label={t("pay.kpiAllowance")} value={rm(kpiShareSen(slip))} />
+        ) : null}
+        {(slip.allowancesSen ?? 0) - kpiShareSen(slip) > 0 ? (
           // Combined efficiency + leadership allowance (payslip's single
           // allowancesSen bucket — see generate-payslip-pdf.ts), so this row
-          // uses the generic label, not the efficiency-only one above.
-          <Row label={t("pay.allowance")} value={rm(slip.allowancesSen)} />
+          // uses the generic label, not the efficiency-only one above. The KPI
+          // allowance inside the bucket has its own row just above.
+          <Row label={t("pay.allowance")} value={rm((slip.allowancesSen ?? 0) - kpiShareSen(slip))} />
         ) : null}
         {slip.overtimeSen ? (
           <Row

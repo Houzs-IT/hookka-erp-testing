@@ -125,6 +125,8 @@ export type LiveMonth = {
   otDays?: LateDay[];
   efficiencyAllowanceSen: number;
   leadershipAllowanceSen: number;
+  /** KPI allowance estimate (2026-12-02); absent = 0. */
+  kpiAllowanceSen?: number;
   estimatedGrossSen: number;
   advanceSen?: number;
   advanceDays?: Array<{ date: string; amountSen: number; note?: string }>;
@@ -162,6 +164,7 @@ export function liveMonthCard(c: LiveMonth, t: Translate): PayCardData | null {
       },
       { label: t("pay.efficiencyAllowance"), amountSen: c.efficiencyAllowanceSen },
       { label: t("pay.leadershipAllowance"), amountSen: c.leadershipAllowanceSen },
+      ...((c.kpiAllowanceSen ?? 0) > 0 ? [{ label: t("pay.kpiAllowance"), amountSen: c.kpiAllowanceSen ?? 0 }] : []),
     ],
     deductions: [
       { label: t("pay.salaryAdvance"), amountSen: c.advanceSen ?? 0, chips: advanceChips(c.advanceDays) },
@@ -182,6 +185,7 @@ export type StoredPayslip = {
   otHours?: number;
   allowancesSen?: number;
   pieceWagesSen?: number;
+  kpiAllowanceSen?: number;
   absentDays?: number;
   absenceDeductionSen?: number;
   shortHourDeductionSen?: number;
@@ -211,13 +215,19 @@ export function payslipCard(
   if (slip.grossSen == null || slip.netSen == null) return null;
   const absentSen = slip.absenceDeductionSen ?? 0;
   const pieceSen = (slip.pieceWagesSen ?? 0) <= (slip.allowancesSen ?? 0) ? (slip.pieceWagesSen ?? 0) : 0;
+  // The settled KPI payout rides inside allowancesSen too (2026-12-01).
+  const kpiSen =
+    (slip.kpiAllowanceSen ?? 0) > 0 && pieceSen + (slip.kpiAllowanceSen ?? 0) <= (slip.allowancesSen ?? 0)
+      ? (slip.kpiAllowanceSen ?? 0)
+      : 0;
   const plus: PayLine[] = [
     {
       label: `${t("pay.ot")}${slip.otHours ? ` · ${slip.otHours.toFixed(1)}h` : ""}`,
       amountSen: slip.overtimeSen ?? 0,
     },
     pieceLine(t, pieceSen),
-    { label: t("pay.allowance"), amountSen: (slip.allowancesSen ?? 0) - pieceSen },
+    ...(kpiSen > 0 ? [{ label: t("pay.kpiAllowance"), amountSen: kpiSen }] : []),
+    { label: t("pay.allowance"), amountSen: (slip.allowancesSen ?? 0) - pieceSen - kpiSen },
   ];
   const deductions: PayLine[] = [
     { label: "EPF", amountSen: slip.epfEeSen ?? 0 },

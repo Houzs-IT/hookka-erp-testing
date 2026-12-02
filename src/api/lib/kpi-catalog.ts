@@ -222,6 +222,13 @@ export interface KpiDef {
   drillPath?: string;
   /** Which roles this KPI is offered for. */
   roles: string[];
+  /**
+   * Factory employees only (owner 2026-12-01, docs/features/worker-kpi.md).
+   * The figure is the WORKER'S OWN (their job cards, their punches, their QC
+   * fails), so it has no meaning for an office account, which carries no
+   * employee link. The assign route refuses it for an office account.
+   */
+  workerOnly?: boolean;
 }
 
 /**
@@ -653,6 +660,131 @@ export const KPI_CATALOG: KpiDef[] = [
     defaultWeight: 20,
     available: true,
     roles: ["OFFICE", "QA", "SALES", "HR", "FINANCE", "PRODUCTION", "WAREHOUSE"],
+  },
+  // ---- Factory employees (owner 2026-12-01: 「类似 chee 的 KPI 我要 set 给员工也
+  // 是啊 根据部门」). Each one is the worker's OWN figure, read from data the
+  // factory already records. Sources and limits: docs/features/worker-kpi.md.
+  {
+    key: "worker_efficiency",
+    label: "Personal production efficiency",
+    detail: "The worker's own standard minutes earned against their production hours. 100% is the norm",
+    shape: "RATIO",
+    direction: "HIGHER_IS_BETTER",
+    unit: "%",
+    scoring: "AUTO",
+    curve: "EFFICIENCY_BANDS",
+    efficiencyFloorPct: 80,
+    efficiencyFloorScore: 60,
+    efficiencyZeroPct: 75,
+    purpose:
+      "Every paid production hour was quoted against a standard time. This is the worker's own share of that: how much finished work their hours turned into.",
+    definition:
+      "The standard minutes of the job cards this worker completed in the month (shared cards split the credit), divided by their hours logged in production departments. It is the SAME per-worker figure the efficiency allowance pays on, so the KPI and the payslip can never disagree.",
+    measurement: [
+      "Earned minutes: every job card the worker completed or transferred in the month, at its BOM standard time. A card with two people on it splits the credit. Approved extra production time is added, as for the allowance.",
+      "Worked hours: the worker's hours logged against production departments only.",
+      "Efficiency % = earned minutes / (worked hours x 60) x 100.",
+      "Helpers have no personal efficiency, the same rule as the allowance, so the line shows no figure for them.",
+      "100% or better scores 100. 80% is the floor and scores 60; between them, 2 points per 1%. Below 80% it falls fast and 75% or under scores 0.",
+    ],
+    formula: "100% → 100 pts · 90% → 80 · 80% → 60 (the floor) · 78% → 36 · 75% or below → 0",
+    defaultTarget: 100,
+    defaultWeight: 40,
+    available: true,
+    // The Monthly Operations edition lists every worker's efficiency for the
+    // month from the same computeMonthlyEfficiencyByWorker this line reads.
+    drillPath: "/daily-report?edition=monthly&period={period}",
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
+  {
+    key: "worker_attendance",
+    label: "Attendance and punctuality",
+    detail: "Working days present and on time, out of the working days in the month",
+    shape: "RATIO",
+    direction: "HIGHER_IS_BETTER",
+    unit: "%",
+    scoring: "AUTO",
+    curve: "TARGET_RATIO",
+    purpose:
+      "A line planned for ten people that starts with eight is late all day. Turning up, and turning up on time, is the part of the job everything else waits on.",
+    definition:
+      "Of the month's working days (Monday to Saturday, not a public holiday, inside the worker's employment), the share where the worker clocked in by 08:15. Days on approved leave are left out, so leave never counts against anyone.",
+    measurement: [
+      "Working days: Monday to Saturday, minus the public holidays set in HR, from the join date (or the 1st) to the last working day (or yesterday, while the month is still running).",
+      "Approved leave days, and days the attendance record marks as leave or holiday, are removed from the count.",
+      "On time: clocked in at or before 08:15 (08:00 plus the 15-minute grace the payroll uses).",
+      "Late: clocked in after 08:15. Absent: no clock-in at all on a working day.",
+      "Attendance % = on-time days / working days x 100. Against a target of 100%, 95% scores 95.",
+    ],
+    formula: "On-time days / working days x 100, scored against the target",
+    defaultTarget: 100,
+    defaultWeight: 20,
+    available: true,
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
+  {
+    key: "worker_quality",
+    label: "Quality: no rework, no penalties",
+    detail: "QC fails on the worker's own job cards plus approved worker penalties. Each one costs 20 points",
+    shape: "RATIO",
+    direction: "LOWER_IS_BETTER",
+    unit: "count",
+    scoring: "AUTO",
+    curve: "PENALTY_PER_UNIT",
+    penaltyPerUnit: 20,
+    graceDays: 0,
+    purpose:
+      "A piece done twice is paid for twice and delivered late once. Getting it right first time is worth more than doing it fast.",
+    definition:
+      "The number of quality incidents in the month traceable to this worker: a WIP QC inspection that FAILED a job card they are a PIC on, plus each worker penalty approved against them in the month.",
+    measurement: [
+      "QC fails: completed WIP inspections of a job card, result FAIL, finished in the month, where the worker is PIC 1 or PIC 2 on that card.",
+      "Penalties: worker penalties in APPROVED status, dated in the month, with a line for this worker.",
+      "Incidents = QC fails + penalties.",
+      "No incidents scores 100. Each incident takes 20 points off: 1 → 80, 2 → 60, 5 or more → 0.",
+      "A month with no completed job cards and no incidents shows no figure rather than a free 100.",
+    ],
+    formula: "100 − 20 × (QC fails on own job cards + approved penalties)",
+    defaultTarget: 0,
+    defaultWeight: 20,
+    available: true,
+    roles: ["WORKER"],
+    workerOnly: true,
+  },
+  {
+    key: "worker_supervisor_rating",
+    label: "Supervisor rating",
+    detail: "Scored by the supervisor at month end. Not counted by the system",
+    shape: "RATIO",
+    direction: "HIGHER_IS_BETTER",
+    unit: "score",
+    scoring: "MANUAL",
+    curve: "MANUAL_SCORE",
+    purpose:
+      "Some of what makes a good worker never reaches a job card: helping the next station, keeping the area safe and tidy, following instructions without being chased. Only the supervisor sees it.",
+    definition:
+      "A score out of 100, entered by Super Admin for the supervisor at month end, with a written reason. A month that has not been rated shows 'not yet rated', never 0.",
+    measurement: [
+      "At month end the supervisor scores the worker out of 100 against the bands below, and writes the reason.",
+      "A normal, steady month is 60–69.",
+      "The score and the reason are kept with the month.",
+    ],
+    formula: "The supervisor's score out of 100, multiplied by this KPI's weight",
+    ratingGuide: [
+      "90–100 — Went clearly beyond the job: trained or covered for others, fixed a problem at the station before it spread, needed no reminders.",
+      "80–89 — Reliable and helpful all month. Follows instructions first time, keeps the area clean and safe, helps the next station without being asked.",
+      "70–79 — A good, steady month with the odd reminder.",
+      "60–69 — The ordinary month. Does the work asked, nothing more, nothing wrong. This is the default.",
+      "40–59 — Needed repeated reminders on instructions, tidiness or safety.",
+      "1–39 — A serious issue: ignored a safety rule, refused instructions, or caused a problem for others and did not raise it.",
+    ],
+    defaultTarget: 100,
+    defaultWeight: 20,
+    available: true,
+    roles: ["WORKER"],
+    workerOnly: true,
   },
 ];
 

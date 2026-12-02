@@ -362,6 +362,15 @@ State: uncommitted on the branch, nothing pushed, not deployed.
 11. 🔵 Owner 2026-12-01: nothing floats over a detail page — SO and DO status actions are rows in the header ⋯ sheet.
 12. ⚪ Not done, owner's call: feature gaps (Clone, Edit Prices, Export, Reverse status, Cancel DO…); server PO status stuck at PENDING; DO default tab; desktop Packing List count; a server-side DO version check.
 
+## 🔵 KPIs for factory employees, by department (owner 2026-12-01 / 2026-12-02, feat/worker-kpi, PR #1675)
+
+Ask: 「类似 chee 的 KPI 我要 set 给员工也是啊 根据部门」, then 2026-12-02 「那些 worker portal 的人我选不到啊」 and 「我做给 chee 的 我也要做给 ann」: pick factory workers (e.g. ANN, Fabric Sewing) in the KPI Library "Who carries them" list, give them Department efficiency (scoped to a department) and Set bonus & bands exactly like Chee. Payout pays AUTOMATICALLY on the payslip like the efficiency allowance (「不要 settle，跟效率 allowance 一样自动」), pro-rated by days worked, inside the Allowance line. The worker portal gets no KPI card. #1681 (Employees dept-allowance fields) stays open but parked.
+State: rebased on `main`, reworking (no settle step). PR #1675, owner approval needed before merge. Not deployed. Details: `docs/features/worker-kpi.md`.
+1. 🔵 Library "Who carries them": factory workers grouped by department under the office accounts, plus a one-click whole-department row; Department efficiency assignable to workers with a department scope.
+2. 🔵 Payslip: KPI payout (worker's or inherited department bonus × band for the month's score) × days worked ÷ working days, non-statutory, after `calcStatutory`; worker card shows "Earns this month" and "After attendance … paid in Allowance"; My Pay shows a "KPI allowance" row. Settle / Reopen removed.
+3. 🔵 Named test: ANN, Fabric Sewing, Department efficiency ≥ 100%, RM 300, 24 of 26 days → RM 276.92.
+4. ⚪ Screenshots (ANN / Fabric Sewing demo data), docs, gates.
+
 ## 🔵 Mobile layout fits every screen width (owner 2026-12-01, fix/mobile-fluid-layout)
 
 Ask: the phone layout looked wrong when the screen was wider or narrower: the background looked cut, the bottom bar did not line up with the content, on tablets the left menu was a blank strip, and a very narrow window cut the content off. Plan a layout that fits every device (iPhone, Android, tablet, iPad, dual-screen, Z Fold) and start with Phase 1 (the shell).

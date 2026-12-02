@@ -29,6 +29,7 @@ import { dayKey } from "../lib/workforce-perf";
 import { deriveBarcodeToken, deptOfBarcodeToken, isBarcodeToken } from "../../lib/job-card-id";
 import { computeMonthlyEfficiencyByWorker, helperWorkerIds, resolveEfficiencyAllowanceSen, monthBounds } from "../lib/efficiency-allowance";
 import { resolveLeadershipAllowanceSen } from "../lib/leadership-allowance";
+import { workerKpiPayoutsForPayroll } from "./kpi";
 import { ensureLeaveEntitlementColumns } from "../lib/ensure-leave-columns";
 import {
   calendarLeaveDays,
@@ -2188,6 +2189,8 @@ type PayslipRow = {
   advance_deduction_sen?: number | null;
   pieceWagesSen?: number | null;
   piece_wages_sen?: number | null;
+  kpiAllowanceSen?: number | null;
+  kpi_allowance_sen?: number | null;
   status?: string | null;
 };
 
@@ -2395,6 +2398,10 @@ app.get("/payslips", async (c) => {
     advanceDeductionSen: Number(r.advanceDeductionSen ?? r.advance_deduction_sen ?? 0) || 0,
     advanceDays: advancesByPeriod.get(r.period) ?? [],
     pieceWagesSen: Number(r.pieceWagesSen ?? r.piece_wages_sen ?? 0) || 0,
+    // The settled KPI payout inside allowancesSen (2026-12-01), shown as its
+    // own line. The running month's live estimate has none: a KPI month pays
+    // only once it is settled, which a running month never is.
+    kpiAllowanceSen: Number(r.kpiAllowanceSen ?? r.kpi_allowance_sen ?? 0) || 0,
     // DRAFT until the office approves it; the per-day card tags it Estimate.
     status: r.status ?? null,
   }));
@@ -2579,6 +2586,14 @@ app.get("/payslips", async (c) => {
   const leadershipAllowanceSen = resolveLeadershipAllowanceSen(
     effCfg?.leadershipAllowanceSen,
   );
+  // KPI allowance (owner 2026-12-02) — the same to-date estimate shape as the
+  // efficiency allowance: this month's KPI payout so far, not pro-rated until
+  // the office generates the payslip. The worker sees the money only, never a
+  // KPI card. 0 for a worker without a KPI.
+  const kpiAllowanceSen =
+    (await workerKpiPayoutsForPayroll(c, period, [
+      { id: workerId, departmentCode: auth.worker.departmentCode ?? null },
+    ])).get(workerId) ?? 0;
 
   // The stored payslip for this period, if the office has generated one.
   // DRAFT (or none) → the numbers above are an estimate.
@@ -2613,8 +2628,9 @@ app.get("/payslips", async (c) => {
           otSen: labor.payroll.otPaySen,
           efficiencyAllowanceSen,
           leadershipAllowanceSen,
+          kpiAllowanceSen,
           estimatedGrossSen:
-            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen,
+            labor.payroll.grossSen + efficiencyAllowanceSen + leadershipAllowanceSen + kpiAllowanceSen,
           // Per-day detail so My Pay can show WHICH days were absent / had OT /
           // were late-or-short (each docked day + the hours docked).
           absentDates: dayDetail.absentDates,
@@ -2873,6 +2889,8 @@ app.get("/payslip/:period", async (c) => {
       otPHAmount: num("otPhAmtSen"),
       totalOT: num("totalOtSen"),
       allowances: num("allowancesSen"),
+      // The settled KPI payout inside allowances, printed on its own line.
+      kpiAllowanceSen: Number(row.kpiAllowanceSen ?? row.kpi_allowance_sen ?? 0) || 0,
       grossPay: num("grossPaySen"),
       epfEmployee: num("epfEmployeeSen"),
       epfEmployer: num("epfEmployerSen"),

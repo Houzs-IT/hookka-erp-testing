@@ -243,6 +243,8 @@ type PayslipData = {
    *  Same rule as the advance: ALREADY subtracted from netPay by the backend. */
   penaltyDeductionSen?: number;
   pieceWagesSen?: number;
+  /** Settled KPI payout inside `allowances` (worker KPIs, 2026-12-01). */
+  kpiAllowanceSen?: number;
 };
 
 /** The slice of a worker penalty (DEV-22) the Payroll tab reads. */
@@ -8034,10 +8036,16 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
                                     <span>Total OT</span>
                                     <span className="font-semibold text-[#6B5C32]">{fmtSen(r.totalOT)}</span>
                                   </div>
-                                  {r.allowances > 0 && (
+                                  {(r.kpiAllowanceSen ?? 0) > 0 && (
+                                    <div className="flex justify-between">
+                                      <span>KPI allowance</span>
+                                      <span className="font-semibold">{fmtSen(r.kpiAllowanceSen ?? 0)}</span>
+                                    </div>
+                                  )}
+                                  {r.allowances - (r.kpiAllowanceSen ?? 0) > 0 && (
                                     <div className="flex justify-between">
                                       <span>Allowances</span>
-                                      <span className="font-semibold">{fmtSen(r.allowances)}</span>
+                                      <span className="font-semibold">{fmtSen(r.allowances - (r.kpiAllowanceSen ?? 0))}</span>
                                     </div>
                                   )}
                                   <hr className="border-[#E2DDD8]" />
