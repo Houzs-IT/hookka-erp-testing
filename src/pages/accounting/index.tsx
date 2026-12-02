@@ -6301,7 +6301,7 @@ type PlMatrixRow = { kind: "group" | "line" | "total" | "grandtotal" | "gap"; de
 // `forecast` (owner 2026-11-09 「我的 PNL 我也是想要把 forecast 和 live 的对
 // 比」): each month's Actual then its Forecast; a future month Forecast only.
 type PlMonthlyCol = { key: string; label: string; accum: boolean; forecast?: boolean; future?: boolean; ym?: string };
-type PlMonthlyData = { fyLabel: string; line: string; anchor: string; forecast?: boolean; columns: PlMonthlyCol[]; rows: PlMatrixRow[] };
+type PlMonthlyData = { fyLabel: string; line: string; anchor: string; forecast?: boolean; columns: PlMonthlyCol[]; rows: PlMatrixRow[]; purchaseBasis?: PurchaseBasis; receiptShifts?: ReceiptShift[] };
 // The forecast view's first heading row (plMonthHeads) lives in
 // src/lib/finance-reports.ts since 2026-11-10, shared with the Edit forecast.
 
@@ -6325,6 +6325,8 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
   // 过了的month」 → 「对」): a past month's Forecast columns go, its Actual
   // stays, as on Cash Flow. Off on every load and when Forecast is switched.
   const [hidePast, setHidePast] = useState(false);
+  // Purchases by invoice date or by goods received, as the P&L statement.
+  const [basis, setBasis] = useState<PurchaseBasis>("invoice");
   const [reload, setReload] = useState(0);
   // A stored report copy served while it rebuilds (`stale` beside data — e.g.
   // right after a forecast Save): the figures stay up with "Updating…" and
@@ -6338,7 +6340,7 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let run = NO_STALE_RUN;
     const load = () => {
-      fetch(`/api/accounting/pl-monthly?line=${line}&anchor=${anchor}${fcOn ? "&forecast=1" : ""}`)
+      fetch(`/api/accounting/pl-monthly?line=${line}&anchor=${anchor}${fcOn ? "&forecast=1" : ""}${basis === "received" ? "&basis=received" : ""}`)
         .then((r) => r.json() as Promise<{ success?: boolean; data?: PlMonthlyData; stale?: unknown }>)
         .then((j) => {
           if (cancelled) return;
@@ -6356,7 +6358,7 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [line, anchor, fcOn, reload]);
+  }, [line, anchor, fcOn, basis, reload]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const amt = (sen: number) => (sen === 0 ? "-" : fmtAmt(sen));
@@ -6398,8 +6400,8 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
     }
     return aoa;
   };
-  const fileBase = `monthly-pl-${data?.anchor ?? anchor}-${line}`;
-  const exportSub = `${data?.fyLabel ?? ""} · ${line}${pastNote}`;
+  const fileBase = `monthly-pl-${data?.anchor ?? anchor}-${line}${basis === "received" ? "-received" : ""}`;
+  const exportSub = `${data?.fyLabel ?? ""} · ${line}${pastNote}${basis === "received" ? " · Purchases by goods received" : ""}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, "Monthly P&L", buildExport()); } },
     { label: "Print / PDF", onSelect: () => { void exportReportPdf(`${fileBase}.pdf`, "Monthly P&L", exportSub, buildExport(), { print: true }); } },
@@ -6446,6 +6448,7 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
         )}
         {line === "all" && <ForecastToggle on={forecast} onToggle={() => { setForecast((v) => !v); setHidePast(false); }} />}
         {hasPast && <HidePastMonthsToggle on={hidePast} onToggle={() => setHidePast((v) => !v)} />}
+        {!editing && <PurchaseBasisSwitch value={basis} onChange={setBasis} />}
         {fcOn && (
           <Button size="sm" variant="outline" onClick={() => setEditing(true)} title="Key each month's Forecast here, RM or % of sales, with the actual months beside it">
             Edit forecast
@@ -6456,6 +6459,8 @@ function MonthlyPlTab({ line }: { line: PlLine }) {
         )}
         {data && <DownloadMenu items={downloads} />}
       </ReportToolbar>
+
+      {basis === "received" && data && <ReceiptShiftsNote shifts={data.receiptShifts ?? []} />}
 
       <ReportFrame
         company={COMPANY.HOOKKA.name}

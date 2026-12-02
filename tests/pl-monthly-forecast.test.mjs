@@ -19,7 +19,7 @@ const route = slice(api, "async function plMonthlyResponse(", "\n// Finance Over
 
 test("GET /pl-monthly: the forecast only on request and for Overall; the plain view unchanged", () => {
   assert.match(route, /if \(c\.req\.query\("forecast"\) === "1" && line === "all"\) \{/);
-  assert.match(route, /const matrix = buildPnlMatrix\(cols\);\n\s*return c\.json\(\{ success: true, data: \{ fyLabel: fy\.label, line, anchor: anchorYm, columns: matrix\.columns, rows: matrix\.rows \} \}\);/, "without it, exactly as before");
+  assert.match(route, /const matrix = buildPnlMatrix\(cols\);\n\s*return c\.json\(\{ success: true, data: \{ fyLabel: fy\.label, line, anchor: anchorYm, columns: matrix\.columns, rows: matrix\.rows, purchaseBasis, receiptShifts \} \}\);/, "without it, exactly as before (plus the purchase basis it was read on)");
 });
 
 test("forecast columns: Accumulated Actual then Forecast over the same months; months ahead Forecast only; each month Actual then Forecast", () => {
