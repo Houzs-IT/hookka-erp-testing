@@ -9,6 +9,7 @@
 // AP and the invoice itself stay on the invoice date.
 
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { stripLegSuffix, stripSourceIdSuffix } from "../../lib/doc-date";
 
 type Db = Parameters<typeof runSelfApply>[0];
 
@@ -50,4 +51,21 @@ export function normReceivedDate(v: unknown): { ok: true; value: string | null }
   const d = new Date(`${s}T00:00:00Z`);
   if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) return { ok: false };
   return { ok: true, value: s };
+}
+
+type DocDateFn = (sourceType: string, sourceId: string, postedAt: string | null | undefined) => string;
+
+/**
+ * A document-date function that puts a supplier invoice's ledger legs on its
+ * received date (by id or number, edit/unvoid legs included) and leaves every
+ * other leg on `base`. The P&L's purchase lines come from these legs.
+ */
+export function receivedDocDate(base: DocDateFn, received: Map<string, string>): DocDateFn {
+  return (sourceType, sourceId, postedAt) => {
+    if (stripLegSuffix(sourceType) === "purchase_invoice") {
+      const d = received.get(String(sourceId)) ?? received.get(stripSourceIdSuffix(String(sourceId)));
+      if (d) return d;
+    }
+    return base(sourceType, sourceId, postedAt);
+  };
 }
