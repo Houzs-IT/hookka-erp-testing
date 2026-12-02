@@ -97,8 +97,8 @@ test("every document form is guarded in-app, not only on tab close", () => {
 
 test("a save redirect is never asked about: allowNext precedes it", () => {
   const so = read("src/pages/sales/create.tsx");
-  // All three post-save redirects to the new SO.
-  assert.equal((so.match(/navGuard\.allowNext\(\);\n\s*navigate\(`\$\{basePath\}\/\$\{newId\}`\);/g) || []).length, 3);
+  // All four post-save redirects to the new SO (one: matching stock found, left as draft).
+  assert.equal((so.match(/navGuard\.allowNext\(\);\n\s*navigate\(`\$\{basePath\}\/\$\{newId\}`\);/g) || []).length, 4);
   const po = read("src/pages/procurement/create.tsx");
   assert.equal((po.match(/navGuard\.allowNext\(\);\n\s*navigate\("\/procurement"\);/g) || []).length, 2);
 });

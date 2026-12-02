@@ -986,7 +986,14 @@ app.put("/:id", async (c) => {
       // "Mark Partially Received" flipped CONFIRMED POs with nothing received
       // (20 of the 40 newest PARTIAL_RECEIVED POs live had 0 received, no GRN),
       // and the GRN self-heal back to CONFIRMED only runs on GRN events.
-      if (body.status === "RECEIVED" || body.status === "PARTIAL_RECEIVED") {
+      // Cancel takes the opposite gate: refused once a GRN is posted, because
+      // cancelling leaves that GRN's stock + cost in place and hides Create
+      // Invoice. Close PO (CLOSED) is the way to end a part-received PO.
+      if (
+        body.status === "RECEIVED" ||
+        body.status === "PARTIAL_RECEIVED" ||
+        body.status === "CANCELLED"
+      ) {
         await ensureGrnItemPoRef(c.var.DB);
         const postedGrn = await c.var.DB.prepare(
           `SELECT id FROM grns
@@ -996,7 +1003,18 @@ app.put("/:id", async (c) => {
         )
           .bind(id, id)
           .first<{ id: string }>();
-        if (!postedGrn) {
+        if (body.status === "CANCELLED") {
+          if (postedGrn) {
+            return c.json(
+              {
+                success: false,
+                error:
+                  "This PO has a posted goods receipt, so it cannot be cancelled. Use Close PO to end it, or cancel the GRN first.",
+              },
+              409,
+            );
+          }
+        } else if (!postedGrn) {
           return c.json(
             {
               success: false,

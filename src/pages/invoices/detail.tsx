@@ -47,7 +47,7 @@ import { useToast } from "@/components/ui/toast";
 import { moneyFieldToSen, firstMoneyFieldError } from "@/lib/money-field";
 // Review C1-5: photos / videos / PDFs on the invoice and on each line (a line
 // also shows its DO line's and SO line's files, read-only).
-import { FlowFilesCard, LineFilesButton } from "@/components/flow-files";
+import { DeliveryQualityPhotos, FlowFilesCard, LineFilesButton } from "@/components/flow-files";
 import { useFlowLineFiles } from "@/lib/use-flow-line-files";
 
 const PAYMENT_METHODS = [
@@ -1606,6 +1606,9 @@ export default function InvoiceDetailPage() {
       {/* Review C1-5: photos, videos and PDFs on this invoice (resourceType
           "INVOICE", the phone app's type). */}
       {invoice && <FlowFilesCard resourceType="INVOICE" resourceId={invoice.id} />}
+
+      {/* DI only: the DO's pre/post-delivery quality photos, read-only (owner YH 2026-11-30). */}
+      {invoice?.deliveryOrderId && <DeliveryQualityPhotos doId={invoice.deliveryOrderId} readOnly />}
 
       {/* Audit trail for this invoice */}
       {invoice && <AuditHistoryPanel resource="invoices" resourceId={invoice.id} />}

@@ -296,3 +296,16 @@ test("the component: downscaled photos, PDFs in the in-app preview, rights from 
   assert.match(src, /read-only/);
   assert.match(src, /useEscapeClose\(onClose/);
 });
+
+test("DO quality photos: pre/post-delivery types are guarded by the DO, shown on the DO and its invoice (owner YH 2026-11-30)", () => {
+  assert.equal(flowFileResource("DO_PRE_DELIVERY"), "delivery-orders");
+  assert.equal(flowFileResource("DO_POST_DELIVERY"), "delivery-orders");
+  const card = readFileSync(new URL("../src/components/flow-files.tsx", import.meta.url), "utf8");
+  assert.match(card, /resourceType="DO_PRE_DELIVERY"/);
+  assert.match(card, /resourceType="DO_POST_DELIVERY"/);
+  assert.match(card, /capture=\{camera \? "environment" : undefined\}/, "Take photo opens the rear camera");
+  const doPage = readFileSync(new URL("../src/pages/delivery/detail.tsx", import.meta.url), "utf8");
+  assert.match(doPage, /<DeliveryQualityPhotos doId=\{order\.id\} \/>/, "editable on the DO");
+  const invPage = readFileSync(new URL("../src/pages/invoices/detail.tsx", import.meta.url), "utf8");
+  assert.match(invPage, /invoice\?\.deliveryOrderId && <DeliveryQualityPhotos doId=\{invoice\.deliveryOrderId\} readOnly \/>/, "read-only on a DI; an SI has no DO");
+});

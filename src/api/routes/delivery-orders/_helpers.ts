@@ -19,6 +19,7 @@ import {
 } from "../../lib/do-cost-cascade";
 import { loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
 import { getOrgId } from "../../lib/tenant";
+import { denyForeignCustomerWrite } from "../../lib/customer-scope";
 import { emitAudit } from "../../lib/audit";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../../lib/status-cas";
 import { checkDeliveryOrderLocked, lockedResponse } from "../../lib/lock-helpers";
@@ -2348,7 +2349,7 @@ export type DoCreateOutcome =
       /** Single-SO id stamped onto the DO row (null for multi-SO DOs). */
       salesOrderId: string | null;
     }
-  | { ok: false; status: 400 | 409 | 500; body: Record<string, unknown> };
+  | { ok: false; status: 400 | 404 | 409 | 500; body: Record<string, unknown> };
 
 // Service-PO destination metadata. Service POs (production_orders.
 // serviceOrderId set, salesOrderId NULL) carry their delivery hub on the
@@ -2876,6 +2877,12 @@ export async function createDeliveryOrderForPOs(
         status: 400,
         body: { success: false, error: "Customer not found" },
       };
+    }
+    // A salesperson may not deliver another salesperson's customer (POST / and
+    // packing-list-first both create through here). The delivery agent passes a
+    // DB-only shim with no user (delivery-agent.ts): system work, not scoped.
+    if (typeof c.get === "function" && (await denyForeignCustomerWrite(c, customerRow.id))) {
+      return { ok: false, status: 404, body: { success: false, error: "Not found" } };
     }
 
     // Resolve the (optional) default delivery hub so address/contact default

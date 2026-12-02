@@ -15,7 +15,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
-import { customerScopeSql, isCustomerScoped } from "../lib/customer-scope";
+import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
 import { assertCustomerBillable } from "../lib/customer-stage";
 import { emitAudit, buildAuditStatement } from "../lib/audit";
@@ -1798,6 +1798,9 @@ app.post("/", async (c) => {
     if (!customer) {
       return c.json({ success: false, error: "Customer not found" }, 400);
     }
+    // A salesperson may not raise an order for another salesperson's customer.
+    const foreign = await denyForeignCustomerWrite(c, customer.id);
+    if (foreign) return foreign;
 
     // A POTENTIAL customer (created from the Sales Pipeline, not yet through the
     // Confirm gate) has no creditor code / terms / credit limit and must never
@@ -2729,6 +2732,12 @@ app.post("/:id/confirm", async (c) => {
     await ensureStockOrderSchema(c.var.DB);
     await ensureStockAllocationSchema(c.var.DB);
     const userId = (c as unknown as { get: (k: string) => unknown }).get("userId");
+    // Owner 2026-11-30: stock is taken only when a person checked it usable in
+    // the confirm modal (`stockPicks`: so item id -> stock PO ids), and only
+    // when its spec matches the line exactly. No picks = nothing taken.
+    const picks = (body as { stockPicks?: unknown }).stockPicks;
+    const pickMap =
+      picks && typeof picks === "object" ? (picks as Record<string, unknown>) : {};
     const plan = await planAutoAllocation(
       c.var.DB,
       getOrgId(c),
@@ -2738,6 +2747,10 @@ app.post("/:id/confirm", async (c) => {
         soItemId: it.id ?? null,
         soLineNo: it.lineNo ?? null,
         quantity: Number(it.quantity) || 0,
+        spec: it,
+        pickedPoIds: Array.isArray(pickMap[it.id])
+          ? (pickMap[it.id] as unknown[]).map(String)
+          : [],
       })),
       typeof userId === "string" && userId
         ? { type: "USER", id: userId, name: null }

@@ -188,6 +188,14 @@ export type ParsedCount = {
   skippedSheets: string[];
   /** Items whose UOM on the sheet is not the item master's (only when the master's units were given). */
   unitChanges: { code: string; from: string; to: string }[];
+  /**
+   * "usage" = the Usage export sent back with the Closing column corrected
+   * (owner 2026-12-01: operations verify the flagged rows and upload just
+   * those); "count" = the count sheet. `usageMonth` is the month named in the
+   * usage file's Closing header ("Nov 2026"), "" when none.
+   */
+  layout: "count" | "usage";
+  usageMonth: string;
 };
 
 const QTY_HEADERS = ["Counted Qty", "Count Qty", "Balance Qty", "Qty", "Quantity"];
@@ -218,17 +226,32 @@ export function parseCountWorkbook(sheets: { name: string; aoa: unknown[][] }[],
   const units = masterUnits ? new Map(Object.entries(masterUnits).map(([k, u]) => [itemCodeKey(k), String(u ?? "").trim()])) : null;
   let blank = 0;
   let sheetsRead = 0;
+  let layout: ParsedCount["layout"] = "count";
+  let usageMonth = "";
   for (const sh of sheets) {
     const aoa = Array.isArray(sh.aoa) ? sh.aoa : [];
     let h = -1, cCode = -1, cQty = -1, cRemark = -1, cUom = -1;
     for (let i = 0; i < Math.min(aoa.length, 40); i++) {
       const row = Array.isArray(aoa[i]) ? aoa[i] : [];
       const code = findHeaderIndex(row, "Item Code");
+      if (code < 0) continue;
       const qty = findHeaderIndex(row, ...QTY_HEADERS);
-      if (code >= 0 && qty >= 0) {
+      if (qty >= 0) {
         h = i; cCode = code; cQty = qty;
         cRemark = findHeaderIndex(row, "Remark", "Remarks", "Note", "Notes");
         cUom = units ? findHeaderIndex(row, "UOM", "Base UOM", "Unit") : -1;
+        break;
+      }
+      // The Usage export: "Closing (Nov 2026)" is the counted quantity. Its
+      // "Note" column is the system's own note, never a remark.
+      const cells = row.map((x) => String(x ?? "").trim());
+      const closing = cells.findIndex((x) => /^closing\b/i.test(x));
+      if (closing >= 0 && cells.some((x) => /^usage\b/i.test(x))) {
+        h = i; cCode = code; cQty = closing;
+        cRemark = findHeaderIndex(row, "Remark", "Remarks");
+        cUom = units ? findHeaderIndex(row, "UOM", "Base UOM", "Unit") : -1;
+        layout = "usage";
+        usageMonth = (/\(([^)]+)\)/.exec(cells[closing])?.[1] ?? "").trim();
         break;
       }
     }
@@ -270,7 +293,24 @@ export function parseCountWorkbook(sheets: { name: string; aoa: unknown[][] }[],
       if (uom && master && !unitChanges.some((u) => itemCodeKey(u.code) === key)) unitChanges.push({ code, from: master, to: uom });
     }
   }
-  return { lines: [...byKey.values()], problems, duplicates: [...dup], blank, sheetsRead, skippedSheets, unitChanges };
+  return { lines: [...byKey.values()], problems, duplicates: [...dup], blank, sheetsRead, skippedSheets, unitChanges, layout, usageMonth };
+}
+
+/**
+ * "Update only these items" (owner 2026-12-01 「我上传其中几个就replace那几个」):
+ * the saved count with each uploaded item's line put in its place (matched by
+ * item code), new items added; every other saved line kept as it was.
+ */
+export function mergeCountLines(saved: CountLine[], uploaded: CountLine[]): { lines: CountLine[]; updated: number; added: number } {
+  const byKey = new Map<string, CountLine>();
+  for (const l of saved) byKey.set(itemCodeKey(l.code), l);
+  let updated = 0, added = 0;
+  for (const l of uploaded) {
+    const k = itemCodeKey(l.code);
+    if (byKey.has(k)) updated++; else added++;
+    byKey.set(k, l);
+  }
+  return { lines: [...byKey.values()], updated, added };
 }
 
 /** The server's check of a count about to be saved: every line a code and a number ≥ 0; the same item added up. */

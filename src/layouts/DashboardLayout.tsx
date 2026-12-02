@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { MissedTargetAlert } from "@/pages/dashboards/MissedTargetAlert";
 import { Navigate, Routes, ScrollRestoration, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { prefetchRoutesWhenIdle } from "@/lib/prefetch-routes";
@@ -154,6 +155,7 @@ export default function DashboardLayout() {
   return (
     <ToastProvider>
       <NewVersionWatcher />
+      <MissedTargetAlert />
       <div className="h-full">
         {/* App chrome is hidden when printing so a report page prints clean
             (only the routed <main> content — e.g. the Hookka Report). */}
