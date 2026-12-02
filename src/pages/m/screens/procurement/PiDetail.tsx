@@ -250,7 +250,7 @@ export function PiDetail({ id }: { id: string }) {
               <KvSection
                 icon={Wallet}
                 title="Payments"
-                rowsList={payments.map((pay) => ({ k: s(pay, "paymentNo") || "Payment", sub: [fmtDate(dateOnly(s(pay, "date"))), s(pay, "method"), s(pay, "reference")].filter(Boolean).join(" · "), v: money(n(pay, "amountSen")) }))}
+                rowsList={payments.map((pay) => ({ k: (s(pay, "paymentNo") || "Payment") + ((s(pay, "lifecycleState") || "ACTIVE") !== "ACTIVE" ? " · VOID" : ""),sub: [fmtDate(dateOnly(s(pay, "date"))), s(pay, "method"), s(pay, "reference")].filter(Boolean).join(" · "), v: money(n(pay, "amountSen")) }))}
               />
             ) : null}
 

@@ -1106,29 +1106,32 @@ app.get("/:id", async (c) => {
       .then((its) => attachPoPrices(db, its))
       .then((its) => attachMaterialUnits(db, getOrgId(c), its)),
     (async () => {
+      // BUG-2026-12-02-695: a voided payment's row is kept (unvoid re-reads it), so
+      // the page added it to "Paid to date". Return its state, drop DELETED like
+      // GET /api/supplier-payments does, and let the page count ACTIVE only.
       const res = await db
         .prepare(
-          `SELECT id, paymentNo, date, amountSen, method, reference
-             FROM supplier_payments
-            WHERE purchaseInvoiceId = ?
-            ORDER BY date`,
+          `SELECT sp.id AS id, sp.payment_no AS payment_no, sp.date AS date,
+                  sp.amount_sen AS amount_sen, sp.method AS method, sp.reference AS reference,
+                  dl.state AS lifecycleState
+             FROM supplier_payments sp
+             LEFT JOIN document_lifecycle dl
+                    ON dl.sourceType = 'supplier_payment'
+                   AND dl.sourceId = sp.payment_no
+                   AND dl.orgId = sp.org_id
+            WHERE sp.purchase_invoice_id = ? AND (dl.state IS NULL OR dl.state <> 'DELETED')
+            ORDER BY sp.date`,
         )
         .bind(id)
-        .all<{
-          id: string;
-          paymentNo: string | null;
-          date: string | null;
-          amountSen: number | null;
-          method: string | null;
-          reference: string | null;
-        }>();
+        .all<Record<string, string | number | null>>();
       return (res.results ?? []).map((p) => ({
-        id: p.id,
-        paymentNo: p.paymentNo ?? "",
-        date: p.date ?? "",
-        amountSen: p.amountSen ?? 0,
-        method: p.method ?? "",
-        reference: p.reference ?? "",
+        id: String(p.id),
+        paymentNo: String(p.paymentNo ?? p.payment_no ?? ""),
+        date: String(p.date ?? ""),
+        amountSen: Number(p.amountSen ?? p.amount_sen ?? 0),
+        method: String(p.method ?? ""),
+        reference: String(p.reference ?? ""),
+        lifecycleState: String(p.lifecycleState ?? "ACTIVE"),
       }));
     })(),
     (async () => {

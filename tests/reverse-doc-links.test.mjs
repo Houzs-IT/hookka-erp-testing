@@ -80,7 +80,8 @@ test("PO detail resolves both links in one Promise.all with the PO fetch", () =>
 // ---------------------------------------------------------------------------
 test("PI detail returns linkedPayments from supplier_payments.purchaseInvoiceId", () => {
   assert.match(PI_GET, /linkedPayments,?/);
-  assert.match(PI_GET, /FROM supplier_payments\s+WHERE purchaseInvoiceId = \?/);
+  // BUG-2026-12-02-695: joined to document_lifecycle so a voided payment is tagged.
+  assert.match(PI_GET, /FROM supplier_payments sp[\s\S]*?WHERE sp\.purchase_invoice_id = \?/);
 });
 
 test("PI detail returns linkedGRNs resolved from the PI's own grn_id", () => {

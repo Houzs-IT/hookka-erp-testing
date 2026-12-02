@@ -152,6 +152,8 @@ type LinkedSupplierPayment = {
   amountSen: number;
   method: string;
   reference: string;
+  /** ACTIVE | VOID — a voided payment stays listed but is not paid. */
+  lifecycleState?: string;
 };
 
 type PurchaseInvoiceDetail = {
@@ -286,7 +288,9 @@ export default function PurchaseInvoiceDetailPage() {
     () => resp?.linkedPayments ?? [],
     [resp],
   );
-  const paidToDateSen = relatedPayments.reduce((s, p) => s + (p.amountSen || 0), 0);
+  // BUG-2026-12-02-695: a voided payment is listed but paid nothing.
+  const isVoidPayment = (p: LinkedSupplierPayment) => (p.lifecycleState ?? "ACTIVE") !== "ACTIVE";
+  const paidToDateSen = relatedPayments.reduce((s, p) => s + (isVoidPayment(p) ? 0 : p.amountSen || 0), 0);
 
   // Status transition (PUT {status}) — surfaces failures incl. the backend's
   // GL-posting errors on APPROVED/PAID (do NOT optimistically flip the badge).
@@ -1384,8 +1388,11 @@ export default function PurchaseInvoiceDetailPage() {
                     {p.reference && (
                       <span className="text-xs text-[#9CA3AF] truncate">Ref: {p.reference}</span>
                     )}
+                    {isVoidPayment(p) && (
+                      <Badge className="bg-[#FEF2F2] text-[#9A3412]">VOID</Badge>
+                    )}
                   </div>
-                  <span className="text-sm font-medium tabular-nums">
+                  <span className={`text-sm font-medium tabular-nums${isVoidPayment(p) ? " line-through text-[#9CA3AF]" : ""}`}>
                     {formatCurrency(p.amountSen)}
                   </span>
                 </div>
