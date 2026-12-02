@@ -7971,3 +7971,6 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 2. DONE: `GET /api/accounting/pl-statement?basis=received` dates each invoice's STOCKED purchase by its received date. Only the PURCHASE lines move; the stock take, ledger and AP are unchanged. The response lists the moved invoices (`receiptShifts`).
 3. DONE: the P&L statement has a "Purchases: By invoice date / By goods received" switch, plus a note listing the moved invoices.
 4. NOT DONE: no received date is set on prod. SMI2611/005 (PI-2611-071) waits for the warehouse to confirm the delivery date and for the owner's OK.
+
+## 2026-12-02 — Monthly P&L gets the same purchase basis switch (owner 「by month 也是能switch 哦？」)
+1. DONE (branch `feat/monthly-pl-purchase-basis`): `GET /api/accounting/pl-monthly?basis=received` swaps only the purchase map, as `pl-statement`, and returns `purchaseBasis` + `receiptShifts` for the FY window. The Monthly P&L toolbar has the same "By invoice date / By goods received" switch and moved-invoice note; the export says which basis.

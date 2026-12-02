@@ -74,3 +74,14 @@ test("PI detail shows and sets the goods received date", () => {
   assert.match(piPage, /data-pi-received-date/);
   assert.match(piPage, /\/received-date`/);
 });
+
+test("Monthly P&L: same purchase basis switch, server swaps only the purchase map", () => {
+  const i = acct.indexOf("async function plMonthlyResponse");
+  const body = acct.slice(i, i + 9000);
+  assert.match(body, /parsePurchaseBasis\(c\.req\.query\("basis"\)\)/);
+  assert.match(body, /\{ \.\.\.matLoaded, piPurchaseCum: matLoaded\.piPurchaseCumReceived \}/);
+  assert.match(body, /loadReceiptShifts\(c\.var\.DB, orgId, fyStartYm, lastYm\)/);
+  assert.match(page, /pl-monthly\?line=\$\{line\}&anchor=\$\{anchor\}\$\{fcOn \? "&forecast=1" : ""\}\$\{basis === "received" \? "&basis=received" : ""\}/);
+  assert.match(page, /\[line, anchor, fcOn, basis, reload\]/);
+  assert.equal((page.match(/<PurchaseBasisSwitch /g) || []).length, 2, "the statement and the monthly P&L");
+});

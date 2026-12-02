@@ -10458,7 +10458,16 @@ async function plMonthlyResponse(c: AccountingCtx) {
 
   const orgId = getOrgId(c);
   // FIFO checkpoints once for the whole FY matrix (lastYm is the latest column).
-  const matData = await loadMaterialCostData(c.var.DB, orgId, lastYm);
+  const matLoaded = await loadMaterialCostData(c.var.DB, orgId, lastYm);
+  // Purchase basis, as the statement (pl-statement): "received" moves only the
+  // PURCHASE lines to the month the goods arrived (owner 2026-12-02).
+  const purchaseBasis = parsePurchaseBasis(c.req.query("basis"));
+  const matData: MaterialCostData = purchaseBasis === "received"
+    ? { ...matLoaded, piPurchaseCum: matLoaded.piPurchaseCumReceived }
+    : matLoaded;
+  const receiptShifts = purchaseBasis === "received"
+    ? await loadReceiptShifts(c.var.DB, orgId, fyStartYm, lastYm)
+    : [];
   const dc = await loadDocDateResolver(c.var.DB); // once per request — threaded into every month window
 
   // Task 3.2 — load historical P&L rows once per request.
@@ -10525,13 +10534,13 @@ async function plMonthlyResponse(c: AccountingCtx) {
     const edit = c.req.query("edit") === "1"
       ? { edit: { windows: { acc: pickWindow(accWindow), ...Object.fromEntries(cols.map((col) => [col.key, pickWindow(col.window)])) }, months: cols.map((col) => col.key), futureYms } }
       : {};
-    return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, forecast: true, columns: fm.columns, rows: fm.rows, ...edit } });
+    return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, forecast: true, columns: fm.columns, rows: fm.rows, ...edit, purchaseBasis, receiptShifts } });
   }
 
   cols.unshift({ key: "acc", label: "Accumulated", accum: true, window: accWindow });
 
   const matrix = buildPnlMatrix(cols);
-  return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, columns: matrix.columns, rows: matrix.rows } });
+  return c.json({ success: true, data: { fyLabel: fy.label, line, anchor: anchorYm, columns: matrix.columns, rows: matrix.rows, purchaseBasis, receiptShifts } });
 }
 
 // What the Monthly P&L forecast reads (spec 2026-11-09 section 6): the
