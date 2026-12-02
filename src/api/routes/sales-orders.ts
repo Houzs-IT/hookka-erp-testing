@@ -3484,12 +3484,17 @@ app.put("/:id", async (c) => {
       // another order. Returns 409 Conflict (distinct from 4xx validation
       // errors) so the frontend can render a specific blocked-cancel modal.
       if (newStatus === "CANCELLED") {
+        await ensureStockOrderSchema(c.var.DB);
         const blockingRes = await c.var.DB
           .prepare(
+            // A stock piece this order took is not blocking: the cancel hands
+            // it back to stock (cascadeSOStatusToPOs) instead of cancelling it.
             `SELECT jc.id, jc.completedDate, jc.departmentCode, jc.departmentName, po.poNo
                FROM job_cards jc
                JOIN production_orders po ON po.id = jc.productionOrderId
               WHERE po.salesOrderId = ?
+                AND NOT (po.is_stock = TRUE AND po.stock_origin_so_id IS NOT NULL
+                         AND po.stock_origin_so_id <> po.salesOrderId)
                 AND jc.completedDate IS NOT NULL
                 AND jc.completedDate <> ''
                 AND jc.status NOT IN ('CANCELLED')
