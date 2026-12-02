@@ -136,13 +136,13 @@ the optional "Capture POD" button on the DO page.
 | `buildDoDeliveredSoAndInvoice` / `computeDoInvoiceLines` | `delivery-orders/_helpers.ts:1558 / 1342` | DELIVERED→INVOICED SO + invoice build |
 | `queueDoCustomerNotice` | `delivery-orders/_helpers.ts:3637` | Recipient chain + idempotent email claim |
 | `app.post("/packing-list-first")` | `src/api/routes/delivery-orders.ts:899` | PL-first auto-split create |
-| `createPackingListCore` | `src/api/routes/packing-lists.ts:628` | Truck-run packing-list build |
+| `createPackingListCore` | `src/api/routes/packing-lists.ts:637` | Truck-run packing-list build |
 | `collectDeliveryBrief` / `generateDeliveryProposals` | `src/api/lib/delivery-agent.ts:633 / 868` | Agent brief + proposals |
 | `cheapestForState` / `loadStateRateCard` | `src/api/lib/delivery-agent.ts` | Cheapest-3PL routing |
 | `ensureThreePlStateRatesSchema` | `src/api/routes/three-pl-state-rates.ts:43` | 3PL rate-card self-apply |
 | `ensureDeliveryAgentTables` | `src/api/lib/delivery-agent.ts` | Creates `delivery_proposals` / `delivery_briefs` |
 | CN create / return / convert-to-invoice / edit | `consignment-notes.ts:798 / 1073 / 1419 / 2109` | CN lifecycle handlers |
-| CN packing list build | `src/api/routes/cn-packing-lists.ts:663` | POST create CN packing list |
+| CN packing list build | `src/api/routes/cn-packing-lists.ts:661` | POST create CN packing list |
 | Drivers CRUD | `src/api/routes/drivers.ts:72 / 143 / 211 / 300` | In-house driver list / create / update / delete |
 
 ## Gotchas
