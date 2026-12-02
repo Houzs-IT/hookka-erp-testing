@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { isInvoiceableDo, INVOICEABLE_DO_STATUS, invoiceFromDoPath } from "../src/lib/invoiceable-do.ts";
-import { buildBulkGrnPlan, bulkGrnItems } from "../src/lib/po-bulk-grn.ts";
+import { buildBulkGrnPlan, bulkGrnItems, bulkGrnCreateBody } from "../src/lib/po-bulk-grn.ts";
 import { isPoEditable, hasReceivingGrn } from "../src/lib/po-editable.ts";
 import { summarizePoGrns } from "../src/lib/po-grn-refs.ts";
 import { systemInfoItems, shortCommit } from "../src/lib/settings-system-info.ts";
@@ -73,10 +73,39 @@ test("592: desktop and /m confirm with the plan BEFORE any POST /api/grn", () =>
     const postAt = src.indexOf('fetch(`/api/grn`', confirmAt) >= 0 ? src.indexOf('fetch(`/api/grn`', confirmAt) : src.indexOf('fetch("/api/grn"', confirmAt);
     assert.ok(postAt > confirmAt, `${f}: the GRN POST comes after the confirmation`);
     assert.equal(src.slice(0, confirmAt).includes('fetch("/api/grn"') || src.slice(0, confirmAt).includes("fetch(`/api/grn`"), false, `${f}: no GRN POST before the confirmation`);
-    assert.match(src, /bulkGrnItems\(planned\)/, `${f}: posts the confirmed plan`);
+    assert.match(src, /bulkGrnCreateBody\(planned,/, `${f}: posts the confirmed plan`);
   }
   const body = read("src/components/procurement/bulk-grn-confirm-body.tsx");
   assert.match(body, /posted to stock now/);
+});
+
+// ---- BUG-2026-12-02-701: bulk Convert left every GRN at DRAFT / not arrived --
+// A PO-linked GRN is created NOT_ARRIVED, and the follow-up PUT POSTED is
+// refused by the arrival gate. Created ARRIVED, the create posts it itself.
+test("701: the bulk create body marks the goods arrived, so the create posts to stock", () => {
+  const [p] = buildBulkGrnPlan([
+    { id: "po1", poNo: "PO-1", items: [{ id: "poi-a", materialCode: "F1", quantity: 10, receivedQty: 4 }] },
+  ]);
+  assert.deepEqual(bulkGrnCreateBody(p, "note"), {
+    poId: "po1",
+    items: bulkGrnItems(p),
+    receivedBy: "Bulk Convert",
+    notes: "note",
+    qcStatus: "PENDING",
+    arrival_state: "ARRIVED",
+  });
+});
+
+test("701: desktop and /m send that body and no follow-up PUT POSTED", () => {
+  for (const f of ["src/pages/procurement/index.tsx", "src/pages/m/screens/ModuleListScreen.tsx"]) {
+    const src = read(f);
+    const at = src.indexOf("bulkGrnCreateBody(planned");
+    assert.ok(at > 0, `${f}: uses bulkGrnCreateBody`);
+    const bulk = src.slice(at, at + 2500);
+    assert.doesNotMatch(bulk, /status: "POSTED"/, `${f}: no second PUT that the arrival gate refuses`);
+  }
+  const grn = read("src/api/routes/grn.ts");
+  assert.match(grn, /!ocrUsed && initialArrivalState === "ARRIVED" \? "POSTED" : "DRAFT"/);
 });
 
 // ---- BUG-2026-11-27-593: PO list right-click Edit DRAFT-only ----------------
