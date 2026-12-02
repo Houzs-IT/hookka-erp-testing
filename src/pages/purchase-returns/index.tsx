@@ -16,18 +16,19 @@ import { useNavGuard } from "@/lib/use-nav-guard";
 import { MaterialPicker, type MaterialOption } from "@/components/material-picker";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 
+// Rows come back camelCase (the pg driver camelizes columns; BUG-CLASSES C23).
 type PurchaseReturn = {
   id: string;
-  return_no: string;
-  pi_no: string | null;
-  purchase_invoice_id?: string | null;
-  grn_no?: string | null;
-  grn_id?: string | null;
-  supplier_name: string | null;
+  returnNo: string;
+  piNo: string | null;
+  purchaseInvoiceId?: string | null;
+  grnNo?: string | null;
+  grnId?: string | null;
+  supplierName: string | null;
   status: string | null;
   resolution: string | null;
   reason: string | null;
-  created_at: string | null;
+  createdAt: string | null;
 };
 
 type PIOption = { id: string; piNo: string; supplierName: string; status?: string; paidAmountSen?: number };
@@ -89,7 +90,7 @@ export default function PurchaseReturnsPage() {
   };
 
   const confirmStock = async (r: PurchaseReturn) => {
-    if (!(await confirm({ title: "Confirm purchase return", danger: true, confirmLabel: "Remove from stock", message: `Confirm ${r.return_no} and REMOVE the returned goods from stock?\n\nThis reverses inventory (FIFO). The supplier Debit Note is the next step.` }))) return;
+    if (!(await confirm({ title: "Confirm purchase return", danger: true, confirmLabel: "Remove from stock", message: `Confirm ${r.returnNo} and REMOVE the returned goods from stock?\n\nThis reverses inventory (FIFO). The supplier Debit Note is the next step.` }))) return;
     const res = await fetch(`/api/purchase-returns/${r.id}/confirm`, { method: "POST" });
     const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
     if (!res.ok || !j.success) { window.alert(j.error || `Confirm failed (HTTP ${res.status})`); return; }
@@ -97,7 +98,7 @@ export default function PurchaseReturnsPage() {
   };
 
   const issueDn = async (r: PurchaseReturn) => {
-    if (!(await confirm({ title: "Issue Debit Note", danger: true, confirmLabel: "Issue Debit Note", message: `Issue the supplier Debit Note for ${r.return_no}?\n\nThis reduces our Accounts Payable to the supplier AND posts a balanced GL journal. Verify the books after.` }))) return;
+    if (!(await confirm({ title: "Issue Debit Note", danger: true, confirmLabel: "Issue Debit Note", message: `Issue the supplier Debit Note for ${r.returnNo}?\n\nThis reduces our Accounts Payable to the supplier AND posts a balanced GL journal. Verify the books after.` }))) return;
     const res = await fetch(`/api/purchase-returns/${r.id}/issue-dn`, { method: "POST" });
     const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; data?: { noteNumber?: string } };
     if (!res.ok || !j.success) { window.alert(j.error || `Issue failed (HTTP ${res.status})`); return; }
@@ -134,9 +135,9 @@ export default function PurchaseReturnsPage() {
             )}
             {rows.map((r) => (
               <tr key={r.id} className="hover:bg-[#FAF9F7]">
-                <td className="px-4 py-2.5 font-mono font-medium text-[#1F1D1B]">{r.return_no}</td>
-                <td className="px-4 py-2.5 text-[#6B7280]">{r.pi_no || "—"}{!r.purchase_invoice_id && !r.grn_id ? <span className="ml-1 text-[11px] text-[#9CA3AF]">(not in ERP)</span> : null}</td>
-                <td className="px-4 py-2.5 text-[#1F1D1B]">{r.supplier_name || "—"}</td>
+                <td className="px-4 py-2.5 font-mono font-medium text-[#1F1D1B]">{r.returnNo}</td>
+                <td className="px-4 py-2.5 text-[#6B7280]">{r.piNo || "—"}{!r.purchaseInvoiceId && !r.grnId ? <span className="ml-1 text-[11px] text-[#9CA3AF]">(not in ERP)</span> : null}</td>
+                <td className="px-4 py-2.5 text-[#1F1D1B]">{r.supplierName || "—"}</td>
                 <td className="px-4 py-2.5"><span className="text-xs px-2 py-0.5 rounded-full bg-[#F0ECE9] text-[#6B5C32]">{r.resolution === "CREDIT_NEXT_PI" ? "Credit next PI" : "Refund"}</span></td>
                 <td className="px-4 py-2.5">
                   {(() => {
@@ -154,10 +155,10 @@ export default function PurchaseReturnsPage() {
                       <button onClick={() => void del(r.id)} className="text-[#9A3A2D] hover:bg-[#F9E1DA] rounded p-1 align-middle"><Trash2 className="w-4 h-4" /></button>
                     </>
                   )}
-                  {(r.status ?? "OPEN") === "STOCK_OUT" && (r.purchase_invoice_id ? (
+                  {(r.status ?? "OPEN") === "STOCK_OUT" && (r.purchaseInvoiceId ? (
                     <button onClick={() => void issueDn(r)} className="text-xs font-medium px-2.5 py-1 rounded-md bg-[#6B4A6D] text-white hover:bg-[#573C58]">Issue Debit Note</button>
                   ) : (
-                    <span className="text-[11px] text-[#9CA3AF]">{r.grn_id ? "GRN return" : "No-invoice return"} · stock reversed</span>
+                    <span className="text-[11px] text-[#9CA3AF]">{r.grnId ? "GRN return" : "No-invoice return"} · stock reversed</span>
                   ))}
                 </td>
               </tr>
