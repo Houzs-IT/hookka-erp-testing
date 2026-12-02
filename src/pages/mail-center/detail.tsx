@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { csrfHeaders } from "@/lib/csrf";
+import { refreshMailWaiting } from "@/lib/mail-waiting";
 import { pickDefaultFromAddress } from "./mail-from-default";
 import {
   validateMailAttachments,
@@ -278,6 +279,12 @@ export default function MailCenterDetailPage({
   const { confirm, confirmDialog } = useConfirm();
   const url = id ? `/api/mail-center/threads/${id}` : null;
   const { data, loading, error } = useCachedJson<ThreadDetail>(url, 30);
+  // Each answer from GET /threads/:id comes after the server marked the email
+  // read (and after any reply / archive / assign refetch), so the menu badge
+  // can drop it now instead of on its next 1-minute poll (HK-0182).
+  useEffect(() => {
+    if (data) void refreshMailWaiting();
+  }, [data]);
 
   // Users for the Assign dropdown. Envelope is { success, data:[] } (see
   // routes/users.ts). Loaded lazily; the select degrades to disabled if empty.
