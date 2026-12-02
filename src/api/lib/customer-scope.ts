@@ -368,6 +368,39 @@ export async function denyForeignCustomerWrite(
 }
 
 /**
+ * Which packing lists this actor must not see or touch.
+ *
+ * A packing list has no customer of its own: it groups delivery orders (or
+ * consignment notes) for one truck run. It is someone else's when ANY member
+ * belongs to a customer assigned to another salesperson, because its list row
+ * sums that member's revenue and its detail prints that member's address and
+ * contact. One mask per list, in the order given; all false for unscoped roles.
+ */
+export async function foreignPackingListMask(
+  c: Context<Env>,
+  memberTable: "delivery_orders" | "consignment_notes",
+  orgId: string,
+  lists: string[][],
+): Promise<boolean[]> {
+  const scope = await foreignCustomerIds(c);
+  if (scope === null) return lists.map(() => false);
+  if (scope.denyAll) return lists.map(() => true);
+  const ids = [...new Set(lists.flat())];
+  if (scope.forbidden.size === 0 || ids.length === 0) return lists.map(() => false);
+  const res = await c.var.DB.prepare(
+    `SELECT id, customerId FROM ${memberTable} WHERE id IN (${ids.map(() => "?").join(",")}) AND orgId = ?`,
+  )
+    .bind(...ids, orgId)
+    .all<{ id: string; customerId?: string | null; customer_id?: string | null }>();
+  const foreign = new Set(
+    (res.results ?? [])
+      .filter((r) => scope.forbidden.has(String(r.customerId ?? r.customer_id ?? "")))
+      .map((r) => r.id),
+  );
+  return lists.map((members) => members.some((m) => foreign.has(m)));
+}
+
+/**
  * May this actor set / change a customer's salesperson?
  *
  * A scoped role may not — reassigning is how a salesperson would hand their

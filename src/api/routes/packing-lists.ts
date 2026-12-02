@@ -16,6 +16,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { foreignPackingListMask } from "../lib/customer-scope";
 import { emitAudit } from "../lib/audit";
 import { loadDoValueMap } from "../lib/do-value";
 import { getOrCreateQrToken, qrScanUrl } from "../lib/do-qr-token";
@@ -413,7 +414,10 @@ app.get("/", async (c) => {
     )
       .bind(orgId)
       .all<PackingListRow>();
-    const rows = res.results ?? [];
+    // Salesperson scope (#1663 rule): drop lists holding another salesperson's customer.
+    const all = res.results ?? [];
+    const hidden = await foreignPackingListMask(c, "delivery_orders", orgId, all.map((r) => parseIds(r.doIds)));
+    const rows = all.filter((_, i) => !hidden[i]);
     // Compute Revenue + Cost LIVE so the existing PLs also show values.
     const money = await computePackingListMoney(
       c.var.DB,
@@ -460,11 +464,14 @@ app.get("/:id/qr-token", async (c) => {
   const id = c.req.param("id");
   try {
     const exists = await c.var.DB.prepare(
-      "SELECT id, packing_no FROM packing_lists WHERE id = ? AND org_id = ?",
+      "SELECT id, packing_no, do_ids FROM packing_lists WHERE id = ? AND org_id = ?",
     )
       .bind(id, orgId)
-      .first<{ id: string; packingNo: string }>();
-    if (!exists) {
+      .first<{ id: string; packingNo: string; doIds: string | null }>();
+    if (
+      !exists ||
+      (await foreignPackingListMask(c, "delivery_orders", orgId, [parseIds(exists.doIds)]))[0]
+    ) {
       return c.json({ success: false, error: "Packing list not found." }, 404);
     }
     const token = await getOrCreateQrToken(c.var.DB, "packing_lists", id);
@@ -502,6 +509,8 @@ app.get("/:id", async (c) => {
       .bind(id, orgId)
       .first<PackingListRow>();
     if (!pl) return c.json({ success: false, error: "Packing list not found." }, 404);
+    if ((await foreignPackingListMask(c, "delivery_orders", orgId, [parseIds(pl.doIds)]))[0])
+      return c.json({ success: false, error: "Packing list not found." }, 404);
 
     const doIds = parseIds(pl.doIds);
     // Full DO objects, shaped like the delivery-orders payload, so the
@@ -756,6 +765,9 @@ app.post("/", async (c) => {
   const orgId = getOrgId(c);
   try {
     const body = await c.req.json<{ doIds?: string[]; remarks?: string }>();
+    const picked = Array.isArray(body.doIds) ? body.doIds.filter((x) => typeof x === "string" && x) : [];
+    if ((await foreignPackingListMask(c, "delivery_orders", orgId, [picked]))[0])
+      return c.json({ success: false, error: "Not found" }, 404);
     const result = await createPackingListCore(c, orgId, body);
     if (!result.ok) return c.json(result.body, result.status);
     return c.json({ success: true, data: result.data }, 201);
@@ -783,11 +795,13 @@ app.delete("/:id", async (c) => {
   const orgId = getOrgId(c);
   const id = c.req.param("id");
   const existing = await c.var.DB.prepare(
-    "SELECT id FROM packing_lists WHERE id = ? AND org_id = ?",
+    "SELECT id, do_ids FROM packing_lists WHERE id = ? AND org_id = ?",
   )
     .bind(id, orgId)
-    .first<{ id: string }>();
+    .first<{ id: string; doIds: string | null }>();
   if (!existing) return c.json({ success: false, error: "Packing list not found." }, 404);
+  if ((await foreignPackingListMask(c, "delivery_orders", orgId, [parseIds(existing.doIds)]))[0])
+    return c.json({ success: false, error: "Packing list not found." }, 404);
   await c.var.DB.prepare("DELETE FROM packing_lists WHERE id = ? AND org_id = ?")
     .bind(id, orgId)
     .run();

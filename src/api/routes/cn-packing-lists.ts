@@ -40,6 +40,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { foreignPackingListMask } from "../lib/customer-scope";
 import { emitAudit } from "../lib/audit";
 import { loadCnValueMap } from "../lib/cn-value";
 import { parseIds, genNextPackingNo, normAddr } from "../lib/packing-list-shared";
@@ -380,7 +381,10 @@ app.get("/", async (c) => {
     )
       .bind(orgId)
       .all<CnPackingListRow>();
-    const rows = res.results ?? [];
+    // Salesperson scope (#1663 rule): drop lists holding another salesperson's customer.
+    const all = res.results ?? [];
+    const hidden = await foreignPackingListMask(c, "consignment_notes", orgId, all.map((r) => parseIds(r.cnIds)));
+    const rows = all.filter((_, i) => !hidden[i]);
     // Compute Revenue + Units + M³ + Stops + States LIVE so existing PLs also
     // show values.
     const money = await computeCnPackingListMoney(
@@ -426,6 +430,8 @@ app.get("/:id", async (c) => {
       .bind(id, orgId)
       .first<CnPackingListRow>();
     if (!pl)
+      return c.json({ success: false, error: "Packing list not found." }, 404);
+    if ((await foreignPackingListMask(c, "consignment_notes", orgId, [parseIds(pl.cnIds)]))[0])
       return c.json({ success: false, error: "Packing list not found." }, 404);
 
     const cnIds = parseIds(pl.cnIds);
@@ -658,6 +664,9 @@ app.post("/", async (c) => {
   const orgId = getOrgId(c);
   try {
     const body = await c.req.json<{ cnIds?: string[]; remarks?: string }>();
+    const picked = Array.isArray(body.cnIds) ? body.cnIds.filter((x) => typeof x === "string" && x) : [];
+    if ((await foreignPackingListMask(c, "consignment_notes", orgId, [picked]))[0])
+      return c.json({ success: false, error: "Not found" }, 404);
     const result = await createCnPackingListCore(c, orgId, body);
     if (!result.ok) return c.json(result.body, result.status);
     return c.json({ success: true, data: result.data }, 201);
@@ -693,11 +702,13 @@ app.delete("/:id", async (c) => {
   try {
     await ensureCnPackingListsTable(c.var.DB);
     const existing = await c.var.DB.prepare(
-      "SELECT id FROM cn_packing_lists WHERE id = ? AND org_id = ?",
+      "SELECT id, cn_ids FROM cn_packing_lists WHERE id = ? AND org_id = ?",
     )
       .bind(id, orgId)
-      .first<{ id: string }>();
+      .first<{ id: string; cnIds: string | null }>();
     if (!existing)
+      return c.json({ success: false, error: "Packing list not found." }, 404);
+    if ((await foreignPackingListMask(c, "consignment_notes", orgId, [parseIds(existing.cnIds)]))[0])
       return c.json({ success: false, error: "Packing list not found." }, 404);
     await c.var.DB.prepare(
       "DELETE FROM cn_packing_lists WHERE id = ? AND org_id = ?",
