@@ -35,6 +35,15 @@ function load(force = false): Promise<void> {
   return inflight;
 }
 
+/**
+ * Re-read the count now, after this person read, replied to, archived or trashed
+ * an email (HK-0182: the badge waited for the next 1-minute poll). A request
+ * already on the way may have left before the change, so wait for it first.
+ */
+export function refreshMailWaiting(): Promise<void> {
+  return (inflight ?? Promise.resolve()).then(() => load(true));
+}
+
 let timer: number | undefined;
 const onVisible = () => {
   if (document.visibilityState === "visible") void load();
