@@ -22,7 +22,7 @@ import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { fetchAllPages } from "@/lib/fetch-all-pages";
 import type { Supplier, PurchaseOrder, SupplierMaterialBinding, RawMaterial } from "@/types";
 import { isPoEditable, hasReceivingGrn } from "@/lib/po-editable";
-import { buildBulkGrnPlan, bulkGrnItems } from "@/lib/po-bulk-grn";
+import { buildBulkGrnPlan, bulkGrnItems, bulkGrnCreateBody } from "@/lib/po-bulk-grn";
 import { BulkGrnConfirmBody } from "@/components/procurement/bulk-grn-confirm-body";
 import { useUrlState, useUrlBatch } from "@/lib/use-url-state";
 import { useSessionState } from "@/lib/use-session-state";
@@ -1291,16 +1291,12 @@ export default function ProcurementPage() {
         // 110% over-receipt guard).
         const items = bulkGrnItems(planned);
 
+        // Created ARRIVED, so this one request posts to stock and runs the PO
+        // cascade (receivedQty, PO status, goods_in_transit) — BUG-2026-12-02-701.
         const createRes = await fetch("/api/grn", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            poId: po.id,
-            items,
-            receivedBy: "Bulk Convert",
-            notes: `Auto-created from bulk Convert to GRN (${po.poNo})`,
-            qcStatus: "PENDING",
-          }),
+          body: JSON.stringify(bulkGrnCreateBody(planned, `Auto-created from bulk Convert to GRN (${po.poNo})`)),
         });
         const createBody = (await createRes.json().catch(() => ({}))) as {
           success?: boolean;
@@ -1309,23 +1305,6 @@ export default function ProcurementPage() {
         };
         if (!createRes.ok || !createBody.success || !createBody.data?.id) {
           toast.error(`PO ${po.poNo}: ${createBody.error || `Failed to create GRN (HTTP ${createRes.status})`}`);
-          break;
-        }
-
-        // Flip to POSTED so the cascade runs. cascadePOStatusAfterGRNPost
-        // bumps purchase_order_items.receivedQty, transitions the PO, and
-        // deletes the goods_in_transit row.
-        const postRes = await fetch(`/api/grn/${createBody.data.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "POSTED" }),
-        });
-        const postBody = (await postRes.json().catch(() => ({}))) as {
-          success?: boolean;
-          error?: string;
-        };
-        if (!postRes.ok || !postBody.success) {
-          toast.error(`PO ${po.poNo}: ${postBody.error || `Failed to post GRN (HTTP ${postRes.status})`}`);
           break;
         }
 

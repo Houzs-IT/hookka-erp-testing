@@ -83,3 +83,19 @@ export function bulkGrnItems(p: BulkGrnPlanPo) {
     rejectionReason: null,
   }));
 }
+
+/**
+ * The POST /api/grn body for one planned PO. `arrival_state: "ARRIVED"` makes
+ * the create post to stock itself; a PO-linked GRN otherwise starts
+ * NOT_ARRIVED and the arrival gate refuses a later PUT POSTED (BUG-2026-12-02-701).
+ */
+export function bulkGrnCreateBody(p: BulkGrnPlanPo, notes: string) {
+  return {
+    poId: p.poId,
+    items: bulkGrnItems(p),
+    receivedBy: "Bulk Convert",
+    notes,
+    qcStatus: "PENDING",
+    arrival_state: "ARRIVED",
+  };
+}
