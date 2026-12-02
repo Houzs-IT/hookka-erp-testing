@@ -115,9 +115,9 @@ test("an account whose legs cancel out still appears, at zero — as before", ()
 test("glWindowSigned walks the ledger once per read request and sums each window's months", () => {
   const api = readFileSync("src/api/routes/accounting.ts", "utf8").replace(/\r\n/g, "\n");
   const gw = api.slice(api.indexOf("async function glWindowSignedUntimed("), api.indexOf("const glWindowSigned = timedFn("));
-  assert.match(gw, /const prep = await requestMemo\("ledger-prepared", async \(\) => prepareLedger\(legRes\.results \?\? \[\], \{\n\s+docDate,\n\s+resolve,\n\s+isBeforeOpening: \(sourceType, dd\) => legBeforeOpening\(sourceType, dd, obDate\),\n\s+isOpening: isOpeningSource,/);
+  assert.match(gw, /const prep = await requestMemo\(`ledger-prepared\$\{dc\.memoTag \?\? ""\}`, async \(\) => prepareLedger\(legRes\.results \?\? \[\], \{\n\s+docDate,\n\s+resolve,\n\s+isBeforeOpening: \(sourceType, dd\) => legBeforeOpening\(sourceType, dd, obDate\),\n\s+isOpening: isOpeningSource,/);
   assert.match(gw, /net = windowNet\(prep, startYm, endYm\);\n\s+openingNet = prep\.openingNet;/);
-  assert.match(gw, /requestMemo\("ledger-recorded-salary", async \(\) => recordedSalaryAccounts\(salaryLegsIn\(legRes\.results \?\? \[\], resolve, docDate, obDate\), LABOUR_ACCRUAL_ACCT\)\)/);
+  assert.match(gw, /requestMemo\(`ledger-recorded-salary\$\{dc\.memoTag \?\? ""\}`, async \(\) => recordedSalaryAccounts\(salaryLegsIn\(legRes\.results \?\? \[\], resolve, docDate, obDate\), LABOUR_ACCRUAL_ACCT\)\)/);
   // A drill (trace) still walks the legs itself — it lists them one by one.
   assert.match(gw, /if \(trace\) for \(const l of legRes\.results \?\? \[\]\) \{/);
   // The shared opening legs are only read (the opening slice adds to the window's own map).

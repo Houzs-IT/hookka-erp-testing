@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { purchaseDateFor, parsePurchaseBasis, normReceivedDate, PI_RECEIVED_DATE_SQL } from "../src/api/lib/pi-received-date.ts";
+import { purchaseDateFor, parsePurchaseBasis, normReceivedDate, PI_RECEIVED_DATE_SQL, receivedDocDate } from "../src/api/lib/pi-received-date.ts";
+import { prepareLedger, windowNet } from "../src/lib/ledger-window.ts";
 
 const acct = readFileSync(new URL("../src/api/routes/accounting.ts", import.meta.url), "utf8");
 const pis = readFileSync(new URL("../src/api/routes/purchase-invoices.ts", import.meta.url), "utf8");
@@ -84,4 +85,34 @@ test("Monthly P&L: same purchase basis switch, server swaps only the purchase ma
   assert.match(page, /pl-monthly\?line=\$\{line\}&anchor=\$\{anchor\}\$\{fcOn \? "&forecast=1" : ""\}\$\{basis === "received" \? "&basis=received" : ""\}/);
   assert.match(page, /\[line, anchor, fcOn, basis, reload\]/);
   assert.equal((page.match(/<PurchaseBasisSwitch /g) || []).length, 2, "the statement and the monthly P&L");
+});
+
+
+// The bug the first cut shipped with (2026-12-02): the statement's PURCHASE
+// lines come from the ledger, so re-dating only the material map moved nothing.
+// This walks the real ledger window with the received dating.
+test("received dating moves the invoice's ledger purchase from Nov to Oct, nothing else", () => {
+  const docs = new Map([["pi-071", "2026-11-02"], ["PI-2611-071", "2026-11-02"], ["inv-9", "2026-11-05"]]);
+  const base = (t, id, posted) => docs.get(id) ?? docs.get(String(id).split(":")[0]) ?? String(posted).slice(0, 10);
+  const legs = [
+    { accountCode: "701-0001", sourceType: "purchase_invoice", sourceId: "pi-071", debitSen: 4044960, creditSen: 0, postedAt: "2026-11-02" },
+    { accountCode: "400-0000", sourceType: "purchase_invoice", sourceId: "pi-071", debitSen: 0, creditSen: 4044960, postedAt: "2026-11-02" },
+    { accountCode: "701-0001", sourceType: "purchase_invoice", sourceId: "pi-071:edit-1", debitSen: 100, creditSen: 0, postedAt: "2026-11-20" },
+    { accountCode: "500-0000", sourceType: "invoice", sourceId: "inv-9", debitSen: 0, creditSen: 50000, postedAt: "2026-11-05" },
+  ];
+  const opts = (docDate) => ({ docDate, resolve: (c) => c, isBeforeOpening: () => false, isOpening: () => false });
+  const plain = prepareLedger(legs, opts(base));
+  const moved = prepareLedger(legs, opts(receivedDocDate(base, new Map([["pi-071", "2026-10-31"], ["PI-2611-071", "2026-10-31"]]))));
+  assert.equal(windowNet(plain, "2026-10", "2026-10").get("701-0001") ?? 0, 0);
+  assert.equal(windowNet(plain, "2026-11", "2026-11").get("701-0001"), 4045060);
+  assert.equal(windowNet(moved, "2026-10", "2026-10").get("701-0001"), 4045060, "the purchase and its edit land in October");
+  assert.equal(windowNet(moved, "2026-11", "2026-11").get("701-0001") ?? 0, 0);
+  assert.equal(windowNet(moved, "2026-11", "2026-11").get("500-0000"), -50000, "other documents keep their dates");
+  assert.equal(windowNet(moved, "2026-10", "2026-11").get("701-0001"), windowNet(plain, "2026-10", "2026-11").get("701-0001"), "two months together unchanged");
+});
+
+test("statement and monthly P&L both re-date the ledger legs on the received view, with their own memo", () => {
+  assert.equal((acct.match(/const dc = purchaseBasis === "received" \? withReceivedDates\(dcPlain, await loadReceivedDates\(c\.var\.DB, orgId\)\) : dcPlain;/g) || []).length, 2);
+  assert.match(acct, /requestMemo\(`ledger-prepared\$\{dc\.memoTag \?\? ""\}`/);
+  assert.match(acct, /glMemo: new Map\(\), memoTag: ":received"/);
 });

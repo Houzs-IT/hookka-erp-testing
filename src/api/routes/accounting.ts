@@ -16,7 +16,7 @@ import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply, selfApplyForRead } from "../lib/self-apply";
-import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor } from "../lib/pi-received-date";
+import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import type { Env } from "../worker";
 import { requirePermission, requireFinance, hasPermission, getRolePermissions } from "../lib/rbac";
@@ -7743,6 +7743,10 @@ interface DocDateCtx {
     postedAt: string | null | undefined,
   ) => string;
   openingDate: string | null;
+  // Set on a context whose docDate differs from the plain one (the P&L's
+  // "By goods received" view, withReceivedDates): the request-wide ledger memos
+  // are keyed by it so the two datings never share a prepared ledger.
+  memoTag?: string;
   // Per-request memo for glWindowSigned (key `${startYm}|${endYm}`). The
   // periodic-inventory stock chain re-reads overlapping windows; cached
   // results are shared and must be treated as READ-ONLY by callers.
@@ -7950,14 +7954,14 @@ async function glWindowSignedUntimed(
   // Window-independent — once per read request (requestMemo; the drill's own legs walk it fresh).
   const recordedSalaryAccts = trace
     ? recordedSalaryAccounts(salaryLegsIn(legRes.results ?? [], resolve, docDate, obDate), LABOUR_ACCRUAL_ACCT)
-    : await requestMemo("ledger-recorded-salary", async () => recordedSalaryAccounts(salaryLegsIn(legRes.results ?? [], resolve, docDate, obDate), LABOUR_ACCRUAL_ACCT));
+    : await requestMemo(`ledger-recorded-salary${dc.memoTag ?? ""}`, async () => recordedSalaryAccounts(salaryLegsIn(legRes.results ?? [], resolve, docDate, obDate), LABOUR_ACCRUAL_ACCT));
   if (!trace) {
     // The legs dated and resolved ONCE per read request (src/lib/ledger-window.ts;
     // 2026-10-19 「优化加载速度」: the P&L statement's eight windows walked every
     // leg eight times); the window adds up the months it covers. Same figures,
     // same account order as the loop below, which a drill still runs because it
     // lists the legs one by one.
-    const prep = await requestMemo("ledger-prepared", async () => prepareLedger(legRes.results ?? [], {
+    const prep = await requestMemo(`ledger-prepared${dc.memoTag ?? ""}`, async () => prepareLedger(legRes.results ?? [], {
       docDate,
       resolve,
       isBeforeOpening: (sourceType, dd) => legBeforeOpening(sourceType, dd, obDate),
@@ -9876,7 +9880,11 @@ async function plStatementResponse(c: AccountingCtx) {
   const receiptShifts = purchaseBasis === "received" && startYm && endYm
     ? await loadReceiptShifts(c.var.DB, orgId, startYm, endYm)
     : [];
-  const dc = await loadDocDateResolver(c.var.DB); // once per request
+  // "By goods received" re-dates the invoices' own ledger legs too: the
+  // statement's PURCHASE lines come from the GL (computePnlWindow step 2), not
+  // from the material map above.
+  const dcPlain = await loadDocDateResolver(c.var.DB); // once per request
+  const dc = purchaseBasis === "received" ? withReceivedDates(dcPlain, await loadReceivedDates(c.var.DB, orgId)) : dcPlain;
   // Task 3.2 — load historical and check if the period window should be swapped.
   const [historical, openingDateRaw] = await Promise.all([
     loadHistoricalPnl(c.var.DB, orgId),
@@ -9926,6 +9934,37 @@ async function plStatementResponse(c: AccountingCtx) {
       receiptShifts,
     },
   });
+}
+
+// Every supplier invoice with a received date, by id AND number (ledger legs
+// carry either as sourceId).
+async function loadReceivedDates(db: Env["Variables"]["DB"], orgId: string): Promise<Map<string, string>> {
+  await selfApplyForRead("pi-received-date", () => ensurePiReceivedDate(db));
+  const res = await db
+    .prepare(
+      `SELECT pi.id AS "id", pi.piNo AS "piNo", (to_jsonb(pi) ->> 'received_date') AS "receivedDate"
+         FROM purchase_invoices pi
+        WHERE pi.orgId = ? AND (to_jsonb(pi) ->> 'received_date') IS NOT NULL`,
+    )
+    .bind(orgId)
+    .all<{ id: string | null; piNo: string | null; receivedDate: string | null }>();
+  const m = new Map<string, string>();
+  for (const r of res.results ?? []) {
+    const d = String(r.receivedDate ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    if (r.id) m.set(String(r.id), d);
+    if (r.piNo) m.set(String(r.piNo), d);
+  }
+  return m;
+}
+
+// The P&L's "By goods received" dating: a supplier invoice's ledger legs (its
+// purchase, and any edit / unvoid legs) fall on its received date; every other
+// leg keeps the plain document date. Fresh GL memo + its own memo tag so the
+// plain and the re-dated ledgers are never mixed within one request.
+function withReceivedDates(dc: DocDateCtx, received: Map<string, string>): DocDateCtx {
+  if (received.size === 0) return dc;
+  return { ...dc, docDate: receivedDocDate(dc.docDate, received), glMemo: new Map(), memoTag: ":received" };
 }
 
 // Supplier invoices whose goods arrived in a different month from the invoice
@@ -10468,7 +10507,8 @@ async function plMonthlyResponse(c: AccountingCtx) {
   const receiptShifts = purchaseBasis === "received"
     ? await loadReceiptShifts(c.var.DB, orgId, fyStartYm, lastYm)
     : [];
-  const dc = await loadDocDateResolver(c.var.DB); // once per request — threaded into every month window
+  const dcPlain = await loadDocDateResolver(c.var.DB); // once per request — threaded into every month window
+  const dc = purchaseBasis === "received" ? withReceivedDates(dcPlain, await loadReceivedDates(c.var.DB, orgId)) : dcPlain;
 
   // Task 3.2 — load historical P&L rows once per request.
   const [historical, openingDateRaw] = await Promise.all([

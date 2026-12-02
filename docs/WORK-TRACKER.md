@@ -7974,3 +7974,6 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 
 ## 2026-12-02 — Monthly P&L gets the same purchase basis switch (owner 「by month 也是能switch 哦？」)
 1. DONE (branch `feat/monthly-pl-purchase-basis`): `GET /api/accounting/pl-monthly?basis=received` swaps only the purchase map, as `pl-statement`, and returns `purchaseBasis` + `receiptShifts` for the FY window. The Monthly P&L toolbar has the same "By invoice date / By goods received" switch and moved-invoice note; the export says which basis.
+
+## 2026-12-02 — P&L "By goods received" did not move the purchase (bug in #1689/#1690)
+1. DONE (branch `fix/pl-received-moves-gl-purchase`): measured on prod after setting PI-2611-071 received 2026-10-31 — the moved-invoice list showed it, but Oct/Nov net profit did not change. Cause: the statement's PURCHASE lines come from the ledger (computePnlWindow step 2), not the material map #1689 re-dated. Fix: on the received view the request's document-date context puts a supplier invoice's ledger legs (edit / unvoid legs too) on its received date (`receivedDocDate`), with its own GL memo and ledger memo tag. New test walks the real `prepareLedger` / `windowNet`.
