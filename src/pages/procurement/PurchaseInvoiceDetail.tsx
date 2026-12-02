@@ -172,6 +172,7 @@ type PurchaseInvoiceDetail = {
   // Supplier reference numbers (dual-keyed on read by the backend).
   supplierInvoiceNo?: string | null;
   supplierDoNo?: string | null;
+  receivedDate?: string | null;
   // Source supplier document — file_assets row id (set only when the PI
   // was created from a scan-queue auto-split chunk). Owner 2026-06-30.
   sourceDocumentFileId?: string | null;
@@ -855,6 +856,14 @@ export default function PurchaseInvoiceDetailPage() {
 
               <span className="text-[#6B7280]">Supplier DO No.</span>
               <span className="text-[#4B5563]">{pi.supplierDoNo || "—"}</span>
+
+              <span className="text-[#6B7280]">Goods received</span>
+              <ReceivedDateField
+                piId={pi.id}
+                invoiceDate={String(pi.invoiceDate ?? "").slice(0, 10)}
+                value={pi.receivedDate ?? null}
+                onSaved={refresh}
+              />
             </div>
 
             {pi.remarks && (
@@ -1413,5 +1422,51 @@ export default function PurchaseInvoiceDetailPage() {
 
       <AuditHistoryPanel resource="purchase-invoices" resourceId={pi.id} />
     </div>
+  );
+}
+
+
+// When the goods on this invoice arrived, set only when it is not the invoice
+// date (owner 2026-12-02: delivered and counted 31 Oct, invoiced 2 Nov). Read
+// only by the P&L's "By goods received" view; the ledger keeps the invoice date.
+function ReceivedDateField({ piId, invoiceDate, value, onSaved }: { piId: string; invoiceDate: string; value: string | null; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value ?? invoiceDate);
+  const [busy, setBusy] = useState(false);
+  const save = async (next: string | null) => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/purchase-invoices/${encodeURIComponent(piId)}/received-date`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ receivedDate: next }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !j.success) { toast.error(j.error || "Could not save the received date"); return; }
+      toast.success(next && next !== invoiceDate ? "Received date saved" : "Received date cleared");
+      setEditing(false);
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!editing) {
+    return (
+      <span data-pi-received-date className="text-[#4B5563]">
+        {value ? value : <span className="text-[#9CA3AF]">Same as invoice date</span>}
+        <button type="button" onClick={() => { setDraft(value ?? invoiceDate); setEditing(true); }} className="ml-2 text-xs font-medium text-[#6B5C32] hover:underline">
+          {value ? "Change" : "Set"}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span data-pi-received-date className="inline-flex flex-wrap items-center gap-2">
+      <input type="date" value={draft} onChange={(e) => setDraft(e.target.value)} className="h-7 rounded border border-[#E2DDD8] px-1.5 text-sm" disabled={busy} />
+      <button type="button" disabled={busy || !draft} onClick={() => void save(draft)} className="text-xs font-semibold text-[#6B5C32] hover:underline disabled:opacity-50">Save</button>
+      {value && <button type="button" disabled={busy} onClick={() => void save(null)} className="text-xs text-[#9A3A2D] hover:underline disabled:opacity-50">Clear</button>}
+      <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-xs text-[#6B7280] hover:underline">Cancel</button>
+    </span>
   );
 }

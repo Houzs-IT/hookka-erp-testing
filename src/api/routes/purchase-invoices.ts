@@ -19,6 +19,7 @@ import { requirePermission, requireFinance } from "../lib/rbac";
 import { textCapError, PI_HEADER_CAPS, PI_ITEM_CAPS } from "../lib/text-caps";
 import { idempotent } from "../lib/idempotency";
 import { emitAudit } from "../lib/audit";
+import { ensurePiReceivedDate, normReceivedDate } from "../lib/pi-received-date";
 import { learnSupplierBindings } from "../lib/supplier-binding-learn";
 import { getOrgId } from "../lib/tenant";
 import {
@@ -416,6 +417,8 @@ function rowToPI(r: PurchaseInvoiceRow) {
     tax_sen?: number | null;
     sourceDocumentFileId?: string | null;
     source_document_file_id?: string | null;
+    receivedDate?: string | null;
+    received_date?: string | null;
   };
   return {
     id: r.id,
@@ -441,6 +444,9 @@ function rowToPI(r: PurchaseInvoiceRow) {
     // read in workers, but raw Postgres/mock rows stay snake_case; dual-key.
     supplierInvoiceNo: fx.supplierInvoiceNo ?? fx.supplier_invoice_no ?? "",
     supplierDoNo: fx.supplierDoNo ?? fx.supplier_do_no ?? "",
+    // When the goods arrived, only where it differs from the invoice date
+    // (PUT /:id/received-date; the P&L "By goods received" view).
+    receivedDate: fx.receivedDate ?? fx.received_date ?? null,
     // Per-document purchase company override (HOOKKA default).
     purchaseOrgCode: fx.purchaseOrgCode ?? fx.purchase_org_code ?? "HOOKKA",
     currency: fx.currency ?? "MYR",
@@ -3078,6 +3084,43 @@ app.put("/:id", async (c) => {
 //   · linking the file that is already the source is a no-op (safe to retry); replacing a DIFFERENT source needs
 //     `replace: true` (an explicit action), otherwise 409.
 // ---------------------------------------------------------------------------
+// When the goods on this invoice actually arrived (owner 2026-12-02). Set only
+// for the invoices dated in a later month than their goods (e.g. delivered and
+// counted 31 Oct, invoiced 2 Nov). Feeds ONLY the P&L's "By goods received"
+// view; the ledger, AP and the invoice date are untouched. Empty clears it.
+app.put("/:id/received-date", async (c) => {
+  const denied = await requirePermission(c, "purchase-invoices", "update");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const id = c.req.param("id");
+  await ensurePiReceivedDate(db);
+  const body = (await c.req.json().catch(() => ({}))) as { receivedDate?: unknown };
+  const norm = normReceivedDate(body.receivedDate);
+  if (!norm.ok) return c.json({ success: false, error: "receivedDate must be YYYY-MM-DD, or empty to clear it" }, 400);
+  const pi = await db
+    .prepare(`SELECT id, piNo, invoiceDate, (to_jsonb(purchase_invoices) ->> 'received_date') AS "receivedDate"
+                FROM purchase_invoices WHERE id = ? AND orgId = ?`)
+    .bind(id, getOrgId(c))
+    .first<{ id: string; piNo: string; invoiceDate: string | null; receivedDate: string | null }>();
+  if (!pi) return c.json({ success: false, error: "PI not found" }, 404);
+  const before = pi.receivedDate ?? null;
+  // The same day as the invoice is no move at all — store nothing.
+  const value = norm.value && norm.value === String(pi.invoiceDate ?? "").slice(0, 10) ? null : norm.value;
+  if (before === value) return c.json({ success: true, data: { receivedDate: value, unchanged: true } });
+  await db
+    .prepare("UPDATE purchase_invoices SET received_date = ?, updated_at = ? WHERE id = ?")
+    .bind(value, new Date().toISOString(), id)
+    .run();
+  await emitAudit(c, {
+    resource: "purchase-invoices",
+    resourceId: id,
+    action: "set-received-date",
+    before: { receivedDate: before },
+    after: { receivedDate: value },
+  });
+  return c.json({ success: true, data: { receivedDate: value } });
+});
+
 app.post("/:id/source-document", async (c) => {
   const denied = await requirePermission(c, "purchase-invoices", "update");
   if (denied) return denied;
