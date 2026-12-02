@@ -2512,7 +2512,7 @@ export async function ensurePiecePicsForJc(
   if (inserts.length > 0) {
     // Two first scans of a card both see no slots and both insert. The loser
     // hits piece_pics_jc_piece_uniq; DO NOTHING lets it read the winner's rows
-    // instead of a 500 (BUG-2026-12-02-701).
+    // instead of a 500 (BUG-2026-12-02-704).
     await db.batch(inserts);
   }
   const refreshed = await db

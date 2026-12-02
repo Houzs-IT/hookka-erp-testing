@@ -22,6 +22,7 @@ import { humanizeError } from "@/lib/humanize-error";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/components/ui/toast";
 import { formatCurrency } from "@/lib/utils";
@@ -62,10 +63,10 @@ type AdjustmentRow = {
 type RawMaterialOpt = {
   id: string;
   itemCode: string;
-  itemName: string;
+  // GET /api/raw-materials returns `description` (no itemName, no cost).
+  description: string;
   balanceQty: number;
   baseUOM?: string;
-  unitCostSen?: number;
   // Bug fix 2026-04-28: surface itemGroup so the Adjustments page can
   // offer a category filter ("show only Wood items"), avoiding a
   // 200-row flat dropdown the user had to scroll through.
@@ -204,7 +205,7 @@ export default function StockAdjustmentsPage() {
   // not /api/inventory/fg-batches - that endpoint never existed and was
   // returning 404 / empty, leaving the FG dropdown blank. Bug fix
   // 2026-04-28 per user.
-  const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials");
+  const { data: rmResp } = useCachedJson<{ data?: RawMaterialOpt[] }>("/api/raw-materials?status=ACTIVE");
   const { data: wipResp } = useCachedJson<{ data?: WipOpt[] }>("/api/inventory/wip");
   // perf 2026-08-13 (BUG-2026-08-13-021): `?buckets=finishedProducts` — the RM
   // and WIP lists on this page come from their OWN endpoints (the two hooks
@@ -217,7 +218,10 @@ export default function StockAdjustmentsPage() {
     data?: AdjustmentRow[];
   }>("/api/stock-adjustments");
 
-  const rmList = useMemo(() => rmResp?.data ?? [], [rmResp]);
+  const rmList = useMemo(
+    () => (rmResp?.data ?? []).filter((r) => !r.itemCode.includes("~MERGED~")),
+    [rmResp],
+  );
   const wipList = useMemo(() => wipResp?.data ?? [], [wipResp]);
   const fgList: FgBatchOpt[] = useMemo(
     () => (invResp?.data?.finishedProducts ?? []).map((p) => ({
@@ -279,10 +283,7 @@ export default function StockAdjustmentsPage() {
     const row = rows.find((r) => r.uid === uid);
     if (!row) return;
     let suggestedCost = "";
-    if (row.type === "RM") {
-      const r = rmList.find((x) => x.id === itemId);
-      if (r?.unitCostSen) suggestedCost = String(r.unitCostSen);
-    } else if (row.type === "FG") {
+    if (row.type === "FG") {
       const f = fgList.find((x) => x.id === itemId);
       if (f?.unitCostSen) suggestedCost = String(f.unitCostSen);
     }
@@ -315,7 +316,7 @@ export default function StockAdjustmentsPage() {
     if (row.type === "RM") {
       const r = rmList.find((x) => x.id === row.itemId);
       return r
-        ? { code: r.itemCode, name: r.itemName, qty: r.balanceQty, uom: r.baseUOM || "PCS" }
+        ? { code: r.itemCode, name: r.description, qty: r.balanceQty, uom: r.baseUOM || "PCS" }
         : null;
     }
     if (row.type === "WIP") {
@@ -339,7 +340,9 @@ export default function StockAdjustmentsPage() {
     return Math.round(Math.abs(n) * (Number(row.unitCost) || 0));
   }
   function rowReady(row: DraftRow): boolean {
-    return !!row.itemId && Number(row.qty) > 0 && !!row.reason;
+    // RM stock-in needs a cost (server refuses 0: it becomes a FIFO layer).
+    const costOk = row.direction !== "IN" || row.type !== "RM" || Number(row.unitCost) > 0;
+    return !!row.itemId && Number(row.qty) > 0 && !!row.reason && costOk;
   }
 
   // ---- aggregate footer ----
@@ -354,7 +357,7 @@ export default function StockAdjustmentsPage() {
   async function handleSubmitAll() {
     const ready = rows.filter(rowReady);
     if (ready.length === 0) {
-      toast.warning("No complete rows to submit. Fill item / qty / reason on at least one row.");
+      toast.warning("No complete rows to submit. Fill item / qty / reason (and unit cost for RM stock-in) on at least one row.");
       return;
     }
     setSubmitting(true);
@@ -546,7 +549,7 @@ export default function StockAdjustmentsPage() {
                             .filter((r) => !row.category || r.itemGroup === row.category)
                             .map((r) => (
                               <option key={r.id} value={r.id}>
-                                {r.itemCode} — {r.itemName}
+                                {r.itemCode} — {r.description}
                               </option>
                             ))}
                         {row.type === "WIP" &&
@@ -600,12 +603,11 @@ export default function StockAdjustmentsPage() {
                       />
                     </td>
                     <td className="py-1 px-1">
-                      <Input
-                        type="number" onFocus={(e) => e.currentTarget.select()}
-                        min="0"
-                        value={row.unitCost}
-                        onChange={(e) => patchRow(row.uid, { unitCost: e.target.value })}
-                        placeholder="sen"
+                      {/* row.unitCost stays in sen; MoneyInput speaks RM. */}
+                      <MoneyInput
+                        value={row.unitCost ? Number(row.unitCost) / 100 : null}
+                        onChange={(rm) => patchRow(row.uid, { unitCost: rm == null ? "" : String(Math.round(rm * 100)) })}
+                        placeholder="RM"
                         className="h-7 text-xs px-2"
                         disabled={submitting}
                       />

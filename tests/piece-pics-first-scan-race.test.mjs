@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// piece-pics-first-scan-race.test.mjs — BUG-2026-12-02-701.
+// piece-pics-first-scan-race.test.mjs — BUG-2026-12-02-704.
 //
 // Two workers scan a card that has never been scanned, at the same moment.
 // Both requests see no piece_pics rows and both insert piece 1. The second
