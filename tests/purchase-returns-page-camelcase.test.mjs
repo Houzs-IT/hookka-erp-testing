@@ -1,4 +1,4 @@
-// BUG-2026-12-02-701 (BUG-CLASSES C23): GET /api/purchase-returns returns the
+// BUG-2026-12-02-703 (BUG-CLASSES C23): GET /api/purchase-returns returns the
 // row camelCase (the pg driver camelizes columns), so the list page must read
 // camelCase. Reading r.return_no / r.purchase_invoice_id got undefined: blank
 // Return No + Supplier, "Confirm undefined", and no Issue Debit Note button.

@@ -14,7 +14,7 @@
 import { useMemo, useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { buildBulkGrnPlan, bulkGrnItems, type BulkGrnPoInput } from "@/lib/po-bulk-grn";
+import { buildBulkGrnPlan, bulkGrnCreateBody, type BulkGrnPoInput } from "@/lib/po-bulk-grn";
 import { BulkGrnConfirmBody } from "@/components/procurement/bulk-grn-confirm-body";
 import { isCancelledStatus } from "@/lib/cancelled-doc";
 import { Search, SlidersHorizontal, Plus, ScanLine, FileSearch, ListChecks, X, Download, Check, PackageCheck } from "lucide-react";
@@ -179,16 +179,12 @@ export function ModuleListScreen({
         const create = await fetch(`/api/grn`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ poId: planned.poId, items: bulkGrnItems(planned), receivedBy: "Bulk Convert", notes: `Auto-created from /m bulk Convert (${planned.poNo})`, qcStatus: "PENDING" }),
+          // Created ARRIVED, so the create posts to stock itself (BUG-2026-12-02-701).
+          body: JSON.stringify(bulkGrnCreateBody(planned, `Auto-created from /m bulk Convert (${planned.poNo})`)),
         });
         const cb = (await create.json().catch(() => ({}))) as { success?: boolean; data?: { id?: string } };
         if (!create.ok || !cb.success || !cb.data?.id) { failed++; continue; }
-        const post = await fetch(`/api/grn/${cb.data.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: "POSTED" }),
-        });
-        if (post.ok) ok++; else failed++;
+        ok++;
       } catch { failed++; }
     }
     setBulkBusy(false);
