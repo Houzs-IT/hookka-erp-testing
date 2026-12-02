@@ -62,7 +62,7 @@ import { requireReadOrDashboardTab, requirePermission, hasPermission, dashboardR
 import { buildServiceSlice } from "../lib/dashboard-service-slice";
 import { isCustomerScoped, foreignCustomerIds, filterPayload } from "../lib/customer-scope";
 import { collectOnTimeDelivery, EMPTY_ON_TIME } from "../lib/on-time-delivery";
-import { collectOverdueSetsRows, summarizeOverdueSets, todayInMalaysia } from "../lib/customer-overdue-sets";
+import { collectOverdueSetsRows, summarizeOverdueSets, summarizeUpcomingDue, todayInMalaysia } from "../lib/customer-overdue-sets";
 import { poInPlanning, poReadyForDelivery, type PipelinePO } from "../../lib/delivery-pipeline";
 import { loadPoValueMap, loadDoValueMap } from "../lib/do-value";
 import { buildDailySlice } from "../lib/dashboard-daily-slice";
@@ -400,7 +400,8 @@ app.get("/", async (c) => {
   // v12 (2026-11-17): a day counts earned minutes only for people with logged hours.
   // v13 (2026-11-21): workers carry joinDate / resignedAt / isOutsource (one employment rule).
   // v14 (2026-11-30): order rows carry customerId (customer-scope filter).
-  const protoV = "v14";
+  // v15 (2026-12-02): sales.upcomingDue, orders due in the next 7 days (HK-0180).
+  const protoV = "v15";
   const kvKey = `dashboard:prototype:${orgId}:${protoV}`;
   const computePrototype = async () => {
   // ---- Sales ------------------------------------------------------------
@@ -1756,6 +1757,7 @@ app.get("/", async (c) => {
       byStateCategory: [...stateCategorySkuMap.values()],
       excludedServiceOrders,
       overdueSets: overdueSetsSec.error ? null : summarizeOverdueSets(overdueSetsSec.rows, overdueSetsToday),
+      upcomingDue: overdueSetsSec.error ? null : summarizeUpcomingDue(overdueSetsSec.rows, overdueSetsToday),
     },
     delivery: {
       otif,
@@ -1974,6 +1976,7 @@ app.get("/", async (c) => {
           orders: mine(rawPayload.sales.orders),
           excludedServiceOrders: mine(rawPayload.sales.excludedServiceOrders),
           overdueSets: customerScoped ? null : rawPayload.sales.overdueSets,
+          upcomingDue: customerScoped ? null : rawPayload.sales.upcomingDue,
         }
       : null,
     delivery: canDelivery ? rawPayload.delivery : null,

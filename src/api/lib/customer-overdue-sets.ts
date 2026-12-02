@@ -59,10 +59,35 @@ export interface OverdueSetsSummary {
   customers: CustomerOverdueSets[];
 }
 
+/** HK-0180: orders due today and the next six days, grouped by date. */
+export interface UpcomingDueOrder extends OverdueSetsOrder {
+  customerName: string;
+}
+
+export interface UpcomingDueDate {
+  date: string;
+  totalOrders: number;
+  totalSets: number;
+  orders: UpcomingDueOrder[];
+}
+
+export interface UpcomingDueSummary {
+  asOf: string;
+  days: number;
+  totalSets: number;
+  totalOrders: number;
+  dates: UpcomingDueDate[];
+}
+
 const DAY_MILLISECONDS = 86_400_000;
+export const UPCOMING_DAYS = 7;
 
 export function todayInMalaysia(now: Date = new Date()): string {
   return mytYmd(now.toISOString());
+}
+
+function addDays(ymd: string, days: number): string {
+  return new Date(Date.parse(`${ymd}T00:00:00Z`) + days * DAY_MILLISECONDS).toISOString().slice(0, 10);
 }
 
 export async function collectOverdueSetsRows(
@@ -122,7 +147,8 @@ export async function collectOverdueSetsRows(
           AND (NULLIF(substr(so.customer_delivery_date::text, 1, 10), '') IS NULL
                OR substr(so.customer_delivery_date::text, 1, 10) < ?)`,
     )
-    .bind(orgId, todayYmd)
+    // Overdue rows plus the next UPCOMING_DAYS days (HK-0180); each summary filters its own dates.
+    .bind(orgId, addDays(todayYmd, UPCOMING_DAYS))
     .all<OverdueSetsOrderRow>();
   const rows = result.results ?? [];
   // Current stage of each order's production orders that are not on a
@@ -165,10 +191,11 @@ function daysBetween(fromYmd: string, toYmd: string): number {
   return Math.round((Date.parse(`${toYmd}T00:00:00Z`) - Date.parse(`${fromYmd}T00:00:00Z`)) / DAY_MILLISECONDS);
 }
 
-function toOverdueOrder(row: OverdueSetsOrderRow, dueDate: string, todayYmd: string): OverdueSetsOrder | null {
+/** The order with sets still to dispatch, or null when every set has gone. daysLate is negative for a future date. */
+function toOrder(row: OverdueSetsOrderRow, dueDate: string, todayYmd: string): OverdueSetsOrder | null {
   const orderedSets = Math.max(0, (Number(row.orderedSets) || 0) - (Number(row.cancelledSets) || 0));
   const remainingSets = Math.max(0, orderedSets - (Number(row.dispatchedSets) || 0));
-  if (remainingSets === 0 || dueDate >= todayYmd) return null;
+  if (remainingSets === 0) return null;
   const isProductionComplete = (Number(row.productionOrders) || 0) > 0 && (Number(row.unfinishedProductionOrders) || 0) === 0;
   return { soId: row.soId, soNo: row.soNo, customerPo: row.customerPo, customerState: row.customerState, dueDate, daysLate: daysBetween(dueDate, todayYmd), orderedSets, remainingSets, isProductionComplete, stages: row.stages ?? [] };
 }
@@ -199,7 +226,8 @@ export function summarizeOverdueSets(rows: OverdueSetsOrderRow[], todayYmd: stri
       ordersWithoutCustomerDate++;
       continue;
     }
-    const order = toOverdueOrder(row, dueDate, todayYmd);
+    if (dueDate >= todayYmd) continue;
+    const order = toOrder(row, dueDate, todayYmd);
     if (order) entries.push({ row, order });
   }
   const customers = groupByCustomer(entries);
@@ -209,6 +237,32 @@ export function summarizeOverdueSets(rows: OverdueSetsOrderRow[], todayYmd: stri
     totalOrders: entries.length,
     ordersWithoutCustomerDate,
     customers,
+  };
+}
+
+/** HK-0180: orders with sets still to dispatch, due from today through the next UPCOMING_DAYS - 1 days, one group per date. */
+export function summarizeUpcomingDue(rows: OverdueSetsOrderRow[], todayYmd: string): UpcomingDueSummary {
+  const endYmd = addDays(todayYmd, UPCOMING_DAYS);
+  const byDate = new Map<string, UpcomingDueDate>();
+  for (const row of rows) {
+    const dueDate = (row.customerDeliveryDate ?? "").slice(0, 10).trim();
+    if (!dueDate || dueDate < todayYmd || dueDate >= endYmd) continue;
+    const order = toOrder(row, dueDate, todayYmd);
+    if (!order) continue;
+    const group = byDate.get(dueDate) ?? { date: dueDate, totalOrders: 0, totalSets: 0, orders: [] };
+    group.orders.push({ ...order, customerName: row.customerName?.trim() || "(no customer)" });
+    group.totalOrders++;
+    group.totalSets += order.remainingSets;
+    byDate.set(dueDate, group);
+  }
+  const dates = [...byDate.values()].sort((first, second) => (first.date < second.date ? -1 : 1));
+  for (const group of dates) group.orders.sort((first, second) => first.customerName.localeCompare(second.customerName) || (first.soNo ?? "").localeCompare(second.soNo ?? ""));
+  return {
+    asOf: todayYmd,
+    days: UPCOMING_DAYS,
+    totalSets: dates.reduce((sum, group) => sum + group.totalSets, 0),
+    totalOrders: dates.reduce((sum, group) => sum + group.totalOrders, 0),
+    dates,
   };
 }
 

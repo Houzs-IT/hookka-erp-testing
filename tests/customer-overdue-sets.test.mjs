@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { filterCustomersByProduction, summarizeOverdueSets, todayInMalaysia } from "../src/api/lib/customer-overdue-sets.ts";
+import { filterCustomersByProduction, summarizeOverdueSets, summarizeUpcomingDue, todayInMalaysia } from "../src/api/lib/customer-overdue-sets.ts";
 
 const today = "2026-11-05";
 const row = (overrides) => ({
@@ -154,4 +154,43 @@ test("each overdue order carries its current stages, in floor order on the row",
   const src = readFileSync("src/api/lib/customer-overdue-sets.ts", "utf8");
   assert.match(src, /NOT EXISTS \(/, "only sets not on a dispatched DO");
   assert.match(readFileSync("src/pages/dashboards/CustomerOverdueSetsCard.tsx", "utf8"), /<StageSummary stages=\{order\.stages\} \/>/);
+});
+
+// HK-0180 (Violet, 2026-12-01): orders due in the next 7 days, grouped by date.
+test("upcoming due: today through six days ahead, grouped by date with order and set totals", () => {
+  const summary = summarizeUpcomingDue(
+    [
+      row({ soId: "late", customerDeliveryDate: "2026-11-04" }),
+      row({ soId: "today-b", customerName: "Customer B", customerDeliveryDate: today, orderedSets: 2 }),
+      row({ soId: "today-a", customerDeliveryDate: today, orderedSets: 5, dispatchedSets: 1 }),
+      row({ soId: "day6", customerDeliveryDate: "2026-11-11", orderedSets: 1 }),
+      row({ soId: "day7", customerDeliveryDate: "2026-11-12" }),
+      row({ soId: "gone", customerDeliveryDate: "2026-11-07", dispatchedSets: 3 }),
+      row({ soId: "nodate", customerDeliveryDate: null }),
+    ],
+    today,
+  );
+  assert.deepEqual(
+    summary.dates.map((d) => [d.date, d.totalOrders, d.totalSets, d.orders.map((o) => o.soId)]),
+    [[today, 2, 6, ["today-a", "today-b"]], ["2026-11-11", 1, 1, ["day6"]]],
+  );
+  assert.equal(summary.totalOrders, 3);
+  assert.equal(summary.totalSets, 7);
+  assert.equal(summary.days, 7);
+  assert.equal(summary.dates[0].orders[1].customerName, "Customer B");
+});
+
+test("upcoming due: the overdue list still ignores rows due today or later", () => {
+  const rows = [row({ soId: "late" }), row({ soId: "soon", customerDeliveryDate: "2026-11-08" })];
+  assert.deepEqual(summarizeOverdueSets(rows, today).customers[0].orders.map((o) => o.soId), ["late"]);
+  assert.deepEqual(summarizeUpcomingDue(rows, today).dates.map((d) => d.date), ["2026-11-08"]);
+});
+
+test("upcoming due: the feed reads seven days past today and ships it on the Sales tab", () => {
+  const lib = readFileSync("src/api/lib/customer-overdue-sets.ts", "utf8");
+  assert.match(lib, /\.bind\(orgId, addDays\(todayYmd, UPCOMING_DAYS\)\)/);
+  const route = readFileSync("src/api/routes/dashboard-prototype.ts", "utf8");
+  assert.match(route, /upcomingDue: overdueSetsSec\.error \? null : summarizeUpcomingDue\(/);
+  assert.match(route, /upcomingDue: customerScoped \? null : rawPayload\.sales\.upcomingDue/);
+  assert.match(readFileSync("src/pages/dashboards/SalesOrdersView.tsx", "utf8"), /<UpcomingDueOrdersCard/);
 });

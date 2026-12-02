@@ -25,7 +25,8 @@ import { LiveBadge } from "./dashboard-shared";
 import { CommandCenterSections } from "./CommandCenterSections";
 import { buildSalesTrend, computeSalesKpis } from "./dashboard-sales-lib";
 import { CustomerOverdueSetsCard } from "./CustomerOverdueSetsCard";
-import type { OverdueSetsSummary } from "@/api/lib/customer-overdue-sets";
+import { UpcomingDueOrdersCard } from "./UpcomingDueOrdersCard";
+import type { OverdueSetsSummary, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 
 // Today, in the app's own local date. Used to cap the zero-fill: a future day
 // has no rows because it has not happened, which is not the same as a day that
@@ -47,6 +48,7 @@ type Feed = {
   };
   sales?: {
     overdueSets?: OverdueSetsSummary | null;
+    upcomingDue?: UpcomingDueSummary | null;
     byDay: { date: string; orders: number; revenueSen: number; cancelled: number }[];
     orders: {
       id: string;
@@ -321,6 +323,12 @@ export function SalesOrdersView({
 
       <CustomerOverdueSetsCard
         summary={data?.sales?.overdueSets}
+        isLoading={loading}
+        unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
+      />
+
+      <UpcomingDueOrdersCard
+        summary={data?.sales?.upcomingDue}
         isLoading={loading}
         unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
       />

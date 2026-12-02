@@ -49,7 +49,7 @@ function CustomerRow({ customer, asOf }: { customer: CustomerOverdueSets; asOf: 
 
 /** Owner 2026-11-12: "每个order 都show current stage" — where the order's
  *  undispatched sets are now, in floor order: "Upholstery 3 · Packing 2 · Done 1". */
-function StageSummary({ stages }: { stages: OverdueSetsOrder["stages"] | undefined }) {
+export function StageSummary({ stages }: { stages: OverdueSetsOrder["stages"] | undefined }) {
   const list = orderStages(stages);
   if (list.length === 0) return null;
   return (
