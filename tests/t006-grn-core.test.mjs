@@ -425,3 +425,43 @@ test("R2 POSTED edit: a raced raise on ANY line rolls the whole edit back", need
   assert.equal(rm(db, "rm-y").balanceQty, 5);
   assert.equal(poi(db, "poi-b").receivedQty, 5, "B's raise rolled back with A's");
 });
+
+// ---------------------------------------------------------------------------
+// BUG-2026-12-01-662: a receipt must not reopen a PO that was never sent or has
+// been ended. Posting one used to flip a CANCELLED / CLOSED PO back to RECEIVED.
+for (const shut of ["DRAFT", "CANCELLED", "CLOSED"]) {
+  test(`GRN create against a ${shut} PO is a 409 that writes nothing`, needsSqlite, async () => {
+    const db = makeDb();
+    seedPos(db);
+    db.sqlite.prepare("UPDATE purchase_orders SET status = ? WHERE id = 'po-1'").run(shut);
+    const res = await mount(db).request("/", json("POST", createBody([["po-1", "poi-a", 5]])));
+    assert.equal(res.status, 409, await res.clone().text());
+    assert.ok((await res.json()).error.includes(`PO-1 (${shut})`));
+    assert.equal(db.rows("SELECT * FROM grns").length, 0);
+    assert.equal(poi(db, "poi-a").receivedQty, 0);
+    assert.equal(po(db, "po-1").status, shut);
+  });
+}
+
+test("GRN create is refused when a SECOND PO on the receipt is closed", needsSqlite, async () => {
+  const db = makeDb();
+  seedPos(db);
+  db.sqlite.prepare("UPDATE purchase_orders SET status = 'CLOSED' WHERE id = 'po-2'").run();
+  const res = await mount(db).request("/", json("POST", createBody([["po-1", "poi-a", 5], ["po-2", "poi-b", 5]])));
+  assert.equal(res.status, 409);
+  assert.match((await res.json()).error, /PO-2 \(CLOSED\)/);
+  assert.equal(db.rows("SELECT * FROM grns").length, 0);
+});
+
+test("a DRAFT GRN posted after its PO was cancelled does not reopen the PO", needsSqlite, async () => {
+  const db = makeDb();
+  seedPos(db);
+  const app = mount(db);
+  const draft = await app.request("/", json("POST", { ...createBody([["po-1", "poi-a", 10]]), status: "DRAFT" }));
+  assert.equal(draft.status, 201);
+  const grnId = (await draft.json()).data.id;
+  db.sqlite.prepare("UPDATE purchase_orders SET status = 'CANCELLED' WHERE id = 'po-1'").run();
+  const res = await app.request(`/${grnId}`, json("PUT", { status: "POSTED" }));
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(po(db, "po-1").status, "CANCELLED");
+});

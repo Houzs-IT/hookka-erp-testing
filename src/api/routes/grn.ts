@@ -969,17 +969,19 @@ function poStatusStatements(
   const nowIso = new Date().toISOString();
   const today = nowIso.split("T")[0];
   if (!qtyMayHaveDropped) {
+    // A cancelled / closed PO is never reopened by a receipt (a draft GRN posted after the cancel).
+    const notShut = "status NOT IN ('CANCELLED','CLOSED')";
     return [
       db
         .prepare(
           `UPDATE purchase_orders SET status = 'RECEIVED', receivedDate = ?, updated_at = ?
-            WHERE id = ? AND ${PO_HAS_LINES} AND NOT ${PO_HAS_SHORT_LINE}`,
+            WHERE id = ? AND ${notShut} AND ${PO_HAS_LINES} AND NOT ${PO_HAS_SHORT_LINE}`,
         )
         .bind(today, nowIso, poId, poId, poId),
       db
         .prepare(
           `UPDATE purchase_orders SET status = 'PARTIAL_RECEIVED', updated_at = ?
-            WHERE id = ? AND ${PO_HAS_SHORT_LINE} AND ${PO_HAS_RECEIPT}`,
+            WHERE id = ? AND ${notShut} AND ${PO_HAS_SHORT_LINE} AND ${PO_HAS_RECEIPT}`,
         )
         .bind(nowIso, poId, poId, poId),
       db
@@ -1611,6 +1613,22 @@ app.post("/", idempotent(), async (c) => {
             .filter((v) => v && v !== poId),
         ),
       ];
+      // A receipt must not reopen a PO that was never sent or has been ended:
+      // posting it would flip a CANCELLED / CLOSED PO back to RECEIVED.
+      // RECEIVED stays allowed (the 110% over-receipt tolerance).
+      const allPoIds = [poId, ...extraPoIds];
+      const shut = await c.var.DB.prepare(
+        `SELECT poNo, status FROM purchase_orders WHERE id IN (${allPoIds.map(() => "?").join(",")}) AND status IN ('DRAFT','CANCELLED','CLOSED')`,
+      )
+        .bind(...allPoIds)
+        .all<{ poNo: string; status: string }>();
+      if ((shut.results ?? []).length > 0) {
+        const list = (shut.results ?? []).map((r) => `${r.poNo} (${r.status})`).join(", ");
+        return c.json(
+          { success: false, error: `Goods cannot be received against ${list}. Only a submitted, confirmed or part-received PO can be received.` },
+          409,
+        );
+      }
       const itemsByPo = new Map<string, PurchaseOrderItemRow[]>([[poId, poItems]]);
       const poItemById = new Map<string, PurchaseOrderItemRow>();
       for (const r of poItems) poItemById.set(String(r.id), r);
