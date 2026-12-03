@@ -9,11 +9,12 @@
 // A wide tablet shows the list left and the first supplier right (TwoPane).
 // ===========================================================================
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { BadgeCheck, Ban, CloudOff, Factory, SearchX, Star } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useDebounced } from "../../lib/use-debounced";
+import { useUrlViewState } from "../../lib/use-url-view-state";
 import {
   BottomSheet, ChipRail, KpiGrid, OptGroup, PlusButton, SearchSort, SectionLabel, SheetButtons, ShowMore, Skeleton, StateCard, SupFrame, SupplierCard, TopBar,
   type StateV,
@@ -30,6 +31,7 @@ const DEFAULT_DRAFT: Draft = { sort: "name", terms: "all", org: "all" };
 
 export function SuppliersScreen() {
   const navigate = useNavigate();
+  const location = useLocation();
   const layout = useResponsiveLayout();
   const { id: openId } = useParams();
   const inPane = layout.canSplitDetail && !!openId;
@@ -41,9 +43,11 @@ export function SuppliersScreen() {
   const resp = useCachedJson<unknown>("/api/suppliers");
   const all = useMemo(() => rowsOf(resp.data).map(toSupplier).filter((p) => p.id), [resp.data]);
 
-  const [chip, setChip] = useState<Chip>("all");
-  const [q, setQ] = useState("");
-  const [opt, setOpt] = useState<Draft>(DEFAULT_DRAFT);
+  // BUG-2026-12-03-714: chip, search and options live in the URL (?chip= ?q= ?opt=), so opening a
+  // supplier and pressing Back returns to the same list, as desktop does.
+  const [chip, setChip] = useUrlViewState<Chip>("chip", "all");
+  const [q, setQ] = useUrlViewState<string>("q", "");
+  const [opt, setOpt] = useUrlViewState<Draft>("opt", DEFAULT_DRAFT);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [page, setPage] = useState(PAGE);
   const [adding, setAdding] = useState(false);
@@ -116,7 +120,7 @@ export function SuppliersScreen() {
               <SupplierCard key={p.id} p={{
                 code: p.code || "—", name: p.name || "—", contact: p.contact || "No contact", phone: p.phone || "—", terms: termsLabel(p.terms), org: p.org,
                 rating: p.rating, st: STATUS[p.status], dim: p.status !== "ACTIVE", selected: inPane && p.id === openId,
-                onTap: () => navigate(`/m/suppliers/${encodeURIComponent(p.id)}`, inPane ? { replace: true } : undefined),
+                onTap: () => navigate({ pathname: `/m/suppliers/${encodeURIComponent(p.id)}`, search: location.search }, inPane ? { replace: true } : undefined),
               }} />
             ))}
           </div>

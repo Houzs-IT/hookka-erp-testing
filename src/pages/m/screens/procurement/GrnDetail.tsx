@@ -20,7 +20,7 @@ import { money } from "../../config/helpers";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { fmtDate } from "../../lib/do-mobile";
 import {
-  ARRIVAL_LABEL, GRN_ACTION_PERMS, GRN_FLOW, GRN_POST_NEEDS_ARRIVAL, QC_LABEL, arrivalOf, dateOnly, flowSteps, grnActions, grnCancelLines, grnFullyInvoiced, grnLinkedInvoices, grnPartlyInvoiced,
+  ARRIVAL_LABEL, GRN_ACTION_PERMS, GRN_FLOW, GRN_POST_NEEDS_ARRIVAL, QC_LABEL, arrivalOf, dateOnly, flowSteps, grnActions, grnCancelLines, grnFullyInvoiced, grnLineSpec, grnLinkedInvoices, grnPartlyInvoiced,
   landedCost, n, rows, s, statusOf,
   type GrnActionKey, type RawRow,
 } from "../../lib/procurement-mobile";
@@ -231,13 +231,12 @@ export function GrnDetail({ id }: { id: string }) {
             <div style={{ display: "grid", gap: 10 }}>
               {rows(g.items).map((it, i) => {
                 const full = n(it, "receivedQty") >= n(it, "orderedQty");
-                const rej = n(it, "rejectedQty");
                 return (
                   <LineCard
                     key={s(it, "id") || i}
                     name={s(it, "materialName")}
                     code={s(it, "materialCode")}
-                    spec={[`Ordered ${n(it, "orderedQty")}`, `${money(n(it, "unitPrice"))} / unit`, rej ? `Rejected ${rej}` : "", n(it, "invoicedQty") ? `Invoiced ${n(it, "invoicedQty")}` : ""].filter(Boolean).join(" · ")}
+                    spec={grnLineSpec(it, money(n(it, "unitPrice")))}
                     right={String(n(it, "receivedQty"))}
                     rightSub={money(n(it, "acceptedQty") * n(it, "unitPrice"))}
                     tag={full ? { label: "Full", tone: "success" } : { label: "Partial", tone: "warning" }}
