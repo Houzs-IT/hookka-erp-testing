@@ -384,7 +384,11 @@ export default function WorkerPayPage() {
   const penaltySen = penalties
     .filter((p) => p.payrollPeriod === selected && p.status === "DEDUCTED")
     .reduce((s, p) => s + p.deductedSen, 0);
-  const card = isCurrent
+  // Owner 2026-12-04: My Pay and the admin Payroll screen must show the same
+  // number. Once the nightly refresh (or payroll) has stored this month's
+  // payslip, the stored row IS the figure on both screens; the live estimate
+  // is only the fallback before the first one exists.
+  const card = isCurrent && !slip
     ? liveMonthCard({ ...pay.current, periodLabel: monthLabel(selected) }, t)
     : slip
       ? payslipCard(

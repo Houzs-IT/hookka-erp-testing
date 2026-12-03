@@ -1906,3 +1906,49 @@ app.get("/:id", async (c) => {
 });
 
 export default app;
+
+// ---------------------------------------------------------------------------
+// Nightly draft refresh (owner 2026-12-04: "payroll 和 mypay 一天计算一次就可以了
+// … 选个时间trigger计算就行"). Payroll and the worker's My Pay must show the SAME
+// number, so instead of each screen computing live, a cron recomputes the open
+// months' DRAFT payslips once a night and both screens read the stored rows.
+// A month is refreshed until it is approved: any non-DRAFT row in the period
+// locks it (generatePayslipsForPeriod refuses a regenerate then anyway).
+// Months refreshed: the current Malaysia month and the one before it, so last
+// month keeps picking up late attendance fixes until payroll signs it off.
+// ---------------------------------------------------------------------------
+export function openPayrollPeriods(now: Date = new Date()): string[] {
+  const myt = new Date(now.getTime() + 8 * 3_600_000);
+  const y = myt.getUTCFullYear();
+  const m = myt.getUTCMonth() + 1;
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const fmt = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}`;
+  return [fmt(prevY, prevM), fmt(y, m)];
+}
+
+export type DraftRefreshResult = { period: string; outcome: "refreshed" | "locked" | "failed"; payslips?: number; error?: string };
+
+/** `which` narrows the run to one month, so each HTTP call does one payroll recompute (Worker CPU limit). */
+export async function refreshDraftPayslips(c: Context<Env>, now: Date = new Date(), which?: "previous" | "current"): Promise<DraftRefreshResult[]> {
+  const results: DraftRefreshResult[] = [];
+  const [previous, current] = openPayrollPeriods(now);
+  const periods = which === "previous" ? [previous] : which === "current" ? [current] : [previous, current];
+  for (const period of periods) {
+    const locked = await c.var.DB.prepare("SELECT COUNT(*) AS c FROM payslips WHERE period = ? AND status != 'DRAFT'")
+      .bind(period)
+      .first<{ c: number }>();
+    if (Number(locked?.c ?? 0) > 0) {
+      results.push({ period, outcome: "locked" });
+      continue;
+    }
+    const res = await generatePayslipsForPeriod(c, { period, regenerate: true });
+    const body = (await res.json().catch(() => null)) as { success?: boolean; total?: number; error?: string } | null;
+    results.push(
+      res.ok && body?.success
+        ? { period, outcome: "refreshed", payslips: Number(body.total ?? 0) }
+        : { period, outcome: "failed", error: body?.error ?? `HTTP ${res.status}` },
+    );
+  }
+  return results;
+}

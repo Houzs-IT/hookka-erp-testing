@@ -7092,6 +7092,20 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
   // the Approve / Regenerate actions are gated on `storedPayslips` so a preview
   // can't be approved.
   const isProjected = storedPayslips.length === 0 && projectedPayslips.length > 0;
+  // When the stored drafts were last (re)generated — the nightly refresh or a
+  // manual Regenerate (owner 2026-12-04: computed once a day, not on every open).
+  const draftRefreshedAt = useMemo(() => {
+    const latest = storedPayslips
+      .map((p) => String((p as { createdAt?: unknown }).createdAt ?? ""))
+      .filter(Boolean)
+      .sort()
+      .pop();
+    if (!latest) return null;
+    const d = new Date(latest);
+    return Number.isNaN(d.getTime())
+      ? null
+      : d.toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }, [storedPayslips]);
   const payslipData: PayslipData[] =
     storedPayslips.length > 0 ? storedPayslips : projectedPayslips;
   const fetchPayslips = useCallback(() => {
@@ -7819,9 +7833,16 @@ function PayrollTab({ workers }: { workers: Worker[] }) {
               Use &ldquo;Regenerate&rdquo; before approving this period.
             </div>
           )}
+          {storedPayslips.length > 0 && storedPayslips.every((p) => p.status === "DRAFT") && (
+            <div className="mb-3 rounded-md border border-[#E2D9C3] bg-[#FBF7EC] px-3 py-2 text-xs text-[#6B5C32]">
+              <span className="font-semibold">Draft · refreshes automatically every night at 3:00 AM until approved.</span>{" "}
+              Workers see these same figures in My Pay.
+              {draftRefreshedAt && <> Last refreshed {draftRefreshedAt}.</>} Use Regenerate to refresh now; Approve locks the month.
+            </div>
+          )}
           {isProjected && (
             <div className="mb-3 rounded-md border border-[#E2D9C3] bg-[#FBF7EC] px-3 py-2 text-xs text-[#6B5C32]">
-              <span className="font-semibold">Estimate · month in progress.</span> Same engine the worker app shows — payslips aren&rsquo;t generated yet. The figures update as Working Hours are entered; click &ldquo;Generate (finalise)&rdquo; at month-end to lock them in (the numbers will match).
+              <span className="font-semibold">Estimate · month in progress.</span> Same engine the worker app shows — this month&rsquo;s draft payslips aren&rsquo;t generated yet. The nightly refresh (3:00 AM) generates them automatically, or click &ldquo;Generate (finalise)&rdquo; now.
             </div>
           )}
           {(loadingPayroll || loadingProjected) ? (

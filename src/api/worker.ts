@@ -1080,6 +1080,34 @@ app.post("/api/internal/auto-clockout", async (c) => {
   }
 });
 
+// Nightly payroll draft refresh (owner 2026-12-04). CRON_SECRET-gated, before
+// authMiddleware like the triggers above. Recomputes the open months' DRAFT
+// payslips (current + previous Malaysia month, skipped once approved) so the
+// admin Payroll screen and the worker's My Pay read the same stored numbers.
+// Workflow: .github/workflows/payroll-draft-refresh.yml
+app.post("/api/internal/payroll-draft-refresh", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[payroll-draft-refresh] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  try {
+    const { refreshDraftPayslips } = await import("./routes/payslips");
+    const body = (await c.req.json().catch(() => ({}))) as { which?: unknown };
+    const which = body.which === "previous" || body.which === "current" ? body.which : undefined;
+    const periods = await refreshDraftPayslips(c, new Date(), which);
+    const failed = periods.filter((p) => p.outcome === "failed").length;
+    return c.json({ ok: failed === 0, refreshed: periods.filter((p) => p.outcome === "refreshed").length, locked: periods.filter((p) => p.outcome === "locked").length, failed, periods: periods.map((p) => ({ period: p.period, outcome: p.outcome })) }, failed === 0 ? 200 : 500);
+  } catch (err) {
+    console.error("[payroll-draft-refresh] error:", err);
+    return c.json({ ok: false, error: "trigger failed" }, 500);
+  }
+});
+
 // Inbound email ingestion — the standalone Cloudflare Email Worker
 // (hookka-email-worker) parses each received message and POSTs it here.
 // Registered BEFORE authMiddleware (machine-to-machine, no user session) and

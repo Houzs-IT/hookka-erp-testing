@@ -80,6 +80,7 @@ import { normalizeStoredPcbStatus } from "../../lib/pcb";
 import { ensurePayrollTaxColumns } from "../lib/payroll-tax-columns";
 import { ensureWorkerPenaltyTables, freshAll } from "../lib/worker-penalties";
 import { ensureAdvanceTables, rowToAdvance, type AdvanceRow } from "../lib/employee-advances";
+import { ensureKpiAllowanceColumn } from "../lib/kpi-allowance";
 import { ensureOutsourcePieceTables, loadWorkerPieceLines, syncScannedPieceRecords } from "../lib/outsource-piece";
 // One shared completion core with the desktop QC page — see the QC-on-the-
 // phone block below for why the phone must not own a second copy.
@@ -2210,6 +2211,9 @@ app.get("/payslips", async (c) => {
   // Same for payslips.advance_deduction_sen and the employee_advances table.
   await ensureAdvanceTables(c.var.DB);
   await ensureOutsourcePieceTables(c.var.DB);
+  // The history SELECT names payslips.kpi_allowance_sen (worker KPI, 2026-12-01):
+  // without it My Pay never showed the KPI line from a stored payslip.
+  await ensureKpiAllowanceColumn(c.var.DB);
 
   // Current-month key for the snapshot. Computed up front so the cache_key is
   // stable for the whole request; the live compute below re-derives the same
@@ -2281,7 +2285,8 @@ app.get("/payslips", async (c) => {
     `SELECT id, employeeId, period, status, basicSalarySen, totalOtSen, allowancesSen,
             grossPaySen, netPaySen, epfEmployeeSen, socsoEmployeeSen,
             eisEmployeeSen, pcbSen, pcb_status, absentDays, absenceDeductionSen,
-            otWeekdayHours, otSundayHours, otPhHours, advance_deduction_sen, piece_wages_sen
+            otWeekdayHours, otSundayHours, otPhHours, advance_deduction_sen, piece_wages_sen,
+            kpi_allowance_sen
        FROM payslips
       WHERE employeeId = ?
       ORDER BY period DESC`,
