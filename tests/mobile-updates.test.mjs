@@ -45,14 +45,29 @@ const feedHook = read("lib/use-notification-feed.ts");
 
 test("known desktop links map to their mobile list screen", () => {
   const { toMobilePath } = links;
-  assert.equal(toMobilePath("/sales/SO-2604-045"), "/m/sales");
   assert.equal(toMobilePath("/sales"), "/m/sales");
   assert.equal(toMobilePath("/finance/invoices"), "/m/invoices");
-  assert.equal(toMobilePath("/invoices/abc"), "/m/invoices");
   assert.equal(toMobilePath("/delivery"), "/m/delivery");
   assert.equal(toMobilePath("/inventory"), "/m/inventory");
   assert.equal(toMobilePath("/production"), "/m/production");
   assert.equal(toMobilePath("/announcements"), "/m/announcements");
+});
+
+test("Phase 6 D6-H3: a module record link opens the record, not the list", () => {
+  const { toMobilePath } = links;
+  assert.equal(toMobilePath("/sales/SO-2604-045"), "/m/sales/SO-2604-045");
+  assert.equal(toMobilePath("/invoices/abc"), "/m/invoices/abc");
+  assert.equal(toMobilePath("/delivery/do-1"), "/m/delivery/do-1");
+  assert.equal(toMobilePath("/procurement/po-9"), "/m/procurement/po-9");
+  assert.equal(toMobilePath("/service-cases/sc-3"), "/m/servicecases/sc-3");
+  assert.equal(toMobilePath("/suppliers/sup-2"), "/m/suppliers/sup-2");
+  assert.equal(toMobilePath("/mail-center/t-1"), "/m/mail-center/t-1");
+  // literal desktop sub-routes and deeper paths are not record ids
+  assert.equal(toMobilePath("/procurement/create"), null);
+  assert.equal(toMobilePath("/procurement/grn"), null);
+  assert.equal(toMobilePath("/sales/new"), "/m/sales");
+  assert.equal(toMobilePath("/sales/abc/edit"), "/m/sales");
+  assert.equal(toMobilePath("/sales/%2e%2e"), null);
 });
 
 test("HK-0155: a one-order notice opens that order, not the production list", () => {
@@ -427,4 +442,15 @@ test("phone 'Live' follows the desktop rule: shown AND not expired (timezone-saf
   assert.equal(isLiveAnnouncement({ isActive: "true" }, now), false);
   // Phone uses it; tablet keeps the isActive-only chip.
   assert.match(announcements, /chip === "live" && \(phone \? !isLiveAnnouncement\(r\) : r\.isActive !== true\)/);
+});
+
+test("Phase 6 D6-H4: a phone opening a desktop url keeps its record, list or dashboard tab", () => {
+  const { phoneTargetForDesktopPath: to } = links;
+  assert.equal(to("/sales/xyz", ""), "/m/sales/xyz");
+  assert.equal(to("/delivery", ""), "/m/delivery");
+  assert.equal(to("/dashboard", "?tab=operations"), "/m?view=operations");
+  assert.equal(to("/dashboard", "?tab=people"), "/m?view=people");
+  assert.equal(to("/dashboard", ""), "/m");
+  assert.equal(to("/finance/forecast", ""), "/m");
+  assert.equal(to("/dashboard", "?tab=../x"), "/m");
 });

@@ -404,7 +404,7 @@ test("Phase 3 fixes: state highlight toggles, belongs to its period, and never d
 test("Phase 3 fixes: a failed overview no longer hides the live Pending / Outstanding tiles, and the tag never says LIVE for an unavailable value", () => {
   const a = read("screens/dashboard/HomeSalesA.tsx");
   assert.doesNotMatch(a, /if \(data\.overview\.failure && !ov\) \{/);
-  assert.match(a, /const liveNow = stateTile\(periodKey, null, null, 0, curYm\)\.kind === "live";/);
+  assert.match(a, /const periodLive = stateTile\(periodKey, null, null, 0, curYm\)\.kind === "live";/);
   assert.match(a, /tag: failed \? "UNAVAILABLE" : liveNow \? "LIVE" : "MONTH-END"/);
   assert.match(a, /Could not load the Sales and Invoices totals\./);
 });
@@ -489,4 +489,12 @@ test("the Home date, greeting and today follow the Malaysia clock, not the phone
   assert.match(hooks, /resolvePeriod\(raw, months, todayYmdMY\(\)/, "the period a bare URL opens on is the Malaysia date");
   assert.doesNotMatch(home, /ymd\(new Date\(\)\)/);
   assert.doesNotMatch(hooks, /ymd\(new Date\(\)\)/);
+});
+
+test("D6-H1: Pending delivery / Outstanding are always live; a finished month says so instead of NO RECORD", () => {
+  const a = read("screens/dashboard/HomeSalesA.tsx");
+  assert.doesNotMatch(a, /ov\.stateKpis/, "never read the unserved saved snapshot");
+  assert.match(a, /const pdTile: StateTile \| null = livePending != null \? \{ kind: "live", sen: livePending \} : null;/);
+  assert.match(a, /const outTile: StateTile \| null = liveOut != null \? \{ kind: "live", sen: liveOut \} : null;/);
+  assert.match(a, /Live today, not month-end/);
 });

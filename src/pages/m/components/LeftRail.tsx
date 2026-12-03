@@ -42,6 +42,7 @@ import { getCurrentUser, clearAuth } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { usePermissions } from "@/lib/use-permission";
 import { FINANCE_NAV_GATES } from "../finance-menu";
+import { MOBILE_NAV_GATE } from "../nav";
 
 type RailEntry =
   | { kind: "section"; label: string }
@@ -56,19 +57,19 @@ const ENTRIES: RailEntry[] = [
   { kind: "item", key: "dashboard-prototype", label: "Dashboard", icon: LayoutDashboard, path: "/m/dashboard", navGate: DASHBOARD_NAV_HREF },
   { kind: "item", key: "home", label: "Home", icon: Home, path: "/m" },
   { kind: "section", label: "Sales & Customers" },
-  { kind: "item", key: "sales", label: "Sales Orders", icon: ShoppingCart, path: "/m/sales" },
-  { kind: "item", key: "delivery", label: "Delivery Orders", icon: Truck, path: "/m/delivery" },
-  { kind: "item", key: "invoices", label: "Receivables", icon: Wallet, path: "/m/invoices" },
-  { kind: "item", key: "servicecases", label: "Service Cases", icon: Wrench, path: "/m/servicecases" },
+  { kind: "item", key: "sales", label: "Sales Orders", icon: ShoppingCart, path: "/m/sales", navGate: MOBILE_NAV_GATE["sales"] },
+  { kind: "item", key: "delivery", label: "Delivery Orders", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
+  { kind: "item", key: "invoices", label: "Receivables", icon: Wallet, path: "/m/invoices", navGate: MOBILE_NAV_GATE["invoices"] },
+  { kind: "item", key: "servicecases", label: "Service Cases", icon: Wrench, path: "/m/servicecases", navGate: MOBILE_NAV_GATE["servicecases"] },
   { kind: "section", label: "Operations" },
-  { kind: "item", key: "production", label: "Production", icon: Factory, path: "/m/production" },
-  { kind: "item", key: "warehouse", label: "Warehouse", icon: Warehouse, path: "/m/warehouse" },
-  { kind: "item", key: "procurement", label: "Procurement", icon: ShoppingBag, path: "/m/procurement" },
+  { kind: "item", key: "production", label: "Production", icon: Factory, path: "/m/production", navGate: MOBILE_NAV_GATE["production"] },
+  { kind: "item", key: "warehouse", label: "Warehouse", icon: Warehouse, path: "/m/warehouse", navGate: MOBILE_NAV_GATE["warehouse"] },
+  { kind: "item", key: "procurement", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"] },
   { kind: "section", label: "People & Comms" },
-  { kind: "item", key: "employees", label: "Employees", icon: HardHat, path: "/m/employees" },
+  { kind: "item", key: "employees", label: "Employees", icon: HardHat, path: "/m/employees", navGate: MOBILE_NAV_GATE["employees"] },
   { kind: "item", key: "finance", label: "Finance", icon: Landmark, path: "/m/finance", navGateAny: FINANCE_NAV_GATES },
-  { kind: "item", key: "announcements", label: "Announcements", icon: Megaphone, path: "/m/announcements" },
-  { kind: "item", key: "mailcenter", label: "Mail Center", icon: Mail, path: "/m/mail-center" },
+  { kind: "item", key: "announcements", label: "Announcements", icon: Megaphone, path: "/m/announcements", navGate: MOBILE_NAV_GATE["announcements"] },
+  { kind: "item", key: "mailcenter", label: "Mail Center", icon: Mail, path: "/m/mail-center", navGate: MOBILE_NAV_GATE["mail-center"] },
 ];
 
 function isActive(itemPath: string, pathname: string): boolean {

@@ -44,6 +44,32 @@ export type TabDef = {
   path: string;
   /** Other route prefixes that also light this tab up. */
   alsoActiveOn?: string[];
+  /** Desktop href whose server nav gate also hides this tab (see MOBILE_NAV_GATE). */
+  navGate?: string;
+};
+
+/**
+ * Phase 6 D6-H2: the desktop menu link whose SERVER nav gate (navHidden, built from nav-permissions.ts NAV_RESOURCE) also guards
+ * each phone screen, keyed by the first segment after /m/. A screen with no entry is ungated on the desktop too (Meetings and
+ * IT Support: every login uses them; 3PL Providers and the legacy Service Orders list have no desktop NAV_RESOURCE row, so they
+ * are flagged for owner review, not guessed).
+ */
+export const MOBILE_NAV_GATE: Record<string, string> = {
+  announcements: "/announcements",
+  "mail-center": "/mail-center",
+  sales: "/sales",
+  delivery: "/delivery",
+  invoices: "/invoices",
+  customers: "/customers",
+  servicecases: "/service-cases",
+  serviceorders: "/service-order",
+  production: "/production",
+  products: "/products",
+  warehouse: "/warehouse",
+  rd: "/rd",
+  procurement: "/procurement",
+  suppliers: "/procurement/maintenance",
+  employees: "/employees",
 };
 
 // Bottom-nav: 5 equal flat tabs (owner 2026-10-12 phone nav shell; Products
@@ -54,10 +80,10 @@ export type TabDef = {
 // /m/more stays routable and renders the same menu content.
 export const TABS: TabDef[] = [
   { key: "home", label: "Home", icon: Home, path: "/m" },
-  { key: "sales", label: "Sales", icon: ShoppingCart, path: "/m/sales" },
-  { key: "products", label: "Products", icon: Shapes, path: "/m/products" },
-  { key: "delivery", label: "Delivery", icon: Truck, path: "/m/delivery" },
-  { key: "procure", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", alsoActiveOn: ["/m/suppliers"] },
+  { key: "sales", label: "Sales", icon: ShoppingCart, path: "/m/sales", navGate: MOBILE_NAV_GATE["sales"] },
+  { key: "products", label: "Products", icon: Shapes, path: "/m/products", navGate: MOBILE_NAV_GATE["products"] },
+  { key: "delivery", label: "Delivery", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
+  { key: "procure", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"], alsoActiveOn: ["/m/suppliers"] },
 ];
 
 /** True when `pathname` is `base` itself or a route below it (segment match,
@@ -122,36 +148,36 @@ export const MORE_GROUPS: ModuleGroup[] = [
     title: "Overview",
     items: [
       { label: "Dashboard", icon: LayoutDashboard, path: "/m/dashboard", navGate: DASHBOARD_NAV_HREF },
-      { label: "Announcements", icon: Megaphone, path: "/m/announcements" },
-      { label: "Mail Center", icon: Mail, path: "/m/mail-center" },
+      { label: "Announcements", icon: Megaphone, path: "/m/announcements", navGate: MOBILE_NAV_GATE["announcements"] },
+      { label: "Mail Center", icon: Mail, path: "/m/mail-center", navGate: MOBILE_NAV_GATE["mail-center"] },
     ],
   },
   {
     title: "Sales & Customers",
     items: [
-      { label: "Sales Orders", icon: ShoppingCart, path: "/m/sales" },
-      { label: "Delivery Orders", icon: Truck, path: "/m/delivery" },
-      { label: "Invoices", icon: Receipt, path: "/m/invoices" },
-      { label: "Customers", icon: Users, path: "/m/customers" },
+      { label: "Sales Orders", icon: ShoppingCart, path: "/m/sales", navGate: MOBILE_NAV_GATE["sales"] },
+      { label: "Delivery Orders", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
+      { label: "Invoices", icon: Receipt, path: "/m/invoices", navGate: MOBILE_NAV_GATE["invoices"] },
+      { label: "Customers", icon: Users, path: "/m/customers", navGate: MOBILE_NAV_GATE["customers"] },
     ],
   },
   {
     title: "Service & Support",
     items: [
-      { label: "Service Cases", icon: Wrench, path: "/m/servicecases" },
-      { label: "Service Orders", icon: Wrench, path: "/m/serviceorders" },
+      { label: "Service Cases", icon: Wrench, path: "/m/servicecases", navGate: MOBILE_NAV_GATE["servicecases"] },
+      { label: "Service Orders", icon: Wrench, path: "/m/serviceorders", navGate: MOBILE_NAV_GATE["serviceorders"] },
     ],
   },
   {
     title: "Production",
     items: [
-      { label: "Production Orders", icon: Factory, path: "/m/production" },
+      { label: "Production Orders", icon: Factory, path: "/m/production", navGate: MOBILE_NAV_GATE["production"] },
       // Gated like the desktop /planning page (scheduling), Final Batch 5.
       { label: "Planning", icon: CalendarRange, path: "/m/planning", navGate: "/planning" },
       { label: "Outsource Work", icon: PackageOpen, path: "/m/outsource-issue", navGate: "/production/outsource-issue" },
-      { label: "Products", icon: Shapes, path: "/m/products" },
-      { label: "Warehouse", icon: Warehouse, path: "/m/warehouse" },
-      { label: "R&D Projects", icon: FlaskConical, path: "/m/rd" },
+      { label: "Products", icon: Shapes, path: "/m/products", navGate: MOBILE_NAV_GATE["products"] },
+      { label: "Warehouse", icon: Warehouse, path: "/m/warehouse", navGate: MOBILE_NAV_GATE["warehouse"] },
+      { label: "R&D Projects", icon: FlaskConical, path: "/m/rd", navGate: MOBILE_NAV_GATE["rd"] },
     ],
   },
   {
@@ -159,15 +185,15 @@ export const MORE_GROUPS: ModuleGroup[] = [
     items: [
       // Gated like the desktop /inventory page (inventory), Final Batch 5.
       { label: "Inventory", icon: Package, path: "/m/inventory", navGate: "/inventory" },
-      { label: "Purchase Orders", icon: ShoppingBag, path: "/m/procurement" },
-      { label: "Suppliers", icon: UserSquare, path: "/m/suppliers" },
+      { label: "Purchase Orders", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"] },
+      { label: "Suppliers", icon: UserSquare, path: "/m/suppliers", navGate: MOBILE_NAV_GATE["suppliers"] },
       { label: "3PL Providers", icon: Truck, path: "/m/logistics" },
     ],
   },
   {
     title: "People & Finance",
     items: [
-      { label: "Employees", icon: HardHat, path: "/m/employees" },
+      { label: "Employees", icon: HardHat, path: "/m/employees", navGate: MOBILE_NAV_GATE["employees"] },
       // Finance v2 mobile: the Finance menu, shown when any of its screens is allowed.
       { label: "Finance", icon: Landmark, path: "/m/finance", navGateAny: FINANCE_NAV_GATES },
       // Gated like the desktop Debtor Aging it reads (owner 2026-10-14).
@@ -242,4 +268,50 @@ export function withMeetingsBadge(groups: ModuleGroup[], unread: number): Module
     ...g,
     items: g.items.map((i) => (i.path === "/m/meetings" ? { ...i, badge: unread > 99 ? "99+" : unread } : i)),
   }));
+}
+
+export type MenuBadgeCounts = { meetings: number; mail: number; it: number };
+const BADGE_PATHS: Record<string, keyof MenuBadgeCounts> = { "/m/meetings": "meetings", "/m/mail-center": "mail", "/m/it-support": "it" };
+
+/** Phase 6 D6-M6: the phone menus' Meetings, Mail Center and IT Support rows carry the same counts as the desktop sidebar. */
+export function withMenuBadges(groups: ModuleGroup[], counts: MenuBadgeCounts): ModuleGroup[] {
+  if (counts.meetings <= 0 && counts.mail <= 0 && counts.it <= 0) return groups;
+  return groups.map((g) => ({
+    ...g,
+    items: g.items.map((i) => {
+      const key = BADGE_PATHS[i.path];
+      const n = key ? counts[key] : 0;
+      return n > 0 ? { ...i, badge: n > 99 ? "99+" : n } : i;
+    }),
+  }));
+}
+
+/** The bottom tabs this person may use (a tab whose desktop link is hidden for the role is dropped; Home always stays). */
+export function visibleTabs(isNavAllowed: (href: string) => boolean): TabDef[] {
+  return TABS.filter((t) => !t.navGate || isNavAllowed(t.navGate));
+}
+
+export type RouteDecision = "allow" | "loading" | "denied";
+
+/**
+ * Direct URL access (Phase 6 D6-H2): a typed or bookmarked /m/<screen> is checked with the SAME gate as its menu row. While the
+ * permission set is still loading a gated screen waits ("loading"), because isNavAllowed fails open until the list arrives.
+ * Screens with no gate (Home, Meetings, IT Support, More, Updates, ...) are always allowed. The API still refuses the data either
+ * way; this only keeps a role off a screen it would see as a dead end.
+ */
+export function mobileRouteDecision(
+  pathname: string,
+  s: { loading: boolean; isNavAllowed: (href: string) => boolean; role: string | null },
+): RouteDecision {
+  const seg = pathname.replace(/^\/m\/?/, "").split("/")[0] ?? "";
+  if (!seg) return "allow";
+  if (seg === "usermgmt") return s.loading || s.role == null ? "loading" : s.role === "SUPER_ADMIN" ? "allow" : "denied";
+  const items = MORE_GROUPS.flatMap((g) => g.items).filter((i) => i.path === `/m/${seg}`);
+  const gate = MOBILE_NAV_GATE[seg] ?? items[0]?.navGate;
+  const any = items[0]?.navGateAny;
+  if (!gate && !any) return "allow";
+  if (s.loading) return "loading";
+  if (gate && !s.isNavAllowed(gate)) return "denied";
+  if (any && !any.some(s.isNavAllowed)) return "denied";
+  return "allow";
 }

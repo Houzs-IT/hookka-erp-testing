@@ -72,6 +72,7 @@ import {
 } from "./lib/responsive-layout";
 import "./theme-vars.css";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
+import { RouteGuard } from "./components/RouteGuard";
 
 // The Home dashboard (Home v10) is code-split; its Sales view draws the charts.
 const HomeDashboard = lazy(() =>
@@ -556,6 +557,7 @@ export default function MobileLayout() {
           }}
         >
           <HighlightFromUrl />
+          <RouteGuard>
           <Routes>
           <Route path="/" element={<DashboardRoute />} />
           <Route path="/more" element={<MobileMore />} />
@@ -645,6 +647,7 @@ export default function MobileLayout() {
           {/* Unknown /m/* → Home. */}
           <Route path="*" element={<DashboardRoute />} />
           </Routes>
+          </RouteGuard>
         </div>
         {layout.hasBottomNavigation ? <BottomTabBar /> : null}
         {phone ? <NavDrawer open={drawerOpen} onClose={closeDrawer} /> : null}

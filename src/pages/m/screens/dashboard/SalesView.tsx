@@ -14,6 +14,7 @@ import type { SalesAccess, SalesData } from "./home-data";
 import { rm, titleCase, type CustCat } from "./home-lib";
 import { ForecastCard, KpiSection, PipelineCard, RevenueCard, type KpiKind } from "./HomeSalesA";
 import { CustomerOverdueCard } from "./HomeSalesOverdue";
+import { UpcomingDueCard } from "./HomeSalesUpcoming";
 import { CustomerCard, StateCategoryCard, TopSellersCard } from "./HomeSalesB";
 import { customerSheet, sellerSheet, stateSheet, useStateRows, type CustSheet, type SellerSheet, type SheetSpec, type StateSheet } from "./home-sheets";
 import { SheetCard } from "./home-ui";
@@ -26,7 +27,7 @@ type Sheet = { t: "kpi"; kind: KpiKind } | { t: "legend" } | CustSheet | StateSh
 // ---------------------------------------------------------------------------
 // KPI drill sheets (desktop dashboard-b/KpiDrills.tsx: the rows a tile adds up)
 // ---------------------------------------------------------------------------
-type DocRow = { id: string; no: string; party: string; date: string; status: string; total: number };
+type DocRow = { id: string; no: string; party: string; date: string; status: string; total: number; real?: boolean };
 
 type SortKey = "date" | "amount" | "customer";
 const SORTS: readonly (readonly [SortKey, string])[] = [["date", "Newest first"], ["amount", "Highest amount"], ["customer", "Customer A–Z"]];
@@ -40,6 +41,9 @@ function DocList({
   const [st, setSt] = useState("all");
   const [all, setAll] = useState(false);
   const [menu, setMenu] = useState(false);
+  // Phase 6 D6-M4: tap a row to open the document. `onOpen` is null when the user lacks access to the module, so rows stay plain then.
+  const navigate = useNavigate();
+  const openRow = (r: DocRow) => { if (onOpen && r.real) navigate(`/m/${kind === "sales" ? "sales" : "invoices"}/${encodeURIComponent(r.id)}`); };
   const statuses = useMemo(() => [...new Set(rows.map((r) => r.status))], [rows]);
   const filtered = useMemo(() => {
     const f = st === "all" ? rows.slice() : rows.filter((r) => r.status === st);
@@ -82,7 +86,11 @@ function DocList({
         {shown.map((r, i) => {
           const hex = resolveStatus(r.status, map).style.hex;
           return (
-            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 56, padding: "8px 0", borderTop: i ? `1px solid ${M.divider}` : "none" }}>
+            <div
+              key={r.id}
+              {...(onOpen && r.real ? { role: "button", tabIndex: 0, "aria-label": `Open ${r.no}`, onClick: () => openRow(r), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRow(r); } } } : {})}
+              style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 56, padding: "8px 0", borderTop: i ? `1px solid ${M.divider}` : "none", cursor: onOpen && r.real ? "pointer" : "default" }}
+            >
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "block", fontSize: 13.5, fontWeight: 700, color: M.raisin, ...NOWRAP_ELLIPSIS }}>{r.party}</span>
                 <span style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3, fontSize: 11.5, color: M.ink, whiteSpace: "nowrap", ...TNUM }}>
@@ -115,7 +123,7 @@ function SoListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: (() => 
     () => (data?.data ?? [])
       .filter((o) => !["DRAFT", "CANCELLED", "ON_HOLD"].includes(o.status) && dp.inYm(o.companySODate ?? o.createdAt))
       .sort((a, b) => String(b.companySODate ?? b.createdAt).localeCompare(String(a.companySODate ?? a.createdAt)))
-      .map((o) => ({ id: o.id, no: o.companySOId ?? o.companySO ?? o.id, party: o.customerName ?? "—", date: String(o.companySODate ?? o.createdAt ?? "").slice(0, 10), status: o.status, total: o.totalSen ?? 0 })),
+      .map((o) => ({ id: o.id, no: o.companySOId ?? o.companySO ?? o.id, party: o.customerName ?? "—", date: String(o.companySODate ?? o.createdAt ?? "").slice(0, 10), status: o.status, total: o.totalSen ?? 0, real: true })),
     [data, dp],
   );
   return <DocList kind="sales" rows={rows} loading={loading && !data} failed={!data && !!failure} onOpen={onOpen} note="This list leaves out service orders; the Sales tile includes them, so the tile can be a little higher." />;
@@ -128,7 +136,7 @@ function InvoiceListDrill({ periodKey, onOpen }: { periodKey: string; onOpen: ((
     () => (data?.data ?? [])
       .filter((i) => i.status !== "CANCELLED" && dp.inYm(i.invoiceDate))
       .sort((a, b) => String(b.invoiceDate).localeCompare(String(a.invoiceDate)))
-      .map((i, n) => ({ id: i.id ?? `${i.invoiceNo}-${n}`, no: i.invoiceNo ?? i.id ?? "—", party: i.customerName ?? "—", date: String(i.invoiceDate ?? "").slice(0, 10), status: i.status, total: i.totalSen ?? 0 })),
+      .map((i, n) => ({ id: i.id ?? `${i.invoiceNo}-${n}`, no: i.invoiceNo ?? i.id ?? "—", party: i.customerName ?? "—", date: String(i.invoiceDate ?? "").slice(0, 10), status: i.status, total: i.totalSen ?? 0, real: !!i.id })),
     [data, dp],
   );
   return <DocList kind="invoices" rows={rows} loading={loading && !data} failed={!data && !!failure} onOpen={onOpen} />;
@@ -271,6 +279,7 @@ export function SalesView({
         <>
           <div style={{ ...cell, ...full }}><KpiSection data={data} access={access} periodKey={periodKey} periodText={periodText} curYm={curYm} onOpen={(kind) => setSheet({ t: "kpi", kind })} /></div>
           <div style={{ ...cell, ...full }}><CustomerOverdueCard enabled={access.view} /></div>
+          <div style={{ ...cell, ...full }}><UpcomingDueCard enabled={access.view} /></div>
           <div style={{ ...cell, ...full }}><RevenueCard data={data} access={access} /></div>
           <div style={cell}><PipelineCard data={data} periodKey={periodKey} periodText={periodText} /></div>
           <div style={cell}><ForecastCard data={data} access={access} period={period} todayYmd={todayYmd} onLegend={() => setSheet({ t: "legend" })} /></div>

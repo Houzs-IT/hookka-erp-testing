@@ -27,14 +27,14 @@ export function useDashboardFeed() {
  * The selected period, held in the URL search params (mode / month / from / to
  * / day) so refresh and Back keep the place. `period` is RESOLVED: a bare URL
  * opens on today (on the plain month for the Overview and Sales tabs), an
- * unset or unknown month becomes the newest month with data. Pass it straight to
+ * unset or unknown month becomes the newest month with data (Operations › Floor Live opens on today, as the desktop does). Pass it straight to
  * `inPeriod` / `inFocus`. `setPeriod` REPLACES history (Back does not step
  * through every month tap).
  */
-export function useDashboardPeriod(months: string[], tab?: string) {
+export function useDashboardPeriod(months: string[], tab?: string, sub?: string) {
   const [params, setParams] = useSearchParams();
   const raw = useMemo(() => readPeriod(params), [params]);
-  const period = useMemo(() => resolvePeriod(raw, months, todayYmdMY(), opensOnToday(tab)), [raw, months, tab]);
+  const period = useMemo(() => resolvePeriod(raw, months, todayYmdMY(), opensOnToday(tab) || (tab === "operations" && sub === "floor")), [raw, months, tab, sub]);
   const setPeriod = useCallback(
     (p: Period) => setParams((prev) => writePeriod(prev, p), { replace: true, preventScrollReset: true }),
     [setParams],

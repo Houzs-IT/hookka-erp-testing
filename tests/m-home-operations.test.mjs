@@ -17,7 +17,7 @@ import {
   overdueSplit, deptChips, filterOrders, duePill, shortageSummary, pnlMaterials, costingByDay, costingCols, costOf, rollUpMonths, costingMonths, labourPerDay,
   planBars, planCumulative, planTotals, stageRows, fabricRows, fabricTrend, purchasingCalc, purchasingMonths, stockTake, perWorkerMin, completedHead,
   hm as hmFmt, hrs as hrsFmt,
-  drFull, drMoreText, drMoreDetail, drCards, DR_SORT, DR_LIST_HEAD, DR_RULE, DR_FIXED, backlogView, backlogMonthChips, plantFiltered, prodRevenueView, deptWorkDays, deptAvg, hasAccessory,
+  drFull, drMoreText, drMoreDetail, drCards, DR_SORT, DR_LIST_HEAD, DR_RULE, backlogView, backlogMonthChips, plantFiltered, prodRevenueView, deptWorkDays, deptAvg, hasAccessory,
 } from "../src/pages/m/screens/dashboard/ops-lib.ts";
 
 const read = (p) => readFileSync(new URL(`../src/pages/m/screens/dashboard/${p}`, import.meta.url), "utf8");
@@ -234,34 +234,35 @@ test("Daily Report item rows use only fields the report returns and never invent
   assert.match(read("HomeOpsSheets.tsx"), /The list for this check was not returned\./);
 });
 
-test("Daily Report: the four fixed categories always show, in the owner's order, even at zero", () => {
-  assert.deepEqual(DR_FIXED.map((f) => [f.key, f.label]), [["overdueOrders", "Production overdue"], ["doPendingDispatch", "DO pending dispatch"], ["poNotReceived", "PO not received"], ["processSkips", "Process skips"]]);
+test("Daily Report (Phase 6 O-1): the four LARGEST categories, as the desktop card, ties in declaration order", () => {
   const f = drFull({ counts: { total: 0, checksRun: 15, checksTotal: 15, overdueOrders: 0, doPendingDispatch: 0, poNotReceived: 0, processSkips: 0 }, unavailable: [] });
-  assert.deepEqual(f.tiles.map((t) => t.n), [0, 0, 0, 0], "zero is a number, shown as 0");
+  assert.deepEqual(f.tiles, [], "nothing flagged: no tiles, the headline says all clear");
   assert.equal(f.clear, true);
   assert.equal(drMoreText(f), null);
-  const busy = drFull({ counts: { total: 31, overdueOrders: 7, doPendingDispatch: 3, poNotReceived: 2, processSkips: 1, soNoInvoice: 9, pricingIssues: 4, pendingTimeAdjustments: 5 }, unavailable: [] });
-  assert.deepEqual(busy.tiles.map((t) => t.n), [7, 3, 2, 1], "not re-ranked by count");
-  assert.equal(busy.total, 31, "the full-report total is not the sum of the four");
-  assert.equal(busy.otherIssues, 18, "issue RECORDS outside the four tiles");
-  assert.equal(busy.otherChecks, 3, "other CHECKS (categories) with records: soNoInvoice, pricingIssues, pendingTimeAdjustments");
-  assert.equal(drMoreText(busy), "+18 more issues on the desktop Daily Report", "the footer is one short line");
-  assert.equal(drMoreDetail(busy), "+18 more issues across 3 other checks", "records and other checks stay apart for screen readers");
+  const busy = drFull({ counts: { total: 437, overdueOrders: 33, doPendingDispatch: 0, poNotReceived: 6, processSkips: 40, pricingIssues: 200, missingWipTimes: 67, cogsIssues: 59, pendingTimeAdjustments: 5 }, unavailable: [] });
+  assert.deepEqual(busy.tiles.map((t) => [t.key, t.n]), [["pricingIssues", 200], ["missingWipTimes", 67], ["cogsIssues", 59], ["processSkips", 40]], "the audit's prod numbers: Pricing 200, WIP 67, COGS 59, Skips 40");
+  assert.equal(busy.total, 437, "the full-report total is not the sum of the four");
+  assert.equal(busy.otherIssues, 437 - 366);
+  assert.equal(busy.otherChecks, 3, "overdueOrders, poNotReceived, pendingTimeAdjustments");
+  assert.equal(drMoreText(busy), "+71 more issues on the desktop Daily Report");
   assert.equal(drMoreDetail({ ...busy, otherChecks: 1, otherIssues: 1 }), "+1 more issue across 1 other check");
   assert.equal(drMoreText({ ...busy, otherChecks: 1, otherIssues: 1 }), "+1 more issue on the desktop Daily Report");
+  const tie = drFull({ counts: { total: 9, soNoInvoice: 3, overdueOrders: 3, soNoDo: 3 }, unavailable: [] });
+  assert.deepEqual(tie.tiles.map((t) => t.key), ["overdueOrders", "soNoInvoice", "soNoDo"], "equal counts keep the desktop declaration order");
+  assert.equal(DR_CHECKS.length, 14);
 });
 
-test("Daily Report: a check that did not run is unknown (a dash), never zero, and the total stays a floor", () => {
+test("Daily Report: a check that did not run is not ranked or shown as zero, and the total stays a floor", () => {
   const f = drFull({ counts: { total: 6, checksRun: 13, checksTotal: 15, overdueOrders: 4, poNotReceived: 2, processSkips: null, doPendingDispatch: null }, unavailable: [{ check: "processSkips", message: "x" }, { check: "doPendingDispatch", message: "x" }] });
-  assert.deepEqual(f.tiles.map((t) => t.n), [4, null, 2, null]);
+  assert.deepEqual(f.tiles.map((t) => t.n), [4, 2]);
   assert.equal(f.partial, true);
   assert.equal(f.failed, 2);
   assert.equal(f.clear, false);
-  assert.equal(f.otherUnavailable, 0, "both failed checks are among the four tiles");
+  assert.equal(f.otherUnavailable, 2, "failed checks are never in the tiles");
   const g = drFull({ counts: { total: 0, checksRun: 12, checksTotal: 15, overdueOrders: 0, doPendingDispatch: 0, poNotReceived: 0, processSkips: 0 }, unavailable: [{ check: "soNoDo", message: "x" }, { check: "rdStalled", message: "x" }, { check: "incompleteBoms", message: "x" }] });
   assert.equal(g.clear, false, "0 with failed checks is a floor, not a clean day");
   assert.equal(g.otherUnavailable, 3);
-  assert.equal(drMoreText(g), null, "nothing lies outside the four tiles; the partial strip already says what could not run");
+  assert.equal(drMoreText(g), null);
   assert.equal(drMoreDetail(g), "3 other checks couldn’t run");
   assert.equal(drMoreText({ ...g, otherIssues: 4, otherChecks: 2 }), "+4+ more issues on the desktop Daily Report", "a partial total says + on the extra records");
   assert.equal(drMoreDetail({ ...g, otherIssues: 4, otherChecks: 2 }), "+4+ more issues across 2 other checks · 3 other checks couldn’t run");

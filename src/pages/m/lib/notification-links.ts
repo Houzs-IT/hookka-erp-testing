@@ -8,9 +8,8 @@
 // must never be trusted as a URL. `toMobilePath` therefore:
 //   • accepts only a same-origin absolute path ("/x", never "//x", "http:",
 //     "javascript:", backslashes or whitespace);
-//   • maps a known desktop path to its mobile LIST screen (no guessed detail
-//     ids: e.g. /sales/SO-2604-045 is a document number, and the mobile sales
-//     detail route is keyed by id);
+//   • maps a known desktop path to its mobile LIST screen, or to the record
+//     itself for the module detail links listed in DETAIL_LINKS (Phase 6);
 //   • returns null for anything else, and the caller expands the card instead
 //     of navigating.
 //
@@ -27,6 +26,22 @@ const DESKTOP_TO_MOBILE: { from: string; to: string }[] = [
   { from: "/inventory", to: "/m/inventory" },
   { from: "/production", to: "/m/production" },
   { from: "/announcements", to: "/m/announcements" },
+];
+
+/**
+ * Phase 6 D6-H3: desktop `/<module>/<id>` record links that have a mobile detail route keyed by the SAME value.
+ * The desktop route table (dashboard-routes.tsx) and the mobile slugs (config/modules.ts) were read for each row.
+ * `/sales/<SO number>` also works: the mobile Sales detail redirects a document number to the real id.
+ * Literal sub-routes that sit beside `:id` on the desktop (create, reports, grn, ...) are excluded.
+ */
+const DETAIL_LINKS: { from: string; to: string; skip: readonly string[] }[] = [
+  { from: "/sales", to: "/m/sales", skip: ["new", "create"] },
+  { from: "/delivery", to: "/m/delivery", skip: ["new", "create"] },
+  { from: "/invoices", to: "/m/invoices", skip: ["new", "create"] },
+  { from: "/suppliers", to: "/m/suppliers", skip: ["new", "create"] },
+  { from: "/service-cases", to: "/m/servicecases", skip: ["new", "create"] },
+  { from: "/mail-center", to: "/m/mail-center", skip: ["new", "create", "settings", "admin"] },
+  { from: "/procurement", to: "/m/procurement", skip: ["new", "create", "reports", "grn", "pi", "pricing", "maintenance", "returns", "mrp"] },
 ];
 
 /** /m screens a link may already point at (first segment after /m/). */
@@ -87,10 +102,32 @@ export function toMobilePath(link: unknown): string | null {
   const po = underPrefix(path, "/production") ? query.get("po") : null;
   if (po) return `/m/production/${encodeURIComponent(po)}`;
 
+  for (const { from, to, skip } of DETAIL_LINKS) {
+    if (!path.startsWith(`${from}/`)) continue;
+    const rest = path.slice(from.length + 1);
+    if (rest && !rest.includes("/") && !skip.includes(rest.toLowerCase())) return `${to}/${rest}`;
+  }
+
   for (const { from, to } of DESKTOP_TO_MOBILE) {
     if (underPrefix(path, from)) return to;
   }
   return null;
+}
+
+/**
+ * Where a phone lands when it opens a DESKTOP url (an emailed link, a bookmark). Phase 6 D6-H4: it used to be
+ * a hard-coded `/m` (Home). A `/dashboard?tab=operations|people` keeps its view (mobile `?view=`), a mappable
+ * record link keeps its record, a list path keeps its list; anything else is Home.
+ */
+export function phoneTargetForDesktopPath(pathname: string, search: string): string {
+  const q = new URLSearchParams(search);
+  if (pathname.replace(/\/+$/, "") === "/dashboard") {
+    const tab = q.get("tab");
+    const sub = q.get("sub");
+    if (tab && /^[a-z]+$/.test(tab)) return `/m?view=${tab}${sub && /^[a-z-]+$/.test(sub) ? `&sub=${sub}` : ""}`;
+    return "/m";
+  }
+  return toMobilePath(`${pathname}${search}`) ?? "/m";
 }
 
 export type NotificationGroup = { label: string; items: Notification[] };

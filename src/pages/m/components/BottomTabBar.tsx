@@ -16,7 +16,8 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { M_TAB_BAR } from "../lib/tab-bar";
 import { M_MAX_WIDTH } from "../theme";
-import { TABS, activeTabFor } from "../nav";
+import { usePermissions } from "@/lib/use-permission";
+import { activeTabFor, visibleTabs } from "../nav";
 
 const ACTIVE_BG = "linear-gradient(145deg, #A08C5B, #6B5C32)";
 const ACTIVE_SHADOW = "inset 0 1px 0 rgba(255,255,255,.25), 0 6px 14px -6px rgba(107,92,50,.7)";
@@ -27,6 +28,7 @@ export function BottomTabBar() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const active = activeTabFor(pathname);
+  const { isNavAllowed } = usePermissions();
 
   return (
     <nav
@@ -51,7 +53,7 @@ export function BottomTabBar() {
         boxShadow: PILL_SHADOW,
       }}
     >
-      {TABS.map((t) => {
+      {visibleTabs(isNavAllowed).map((t) => {
         const isActive = t.key === active;
         const Icon = t.icon;
         return (

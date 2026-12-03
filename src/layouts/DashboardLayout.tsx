@@ -13,6 +13,7 @@ import { DASHBOARD_ROUTE_ELEMENTS } from "@/dashboard-routes";
 import { FloatingChatButton } from "@/components/assistant/FloatingChatButton";
 import { MobileBottomNav } from "@/components/layout/mobile-bottom-nav";
 import { isPhoneUa, prefersDesktop, setPreferDesktop, shouldRedirectToMobile } from "@/lib/prefer-desktop";
+import { phoneTargetForDesktopPath } from "@/pages/m/lib/notification-links";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 
 // Lives inside ToastProvider so it can pop a toast when a new deploy lands.
@@ -31,7 +32,7 @@ function NewVersionWatcher() {
 const SIDEBAR_COLLAPSED_KEY = "hookka:sidebar:collapsed";
 
 export default function DashboardLayout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
 
   // Sidebar collapse state lives here (not inside <Sidebar/>) so the main
   // content's left padding can stay synced with the sidebar's actual width.
@@ -149,7 +150,7 @@ export default function DashboardLayout() {
   // "Open the full desktop app" in /m More lets a phone through for the
   // session (src/lib/prefer-desktop.ts); it then gets a way back below.
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  if (shouldRedirectToMobile(ua, prefersDesktop())) return <Navigate to="/m" replace />;
+  if (shouldRedirectToMobile(ua, prefersDesktop())) return <Navigate to={phoneTargetForDesktopPath(pathname, search)} replace />; // D6-H4: keep the record / dashboard tab, not just Home
   const phoneOnDesktop = isPhoneUa(ua);
 
   return (
