@@ -16,7 +16,7 @@ test("an approved month is locked: no regenerate runs", async () => {
   const db = {
     prepare(sql) {
       seen.push(sql);
-      return { bind: () => ({ first: async () => ({ c: 3 }) }) };
+      return { bind: (...periods) => ({ all: async () => ({ results: periods.map((period) => ({ period, c: 3 })) }) }) };
     },
   };
   const c = { var: { DB: db } };

@@ -1934,11 +1934,15 @@ export async function refreshDraftPayslips(c: Context<Env>, now: Date = new Date
   const results: DraftRefreshResult[] = [];
   const [previous, current] = openPayrollPeriods(now);
   const periods = which === "previous" ? [previous] : which === "current" ? [current] : [previous, current];
+  // One lock query for all the months (no awaited query inside the loop).
+  const lockRows = await c.var.DB.prepare(
+    `SELECT period, COUNT(*) AS c FROM payslips WHERE status != 'DRAFT' AND period IN (${periods.map(() => "?").join(",")}) GROUP BY period`,
+  )
+    .bind(...periods)
+    .all<{ period: string; c: number }>();
+  const lockedPeriods = new Set((lockRows.results ?? []).filter((r) => Number(r.c) > 0).map((r) => r.period));
   for (const period of periods) {
-    const locked = await c.var.DB.prepare("SELECT COUNT(*) AS c FROM payslips WHERE period = ? AND status != 'DRAFT'")
-      .bind(period)
-      .first<{ c: number }>();
-    if (Number(locked?.c ?? 0) > 0) {
+    if (lockedPeriods.has(period)) {
       results.push({ period, outcome: "locked" });
       continue;
     }
