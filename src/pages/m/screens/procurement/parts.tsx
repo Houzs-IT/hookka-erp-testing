@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { formatUnitPriceInput, roundUnitPriceSen } from "@/lib/unit-price";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, FileText, Package, ArrowDownUp, Truck, TriangleAlert, CloudOff, Ellipsis, Plus, Search, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, Minus, FileText, Package, ArrowDownUp, Truck, TriangleAlert, CloudOff, Ellipsis, Plus, Search, X, type LucideIcon } from "lucide-react";
 import { M } from "../../theme";
 import { ResponsiveGrid, Sheet } from "../../components";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
@@ -134,7 +134,7 @@ export function SummaryGrid({ summary, columns, overdueOn, onOverdue }: { summar
           <span style={{ display: "block", fontSize: 11.5, color: M.ink, marginTop: 2, whiteSpace: "nowrap" }}>{od == null ? "Overdue unavailable" : "Overdue POs"}</span>
         </span>
       </button>
-      {tile("lines", "Outstanding lines", String(summary.outstandingLines), Package, "#FAEFCB", "#9C6F1E", summary.outstandingLines ? "#9C6F1E" : M.raisin)}
+      {tile("lines", "Outstanding Qty", String(summary.outstandingQty), Package, "#FAEFCB", "#9C6F1E", summary.outstandingQty ? "#9C6F1E" : M.raisin)}
     </section>
   );
 }
@@ -568,11 +568,13 @@ export function Timeline({ steps, label }: { steps: FlowStep[]; label: string })
       {steps.map((st, i) => {
         const done = st.state === "done";
         const cur = st.state === "current";
-        const pend = st.state === "pending";
+        // "skipped": a step the document never went through (a PO closed short never reached Fully Received).
+        const skipped = st.state === "skipped";
+        const pend = st.state === "pending" || skipped;
         const lineL = i === 0 ? "transparent" : !pend ? sem("success") : DL.line;
         const lineR = i === steps.length - 1 ? "transparent" : done ? sem("success") : DL.line;
         return (
-          <li key={st.label} aria-current={cur ? "step" : undefined} style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", minWidth: 0 }}>
+          <li key={st.label} aria-current={cur ? "step" : undefined} aria-label={skipped ? `${st.label} (skipped)` : undefined} style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", minWidth: 0 }}>
             <span aria-hidden style={{ position: "absolute", top: 12, left: 0, width: "50%", height: 2, background: lineL }} />
             <span aria-hidden style={{ position: "absolute", top: 12, right: 0, width: "50%", height: 2, background: lineR }} />
             <span
@@ -583,7 +585,7 @@ export function Timeline({ steps, label }: { steps: FlowStep[]; label: string })
                 display: "flex", alignItems: "center", justifyContent: "center", color: pend ? DL.stepNum : "#FFFFFF", fontSize: 11, fontWeight: 700,
               }}
             >
-              {done ? <Check size={13} strokeWidth={3} /> : cur ? <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#FFFFFF" }} /> : i + 1}
+              {done ? <Check size={13} strokeWidth={3} /> : cur ? <span style={{ width: 8, height: 8, borderRadius: "50%", background: "#FFFFFF" }} /> : skipped ? <Minus size={13} strokeWidth={3} aria-hidden /> : null}
             </span>
             <span style={{ marginTop: 7, maxWidth: "100%", textAlign: "center", fontSize: 10.5, lineHeight: 1.3, fontWeight: cur ? 700 : 600, color: pend ? M.ink : M.raisin }}>{st.label}</span>
           </li>
@@ -667,7 +669,7 @@ export function LineCard({
   );
 }
 
-export type KvRow = { k: string; v: string; sub?: string; bold?: boolean; tag?: { label: string; tone: Tone } | null };
+export type KvRow = { k: string; v: string; sub?: string; bold?: boolean; tag?: { label: string; tone: Tone } | null; onClick?: () => void };
 
 /** Prototype "extra" section (PO vs GRN, Shipment, Landed cost): title, badge, note, rows. */
 export function KvSection({
@@ -692,8 +694,14 @@ export function KvSection({
       </div>
       {note ? <div style={{ fontSize: 12, lineHeight: 1.45, color: M.ink, marginTop: 6 }}>{note}</div> : null}
       <div style={{ marginTop: 6 }}>
-        {rowsList.map((r, i) => (
-          <div key={`${r.k}-${i}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 0", borderTop: i ? `1px solid ${DL.track}` : "none" }}>
+        {rowsList.map((r, i) => {
+          const Row = r.onClick ? "button" : "div";
+          return (
+          <Row
+            key={`${r.k}-${i}`}
+            {...(r.onClick ? { type: "button" as const, onClick: r.onClick } : {})}
+            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 0", borderTop: i ? `1px solid ${DL.track}` : "none", ...(r.onClick ? { width: "100%", background: "none", borderLeft: 0, borderRight: 0, borderBottom: 0, textAlign: "left" as const, font: "inherit", color: "inherit", cursor: "pointer" } : {}) }}
+          >
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: r.bold ? 700 : 500, color: M.raisin, lineHeight: 1.4 }}>{r.k}</div>
               {r.sub ? <div style={{ fontSize: 12, color: M.ink, marginTop: 2, fontVariantNumeric: "tabular-nums" }}>{r.sub}</div> : null}
@@ -701,9 +709,11 @@ export function KvSection({
             <div style={{ flex: "none", display: "flex", alignItems: "center", gap: 8 }}>
               {r.v ? <span style={{ fontSize: 13, fontWeight: r.bold ? 700 : 600, color: M.raisin, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{r.v}</span> : null}
               {r.tag ? <TilePill tone={r.tag.tone} label={r.tag.label} /> : null}
+              {r.onClick ? <ChevronRight size={15} strokeWidth={2} color={M.taupe} aria-hidden /> : null}
             </div>
-          </div>
-        ))}
+          </Row>
+          );
+        })}
       </div>
     </section>
   );

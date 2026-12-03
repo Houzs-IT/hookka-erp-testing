@@ -9,9 +9,9 @@
 //   Cancelled  Restore (back to the status before the void)
 // Void / Restore only for FINANCE / SUPER_ADMIN / ADMIN (server requireFinance).
 // ===========================================================================
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Ban, Banknote, CircleCheck, Download, Files, FileText, Package, Pencil, RotateCcw, Trash2, Wallet, type LucideIcon } from "lucide-react";
+import { Ban, Banknote, CircleCheck, Download, Files, FileText, Package, Pencil, RotateCcw, Scale, Trash2, Wallet, type LucideIcon } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { getCurrentUser } from "@/lib/auth";
@@ -20,9 +20,10 @@ import { M } from "../../theme";
 import { money } from "../../config/helpers";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { fmtDate } from "../../lib/do-mobile";
+import { financeRowFor } from "../../finance-menu";
 import {
   PI_ACTION_PERMS, PI_FLOW, PI_STATUS_TARGET, canVoidRole, dateOnly, flowSteps, grnLineageSub, isForeign, markPaidBody, n, normalizePiStatus, piActions,
-  piFlowStatus, piPastDue, rows, s, statusOf, todayIso,
+  piBreakdown, piFlowStatus, piLineUnit, piPastDue, rows, s, statusOf, todayIso,
   type PiActionKey, type RawRow,
 } from "../../lib/procurement-mobile";
 import { BottomDock, ConfirmLines, FieldLabel, PrimaryButton, SheetFooter, SheetSub, Surface } from "../delivery/ui";
@@ -48,7 +49,12 @@ export function PiDetail({ id }: { id: string }) {
   const p = (data?.data ?? null) as RawRow | null;
   const grns = rows(data?.linkedGRNs);
   const payments = rows(data?.linkedPayments);
-  const { hasPermission } = usePermissions();
+  const { hasPermission, isNavAllowed } = usePermissions();
+  // A payment links to its Payment Voucher (supplier_payments.payment_no IS the voucher's pvNo) only when
+  // the user can open vouchers: the same two gates as /m/finance/vouchers.
+  const canOpenPv = hasPermission("accounting", "read") && !!financeRowFor("vouchers", isNavAllowed);
+  const pvList = useCachedJson<{ data?: RawRow[] }>(canOpenPv && payments.length ? "/api/accounting/payment-vouchers" : null);
+  const pvIdByNo = useMemo(() => new Map(rows(pvList.data?.data).map((v) => [s(v, "pvNo", "pv_no"), s(v, "id")] as const).filter(([no, id]) => no && id)), [pvList.data]);
   const canVoid = canVoidRole(getCurrentUser()?.role);
   const allowed = (k: PiActionKey) => PI_ACTION_PERMS[k].every(([r, a]) => hasPermission(r, a));
 
@@ -237,7 +243,7 @@ export function PiDetail({ id }: { id: string }) {
                       key={s(it, "id") || i}
                       name={s(it, "materialName")}
                       code={s(it, "materialCode")}
-                      spec={`${n(it, "qty")} × ${money(n(it, "unitPriceSen"))}${s(it, "lineType") && s(it, "lineType") !== "STOCKED" ? ` · ${s(it, "lineType")}` : ""}`}
+                      spec={`${n(it, "qty")}${piLineUnit(it).unit ? ` ${piLineUnit(it).unit}` : ""}${piLineUnit(it).forText ? ` (${piLineUnit(it).forText})` : ""} × ${money(n(it, "unitPriceSen"))}${s(it, "lineType") && s(it, "lineType") !== "STOCKED" ? ` · ${s(it, "lineType")}` : ""}`}
                       right={money(n(it, "lineTotalSen"))}
                       rightSub={n(it, "taxSen") ? `Tax ${money(n(it, "taxSen"))}` : n(it, "discountSen") ? `Less ${money(n(it, "discountSen"))}` : ""}
                     />
@@ -246,11 +252,27 @@ export function PiDetail({ id }: { id: string }) {
               </>
             ) : null}
 
+            {rows(p.items).length ? (
+              <KvSection
+                icon={Scale}
+                title="Amount breakdown"
+                rowsList={(() => {
+                  const b = piBreakdown(p);
+                  return [
+                    ...(b.discount > 0 ? [{ k: "Gross", v: money(b.gross) }, { k: "Less: Discount", v: `(${money(b.discount)})` }] : []),
+                    { k: "Subtotal", v: money(b.subtotal) },
+                    { k: "SST", v: money(b.tax) },
+                    { k: "Total", v: money(b.total), bold: true },
+                  ];
+                })()}
+              />
+            ) : null}
+
             {payments.length ? (
               <KvSection
                 icon={Wallet}
                 title="Payments"
-                rowsList={payments.map((pay) => ({ k: (s(pay, "paymentNo") || "Payment") + ((s(pay, "lifecycleState") || "ACTIVE") !== "ACTIVE" ? " · VOID" : ""),sub: [fmtDate(dateOnly(s(pay, "date"))), s(pay, "method"), s(pay, "reference")].filter(Boolean).join(" · "), v: money(n(pay, "amountSen")) }))}
+                rowsList={payments.map((pay) => ({ k: (s(pay, "paymentNo", "payment_no") || "Payment") + ((s(pay, "lifecycleState") || "ACTIVE") !== "ACTIVE" ? " · VOID" : ""),sub: [fmtDate(dateOnly(s(pay, "date"))), s(pay, "method"), s(pay, "reference")].filter(Boolean).join(" · "), v: money(n(pay, "amountSen")), onClick: pvIdByNo.get(s(pay, "paymentNo", "payment_no")) ? () => navigate(`/m/finance/vouchers/${encodeURIComponent(pvIdByNo.get(s(pay, "paymentNo", "payment_no")) as string)}`) : undefined }))}
               />
             ) : null}
 

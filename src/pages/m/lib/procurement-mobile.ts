@@ -269,17 +269,24 @@ export type PoSummary = {
   /** null = /stats unavailable, so the desktop rule cannot be applied. */
   overdue: number | null;
   bands: { yellow: number; orange: number; red: number };
-  outstandingLines: number;
+  /** Desktop's "Outstanding Qty": Σ max(0, ordered − received) over every PO that is not RECEIVED or CANCELLED. */
+  outstandingQty: number;
 };
-/** The four summary tiles over the (already supplier-scoped) POs. Search / status / date never change them. */
+/** Desktop index.tsx totalOutstandingQty, whole-dataset: DRAFT, SUBMITTED, CONFIRMED, PARTIAL_RECEIVED and CLOSED all count. */
+export function poOutstandingQtyTotal(list: RawRow[]): number {
+  const raw = list
+    .filter((po) => !["RECEIVED", "CANCELLED"].includes(s(po, "status")))
+    .reduce((sum, po) => sum + rows(po.items).reduce((a, i) => a + Math.max(0, n(i, "quantity") - n(i, "receivedQty")), 0), 0);
+  // Quantities carry 4 decimals at most; rounding drops only the float noise of adding them.
+  return Math.round(raw * 10000) / 10000;
+}
+/** The four summary tiles over every PO, as desktop: search / status / date / supplier never change them. */
 export function poSummary(list: RawRow[], today: string, delivered: ReadonlySet<string> | null): PoSummary {
   const bands = { yellow: 0, orange: 0, red: 0 };
   let overdue = 0;
   let pending = 0;
-  let outstandingLines = 0;
   for (const po of list) {
     if (["SUBMITTED", "CONFIRMED"].includes(s(po, "status"))) pending++;
-    if (poIsOutstanding(po)) outstandingLines += rows(po.items).filter((i) => n(i, "quantity") - n(i, "receivedQty") > 0).length;
     if (delivered && poIsOverdue(po, today, delivered)) {
       overdue++;
       const d = poDaysLate(po, today);
@@ -288,7 +295,7 @@ export function poSummary(list: RawRow[], today: string, delivered: ReadonlySet<
       else if (d >= 1) bands.yellow++;
     }
   }
-  return { total: list.length, pending, overdue: delivered ? overdue : null, bands, outstandingLines };
+  return { total: list.length, pending, overdue: delivered ? overdue : null, bands, outstandingQty: poOutstandingQtyTotal(list) };
 }
 
 // ---- Date filter -----------------------------------------------------------
@@ -394,10 +401,69 @@ export const PO_FLOW: [string, string][] = [
 export const GRN_FLOW: [string, string][] = [["DRAFT", "Draft"], ["CONFIRMED", "Approved"], ["POSTED", "Posted"]];
 export const PI_FLOW: [string, string][] = [["DRAFT", "Draft"], ["CONFIRMED", "Confirmed"], ["PAID", "Paid"]];
 
-export type FlowStep = { label: string; state: "done" | "current" | "pending" };
+/**
+ * A purchase invoice's amount breakdown, with the same arithmetic as desktop PurchaseInvoiceDetail.tsx:
+ * Subtotal = the header subtotal, else the goods lines; SST = the header tax, else per-line tax + any legacy
+ * TAX line; Discount = the lines' shares of the invoice discount; Gross = what the supplier printed before it.
+ */
+export function piBreakdown(pi: RawRow): { gross: number; discount: number; subtotal: number; tax: number; total: number } {
+  const items = rows(pi.items);
+  const goods = items.filter((i) => s(i, "lineType") !== "TAX").reduce((a, i) => a + n(i, "lineTotalSen"), 0);
+  const perLineTax = items.reduce((a, i) => a + n(i, "taxSen"), 0);
+  const legacyTax = items.filter((i) => s(i, "lineType") === "TAX").reduce((a, i) => a + n(i, "lineTotalSen"), 0);
+  const subtotal = n(pi, "subtotalSen") || goods;
+  const tax = n(pi, "taxSen") || perLineTax + legacyTax;
+  const discount = items.reduce((a, i) => a + n(i, "discountSen"), 0);
+  return { gross: subtotal + discount, discount, subtotal, tax, total: subtotal + tax };
+}
+/** An invoice line's unit, as desktop: `uom || poUnit`, and "for N <PO unit>" when billed in another unit than the PO line. */
+export function piLineUnit(it: RawRow): { unit: string; forText: string } {
+  const uom = s(it, "uom");
+  const poUnit = s(it, "poUnit");
+  return { unit: uom || poUnit, forText: uom && poUnit ? `for ${n(it, "poQty")} ${poUnit}` : "" };
+}
+
+/**
+ * One GRN line's quantities, as desktop grn-detail.tsx's Ordered / Received / Accepted / Rejected columns
+ * (+ the rejection reason under a rejected line). `priceText` is the formatted unit price.
+ */
+export function grnLineSpec(it: RawRow, priceText: string): string {
+  const rej = n(it, "rejectedQty");
+  const reason = s(it, "rejectionReason", "rejection_reason");
+  return [
+    `Ordered ${n(it, "orderedQty")}`,
+    `Received ${n(it, "receivedQty")}`,
+    `Accepted ${n(it, "acceptedQty")}`,
+    `Rejected ${rej}`,
+    `${priceText} / unit`,
+    n(it, "invoicedQty") ? `Invoiced ${n(it, "invoicedQty")}` : "",
+    rej > 0 && reason ? `Reason: ${reason}` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+export type FlowStep = { label: string; state: "done" | "current" | "pending" | "skipped" };
 export function flowSteps(flow: [string, string][], status: string): FlowStep[] {
   const idx = flow.findIndex(([k]) => k === status);
   return flow.map(([, label], i) => ({ label, state: idx >= 0 && i < idx ? "done" : i === idx ? "current" : "pending" }));
+}
+/**
+ * The PO timeline from the PO's own data. A PO that was Closed short never reached "Fully Received" (and
+ * one closed with nothing received never reached "Partially Received" either), so those steps read as
+ * skipped, not done. Every other status is the plain flow, as desktop.
+ */
+export function poFlowSteps(po: RawRow): FlowStep[] {
+  const status = s(po, "status");
+  const steps = flowSteps(PO_FLOW, status);
+  if (status !== "CLOSED") return steps;
+  const it = rows(po.items);
+  const received = it.reduce((a, i) => a + n(i, "receivedQty"), 0);
+  const full = it.length > 0 && it.every((i) => n(i, "receivedQty") >= n(i, "quantity"));
+  return steps.map((st, i) => {
+    const key = PO_FLOW[i][0];
+    if (key === "RECEIVED" && !full) return { ...st, state: "skipped" as const };
+    if (key === "PARTIAL_RECEIVED" && received <= 0) return { ...st, state: "skipped" as const };
+    return st;
+  });
 }
 /** PARTIAL_PAID sits on Confirmed (paid in part, not yet Paid). */
 export function piFlowStatus(raw: string): string {
@@ -445,7 +511,9 @@ export function poActions(po: RawRow, linkedGrns: RawRow[], linkedPis: RawRow[])
     // BUG-2026-11-28-611: never offered before a GRN is posted (it flipped the
     // status with nothing received); the server refuses it too.
     if (posted && st === "CONFIRMED") menu.push("MARK_PARTIAL");
-    if (posted) menu.push("CLOSE"); // replaces Cancel once a GRN is posted
+    // Desktop detail.tsx canCloseShort: CONFIRMED / PARTIAL_RECEIVED, with or without a posted GRN (the
+    // office may bill from the PO). It replaces Cancel once a GRN is posted.
+    menu.push("CLOSE");
     if (editable) menu.push("EDIT");
   } else if (st === "RECEIVED") primary = "CLOSE";
 
@@ -512,6 +580,16 @@ export function cancelReasonError(reason: string): string | null {
 export function poCancelBody(notes: string, reason: string, today: string): { status: "CANCELLED"; notes: string } {
   const annotation = `[CANCELLED ${today}: ${reason.trim()}]`;
   return { status: "CANCELLED", notes: notes ? `${notes}\n${annotation}` : annotation };
+}
+/** detail.tsx submitCancel with closeShort: same reason rule, "[CLOSED date: reason]" appended to the notes. */
+export function poCloseBody(notes: string, reason: string, today: string): { status: "CLOSED"; notes: string } {
+  const annotation = `[CLOSED ${today}: ${reason.trim()}]`;
+  return { status: "CLOSED", notes: notes ? `${notes}\n${annotation}` : annotation };
+}
+/** The last "[CLOSED date: reason]" / "[CANCELLED date: reason]" a PO's notes carry ("" when none). */
+export function poStatusReason(notes: string, kind: "CLOSED" | "CANCELLED"): string {
+  const all = [...(notes || "").matchAll(new RegExp(`\\[${kind} [^:\\]]+: ([^\\]]*)\\]`, "g"))];
+  return all.length ? all[all.length - 1][1].trim() : "";
 }
 export const PARTIAL_CANCEL_WARNING =
   "Inventory already received from posted GRNs will NOT be reverted. Run reverse-GRN manually if needed.";
@@ -631,8 +709,11 @@ export function splitResultToast(ok: number, groups: number): string {
 }
 
 /** detail.tsx saveEdits payload. */
-export function poEditBody(lines: PoLine[], h: { expectedDate: string; notes: string }): Record<string, unknown> {
+export function poEditBody(lines: PoLine[], h: { expectedDate: string; notes: string; expectedUpdatedAt?: string }): Record<string, unknown> {
   return {
+    // detail.tsx saveEdits: the version this edit started from. The server answers 409 if someone saved
+    // since, instead of this save silently overwriting theirs.
+    ...(h.expectedUpdatedAt ? { expectedUpdatedAt: h.expectedUpdatedAt } : {}),
     supplierId: lines[0]?.supplierId ?? "",
     supplierName: lines[0]?.supplierName ?? "",
     expectedDate: h.expectedDate,

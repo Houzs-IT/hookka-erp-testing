@@ -56,7 +56,7 @@ export const termsLabel = (t: string): string => (t ? TERM_L[t.toUpperCase()] ??
 // ---- supplier row ------------------------------------------------------------------
 export type Supplier = {
   id: string; code: string; name: string; contact: string; phone: string; email: string; email2: string; email3: string;
-  address: string; ssm: string; terms: string; rating: number; status: SupStatus; org: string; currency: string;
+  address: string; ssm: string; tin: string; sstNo: string; bank: string; terms: string; rating: number; status: SupStatus; org: string; currency: string;
 };
 export function toSupplier(r: Row): Supplier {
   const lines = [s(r, "addressLine1"), s(r, "addressLine2"), s(r, "addressLine3"), s(r, "addressLine4")].filter(Boolean).join(", ");
@@ -71,6 +71,10 @@ export function toSupplier(r: Row): Supplier {
     email3: s(r, "email3", "email_3"),
     address: s(r, "address") || lines,
     ssm: s(r, "registrationNo", "registration_no"),
+    // Read-only on the phone, like desktop suppliers/detail.tsx (TIN, SST Reg. No., Bank & account no.).
+    tin: s(r, "taxEntityTin", "tax_entity_tin"),
+    sstNo: s(r, "sstRegNo", "sst_reg_no"),
+    bank: s(r, "bankAccount", "bank_account"),
     terms: s(r, "paymentTerms", "payment_terms"),
     rating: Math.max(0, Math.min(5, n(r, "rating"))),
     status: statusOf(r),

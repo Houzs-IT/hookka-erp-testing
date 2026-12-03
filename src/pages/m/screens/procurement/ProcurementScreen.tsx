@@ -24,11 +24,12 @@ import { M } from "../../theme";
 import { money } from "../../config/helpers";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useDebounced } from "../../lib/use-debounced";
+import { useUrlViewState } from "../../lib/use-url-view-state";
 import { SEGMENT_WRAP } from "../../lib/control-styles";
 import { fmtDate, fmtShort } from "../../lib/do-mobile";
 import {
   CHIPS, SECTIONS, bulkSubmitEligible, chipMatches, dateOnly, grnIsFull, lowStockRms, matchesQuery, n, piListGrn, piPastDue,
-  DATE_RANGES, cleanDateField, cleanDateRange, dateFilterActive, deliveredIdsOf, poMatchesFilters, poOutstandingLabel, poOverdueFlag, poSummary, poSupplierKey, poSupplierOptions, rows, s, statusOf, todayIso, visibleSections,
+  DATE_RANGES, cleanDateField, cleanDateRange, dateFilterActive, deliveredIdsOf, poMatchesFilters, poOutstandingLabel, poOverdueFlag, poSummary, poSupplierOptions, rows, s, statusOf, todayIso, visibleSections,
   type RawRow, type Section,
 } from "../../lib/procurement-mobile";
 import { EmptyCard } from "../delivery/DeliveryCards";
@@ -77,7 +78,9 @@ export function ProcurementScreen() {
   const sec: Section | null = (sections.includes(secRaw as Section) ? (secRaw as Section) : sections[0]) ?? null;
   const chip = sec && CHIPS[sec].some((c) => c.key === statusRaw) ? statusRaw : "";
 
-  const [q, setQ] = useState("");
+  // BUG-2026-12-03-713: the search lives in the URL (?q=…) like the tab / status / filters, so
+  // opening a document and pressing Back returns to the same list, as desktop does.
+  const [q, setQ] = useUrlViewState<string>("q", "");
   const [filterOpen, setFilterOpen] = useState(false);
   const dq = useDebounced(q).trim();
 
@@ -115,7 +118,7 @@ export function ProcurementScreen() {
   const overdueOn = sec === "po" && odRaw === "1" && delivered != null;
   const today = todayIso();
   const applied: FilterDraft = { supplier, chip, field, range, from: dateFrom, to: dateTo, overdue: overdueOn };
-  const summary = poSummary(sec === "po" ? all.filter((r) => !supplier || poSupplierKey(r) === supplier) : [], today, delivered);
+  const summary = poSummary(sec === "po" ? all : [], today, delivered);
   const match = (r: RawRow, f: FilterDraft) => poMatchesFilters(r, f, dq, today, delivered);
 
   const base = sec === "po" ? all.filter((r) => match(r, { ...applied, chip: "" })) : sec ? all.filter((r) => matchesQuery(sec, r, dq)) : [];
@@ -298,8 +301,11 @@ export function ProcurementScreen() {
   };
 
   const title = sec ? SECTIONS.find((x) => x.key === sec)!.title : "Procurement";
-  const loading = (permLoading && !sections.length) || (source.loading && !source.data);
+  // BUG-2026-12-03-715: the render right after a tab switch has this tab's hook still empty and not yet
+  // "loading" (it starts on the next effect), so the list briefly read "0 GOODS RECEIPTS" / an empty list.
+  // No data and no error yet is loading.
   const failed = !!source.error && !source.data;
+  const loading = (permLoading && !sections.length) || (!!sec && !source.data && !failed);
   const showLowStock = sec === "po" && canCreatePo && !selecting && lowStock.length > 0;
   const dockScope = inPane ? "list" : "content";
 

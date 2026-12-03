@@ -24,6 +24,7 @@ import {
 import { cachedFetchJson, useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
+import { useUrlViewState } from "../../lib/use-url-view-state";
 import {
   BottomSheet, Card, DetailBody, DocCard, InfoSection, MenuList, MoreButton, Note, Pill, ScoreCards, SectionLabel, Seg, SelectRow, Skeleton, SmallSearch,
   StateBlock, Stars, SupFrame, Tabs, TopBar, type MenuItemV, type StateV,
@@ -67,9 +68,11 @@ function SupplierDetail({ id }: { id: string }) {
   const toast = useSupToast();
   const enc = encodeURIComponent(id);
 
-  const [tab, setTab] = useState<Tab>("info");
+  // BUG-2026-12-03-714: the tab and its search live in the URL, so opening a PO from here and
+  // pressing Back returns to the same tab.
+  const [tab, setTab] = useUrlViewState<Tab>("tab", "info");
   const [hv, setHv] = useState<Hv>("lines");
-  const [pq, setPq] = useState("");
+  const [pq, setPq] = useUrlViewState<string>("pq", "");
   const [hPo, setHPo] = useState("all");
   const [hMat, setHMat] = useState("all");
   const [more, setMore] = useState(false);
@@ -96,7 +99,15 @@ function SupplierDetail({ id }: { id: string }) {
   const hist = useGated<unknown>(perms.priceHistory && sup && tab === "history" && hv === "changes" ? `/api/price-history?supplierId=${enc}` : null);
   const pos = useGated<unknown>(perms.poLines && sup && tab === "history" && hv === "lines" ? "/api/purchase-orders" : null);
 
-  const back = layout.canSplitDetail ? null : () => navigate("/m/suppliers");
+  // The list's own params (?chip ?q ?opt) ride along, so Back shows the list as it was left.
+  const listSearch = (() => {
+    const p = new URLSearchParams(location.search);
+    p.delete("tab");
+    p.delete("pq");
+    const q = p.toString();
+    return q ? `?${q}` : "";
+  })();
+  const back = layout.canSplitDetail ? null : () => navigate({ pathname: "/m/suppliers", search: listSearch });
   const header = (title: string, withMore: boolean) => (
     <TopBar title={title} numeric onBack={back} backLabel="Back to suppliers" right={withMore ? <MoreButton onTap={() => setMore(true)} /> : null} />
   );
@@ -246,6 +257,9 @@ function InfoTab({ sup, orgName, perms, score }: { sup: Supplier; orgName: strin
       ]} />
       <InfoSection title="Company" icon={Landmark} rows={[
         { k: "Registration no. (SSM)", v: sup.ssm, icon: FileBadge },
+        { k: "TIN", v: sup.tin, icon: FileBadge },
+        { k: "SST Reg. No.", v: sup.sstNo, icon: FileBadge },
+        { k: "Bank & account no.", v: sup.bank, icon: Landmark },
         { k: "Address", v: sup.address, icon: MapPin },
       ]} />
     </>

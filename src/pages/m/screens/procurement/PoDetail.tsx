@@ -18,8 +18,8 @@ import { money } from "../../config/helpers";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { fmtDate } from "../../lib/do-mobile";
 import {
-  PARTIAL_CANCEL_WARNING, PO_ACTION_LABEL, PO_ACTION_PERMS, PO_FLOW, PO_STATUS_TARGET, RECEIVED_GATE_ERROR, cancelReasonError, dateOnly,
-  flowSteps, hasPostedGrn, n, poActions, poAdvanceBody, poCancelBody, poExpectedLate, poQtyTotals, rows, s, statusOf, todayIso,
+  PARTIAL_CANCEL_WARNING, PO_ACTION_LABEL, PO_ACTION_PERMS, PO_STATUS_TARGET, RECEIVED_GATE_ERROR, cancelReasonError, dateOnly,
+  hasPostedGrn, n, poActions, poAdvanceBody, poCancelBody, poCloseBody, poExpectedLate, poFlowSteps, poQtyTotals, poStatusReason, rows, s, statusOf, todayIso,
   type PoActionKey, type RawRow,
 } from "../../lib/procurement-mobile";
 import { BottomDock, ConfirmLines, FieldLabel, PrimaryButton, SecondaryButton, SheetFooter, SheetSub, Surface } from "../delivery/ui";
@@ -79,6 +79,7 @@ export function PoDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
   const [poForm, setPoForm] = useState<PoFormMode | null>(null);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [piOpen, setPiOpen] = useState(false);
@@ -101,6 +102,8 @@ export function PoDetail({ id }: { id: string }) {
     if (k === "EDIT") return setPoForm({ kind: "edit", po });
     if (k === "CREATE_GRN" || k === "RECEIVE_GOODS") return setReceiveOpen(true);
     if (k === "CANCEL") return setCancelOpen(true);
+    // Desktop canCloseShort: a part-received (or still-open) PO is closed with a reason; a fully RECEIVED one closes in one tap.
+    if (k === "CLOSE" && ["CONFIRMED", "PARTIAL_RECEIVED"].includes(s(po, "status"))) return setCloseOpen(true);
     if (k === "PDF") return void downloadPoPdf(po).catch(() => toast.show("Could not generate the PDF.", "error"));
     if (k === "PRINT_GRN") return void printGrnFromPo(po).catch(() => toast.show("Could not generate the PDF.", "error"));
     if (k === "CREATE_INVOICE") {
@@ -177,6 +180,11 @@ export function PoDetail({ id }: { id: string }) {
                   {cancelReasonOf(s(po, "notes"))}
                 </Banner>
               ) : null}
+              {status === "CLOSED" && poStatusReason(s(po, "notes"), "CLOSED") ? (
+                <Banner tone="neutral" icon={Lock} title="Closed.">
+                  {poStatusReason(s(po, "notes"), "CLOSED")}
+                </Banner>
+              ) : null}
             </section>
 
             <Surface ariaLabel="Order overview" radius={20} shadow={SHADOW_SECTION} style={{ marginTop: 16, padding: "16px 16px 14px" }}>
@@ -189,7 +197,7 @@ export function PoDetail({ id }: { id: string }) {
               </div>
               {status !== "DRAFT" && status !== "CANCELLED" ? <Progress label="Received" {...poQtyTotals(po)} /> : null}
               <div style={{ height: 1, background: DL.track, margin: "16px -16px 14px" }} />
-              {status === "CANCELLED" ? <OffFlow>This Purchase Order has been cancelled.</OffFlow> : <Timeline label="Status timeline" steps={flowSteps(PO_FLOW, status)} />}
+              {status === "CANCELLED" ? <OffFlow>This Purchase Order has been cancelled.</OffFlow> : <Timeline label="Status timeline" steps={poFlowSteps(po)} />}
             </Surface>
 
             <SectionTitle icon={Package} title="Items" summary={`${rows(po.items).length} line${rows(po.items).length === 1 ? "" : "s"}`} />
@@ -262,6 +270,16 @@ export function PoDetail({ id }: { id: string }) {
             onCancelled={() => {
               setCancelOpen(false);
               after(true, "Purchase order cancelled");
+            }}
+          />
+          <CancelPoSheet
+            mode="close"
+            open={closeOpen}
+            po={po}
+            onClose={() => setCloseOpen(false)}
+            onCancelled={() => {
+              setCloseOpen(false);
+              after(true, "Purchase order closed");
             }}
           />
           <PoForm
@@ -357,8 +375,9 @@ function Chain({ po, grns, pis, open }: { po: RawRow; grns: RawRow[]; pis: RawRo
   );
 }
 
-/** detail.tsx Cancel-PO modal: reason ≥ 10 chars, appended to the notes. */
-function CancelPoSheet({ open, po, onClose, onCancelled }: { open: boolean; po: RawRow; onClose: () => void; onCancelled: () => void }) {
+/** detail.tsx Cancel-PO modal (and its Close-PO form, closeShort): reason ≥ 10 chars, appended to the notes. */
+function CancelPoSheet({ open, po, onClose, onCancelled, mode = "cancel" }: { open: boolean; po: RawRow; onClose: () => void; onCancelled: () => void; mode?: "cancel" | "close" }) {
+  const closing = mode === "close";
   const [reason, setReason] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -369,11 +388,15 @@ function CancelPoSheet({ open, po, onClose, onCancelled }: { open: boolean; po: 
     setErr(null);
   }
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title="Cancel PO">
+    <Sheet open={open} onClose={busy ? () => undefined : onClose} title={closing ? "Close PO" : "Cancel PO"}>
       <SheetSub>{s(po, "poNo")}</SheetSub>
-      {s(po, "status") === "PARTIAL_RECEIVED" ? <ConfirmLines lines={[{ icon: "warning", text: PARTIAL_CANCEL_WARNING }]} /> : null}
+      {closing ? (
+        <ConfirmLines lines={[{ icon: "info", text: "Use this when the supplier delivered or billed less than ordered and nothing more is coming. The PO leaves Overdue POs; received stock, bills and payments stay as they are." }]} />
+      ) : s(po, "status") === "PARTIAL_RECEIVED" ? (
+        <ConfirmLines lines={[{ icon: "warning", text: PARTIAL_CANCEL_WARNING }]} />
+      ) : null}
       <label style={{ display: "block", marginTop: 12 }}>
-        <FieldLabel required>Reason</FieldLabel>
+        <FieldLabel required>{closing ? "Why is the rest not coming?" : "Reason"}</FieldLabel>
         <textarea
           className="dl-input"
           value={reason}
@@ -389,13 +412,13 @@ function CancelPoSheet({ open, po, onClose, onCancelled }: { open: boolean; po: 
       {err ? <div role="alert" style={{ marginTop: 8, fontSize: 12.5, fontWeight: 600, color: "var(--dl-sem-danger)" }}>{err}</div> : null}
       <SheetFooter
         onCancel={onClose}
-        confirmLabel="Cancel PO"
+        confirmLabel={closing ? "Close PO" : "Cancel PO"}
         busy={busy}
         onConfirm={async () => {
           const e = cancelReasonError(reason);
           if (e) return setErr(e);
           setBusy(true);
-          const r = await putPo(s(po, "id"), poCancelBody(s(po, "notes"), reason, todayIso()));
+          const r = await putPo(s(po, "id"), (closing ? poCloseBody : poCancelBody)(s(po, "notes"), reason, todayIso()));
           setBusy(false);
           if (!r.ok) return setErr(r.error);
           onCancelled();
