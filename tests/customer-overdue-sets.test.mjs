@@ -194,3 +194,24 @@ test("upcoming due: the feed reads seven days past today and ships it on the Sal
   assert.match(route, /upcomingDue: customerScoped \? null : rawPayload\.sales\.upcomingDue/);
   assert.match(readFileSync("src/pages/dashboards/SalesOrdersView.tsx", "utf8"), /<UpcomingDueOrdersCard/);
 });
+
+test("owner 2026-12-03: production chip also filters upcoming due orders", async () => {
+  const { filterUpcomingByProduction } = await import("../src/api/lib/customer-overdue-sets.ts");
+  const up = summarizeUpcomingDue(
+    [
+      row({ soId: "done-a", customerDeliveryDate: "2026-11-05", orderedSets: 2, productionOrders: 2, unfinishedProductionOrders: 0 }),
+      row({ soId: "wip-a", customerDeliveryDate: "2026-11-05", orderedSets: 3, productionOrders: 3, unfinishedProductionOrders: 1 }),
+      row({ soId: "wip-b", customerDeliveryDate: "2026-11-06", orderedSets: 4, productionOrders: 4, unfinishedProductionOrders: 4 }),
+    ],
+    today,
+  );
+  assert.equal(filterUpcomingByProduction(up, "all"), up);
+  const done = filterUpcomingByProduction(up, "productionComplete");
+  assert.deepEqual(done.dates.map((d) => [d.date, d.orders.map((o) => o.soId), d.totalOrders, d.totalSets]), [["2026-11-05", ["done-a"], 1, 2]]);
+  assert.equal(done.totalOrders, 1);
+  assert.equal(done.totalSets, 2);
+  const wip = filterUpcomingByProduction(up, "inProduction");
+  assert.deepEqual(wip.dates.map((d) => [d.date, d.totalSets]), [["2026-11-05", 3], ["2026-11-06", 4]]);
+  assert.equal(wip.totalOrders + done.totalOrders, up.totalOrders);
+  assert.equal(wip.totalSets + done.totalSets, up.totalSets);
+});

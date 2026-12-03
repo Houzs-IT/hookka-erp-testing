@@ -1,8 +1,9 @@
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
+import { filterUpcomingByProduction } from "@/api/lib/customer-overdue-sets";
+import type { ProductionFilter, UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "./dashboard-shared-lib";
-import { StageSummary } from "./CustomerOverdueSetsCard";
+import { PRODUCTION_FILTER_LABEL, StageSummary } from "./CustomerOverdueSetsCard";
 
 // HK-0180 (Violet, 2026-12-01): orders whose customer delivery date is today or
 // in the next six days, one group per date with its order and set totals.
@@ -11,6 +12,8 @@ export interface UpcomingDueOrdersCardProps {
   summary: UpcomingDueSummary | null | undefined;
   isLoading: boolean;
   unavailableReason?: string;
+  /** Owner 2026-12-03: follows the "Customer overdue sets" production chip. */
+  productionFilter?: ProductionFilter;
 }
 
 function dateLabel(date: string, asOf: string): string {
@@ -58,10 +61,16 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function UpcomingDueOrdersCard({ summary, isLoading, unavailableReason }: UpcomingDueOrdersCardProps) {
+export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavailableReason, productionFilter = "all" }: UpcomingDueOrdersCardProps) {
+  const summary = fullSummary ? filterUpcomingByProduction(fullSummary, productionFilter) : fullSummary;
+  const filterLabel = productionFilter === "all" ? null : PRODUCTION_FILTER_LABEL[productionFilter];
   const body = (() => {
     if (summary) {
-      if (summary.dates.length === 0) return <CardMessage text={`No orders with sets left to dispatch are due in the next ${summary.days} days.`} />;
+      if (summary.dates.length === 0) {
+        return <CardMessage text={filterLabel
+          ? `No orders due in the next ${summary.days} days are ${filterLabel.toLowerCase()}.`
+          : `No orders with sets left to dispatch are due in the next ${summary.days} days.`} />;
+      }
       return summary.dates.map((group) => <DateRow key={group.date} group={group} asOf={summary.asOf} />);
     }
     if (isLoading) return <CardMessage text="Loading upcoming due orders…" />;
@@ -74,6 +83,11 @@ export function UpcomingDueOrdersCard({ summary, isLoading, unavailableReason }:
         <CardTitle>
           Upcoming due orders{summary ? ` · ${fmtN(summary.totalOrders)} orders · ${fmtN(summary.totalSets)} sets` : ""}
         </CardTitle>
+        {filterLabel && (
+          <p className="mt-1 inline-flex w-fit items-center rounded-full bg-[#6B5C32] px-2.5 py-0.5 text-[11px] font-medium text-white">
+            Showing: {filterLabel}
+          </p>
+        )}
         <p className="mt-0.5 text-xs text-[#6B7280]">
           Orders with sets not yet dispatched whose customer delivery date is today or in the next {summary?.days ? summary.days - 1 : 6} days, by date. Tap a date for its orders.
         </p>

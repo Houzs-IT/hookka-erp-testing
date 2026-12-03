@@ -11,6 +11,9 @@ export interface CustomerOverdueSetsCardProps {
   summary: OverdueSetsSummary | null | undefined;
   isLoading: boolean;
   unavailableReason?: string;
+  /** Owner 2026-12-03: lifted to the page so the same chip also filters Upcoming due orders. */
+  productionFilter?: ProductionFilter;
+  onProductionFilterChange?: (filter: ProductionFilter) => void;
 }
 
 function LatePill({ days }: { days: number }) {
@@ -95,7 +98,7 @@ function OrderRow({ order }: { order: OverdueSetsOrder }) {
   );
 }
 
-const PRODUCTION_FILTER_LABEL: Record<ProductionFilter, string> = {
+export const PRODUCTION_FILTER_LABEL: Record<ProductionFilter, string> = {
   all: "All",
   inProduction: "In production",
   productionComplete: "Production complete",
@@ -128,8 +131,10 @@ function CardMessage({ text }: { text: string }) {
   return <p className="px-4 py-6 text-center text-sm text-[#6B7280]">{text}</p>;
 }
 
-export function CustomerOverdueSetsCard({ summary, isLoading, unavailableReason }: CustomerOverdueSetsCardProps) {
-  const [productionFilter, setProductionFilter] = useState<ProductionFilter>("all");
+export function CustomerOverdueSetsCard({ summary, isLoading, unavailableReason, productionFilter: controlledFilter, onProductionFilterChange }: CustomerOverdueSetsCardProps) {
+  const [localFilter, setLocalFilter] = useState<ProductionFilter>("all");
+  const productionFilter = controlledFilter ?? localFilter;
+  const setProductionFilter = onProductionFilterChange ?? setLocalFilter;
   const visibleCustomers = summary ? filterCustomersByProduction(summary.customers, productionFilter) : [];
   const visibleSets = visibleCustomers.reduce((sum, customer) => sum + customer.overdueSets, 0);
   const body = (() => {
