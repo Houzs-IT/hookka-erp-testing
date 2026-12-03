@@ -402,7 +402,8 @@ app.get("/", async (c) => {
   // v14 (2026-11-30): order rows carry customerId (customer-scope filter).
   // v15 (2026-12-02): sales.upcomingDue, orders due in the next 7 days (HK-0180).
   // v16 (2026-12-03): upcomingDue window widened to 21 days.
-  const protoV = "v16";
+  // v17 (2026-12-04): overdue / upcoming orders carry a Bedframe / Sofa split (byCategory).
+  const protoV = "v17";
   const kvKey = `dashboard:prototype:${orgId}:${protoV}`;
   const computePrototype = async () => {
   // ---- Sales ------------------------------------------------------------

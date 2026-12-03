@@ -20,6 +20,29 @@ export interface OverdueSetsOrderRow {
   unfinishedProductionOrders?: number | string | null;
   /** Where the not-yet-dispatched sets are now (attached after the main query). */
   stages?: OverdueSetsStage[];
+  /** Owner 2026-12-04: the same counts split by product category, for the Bedframe / Sofa filter. */
+  categories?: Partial<Record<ProductCategory, CategoryCountsRow>>;
+}
+
+/** Owner 2026-12-04: "我还需要可以看bedframe 或者sofa 的". */
+export const PRODUCT_CATEGORIES = ["BEDFRAME", "SOFA"] as const;
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
+
+export interface CategoryCountsRow {
+  orderedSets: number;
+  cancelledSets: number;
+  dispatchedSets: number;
+  productionOrders: number;
+  unfinishedProductionOrders: number;
+  stages: OverdueSetsStage[];
+}
+
+/** One category's share of an order: same fields the row shows. */
+export interface OrderCategorySlice {
+  orderedSets: number;
+  remainingSets: number;
+  isProductionComplete: boolean;
+  stages: OverdueSetsStage[];
 }
 
 /** A department code (job card departmentCode), "DONE" (production finished,
@@ -41,6 +64,8 @@ export interface OverdueSetsOrder {
   isProductionComplete: boolean;
   /** Owner 2026-11-12: every order shows its current stage on the row. */
   stages: OverdueSetsStage[];
+  /** Bedframe / Sofa share of this order (absent for a category it has none of). */
+  byCategory?: Partial<Record<ProductCategory, OrderCategorySlice>>;
 }
 
 export interface CustomerOverdueSets {
@@ -157,6 +182,7 @@ export async function collectOverdueSetsRows(
   const stageResult = await db
     .prepare(
       `SELECT po.sales_order_id AS "soId",
+              po.item_category AS "category",
               CASE WHEN po.status IN ('COMPLETED', 'TRANSFERRED') THEN 'DONE'
                    ELSE COALESCE(NULLIF(po.current_department, ''), 'NOT_STARTED') END AS "stage",
               SUM(po.quantity) AS "sets"
@@ -170,22 +196,112 @@ export async function collectOverdueSetsRows(
                   JOIN delivery_orders d ON d.id = di.delivery_order_id
                  WHERE di.production_order_id = po.id
                    AND d.status NOT IN ('DRAFT', 'CANCELLED'))
-        GROUP BY po.sales_order_id,
+        GROUP BY po.sales_order_id, po.item_category,
                  CASE WHEN po.status IN ('COMPLETED', 'TRANSFERRED') THEN 'DONE'
                       ELSE COALESCE(NULLIF(po.current_department, ''), 'NOT_STARTED') END`,
     )
     .bind(orgId)
-    .all<{ soId: string; stage: string; sets: number | string | null }>();
+    .all<{ soId: string; category: string | null; stage: string; sets: number | string | null }>();
   const stagesBySo = new Map<string, OverdueSetsStage[]>();
+  const stagesBySoCategory = new Map<string, OverdueSetsStage[]>();
+  const addStage = (map: Map<string, OverdueSetsStage[]>, key: string, stage: string, sets: number) => {
+    const list = map.get(key) ?? [];
+    const found = list.find((s) => s.stage === stage);
+    if (found) found.sets += sets;
+    else list.push({ stage, sets });
+    map.set(key, list);
+  };
   for (const r of stageResult.results ?? []) {
     const sets = Number(r.sets) || 0;
     if (sets <= 0) continue;
-    const list = stagesBySo.get(r.soId) ?? [];
-    list.push({ stage: r.stage, sets });
-    stagesBySo.set(r.soId, list);
+    addStage(stagesBySo, r.soId, r.stage, sets);
+    if (isProductCategory(r.category)) addStage(stagesBySoCategory, `${r.soId}|${r.category}`, r.stage, sets);
   }
-  for (const row of rows) row.stages = stagesBySo.get(row.soId) ?? [];
+  // Bedframe / Sofa split of the same counts (owner 2026-12-04), one grouped query.
+  const categoryResult = await db
+    .prepare(
+      `WITH ordered AS (
+         SELECT soi.sales_order_id AS so_id, soi.item_category AS cat, SUM(soi.quantity) AS ordered_sets
+           FROM sales_order_items soi
+          WHERE soi.item_category IN ('BEDFRAME', 'SOFA')
+          GROUP BY soi.sales_order_id, soi.item_category
+       ), cancelled AS (
+         SELECT po.sales_order_id AS so_id, po.item_category AS cat, SUM(po.quantity) AS cancelled_sets
+           FROM production_orders po
+          WHERE po.status = 'CANCELLED' AND po.item_category IN ('BEDFRAME', 'SOFA')
+            AND NULLIF(po.sales_order_id, '') IS NOT NULL
+          GROUP BY po.sales_order_id, po.item_category
+       ), production AS (
+         SELECT po.sales_order_id AS so_id, po.item_category AS cat,
+                COUNT(*) AS production_orders,
+                SUM(CASE WHEN po.status IN ('COMPLETED', 'TRANSFERRED') THEN 0 ELSE 1 END) AS unfinished_production_orders
+           FROM production_orders po
+          WHERE po.status <> 'CANCELLED' AND po.item_category IN ('BEDFRAME', 'SOFA')
+            AND NULLIF(po.sales_order_id, '') IS NOT NULL
+          GROUP BY po.sales_order_id, po.item_category
+       ), dispatched AS (
+         SELECT po.sales_order_id AS so_id, po.item_category AS cat, SUM(di.quantity) AS dispatched_sets
+           FROM delivery_orders d
+           JOIN delivery_order_items di ON di.delivery_order_id = d.id
+           JOIN production_orders po ON po.id = di.production_order_id
+          WHERE d.status NOT IN ('DRAFT', 'CANCELLED') AND po.item_category IN ('BEDFRAME', 'SOFA')
+            AND NULLIF(po.sales_order_id, '') IS NOT NULL
+          GROUP BY po.sales_order_id, po.item_category
+       )
+       SELECT o.so_id AS "soId", o.cat AS "category",
+              COALESCE(o.ordered_sets, 0) AS "orderedSets",
+              COALESCE(cx.cancelled_sets, 0) AS "cancelledSets",
+              COALESCE(dl.dispatched_sets, 0) AS "dispatchedSets",
+              COALESCE(pr.production_orders, 0) AS "productionOrders",
+              COALESCE(pr.unfinished_production_orders, 0) AS "unfinishedProductionOrders"
+         FROM ordered o
+         JOIN sales_orders so ON so.id = o.so_id
+         LEFT JOIN cancelled cx ON cx.so_id = o.so_id AND cx.cat = o.cat
+         LEFT JOIN production pr ON pr.so_id = o.so_id AND pr.cat = o.cat
+         LEFT JOIN dispatched dl ON dl.so_id = o.so_id AND dl.cat = o.cat
+        WHERE so.org_id = ?
+          AND so.status NOT IN ('CANCELLED', 'DRAFT')
+          AND NOT COALESCE(so.is_service_order, FALSE)
+          AND substr(so.customer_delivery_date::text, 1, 10) < ?`,
+    )
+    .bind(orgId, addDays(todayYmd, UPCOMING_DAYS))
+    .all<{ soId: string; category: string; orderedSets: unknown; cancelledSets: unknown; dispatchedSets: unknown; productionOrders: unknown; unfinishedProductionOrders: unknown }>();
+  const categoriesBySo = new Map<string, Partial<Record<ProductCategory, CategoryCountsRow>>>();
+  for (const r of categoryResult.results ?? []) {
+    if (!isProductCategory(r.category)) continue;
+    const map = categoriesBySo.get(r.soId) ?? {};
+    map[r.category] = {
+      orderedSets: Number(r.orderedSets) || 0,
+      cancelledSets: Number(r.cancelledSets) || 0,
+      dispatchedSets: Number(r.dispatchedSets) || 0,
+      productionOrders: Number(r.productionOrders) || 0,
+      unfinishedProductionOrders: Number(r.unfinishedProductionOrders) || 0,
+      stages: stagesBySoCategory.get(`${r.soId}|${r.category}`) ?? [],
+    };
+    categoriesBySo.set(r.soId, map);
+  }
+  for (const row of rows) {
+    row.stages = stagesBySo.get(row.soId) ?? [];
+    row.categories = categoriesBySo.get(row.soId);
+  }
   return rows;
+}
+
+function isProductCategory(value: unknown): value is ProductCategory {
+  return value === "BEDFRAME" || value === "SOFA";
+}
+
+/** Remaining-sets rule applied to one category's counts. */
+function toCategorySlice(counts: CategoryCountsRow): OrderCategorySlice | null {
+  const orderedSets = Math.max(0, counts.orderedSets - counts.cancelledSets);
+  const remainingSets = Math.max(0, orderedSets - counts.dispatchedSets);
+  if (remainingSets === 0) return null;
+  return {
+    orderedSets,
+    remainingSets,
+    isProductionComplete: counts.productionOrders > 0 && counts.unfinishedProductionOrders === 0,
+    stages: counts.stages,
+  };
 }
 
 function daysBetween(fromYmd: string, toYmd: string): number {
@@ -198,7 +314,13 @@ function toOrder(row: OverdueSetsOrderRow, dueDate: string, todayYmd: string): O
   const remainingSets = Math.max(0, orderedSets - (Number(row.dispatchedSets) || 0));
   if (remainingSets === 0) return null;
   const isProductionComplete = (Number(row.productionOrders) || 0) > 0 && (Number(row.unfinishedProductionOrders) || 0) === 0;
-  return { soId: row.soId, soNo: row.soNo, customerPo: row.customerPo, customerState: row.customerState, dueDate, daysLate: daysBetween(dueDate, todayYmd), orderedSets, remainingSets, isProductionComplete, stages: row.stages ?? [] };
+  const byCategory: Partial<Record<ProductCategory, OrderCategorySlice>> = {};
+  for (const category of PRODUCT_CATEGORIES) {
+    const counts = row.categories?.[category];
+    const slice = counts ? toCategorySlice(counts) : null;
+    if (slice) byCategory[category] = slice;
+  }
+  return { soId: row.soId, soNo: row.soNo, customerPo: row.customerPo, customerState: row.customerState, dueDate, daysLate: daysBetween(dueDate, todayYmd), orderedSets, remainingSets, isProductionComplete, stages: row.stages ?? [], byCategory };
 }
 
 function groupByCustomer(entries: { row: OverdueSetsOrderRow; order: OverdueSetsOrder }[]): CustomerOverdueSets[] {
@@ -270,16 +392,28 @@ export function summarizeUpcomingDue(rows: OverdueSetsOrderRow[], todayYmd: stri
 export const PRODUCTION_FILTERS = ["all", "inProduction", "productionComplete"] as const;
 export type ProductionFilter = (typeof PRODUCTION_FILTERS)[number];
 
+export const CATEGORY_FILTERS = ["all", ...PRODUCT_CATEGORIES] as const;
+export type CategoryFilter = (typeof CATEGORY_FILTERS)[number];
+
+/** The order as seen through one category: its sets, stage and production state only — null if it has none. */
+export function sliceOrderByCategory<T extends OverdueSetsOrder>(order: T, category: CategoryFilter): T | null {
+  if (category === "all") return order;
+  const slice = order.byCategory?.[category];
+  return slice ? { ...order, ...slice } : null;
+}
+
 function matchesProductionFilter(order: OverdueSetsOrder, filter: ProductionFilter): boolean {
   if (filter === "all") return true;
   return order.isProductionComplete === (filter === "productionComplete");
 }
 
-export function filterCustomersByProduction(customers: CustomerOverdueSets[], filter: ProductionFilter): CustomerOverdueSets[] {
-  if (filter === "all") return customers;
+export function filterCustomersByProduction(customers: CustomerOverdueSets[], filter: ProductionFilter, category: CategoryFilter = "all"): CustomerOverdueSets[] {
+  if (filter === "all" && category === "all") return customers;
   return customers
     .map((customer) => {
-      const orders = customer.orders.filter((order) => matchesProductionFilter(order, filter));
+      const orders = customer.orders
+        .map((order) => sliceOrderByCategory(order, category))
+        .filter((order): order is OverdueSetsOrder => order !== null && matchesProductionFilter(order, filter));
       return {
         ...customer,
         orders,
@@ -293,11 +427,13 @@ export function filterCustomersByProduction(customers: CustomerOverdueSets[], fi
 
 /** Owner 2026-12-03: the "Customer overdue sets" production chips also filter
  *  "Upcoming due orders" — same rule per order, date groups and totals recounted. */
-export function filterUpcomingByProduction(summary: UpcomingDueSummary, filter: ProductionFilter): UpcomingDueSummary {
-  if (filter === "all") return summary;
+export function filterUpcomingByProduction(summary: UpcomingDueSummary, filter: ProductionFilter, category: CategoryFilter = "all"): UpcomingDueSummary {
+  if (filter === "all" && category === "all") return summary;
   const dates = summary.dates
     .map((group) => {
-      const orders = group.orders.filter((order) => matchesProductionFilter(order, filter));
+      const orders = group.orders
+        .map((order) => sliceOrderByCategory(order, category))
+        .filter((order): order is UpcomingDueOrder => order !== null && matchesProductionFilter(order, filter));
       return { ...group, orders, totalOrders: orders.length, totalSets: orders.reduce((sum, order) => sum + order.remainingSets, 0) };
     })
     .filter((group) => group.orders.length > 0);
