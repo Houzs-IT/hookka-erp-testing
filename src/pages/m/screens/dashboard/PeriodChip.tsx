@@ -162,7 +162,7 @@ export function PeriodChip({
         <ChevronDown size={15} strokeWidth={2.2} color={M.muted} />
       </button>
 
-      <Sheet open={open} onClose={() => setOpen(false)} title="Period">
+      <Sheet open={open} onClose={() => setOpen(false)} title="Period" backToClose>
         <div style={{ display: "flex", gap: 8 }}>
           {(allowDay ? (["day", "month", "quarter", "ytd"] as const) : (["month", "quarter", "ytd"] as const)).map((v) => (
             <button key={v} type="button" aria-pressed={view === v} style={seg(view === v)} onClick={() => setView(v)}>

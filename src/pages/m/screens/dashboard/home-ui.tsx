@@ -126,7 +126,7 @@ export function SheetFrame({
   open, title, sub, onBack, onClose, children,
 }: { open: boolean; title: string; sub?: ReactNode; onBack?: () => void; onClose: () => void; children: ReactNode }) {
   return (
-    <Sheet open={open} onClose={onClose} title={title} bare>
+    <Sheet open={open} onClose={onClose} title={title} bare backToClose>
       {/* Handle + title row stay pinned while a tall sheet scrolls (Home v10: header fixed, body scrolls),
           so Back and Close are always reachable. */}
       <div style={{ position: "sticky", top: 0, zIndex: 2, backgroundColor: M.paper }}>

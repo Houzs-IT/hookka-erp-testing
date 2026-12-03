@@ -183,7 +183,7 @@ export function GSheetFrame({
   const btn: CSSProperties = { width: 40, height: 40, flex: "none", border: "none", background: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: M.muted, WebkitTapHighlightColor: "transparent" };
   return (
     <Sheet
-      open={open} onClose={onClose} title={title} bare portal phoneRadius={26}
+      open={open} onClose={onClose} title={title} bare portal phoneRadius={26} backToClose
       panelStyle={{
         display: "flex", flexDirection: "column", overflowY: "hidden", paddingBottom: 0,
         background: `linear-gradient(160deg, ${mix(M.paper, 96)}, ${mix(M.paper, 94, "rgba(236,226,206,.9)")})`,

@@ -53,27 +53,22 @@ export function KpiSection({
       + (data.doStats.data.valueByStatus?.LOADED ?? 0) + (data.doStats.data.valueByStatus?.IN_TRANSIT ?? 0)
     : null;
   const liveOut = so ? (so.outstandingItemsSen ?? 0) : null;
-  // Live periods need only their own endpoints (a failed `overview` must not hide them);
-  // a finished period reads the saved month-end figure that rides on `overview`.
-  const liveNow = stateTile(periodKey, null, null, 0, curYm).kind === "live";
-  const pdTile: StateTile | null = liveNow
-    ? (livePending != null ? { kind: "live", sen: livePending } : null)
-    : ov ? stateTile(periodKey, ov.stateKpis?.pendingDeliverySen, ov.stateKpis?.asOf, 0, curYm) : null;
-  const outTile: StateTile | null = liveNow
-    ? (liveOut != null ? { kind: "live", sen: liveOut } : null)
-    : ov ? stateTile(periodKey, ov.stateKpis?.outstandingSen, ov.stateKpis?.asOf, 0, curYm) : null;
+  // Owner 2026-12-03 (D6-H1): Pending delivery and Outstanding are ALWAYS today's live figures, as on the
+  // desktop ("Pending Delivery · live"). The server never saved month-end snapshots (`overview.stateKpis`
+  // is not emitted), so a finished month used to read NO RECORD. `periodLive` only says whether the picked
+  // period reaches this month; on a finished one the tiles say so ("Live today, not month-end").
+  const periodLive = stateTile(periodKey, null, null, 0, curYm).kind === "live";
+  const pdTile: StateTile | null = livePending != null ? { kind: "live", sen: livePending } : null;
+  const outTile: StateTile | null = liveOut != null ? { kind: "live", sen: liveOut } : null;
 
   const ovLoading = data.overview.loading;
   const ovFail = !ov && !!data.overview.failure;
   // v12 tag colours: period = taupe on a warm ring, LIVE = green on a green ring, month-end = neutral.
   const tag = (t: string) => ({ tag: t, tagFg: t === "MONTH-END" ? M.ink : M.taupe, tagRing: t === "MONTH-END" ? M.hairline : "#E6DCC6" });
   const live = { tagFg: "#3D6229", tagRing: "#D5E3C6" };
-  const pd = liveNow
-    ? stateText(pdTile, data.pending.loading || data.doStats.loading, !!data.pending.failure || !!data.doStats.failure, true)
-    : stateText(pdTile, ovLoading, ovFail, false);
-  const out = liveNow
-    ? stateText(outTile, data.soStats.loading, !!data.soStats.failure, true)
-    : stateText(outTile, ovLoading, ovFail, false);
+  const pd = stateText(pdTile, data.pending.loading || data.doStats.loading, !!data.pending.failure || !!data.doStats.failure, true);
+  const out = stateText(outTile, data.soStats.loading, !!data.soStats.failure, true);
+  const liveNote = periodLive ? "" : "Live today, not month-end";
 
   const tiles: Tile[] = [
     {
@@ -90,9 +85,9 @@ export function KpiSection({
         value: "Restricted", sub: "Needs Invoices access", locked: true,
       },
     access.delivery
-      ? { kind: "pending", icon: Truck, rail: "#4F7C3A", tint: "#EEF3E4", label: "Pending delivery", value: pd.value, sub: pd.sub || "Made / on DO, not yet delivered", tag: pd.tag, ...(pd.tag === "LIVE" ? live : tag(pd.tag)), dot: pd.dot }
+      ? { kind: "pending", icon: Truck, rail: "#4F7C3A", tint: "#EEF3E4", label: "Pending delivery", value: pd.value, sub: pd.sub || (liveNote ? `Made / on DO, not delivered · ${liveNote}` : "Made / on DO, not yet delivered"), tag: pd.tag, ...(pd.tag === "LIVE" ? live : tag(pd.tag)), dot: pd.dot }
       : { kind: "pending", icon: Lock, rail: DATA.inv, tint: M.divider, label: "Pending delivery", value: "Restricted", sub: "Needs Delivery access", locked: true, ...tag("RESTRICTED") },
-    { kind: "outstanding", icon: PackageOpen, rail: "#9A3A2D", tint: "#F9E1DA", label: "Outstanding", value: out.value, sub: out.sub || "Confirmed, not yet delivered", tag: out.tag, ...(out.tag === "LIVE" ? live : tag(out.tag)), dot: out.dot },
+    { kind: "outstanding", icon: PackageOpen, rail: "#9A3A2D", tint: "#F9E1DA", label: "Outstanding", value: out.value, sub: out.sub || (liveNote ? `Confirmed, not delivered · ${liveNote}` : "Confirmed, not yet delivered"), tag: out.tag, ...(out.tag === "LIVE" ? live : tag(out.tag)), dot: out.dot },
   ];
 
   return (
@@ -109,7 +104,7 @@ export function KpiSection({
     >
       <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 8, padding: "6px 2px 0" }}>
         <span style={{ fontSize: 14, fontWeight: 700, color: M.raisin, letterSpacing: -0.2 }}>Sales Orders</span>
-        {liveNow ? (
+        {periodLive ? (
           <span style={{ height: 20, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 8px", borderRadius: 999, background: "#EEF3EE", color: "#3F7A4C", fontSize: 10.5, fontWeight: 700 }}>
             <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: "#4F9A5E", boxShadow: "0 0 0 3px rgba(79,154,94,.18)" }} />live
           </span>

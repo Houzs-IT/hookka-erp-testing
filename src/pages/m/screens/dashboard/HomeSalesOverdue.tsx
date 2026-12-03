@@ -167,7 +167,7 @@ function OrdersSheet({ customer, onClose }: { customer: CustomerOverdueSets | nu
   const lateMax = customer ? oldestLate(customer) : 0;
 
   return (
-    <Sheet open={customer != null} onClose={close} title={customer ? `Overdue orders — ${customer.customerName}` : "Overdue orders"} bare portal phoneRadius={26}>
+    <Sheet open={customer != null} onClose={close} title={customer ? `Overdue orders — ${customer.customerName}` : "Overdue orders"} bare portal phoneRadius={26} backToClose>
       {customer ? (
         <div style={{ background: `linear-gradient(160deg, color-mix(in srgb, ${M.paper} 96%, transparent), color-mix(in srgb, ${M.paper} 92%, ${M.divider}))`, borderTopLeftRadius: 26, borderTopRightRadius: 26 }}>
           <div style={{ display: "flex", justifyContent: "center", paddingTop: 8 }}>
@@ -220,6 +220,23 @@ function Stat({ v, l, c, divider }: { v: string; l: string; c?: string; divider?
   );
 }
 
+/** The current-stage chips of an order (shared with the Upcoming due card). */
+export function StageChips({ stages, colorOf }: { stages: ReturnType<typeof orderStages>; colorOf: (c: string) => string }) {
+  return (
+    <>
+      {stages.map((s) => {
+        const done = s.stage === "DONE";
+        const dot = done ? "#2F6B3F" : s.stage === "NOT_STARTED" ? DEPT_NEUTRAL : colorOf(s.stage);
+        return (
+          <span key={s.stage} style={{ height: 22, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 8px", borderRadius: 999, fontSize: 11, fontWeight: 600, whiteSpace: "nowrap", background: done ? "#E6F0E8" : M.card, color: done ? "#2F6B3F" : M.raisin, boxShadow: done ? "none" : `inset 0 0 0 1px ${G.rule}` }}>
+            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: dot }} />{s.label}<b style={TNUM}>{fmtN(s.sets)}</b>
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 function OrderRow({
   order: o, customerName, first, open, onToggle, colorOf, onNavigate,
 }: { order: OverdueSetsOrder; customerName: string; first: boolean; open: boolean; onToggle: () => void; colorOf: (c: string) => string; onNavigate: () => void }) {
@@ -236,15 +253,7 @@ function OrderRow({
         </span>
         <span style={{ display: "block", margin: "4px 0 0 22px", fontSize: 11.5, color: M.muted, ...ellipsis }}>{sub}</span>
         <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, margin: "8px 0 0 22px" }}>
-          {stages.map((s) => {
-            const done = s.stage === "DONE";
-            const dot = done ? "#2F6B3F" : s.stage === "NOT_STARTED" ? DEPT_NEUTRAL : colorOf(s.stage);
-            return (
-              <span key={s.stage} style={{ height: 22, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 8px", borderRadius: 999, fontSize: 11, fontWeight: 600, whiteSpace: "nowrap", background: done ? "#E6F0E8" : M.card, color: done ? "#2F6B3F" : M.raisin, boxShadow: done ? "none" : `inset 0 0 0 1px ${G.rule}` }}>
-                <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: "50%", background: dot }} />{s.label}<b style={TNUM}>{fmtN(s.sets)}</b>
-              </span>
-            );
-          })}
+          <StageChips stages={stages} colorOf={colorOf} />
           <span style={{ flex: 1 }} />
           <span style={{ fontSize: 12, color: M.ink, whiteSpace: "nowrap", ...TNUM }}><b style={{ color: M.raisin }}>{fmtN(o.remainingSets)}</b> of {fmtN(o.orderedSets)} sets to dispatch</span>
         </span>

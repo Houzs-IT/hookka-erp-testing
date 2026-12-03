@@ -15,15 +15,15 @@ import {
   DesktopAppLink,
   SignedInDevicesCard,
 } from "../components";
-import { visibleModuleGroups, withMeetingsBadge, withRoleGates } from "../nav";
-import { useMeetingsUnread } from "@/lib/meetings-unread";
+import { visibleModuleGroups, withMenuBadges, withRoleGates } from "../nav";
+import { useMenuBadges } from "../lib/use-menu-badges";
 import { usePermissions } from "@/lib/use-permission";
 
 export default function MobileMore() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { isNavAllowed, role } = usePermissions();
-  const meetingsUnread = useMeetingsUnread();
+  const badges = useMenuBadges();
 
   return (
     <>
@@ -34,7 +34,7 @@ export default function MobileMore() {
         <SignedInDevicesCard />
         <InstallAppCard />
         <ModuleGroupList
-          groups={withMeetingsBadge(withRoleGates(visibleModuleGroups(isNavAllowed), role), meetingsUnread)}
+          groups={withMenuBadges(withRoleGates(visibleModuleGroups(isNavAllowed), role), badges)}
           onSelect={(path) => navigate(path)}
           currentPath={pathname}
         />

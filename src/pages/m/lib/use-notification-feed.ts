@@ -17,6 +17,7 @@
 // ===========================================================================
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Notification } from "@/types";
+import { useInterval } from "@/lib/scheduler";
 import {
   NOTIFICATIONS_URL,
   markNotificationsRead,
@@ -24,6 +25,9 @@ import {
   subscribeNotifications,
   unreadCount,
 } from "@/lib/notifications-feed";
+
+/** Same cadence as the desktop bell (notification-bell.tsx POLL_MS). */
+const NOTIFICATION_POLL_MS = 60_000;
 
 type LoadResult = { ok: true; items: Notification[] } | { ok: false };
 
@@ -93,6 +97,10 @@ export function useNotificationFeed(): NotificationFeed {
       requests.current++; // drop any in-flight result
     };
   }, [refresh]);
+
+  // Phase 6 D6-M6: the desktop bell polls every minute; the phone badge only read on mount / focus, so a notice that
+  // arrived while the app stayed open never lit it. Paused while the tab is hidden (useInterval default).
+  useInterval(refresh, NOTIFICATION_POLL_MS);
 
   const markRead = useCallback(
     async (ids: string[]) => {

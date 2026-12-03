@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-03**: mobile Phase 6 Home / Dashboard / Comms (D6-H1, D6-H2, D6-H3, D6-H4, D6-M2, D6-M4, D6-M6, D6-M11, D6-M12, E6-2, O-1, Floor Live filter and worker links) added (branch `feat/mobile-phase6-home-dashboard`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 5 Employees (E-M2, E-M3, E-M5, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1) added (branch `feat/mobile-employees-phase5`, to `main`, not pushed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile fluid layout added (branch `fix/mobile-fluid-layout`, PR #1674 to `main`, not merged, not deployed); nothing else re-checked.
@@ -345,6 +346,23 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile Phase 6 Home / Dashboard / Comms (owner 2026-12-03 「approve, one mobile batch」, feat/mobile-phase6-home-dashboard)
+
+Ask: fix the Phase 6 findings in ONE mobile batch; desktop is the reference; production read-only; owner reviews before commit / push / PR. Audit notes (phase-6-*.md) are kept locally under `docs/audits/`, not in the repo; the bug files below carry the findings.
+
+1. ✅ D6-H1 live Pending delivery + Outstanding on finished months, tagged live (BUG-2026-12-03-730).
+2. ✅ E6-2 ranking 32 -> 36 (BUG-2026-12-03-731). E6-1 and E6-3 did not reproduce on current main (same file).
+3. ✅ D6-H3 / D6-H4 record links and phone deep links (BUG-2026-12-03-732).
+4. ✅ O-1 Daily Report top four like desktop (BUG-2026-12-03-733).
+5. ✅ D6-M12, D6-M6, D6-M4, Floor Live department filter + worker links (BUG-2026-12-03-734).
+6. ✅ Upcoming due orders card, layout approved by owner 2026-12-03 (BUG-2026-12-03-735).
+7. ✅ Dashboard sheets Back-to-close, dashboard only (BUG-2026-12-03-736).
+8. ✅ Mail waiting + IT Support unread menu badges, desktop hooks reused (BUG-2026-12-03-737).
+9. ✅ Menu / tab / direct-URL route gating like desktop `navHidden` (BUG-2026-12-03-738).
+10. 🟡 OWNER REVIEW, not changed: salary gate, dept output gate, dashboard front-door gate (see BUG-738), 3PL / legacy Service Orders gates.
+11. ⚪ Deferred: D6-M3 open-by-id (needs `id` in the shared feed), D6-M1 Service tile + dashboard (owner 2026-11-20 dropped the tile; needs a design), shell-wide bell, performance HAR, D6-M7 desktop-only modules (to their module audits), dead-code deletion.
+12. 🔴 Security tickets, documented only, owner review: S-1 mail outbox, S-2 IT Support, S-3 Meetings, S-4 mail PATCH (`phase-6-shared-backend-security.md`).
 
 ## 🔵 Mobile Phase 5 Employees parity (owner 2026-12-03 「approve single PR」, feat/mobile-employees-phase5)
 

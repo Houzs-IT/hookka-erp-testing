@@ -12,7 +12,9 @@
 // ---------------------------------------------------------------------------
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { CalendarRange, CloudOff, Factory, Gauge, LogIn, Clock, Package, Search, TriangleAlert, UserCheck, Users, type LucideIcon } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useInterval } from "@/lib/scheduler";
+import { usePermissions } from "@/lib/use-permission";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { CategoryStrip, CompletedDetail } from "./FloorLiveCompleted";
 import { useCompletedDetail } from "./completed-detail-state";
@@ -131,12 +133,16 @@ function ErrorState({ title, detail, onRetry }: { title: string; detail: string;
 // ---- Day view ---------------------------------------------------------------
 const DAY_GRID = "minmax(0,1fr) 46px 40px 44px";
 
-function WorkerRow({ p, production }: { p: FloorLiveRow; production: boolean }) {
+function WorkerRow({ p, production, onOpen }: { p: FloorLiveRow; production: boolean; onOpen?: (id: string) => void }) {
   // Same rule as desktop: production < 80%, or a non-production stay over an hour.
   const red = production ? p.effPct != null && p.effPct < 80 : p.overHourNonProd;
   const hot = !production && p.overHourNonProd;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: DAY_GRID, gap: 8, alignItems: "center", minHeight: 38, padding: "4px 14px", borderTop: `1px solid ${ROW_LINE}`, backgroundColor: red ? RED_ROW : "transparent", fontSize: 13, ...TNUM }}>
+    <div
+      // Phase 6: tap a worker to open their employee page (same /m/employees/:id the Employees list opens; needs workers:read).
+      {...(onOpen ? { role: "button", tabIndex: 0, "aria-label": `Open ${p.name}`, onClick: () => onOpen(p.id), onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(p.id); } } } : {})}
+      style={{ display: "grid", gridTemplateColumns: DAY_GRID, gap: 8, alignItems: "center", minHeight: 38, padding: "4px 14px", borderTop: `1px solid ${ROW_LINE}`, backgroundColor: red ? RED_ROW : "transparent", fontSize: 13, cursor: onOpen ? "pointer" : "default", ...TNUM }}
+    >
       <span style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}>
         <span aria-label={p.clockOut ? "Clocked out" : "Still in"} style={{ width: 7, height: 7, flex: "none", borderRadius: "50%", backgroundColor: p.clockOut ? M.faint : DATA.moss }} />
         <span title={p.name} style={{ minWidth: 0, fontWeight: 600, color: M.raisin, ...NOWRAP_ELLIPSIS }}>{p.name}</span>
@@ -149,8 +155,8 @@ function WorkerRow({ p, production }: { p: FloorLiveRow; production: boolean }) 
   );
 }
 
-function DeptCard({ name, rows, production, effPct, overallPct = null, helperMinutes = 0, completed = null }: {
-  name: string; rows: FloorLiveRow[]; production: boolean; effPct: number | null; overallPct?: number | null; helperMinutes?: number; completed?: ReactNode;
+function DeptCard({ name, rows, production, effPct, overallPct = null, helperMinutes = 0, completed = null, onOpenWorker }: {
+  name: string; rows: FloorLiveRow[]; production: boolean; effPct: number | null; overallPct?: number | null; helperMinutes?: number; completed?: ReactNode; onOpenWorker?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const shown = open ? rows : rows.slice(0, ROW_LIMIT);
@@ -180,7 +186,7 @@ function DeptCard({ name, rows, production, effPct, overallPct = null, helperMin
             <span style={{ textAlign: "right" }}>Done</span>
             <span style={{ textAlign: "right" }}>Eff.</span>
           </div>
-          {shown.map((p) => <WorkerRow key={p.id} p={p} production={production} />)}
+          {shown.map((p) => <WorkerRow key={p.id} p={p} production={production} onOpen={onOpenWorker} />)}
           {rows.length > ROW_LIMIT ? <MoreButton open={open} total={rows.length} onClick={() => setOpen((v) => !v)} /> : null}
         </>
       )}
@@ -252,6 +258,11 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
   );
   const [q, setQ] = useState("");
   const [issuesOnly, setIssuesOnly] = useState(false);
+  // Phase 6: department filter (owner 2026-12-03) and worker navigation (workers:read, as the Employees screen).
+  const [deptCode, setDeptCode] = useState("ALL");
+  const navigate = useNavigate();
+  const { hasPermission } = usePermissions();
+  const openWorker = hasPermission("workers", "read") ? (id: string) => navigate(`/m/employees/${encodeURIComponent(id)}`) : undefined;
 
   // What each department completed that day + its 12-working-day average.
   const completed = useCachedJson<DeptCompletedResponse>(`/api/dashboard/floor-live/completed?from=${day}&to=${day}`, 0);
@@ -260,7 +271,20 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
   useInterval(() => { refresh(); completed.refresh(); }, pastDay ? null : REFRESH_MS);
   const detail = useCompletedDetail();
 
-  const layout = useMemo(() => (data?.success ? floorLiveLayout(data, { q, issuesOnly }) : null), [data, q, issuesOnly]);
+  const layoutAll = useMemo(() => (data?.success ? floorLiveLayout(data, { q, issuesOnly }) : null), [data, q, issuesOnly]);
+  // Department chips come from the unfiltered floor so they stay put while searching.
+  const deptOptions = useMemo(() => {
+    if (!data?.success) return [] as { code: string; name: string }[];
+    const l = floorLiveLayout(data, { q: "", issuesOnly: false });
+    return [...l.production, ...l.nonProduction].map((d) => ({ code: d.code, name: d.name }));
+  }, [data]);
+  const activeDept = deptOptions.some((d) => d.code === deptCode) ? deptCode : "ALL";
+  const layout = useMemo(
+    () => (layoutAll && activeDept !== "ALL"
+      ? { ...layoutAll, production: layoutAll.production.filter((d) => d.code === activeDept), nonProduction: layoutAll.nonProduction.filter((d) => d.code === activeDept) }
+      : layoutAll),
+    [layoutAll, activeDept],
+  );
   // Badge: issue rows that match the search, counted before the 6-row limit.
   const issueCount = useMemo(() => {
     if (!data?.success) return 0;
@@ -274,7 +298,7 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
   }
   if (!layout) return null;
 
-  const filtering = q.trim().length > 0 || issuesOnly;
+  const filtering = q.trim().length > 0 || issuesOnly || activeDept !== "ALL";
   const t = layout.totals;
   const tiles: Tile[] = [
     { icon: LogIn, label: "Punched in", value: `${t.punched}`, fg: M.raisin, sub: "", rail: "#3E6570", tag: "TODAY" },
@@ -317,6 +341,24 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
               ) : null}
             </button>
           </div>
+          {deptOptions.length > 1 ? (
+            <div role="group" aria-label="Department" style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2, margin: "0 -2px" }}>
+              {[{ code: "ALL", name: "All departments" }, ...deptOptions].map((d) => {
+                const on = d.code === activeDept;
+                return (
+                  <button
+                    key={d.code}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setDeptCode(d.code)}
+                    style={{ flex: "none", height: 32, padding: "0 12px", borderRadius: 999, border: "none", fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap", backgroundColor: on ? M.taupe : M.card, color: on ? M.paper : M.ink, boxShadow: on ? "none" : `inset 0 0 0 1px ${M.hairline}` }}
+                  >
+                    {d.name}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
           <div role="group" aria-label="Floor totals" className="fl-tiles">
             {tiles.map((k) => <KpiTile key={k.label} k={k} />)}
           </div>
@@ -337,6 +379,7 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
                 effPct={d.effPct}
                 overallPct={d.overallPct}
                 helperMinutes={d.helperMinutes}
+                onOpenWorker={openWorker}
                 completed={<CategoryStrip code={d.code} name={d.name} data={completed.data} showUsual live={!pastDay} onOpen={detail.open} />}
               />
             ))}
@@ -348,7 +391,7 @@ function FloorDayView({ day, today }: { day: string; today: string }) {
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 10 }}>
           {layout.nonProduction.length === 0 ? <EmptyNote text={filtering ? "No non-production workers match." : "Nobody in non-production."} /> : null}
           <div className="fl-cards">
-            {layout.nonProduction.map((d) => <DeptCard key={d.code} name={d.name} rows={d.rows} production={false} effPct={null} />)}
+            {layout.nonProduction.map((d) => <DeptCard key={d.code} name={d.name} rows={d.rows} production={false} effPct={null} onOpenWorker={openWorker} />)}
           </div>
         </div>
       </GlassSection>

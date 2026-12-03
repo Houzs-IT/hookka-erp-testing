@@ -544,3 +544,11 @@ export function problemDest(key: string): ProblemDest {
     default: return { kind: "info", where: "Worker efficiency" };
   }
 }
+
+/** "Today · Thu 3 Dec" / "Tomorrow · Fri 4 Dec" / "Sat 5 Dec" (the desktop card's own rule). */
+export function upcomingDateLabel(date: string, asOf: string): string {
+  const days = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${asOf}T00:00:00Z`)) / 86_400_000);
+  const day = new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  return days === 0 ? `Today · ${day}` : days === 1 ? `Tomorrow · ${day}` : day;
+}
+

@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { M, M_MAX_WIDTH } from "../theme";
 import { useResponsiveLayout } from "../lib/responsive-layout";
+import { useBackToClose } from "../lib/use-back-to-close";
 
 type Props = {
   open: boolean;
@@ -27,9 +28,17 @@ type Props = {
   /** Render into document.body. A sheet opened from inside a card with backdrop-filter / transform / filter would otherwise
    *  be trapped in that card (position:fixed is relative to such an ancestor). Omitted = rendered in place, as before. */
   portal?: boolean;
+  /** Phone Back closes this sheet instead of leaving the page (see use-back-to-close.ts). Omitted = off, as before. */
+  backToClose?: boolean;
 };
 
-export function Sheet({ open, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false }: Props) {
+/** Mounted only while a back-to-close sheet is open, so sheets without the prop need no router context. */
+function BackToClose({ onClose }: { onClose: () => void }) {
+  useBackToClose(true, onClose);
+  return null;
+}
+
+export function Sheet({ open, onClose, title, children, bare = false, phoneRadius = 20, panelStyle, portal = false, backToClose = false }: Props) {
   const { mode, railWidth } = useResponsiveLayout();
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -84,6 +93,8 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
 
   const phone = mode === "phone";
   const layer = (
+    <>
+    {backToClose && <BackToClose onClose={onClose} />}
     <div
       onClick={onClose}
       style={{
@@ -160,6 +171,7 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
         {bare ? children : <div style={{ padding: "8px 16px 16px" }}>{children}</div>}
       </div>
     </div>
+    </>
   );
   return portal && typeof document !== "undefined" ? createPortal(layer, document.body) : layer;
 }

@@ -161,9 +161,10 @@ export function headlineOf(a: { totals: WindowSum; prev: WindowSum | null; costB
 // ---------------------------------------------------------------------------
 // Worker rows, ranking (desktop: rows / ranked / upper / lower)
 // ---------------------------------------------------------------------------
-export type Row = { id: string; name: string; dept: string; isHelper?: boolean; work: number; prod: number; cost: number; daysWorked: number; byDay: { date: string; work: number; prod: number; cost: number }[] };
+export type Row = { id: string; name: string; dept: string; isHelper?: boolean; work: number; prod: number; cost: number; daysWorked: number; byDay: { date: string; work: number; prod: number; cost: number; helper?: boolean }[] };
 export function workerRows(days: EmpDay[], winDates: Set<string>, workerById: Map<string, EmpWorker>, dept: string, cost: Map<string, number>): Row[] {
   const m = new Map<string, Row>();
+  const scanned = new Map<string, number>(); // minutes worked on days the person was NOT flagged a helper
   for (const d of days) {
     if (!winDates.has(d.date)) continue;
     for (const x of d.workers ?? []) {
@@ -172,15 +173,20 @@ export function workerRows(days: EmpDay[], winDates: Set<string>, workerById: Ma
       const wDept = w?.dept ?? "—";
       if (dept !== "ALL" && wDept !== dept) continue;
       const c = cost.get(`${x.workerId}|${d.date}`) ?? 0;
-      const r = m.get(x.workerId) ?? { id: x.workerId, name: w?.name ?? x.workerId, dept: wDept, isHelper: !!(x.isHelper || w?.isHelper), work: 0, prod: 0, cost: 0, daysWorked: 0, byDay: [] };
+      const r = m.get(x.workerId) ?? { id: x.workerId, name: w?.name ?? x.workerId, dept: wDept, work: 0, prod: 0, cost: 0, daysWorked: 0, byDay: [] };
       r.work += x.workingMinutes;
       r.prod += earnedMinutes;
       r.cost += c;
       if (x.workingMinutes > 0) r.daysWorked += 1;
-      r.byDay.push({ date: d.date, work: x.workingMinutes, prod: earnedMinutes, cost: c });
+      // The DAY's own helper flag, as the desktop does (a helper who scanned that day is a worker).
+      if (!x.isHelper) scanned.set(x.workerId, (scanned.get(x.workerId) ?? 0) + x.workingMinutes);
+      r.byDay.push({ date: d.date, work: x.workingMinutes, prod: earnedMinutes, cost: c, ...(x.isHelper ? { helper: true } : {}) });
       m.set(x.workerId, r);
     }
   }
+  // Phase 6 E6-2: a helper only when they never scanned in the window (desktop EmployeesDashboard `isHelper`).
+  // Mobile used the first day's flag or the worker master flag, which dropped 4 of 36 people from the ranking.
+  for (const r of m.values()) r.isHelper = r.work > 0 && (scanned.get(r.id) ?? 0) <= 0 && r.byDay.some((d) => d.helper);
   return [...m.values()].filter((r) => r.work > 0).sort((a, b) => (rowEff(b) ?? -1) - (rowEff(a) ?? -1));
 }
 export function rankSplit(rows: Row[], outsourced: Set<string>) {

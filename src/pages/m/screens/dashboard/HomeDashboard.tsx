@@ -591,7 +591,7 @@ function Dashboard() {
   // The month list drives the period model; it is the prototype feed the desktop page reads.
   const proto = useCachedJson<ProtoFeed>((onSales && base.view) || (onOps && opsView) || (onPeople && peopleView) ? DASHBOARD_FEED_URL : null);
   const months = useMemo(() => proto.data?.meta?.monthsWithSales ?? proto.data?.meta?.months ?? [], [proto.data]);
-  const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales");
+  const { period: rawPeriod, setPeriod } = useDashboardPeriod(months, view ?? "sales", rawSub);
   const period = effectivePeriod(view ?? "sales", rawPeriod);
   const ready = periodResolved(period);
   const periodKey = ready ? widgetPeriod(period) : "";

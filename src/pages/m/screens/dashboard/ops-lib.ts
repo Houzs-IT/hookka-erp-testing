@@ -703,13 +703,13 @@ export function fabricTrend(cat: FabricCat | undefined, gran: FabGran): { key: s
 // Backlog / Plant Load delivery-month toggles and the Daily production revenue card. Same rules as the desktop.
 // ---------------------------------------------------------------------------
 
-/** The four Daily Report categories the phone always shows, even at zero (owner 2026-11-23). */
-export const DR_FIXED = [
-  { key: "overdueOrders", label: "Production overdue", tone: "r" },
-  { key: "doPendingDispatch", label: "DO pending dispatch", tone: "a" },
-  { key: "poNotReceived", label: "PO not received", tone: "a" },
-  { key: "processSkips", label: "Process skips", tone: "r" },
-] as const satisfies readonly { key: DrKey; label: string; tone: "r" | "a" }[];
+/**
+ * Daily Report tiles (owner 2026-12-03, Phase 6 O-1: "match desktop categories and calculations"). The phone shows what the
+ * desktop card shows: the four LARGEST categories (non-zero, biggest first, ties in declaration order), see `complianceSummary`.
+ * It used to pin four fixed categories (owner 2026-11-23), which hid the biggest bucket (Pricing issues 200).
+ * Tone is colour only: red for the categories that stop production or money, amber for the rest.
+ */
+export const DR_RED: ReadonlySet<DrKey> = new Set<DrKey>(["overdueOrders", "processSkips", "pricingIssues", "cogsIssues", "missingWipTimes"]);
 
 export type DrFixedTile = { key: DrKey; label: string; tone: "r" | "a"; /** null = this check did not run (unknown, not zero). */ n: number | null };
 export type DrFull = {
@@ -725,24 +725,26 @@ export type DrFull = {
   clear: boolean;
 };
 
-/** The four fixed tiles plus the facts for the "more on desktop" line. Nothing is re-ranked or hidden. */
+/** The desktop's top-four tiles plus the facts for the "more on desktop" line. */
 export function drFull(d: ComplianceData): DrFull {
   const unavailable = new Set((d.unavailable ?? []).map((u) => u.check));
   const failed = d.unavailable?.length ?? 0;
-  const tiles: DrFixedTile[] = DR_FIXED.map((f) => {
-    const raw = d.counts[f.key];
-    return { ...f, n: unavailable.has(f.key) || raw == null ? null : raw };
-  });
-  const fixedKeys = new Set<string>(DR_FIXED.map((f) => f.key));
+  // The desktop's own selection: every check with a count, biggest first, top four (Array.sort is stable, so ties keep
+  // declaration order). A check that did not run is not ranked: the partial-sweep strip says what could not run.
+  const tiles: DrFixedTile[] = DR_CHECKS
+    .map(([key, label]) => ({ key, label, tone: (DR_RED.has(key) ? "r" : "a") as "r" | "a", n: unavailable.has(key) ? null : d.counts[key] ?? null }))
+    .filter((t) => (t.n ?? 0) > 0)
+    .sort((a, b) => (b.n ?? 0) - (a.n ?? 0))
+    .slice(0, 4);
+  const shownKeys = new Set<string>(tiles.map((t) => t.key));
   const total = d.counts.total ?? 0;
   const shown = tiles.reduce((a, t) => a + (t.n ?? 0), 0);
-  const others = ([...DR_CHECKS.map((c) => c[0]), "pendingTimeAdjustments"] as const).filter((k) => !fixedKeys.has(k));
-  const tilesDown = tiles.filter((t) => t.n === null).length;
+  const others = ([...DR_CHECKS.map((c) => c[0]), "pendingTimeAdjustments"] as const).filter((k) => !shownKeys.has(k));
   return {
     total, failed, partial: failed > 0, checksTotal: d.counts.checksTotal ?? 15, tiles,
     otherIssues: Math.max(0, total - shown),
     otherChecks: others.filter((k) => (d.counts[k] ?? 0) > 0).length,
-    otherUnavailable: Math.max(0, failed - tilesDown),
+    otherUnavailable: failed,
     clear: total === 0 && failed === 0,
   };
 }
