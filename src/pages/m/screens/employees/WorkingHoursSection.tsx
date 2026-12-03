@@ -25,6 +25,7 @@ import HoursCard from "./HoursCard";
 import CopySheet from "./CopySheet";
 import { useMenuBridge } from "./menu-context";
 import HoursPage from "./HoursPage";
+import PublicHolidaysCard from "./PublicHolidaysCard";
 import { rowsOf } from "./time-adjustments-model";
 import { buildWorkingHoursPrint } from "./working-hours-print";
 import { useCanReadAttendance, type AdjustmentList } from "./use-time-adjustments";
@@ -228,6 +229,8 @@ export default function WorkingHoursSection({ pending }: { pending: AdjustmentLi
           </button>
         ) : null}
       </section>
+
+      <PublicHolidaysCard />
 
       {pageOpen ? <HoursPage rows={filtered} onClose={() => setPageOpen(false)} /> : null}
       {copyMode ? (

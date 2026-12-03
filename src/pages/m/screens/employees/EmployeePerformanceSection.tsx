@@ -86,7 +86,7 @@ export default function EmployeePerformanceSection() {
 
   // The worker's efficiency row: the SAME function and inputs as the ranking.
   const effRows = ready && base.workers.rows && base.hours.rows && base.depts.rows
-    ? buildEfficiencyRows({ workers: base.workers.rows, hours: base.hours.rows, earned: earnedMissing ? null : base.earned.rows, depts: base.depts.rows })
+    ? buildEfficiencyRows({ workers: base.workers.rows, hours: base.hours.rows, earned: earnedMissing ? null : base.earned.rows, depts: base.depts.rows, helperScan: base.helperScan })
     : null;
   const row = effRows?.find((r) => r.workerId === workerId) ?? null;
   const effText = row ? statCells(row)[4].v : "—";

@@ -350,14 +350,16 @@ export function isUnfiltered(f: DlFilters): boolean {
  * with nothing in it, and non-production departments with hours always stay), plus any department that carries a loaded cost
  * even with no hours (so a payroll-tied total never loses a department). Highest cost first.
  */
-export function visibleRows(result: DlResult, f: DlFilters): DlRow[] {
+export function visibleRows(result: DlResult, f: DlFilters, showAll = false): DlRow[] {
   const q = f.q.trim().toLowerCase();
-  return result.rows
-    .filter((r) => r.totalHours > 0 || (result.mode !== "unavailable" && r.costSen !== 0))
+  const kept = result.rows
+    .filter((r) => showAll || r.totalHours > 0 || (result.mode !== "unavailable" && r.costSen !== 0))
     .filter((r) => f.type === "all" || (f.type === "prod") === r.isProduction)
     .filter((r) => f.depts.length === 0 || f.depts.includes(r.deptCode))
-    .filter((r) => !q || r.deptName.toLowerCase().includes(q))
-    .sort((a, b) => b.costSen - a.costSen || a.deptName.localeCompare(b.deptName));
+    .filter((r) => !q || r.deptName.toLowerCase().includes(q));
+  // "Show all departments" follows desktop: every department, zero rows included, in desktop's sequence order (result.rows is built
+  // in that order). The compact default stays highest cost first. Totals are unchanged either way (a zero row adds nothing).
+  return showAll ? kept : kept.sort((a, b) => b.costSen - a.costSen || a.deptName.localeCompare(b.deptName));
 }
 
 export type DlTotals = { departments: number; hours: number; workers: number; costSen: number; laborSen: number; underSen: number; catTotalSen: number };

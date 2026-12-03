@@ -116,7 +116,8 @@ export default function DepartmentLaborSection() {
     });
   }, [st.ready, st.costDataOk, workers.value, entries.value, depts.value, holidays.value, versions.value, effSalary.value, payslips.value, docks.value, range.from, range.to, sheet.category, today]);
 
-  const rows = result ? visibleRows(result, filters) : [];
+  const [everyDept, setEveryDept] = useState(false);
+  const rows = result ? visibleRows(result, filters, everyDept) : [];
   const totals = totalsOf(rows);
   const shown = all ? rows : rows.slice(0, PREVIEW);
   const n = filterCount(filters);
@@ -237,6 +238,11 @@ export default function DepartmentLaborSection() {
             );
           })}
         </div>
+        {result ? (
+          <button type="button" onClick={() => setEveryDept((v) => !v)} aria-pressed={everyDept} style={{ width: "100%", height: 40, marginTop: 8, border: "none", background: "transparent", fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, color: "#6B5C32", cursor: "pointer" }}>
+            {everyDept ? "Show active departments only" : "Show all departments"}
+          </button>
+        ) : null}
         {result && rows.length > PREVIEW ? (
           <button type="button" onClick={() => setAll((v) => !v)} style={{ width: "100%", height: 42, marginTop: 10, border: "none", borderRadius: 12, background: "#FFFFFF", boxShadow: "0 1px 2px rgba(31,29,27,.05), 0 6px 16px -10px rgba(31,29,27,.18)", fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, color: "#6B5C32", cursor: "pointer" }}>
             {all ? "Show less" : `Show all ${rows.length}`}

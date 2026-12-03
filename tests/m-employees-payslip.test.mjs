@@ -143,7 +143,8 @@ test("wiring: a card pushes the payslip into the URL so Back keeps the month, se
   assert.match(list, /payId && open \? <PayslipPage/);
   assert.match(strip(src("payroll-model.ts")), /PAY_PARAMS = \["pm", "pq", "pst", "pdp", "pdd", "pay"\]/, "the payslip is dropped when you leave the tab");
   const page = strip(src("PayslipPage.tsx"));
-  assert.ok(!/Print/i.test(page), "no Print action");
+  assert.match(page, /printPayslip/, "Phase 5 (E-M7): the page has a Print payslip button");
+  assert.match(page, /aria-label="Print payslip"/);
   assert.match(page, /Net Pay/);
   assert.match(page, /OT Calculation/);
   assert.match(page, /Statutory Deductions/);

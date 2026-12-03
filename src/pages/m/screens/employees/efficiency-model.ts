@@ -32,6 +32,10 @@ export type EffEarned = { workerId: string; productionMinutes?: number };
 export type EffDept = { code: string; name?: string; shortName?: string; isProduction?: boolean; sequence?: number };
 
 /** Why a row has no personal efficiency (null when it has one, or when earned time as a whole is unavailable). */
+/** A flagged helper's scan-day figures from `/api/department-performance?view=summary` (desktop's `helperScanEff`, employees.tsx ~4066). */
+export type HelperScan = { pct: number; workingMin: number; earnedMin: number };
+export type HelperScanMap = ReadonlyMap<string, HelperScan>;
+
 export type NoEffReason = "helper" | "no-entries" | "no-production-hours" | null;
 
 export type EffChip = { label: string; hours: number; production: boolean };
@@ -49,6 +53,8 @@ export type EffRow = {
   eff: number | null;
   /** 1-based rank over the whole period's list; null = unranked. */
   rank: number | null;
+  /** Set for a helper who scanned: efficiency is over their scan days and they stay unranked. */
+  helperScan: HelperScan | null;
   reason: NoEffReason;
   chips: EffChip[];
 };
@@ -114,6 +120,8 @@ export function buildEfficiencyRows(input: {
   hours: readonly EffHours[];
   earned: readonly EffEarned[] | null;
   depts: readonly EffDept[];
+  /** Scan-day figures for helpers (owner rule 2026-11-18, as desktop). Omitted / null: helpers read "—" as before. */
+  helperScan?: HelperScanMap | null;
 }): EffRow[] {
   const { workers, hours, earned, depts } = input;
   const workerById = new Map(workers.map((w) => [w.id, w]));
@@ -142,12 +150,15 @@ export function buildEfficiencyRows(input: {
     }
     const days = Number(h?.daysWithEntries) || 0;
     const isHelper = Boolean(w?.isHelper ?? w?.is_helper);
+    // Desktop's order: no entries / no production hours first, then the helper rule.
+    const scan = isHelper && days > 0 && prodHours > 0 ? (input.helperScan?.get(id) ?? null) : null;
     let reason: NoEffReason = null;
-    if (isHelper) reason = "helper";
-    else if (days === 0) reason = "no-entries";
+    if (days === 0) reason = "no-entries";
     else if (prodHours <= 0) reason = "no-production-hours";
+    else if (isHelper && !scan) reason = "helper";
     const earnedMin = earned === null ? null : (earnedById.get(id) ?? 0);
-    const eff = reason === null && earnedMin !== null ? (earnedMin / (prodHours * 60)) * 100 : null;
+    // A helper who scanned shows efficiency over THOSE days (the server's figure, not the month's hours); everyone else as before.
+    const eff = scan ? scan.pct : reason === null && earnedMin !== null ? (earnedMin / (prodHours * 60)) * 100 : null;
 
     const chips: EffChip[] = [];
     for (const d of ordered) {
@@ -169,14 +180,16 @@ export function buildEfficiencyRows(input: {
       earnedMin,
       eff,
       rank: null,
+      helperScan: scan,
       reason,
       chips,
     });
   }
 
-  const ranked = rows.filter((r) => r.eff !== null).sort((a, b) => shown(b.eff as number) - shown(a.eff as number) || byEmpNo(a, b));
+  // Helpers are listed but never ranked (owner 2026-12-03): a helper at 3.7% on 540 clocked minutes must not land at the bottom of the board.
+  const ranked = rows.filter((r) => r.eff !== null && !r.helperScan).sort((a, b) => shown(b.eff as number) - shown(a.eff as number) || byEmpNo(a, b));
   ranked.forEach((r, i) => (r.rank = i + 1));
-  const unranked = rows.filter((r) => r.eff === null).sort(byEmpNo);
+  const unranked = rows.filter((r) => r.eff === null || r.helperScan).sort(byEmpNo);
   return [...ranked, ...unranked];
 }
 
@@ -189,6 +202,7 @@ export function filterEfficiencyRows(rows: readonly EffRow[], q: string): EffRow
 
 /** The grey line under an unranked card. */
 export function whyNoEfficiency(r: EffRow): string {
+  if (r.helperScan) return `Helper — efficiency on the days they scanned: ${Math.round(r.helperScan.earnedMin)} min earned on ${Math.round(r.helperScan.workingMin)} min clocked. Not ranked.`;
   if (r.reason === "helper") return "Helper — assists others, so no personal efficiency";
   if (r.reason === "no-entries") return "No working hours logged in this period";
   if (r.reason === "no-production-hours") return "All hours in non-production departments (Warehousing / Repair / Maintenance / Shortfall)";

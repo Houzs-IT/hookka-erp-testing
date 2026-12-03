@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-03**: mobile Phase 5 Employees (E-M2, E-M3, E-M5, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1) added (branch `feat/mobile-employees-phase5`, to `main`, not pushed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile fluid layout added (branch `fix/mobile-fluid-layout`, PR #1674 to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile SO number shows `companySOId` like desktop added (branch `fix/mobile-so-number-display`, PR #1673 to `main`, not merged, not deployed); nothing else re-checked.
@@ -344,6 +345,18 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile Phase 5 Employees parity (owner 2026-12-03 「approve single PR」, feat/mobile-employees-phase5)
+
+Ask: bring the phone Employees screens to desktop's business logic, in ONE PR, mobile only: E-M2, E-M3, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1, and E-M5 if the desktop calculation and endpoints can be reused safely. Notes: `docs/audits/mobile-qa/phase-5-*.md`.
+State: local branch from `upstream/main`, NOT committed or pushed (the owner reviews first). Production read-only throughout.
+1. 🔵 E-M3 Labor Cost payroll request gated on `payroll:read` like desktop (BUG-2026-12-03-723).
+2. 🔵 E-M2 Remove on approved adjustments, `attendance:update`, confirm sheet with desktop's text (BUG-2026-12-03-724).
+3. 🔵 E-M6 advance / penalty drift banners (BUG-2026-12-03-725). 4. 🔵 E-M7 Print payslip on the payslip page (stored: re-read with YTD; estimate: row in hand).
+5. 🔵 Public Holidays read-only card in Working Hours. 6. 🔵 Dept Labor "Show all departments" toggle, compact default kept. 7. 🔵 E-P1 "+N job-card only" worked out, desktop label untouched (BUG-2026-12-03-727).
+8. 🔵 E-M5 helper efficiency from desktop's endpoint, unranked (BUG-2026-12-03-726).
+9. 🟡 PENDING OWNER, not in this PR: E-M1 hours editing; OSC roster; the 200-row cap + desktop claim hours (BUG-2026-12-03-729); E-M4 KPI strip and reconciliation (desktop's own 389.94 / 432.51 / 6,606.31 / 6,667.39 disagree, investigate first).
+10. 🔴 SEPARATE, HIGH, backend: E-H1 salary in `GET /api/workers` (BUG-2026-12-03-728), owner decides who may see salary.
 
 ## 🔵 Mobile QA Batches 1–4 + the rest — Sales Orders and Delivery Orders fixes (owner 2026-12-01, fix/mobile-batch1-broken-buttons)
 
