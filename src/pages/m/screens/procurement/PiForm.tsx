@@ -16,6 +16,7 @@ import { useMemo, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
+import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
 import { money } from "../../config/helpers";
@@ -82,6 +83,9 @@ export function PiForm({
   const [sourcePoId, setSourcePoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // BUG-2026-12-01-708: one key per invoice attempt, held across a retry
+  // that got no answer, so a weak-signal retry cannot create a second PI.
+  const idem = useIdempotencyKey();
   const [importKind, setImportKind] = useState<"grn" | "po" | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addQ, setAddQ] = useState("");
@@ -172,7 +176,7 @@ export function PiForm({
       grnId: sourceGrnId,
       lines,
     });
-    const r = await send("/api/purchase-invoices", "POST", body);
+    const r = await idem.withKey((key) => send("/api/purchase-invoices", "POST", body, { "Idempotency-Key": key }));
     setBusy(false);
     if (!r.ok) {
       setError(r.error || "Failed to create invoice");

@@ -405,7 +405,9 @@ test("PI create body: DRAFT, no due date, grnId / purchaseOrderId only when set"
   assert.equal("dueDate" in b, false);
   assert.deepEqual([b.supplierInvoiceNo, b.supplierDoNo, b.grnId, b.purchaseOrderId], ["INV", null, "g1", "p1"]);
   assert.equal(b.items.length, 1);
-  assert.deepEqual([b.items[0].poId, b.items[0].grnItemId, b.items[0].lineType], ["p1", "gi", "STOCKED"]);
+  // BUG-2026-12-01-710: a line with no PO of its own is NOT stamped with the header PO (desktop: `l.poId ?? null`).
+  assert.deepEqual([b.items[0].poId, b.items[0].grnItemId, b.items[0].lineType], [null, "gi", "STOCKED"]);
+  assert.match(PI_CREATE, /poId: l\.poId \?\? null,\n\s*poItemId: l\.poItemId \?\? null,/);
   // The server sets the due date itself on create.
   assert.match(PI_API, /nextMonthDueDate/);
 });
@@ -513,4 +515,29 @@ test("detail screens are keyed by document id (tablet split view)", () => {
   assert.match(d, /<GrnDetail key=\{id\} id=\{id\} \/>/);
   assert.match(d, /<PiDetail key=\{id\} id=\{id\} \/>/);
   assert.match(d, /<PoDetail key=\{id\} id=\{id\} \/>/);
+});
+
+// BUG-2026-12-01-710: a hand-added line was stamped with the header PO, so the
+// server measured it against that PO's ceiling; PO-imported lines dropped the
+// PO line id, so the server guessed the line from the material code.
+test("BUG-710: PI lines say which PO line they bill; a hand-added line bills none", () => {
+  const p = { id: "p1", poNo: "PO-1", items: [
+    { id: "pl1", materialCode: "", materialName: "Foam", supplierSKU: "F1", quantity: 5, unitPriceSen: 100, unit: "PCS", availableQty: 5 },
+    { id: "pl2", materialCode: "", materialName: "Foam (2nd price)", supplierSKU: "F1", quantity: 3, unitPriceSen: 120, unit: "PCS", availableQty: 3 },
+  ] };
+  const imported = importLines("po", p, { pl1: 5, pl2: 3 });
+  assert.deepEqual(imported.map((l) => [l.poId, l.poItemId]), [["p1", "pl1"], ["p1", "pl2"]]);
+  assert.deepEqual(poDeepLinkLines(p).map((l) => l.poItemId), ["pl1", "pl2"]);
+  const manual = { materialCode: "TRANSPORT", materialName: "Lorry charge", supplierSku: "", qty: 1, unitPriceSen: 5000, grnItemId: null, poId: null };
+  const b = piCreateBody({
+    supplierId: "s1", supplierName: "Kain", invoiceDate: "2026-11-01", remarks: "", purchaseOrgCode: "HOOKKA",
+    supplierInvoiceNo: "", supplierDoNo: "", purchaseOrderId: "p1", grnId: null, lines: [...imported, manual],
+  });
+  assert.equal(b.purchaseOrderId, "p1", "the header still names the PO");
+  assert.deepEqual(b.items.map((i) => [i.poId, i.poItemId]), [["p1", "pl1"], ["p1", "pl2"], [null, null]]);
+  // No uom: a uom without poQty would make the server's ceiling count the line as 0.
+  assert.ok(b.items.every((i) => !("uom" in i)));
+  // Two blank-code lines from the same PO are two lines, not one.
+  const merged = mergeImport([imported[0]], [imported[1]], { source: "po", hasGrnSource: false, prevRemarks: "x", docLabel: "PO-1" });
+  assert.equal(merged.lines.length, 2);
 });

@@ -27,7 +27,7 @@ import { useDebounced } from "../../lib/use-debounced";
 import { SEGMENT_WRAP } from "../../lib/control-styles";
 import { fmtDate, fmtShort } from "../../lib/do-mobile";
 import {
-  CHIPS, SECTIONS, bulkSubmitEligible, chipMatches, dateOnly, grnIsFull, lowStockRms, matchesQuery, n, piPastDue,
+  CHIPS, SECTIONS, bulkSubmitEligible, chipMatches, dateOnly, grnIsFull, lowStockRms, matchesQuery, n, piListGrn, piPastDue,
   DATE_RANGES, cleanDateField, cleanDateRange, dateFilterActive, deliveredIdsOf, poMatchesFilters, poOutstandingLabel, poOverdueFlag, poSummary, poSupplierKey, poSupplierOptions, rows, s, statusOf, todayIso, visibleSections,
   type RawRow, type Section,
 } from "../../lib/procurement-mobile";
@@ -275,7 +275,7 @@ export function ProcurementScreen() {
     }
     const st = statusOf("pi", s(r, "status"));
     const past = piPastDue(r, today);
-    const grn = grnById.get(s(r, "grnId"));
+    const grn = piListGrn(r, grnById);
     const ref = grn ? s(grn, "grnNumber") : s(r, "poRef") || "No GRN";
     return (
       <DocCard

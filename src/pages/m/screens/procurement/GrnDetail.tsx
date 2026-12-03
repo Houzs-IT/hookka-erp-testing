@@ -20,7 +20,7 @@ import { money } from "../../config/helpers";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { fmtDate } from "../../lib/do-mobile";
 import {
-  ARRIVAL_LABEL, GRN_ACTION_PERMS, GRN_FLOW, GRN_POST_NEEDS_ARRIVAL, QC_LABEL, arrivalOf, dateOnly, flowSteps, grnActions, grnCancelLines,
+  ARRIVAL_LABEL, GRN_ACTION_PERMS, GRN_FLOW, GRN_POST_NEEDS_ARRIVAL, QC_LABEL, arrivalOf, dateOnly, flowSteps, grnActions, grnCancelLines, grnFullyInvoiced, grnLinkedInvoices, grnPartlyInvoiced,
   landedCost, n, rows, s, statusOf,
   type GrnActionKey, type RawRow,
 } from "../../lib/procurement-mobile";
@@ -48,7 +48,9 @@ export function GrnDetail({ id }: { id: string }) {
   const { hasPermission } = usePermissions();
   const allowed = (k: GrnActionKey) => GRN_ACTION_PERMS[k].every(([r, a]) => hasPermission(r, a));
   const piList = useCachedJson<{ data?: RawRow[] }>(g && hasPermission("purchase-invoices", "read") ? "/api/purchase-invoices" : null);
-  const invoices = rows(piList.data?.data).filter((p) => s(p, "grnId") === id && s(p, "status") !== "CANCELLED");
+  // BUG-2026-12-01-711: invoices raised from this receipt, the one whose auto
+  // stock-in made it, and (as context) the others on the same PO.
+  const invoices = g ? grnLinkedInvoices(g, rows(piList.data?.data)) : [];
 
   const toast = useMobileToast();
   const confirmSheet = useConfirmSheet();
@@ -272,8 +274,11 @@ export function GrnDetail({ id }: { id: string }) {
                     : { label: "Purchase Order", doc: "None", sub: "Received without a PO", state: "pending" },
                   { label: "Goods Receipt", doc: s(g, "grnNumber"), sub: "This receipt", state: "current" },
                   ...(invoices.length
-                    ? invoices.map<ChainNode>((p) => ({ label: "Purchase Invoice", doc: s(p, "piNo"), sub: statusOf("pi", s(p, "status")).label, state: "linked", onClick: () => open(s(p, "id")) }))
-                    : [{ label: "Purchase Invoice", doc: "Not created", sub: status === "POSTED" ? "Create from this GRN" : "Created once posted", state: "pending" as const }]),
+                    ? invoices.map<ChainNode>(({ pi: p, via }) => ({ label: via === "grn" ? "Purchase Invoice" : "Invoice on this PO", doc: s(p, "piNo"), sub: statusOf("pi", s(p, "status")).label, state: "linked", onClick: () => open(s(p, "id")) }))
+                    : []),
+                  ...(grnFullyInvoiced(g)
+                    ? []
+                    : [{ label: "Purchase Invoice", doc: grnPartlyInvoiced(g) ? "Partly invoiced" : "Not created", sub: status === "POSTED" ? (grnPartlyInvoiced(g) ? "Invoice the remaining qty" : "Create from this GRN") : "Created once posted", state: "pending" as const }]),
                 ];
                 return (
                   <ol style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>

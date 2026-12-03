@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   docsOfRow, pickSupplierFromName, makeBindingResolver, buildPiCard, changeSupplier, pickMaterial, relinkToPos, applyPoPriceFill, materialOptions,
-  lineTaxesSen, cardTotals, piBlockers, piDraftBody, correctedExtraction, isFutureInvoiceDate, matchTierHint, poOrderedFor, blankLine,
+  lineTaxesSen, cardTotals, piBlockers, piCurrency, piDraftBody, correctedExtraction, isFutureInvoiceDate, matchTierHint, poOrderedFor, blankLine,
 } from "../src/pages/m/lib/scan-pi.ts";
 import { aliasKey } from "../src/lib/party-alias-client.ts";
 
@@ -313,4 +313,38 @@ test("the PI detail page links the stored source document inline", () => {
   const s = src("screens/procurement/PiDetail.tsx");
   assert.match(s, /label: "Source document"/);
   assert.ok(s.includes("/api/files/${encodeURIComponent(d.id)}/download?inline=1"));
+});
+
+// BUG-2026-12-01-709: a scanned USD invoice was sent with no currency, so the
+// server booked USD 45.50 as RM 45.50. The card now carries the rate, a
+// foreign document cannot be created without one, and the body sends both.
+test("BUG-709: a foreign-currency scan needs a rate, and the body sends currency + fxRate", () => {
+  const usd = buildPiCard({ ...DOC, currency: "usd" }, ctx());
+  usd.lines[1] = { ...usd.lines[1], materialCode: "FOAM-32-2" };
+  const when = Date.parse("2026-11-04T00:00:00Z");
+  assert.deepEqual(piCurrency(usd), { code: "USD", foreign: true });
+  assert.ok(piBlockers(usd, ctx(), when).some((m) => /USD — enter the exchange rate/.test(m)), "no rate → blocked");
+  assert.ok(piBlockers({ ...usd, fxRate: "0" }, ctx(), when).some((m) => /exchange rate/.test(m)), "zero rate → blocked");
+  const rated = { ...usd, fxRate: "4.45" };
+  assert.deepEqual(piBlockers(rated, ctx(), when), []);
+  const body = piDraftBody(rated, ctx(), "inv.pdf", null);
+  assert.equal(body.currency, "USD");
+  assert.equal(body.fxRate, 4.45);
+  // The line prices stay in the document's currency — the server converts.
+  assert.equal(body.items[0].unitPriceSen, 4550);
+});
+
+test("BUG-709: RM, MYR and an unread currency are home currency — no rate asked", () => {
+  for (const cur of ["MYR", "RM", "", null]) {
+    const c = buildPiCard({ ...DOC, currency: cur }, ctx());
+    assert.equal(piCurrency(c).foreign, false, String(cur));
+    assert.ok(!piBlockers(c, ctx()).some((m) => /exchange rate/.test(m)), String(cur));
+    assert.equal(piDraftBody(c, ctx(), "x.pdf", null).currency, "MYR");
+  }
+});
+
+test("BUG-709: the server converts a foreign PI with the rate the scan now sends", () => {
+  const api = _rf(new URL("../src/api/routes/purchase-invoices.ts", import.meta.url), "utf8");
+  assert.match(api, /const currency = String\(body\.currency \|\| "MYR"\)\.toUpperCase\(\);/);
+  assert.match(api, /const fxRate = Number\(body\.fxRate\) \|\| 0;/);
 });
