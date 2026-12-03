@@ -117,6 +117,8 @@ export type PiCard = {
   discountRm: string;
   docType: string;
   currency: string;
+  /** MYR per 1 unit of `currency` — only asked for a foreign document (BUG-2026-12-01-709). */
+  fxRate: string;
   /** Printed footer figures, for the reconciliation line. */
   docTotalRm: number | null;
   docTaxRm: number | null;
@@ -350,6 +352,7 @@ export function buildPiCard(ex: SupplierDoc, ctx: PiContext, opts: { defaultSupp
     discountRm: rmStr(Math.max(0, num(ex.discount)) + (ex.lines ?? []).reduce((s, l) => s + Math.max(0, num(l.discount)), 0)),
     docType: str(ex.docType),
     currency: str(ex.currency),
+    fxRate: "",
     docTotalRm: ex.total == null ? null : num(ex.total),
     docTaxRm: ex.tax == null ? null : num(ex.tax),
     lines: filled,
@@ -470,6 +473,18 @@ export function cardTotals(card: PiCard): { subtotalSen: number; discountSen: nu
   return { subtotalSen, discountSen, taxSen, totalSen: subtotalSen - discountSen + taxSen };
 }
 
+/**
+ * BUG-2026-12-01-709: the document's currency, normalised. "RM" and an empty
+ * read are MYR. A foreign invoice must carry its rate to the server, which
+ * converts every amount to MYR at that rate — sent without one it used to be
+ * booked as if the foreign figures were ringgit.
+ */
+export function piCurrency(card: Pick<PiCard, "currency">): { code: string; foreign: boolean } {
+  const raw = (card.currency || "").trim().toUpperCase();
+  const code = raw === "" || raw === "RM" ? "MYR" : raw;
+  return { code, foreign: code !== "MYR" };
+}
+
 // ---- gates and the request ------------------------------------------------------------------------------------------
 /** What stops "Create": the same rules as the desktop wizard and the server. */
 export function piBlockers(card: PiCard, ctx: PiContext, now = Date.now()): string[] {
@@ -483,6 +498,8 @@ export function piBlockers(card: PiCard, ctx: PiContext, now = Date.now()): stri
     const u = piLineUnit(l, ctx);
     if (u.missingPoQty) out.push(`${l.materialCode || "A line"} is billed in ${u.uom} — enter how many ${u.poUnit} of the PO it covers (more than 0).`);
   }
+  const cur = piCurrency(card);
+  if (cur.foreign && !(num(card.fxRate) > 0)) out.push(`The document is in ${cur.code} — enter the exchange rate (MYR per 1 ${cur.code}).`);
   if (isFutureInvoiceDate(card.invoiceDate, now)) out.push(`Invoice date ${card.invoiceDate} is in the future — check the supplier's invoice.`);
   return out;
 }
@@ -502,6 +519,9 @@ export function piDraftBody(card: PiCard, ctx: PiContext, fileName: string, sour
     purchaseOrgCode: card.purchaseOrgCode,
     supplierInvoiceNo: card.supplierInvoiceNo.trim() || null,
     supplierDoNo: card.supplierDoNo.trim() || null,
+    // BUG-2026-12-01-709: the figures below are in the document's currency;
+    // the server converts them to MYR at this rate.
+    ...((cur) => (cur.foreign ? { currency: cur.code, fxRate: num(card.fxRate) } : { currency: "MYR" }))(piCurrency(card)),
     items: kept.lines.map((l, i) => ({
       materialCode: l.materialCode.trim() || null,
       materialName: (l.materialName || l.description).trim(),

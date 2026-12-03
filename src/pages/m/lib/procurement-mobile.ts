@@ -811,7 +811,67 @@ export function grnActions(g: RawRow): GrnActions {
   if (!cancelled) menu.push("CANCEL");
   if (cancelled) return { primary: null, postBlocked: false, menu };
   if (st !== "POSTED") return { primary: "POST", postBlocked: arrivalOf(g) !== "ARRIVED", menu };
+  // BUG-2026-12-01-711: nothing left to bill on THIS receipt → no Create
+  // Invoice (it invited a duplicate). Judged per receipt, from its own lines,
+  // so a fully billed receipt never hides the button on another receipt of
+  // the same PO.
+  if (grnFullyInvoiced(g)) return { primary: null, postBlocked: false, menu };
   return { primary: "CREATE_INVOICE", postBlocked: false, menu };
+}
+
+/**
+ * BUG-2026-12-01-711: every accepted line of this receipt is billed
+ * (invoicedQty ≥ acceptedQty). A receipt with nothing accepted is not
+ * "fully invoiced" — there is nothing to judge.
+ */
+export function grnFullyInvoiced(g: RawRow): boolean {
+  const lines = rows(g.items).filter((it) => n(it, "acceptedQty") > 0);
+  return lines.length > 0 && lines.every((it) => n(it, "invoicedQty", "invoiced_qty") >= n(it, "acceptedQty"));
+}
+/** Some, not all, of this receipt is billed. */
+export function grnPartlyInvoiced(g: RawRow): boolean {
+  return !grnFullyInvoiced(g) && rows(g.items).some((it) => n(it, "invoicedQty", "invoiced_qty") > 0);
+}
+
+/** The id of the GRN a purchase invoice's auto stock-in makes (api/lib/pi-auto-grn.ts autoGrnIdForPi). */
+export const autoGrnIdForPi = (piId: string): string => `grn-pi-${piId}`;
+
+/**
+ * BUG-2026-12-01-711 (list card): the GRN an invoice card names. The card
+ * looked up only the header `grnId`, which an invoice's own auto stock-in
+ * never sets — so PI-2611-154's card said "No GRN" though it made
+ * GRN-2611-039. Header link first, else the invoice's auto stock-in GRN
+ * (unless that was cancelled). Lines billed against other GRNs are on the
+ * detail page (server linkedGRNs); the list has no line data.
+ */
+export function piListGrn(pi: RawRow, grnById: Map<string, RawRow>): RawRow | null {
+  const hdr = grnById.get(s(pi, "grnId", "grn_id"));
+  if (hdr) return hdr;
+  const auto = grnById.get(autoGrnIdForPi(s(pi, "id")));
+  return auto && s(auto, "status") !== "CANCELLED" ? auto : null;
+}
+
+/**
+ * BUG-2026-12-01-711: which invoices belong on a GRN's lineage. Mobile used
+ * to match only `pi.grnId === grn.id`, but grn_id is set only when the PI is
+ * raised FROM a GRN — a GRN the invoice created (auto stock-in,
+ * "grn-pi-<piId>") never matched, so every such receipt said "Not created".
+ *   • "grn"  — raised from this receipt, or this receipt is its auto stock-in;
+ *   • "po"   — another invoice on the same PO (desktop grn-detail.tsx's rule),
+ *              shown as context, never as "this receipt is billed".
+ * Cancelled / void invoices are left out.
+ */
+export function grnLinkedInvoices(grn: RawRow, invoices: RawRow[]): Array<{ pi: RawRow; via: "grn" | "po" }> {
+  const id = s(grn, "id");
+  const poId = s(grn, "poId", "po_id");
+  const out: Array<{ pi: RawRow; via: "grn" | "po" }> = [];
+  for (const p of invoices) {
+    const st = s(p, "status");
+    if (st === "CANCELLED" || st === "VOID") continue;
+    if ((id && s(p, "grnId", "grn_id") === id) || (id && autoGrnIdForPi(s(p, "id")) === id)) out.push({ pi: p, via: "grn" });
+    else if (poId && s(p, "purchaseOrderId", "purchase_order_id") === poId) out.push({ pi: p, via: "po" });
+  }
+  return out;
 }
 export const GRN_ACTION_PERMS: Record<GrnActionKey, [string, string][]> = {
   POST: [["grn", "update"]],
@@ -912,6 +972,12 @@ export type PiLine = {
   unitPriceSen: number;
   grnItemId: string | null;
   poId: string | null;
+  /**
+   * The PO LINE this bills (BUG-2026-12-01-710) — as desktop pi/create.tsx
+   * sends it, so the server's per-line ceiling and the auto stock-in do not
+   * have to guess the line from a material code two lines may share.
+   */
+  poItemId?: string | null;
   /** Client-only React key (lineUid); not part of any request body. */
   uid?: string;
   /** Import ceiling (availableQty), when the line came from a GRN / PO. */
@@ -981,6 +1047,7 @@ export function importLines(source: "grn" | "po", doc: RawRow, qty: Record<strin
             unitPriceSen: n(l, "unitPriceSen"),
             grnItemId: null,
             poId: s(doc, "id"),
+            poItemId: s(l, "id") || null,
             max: n(l, "availableQty"),
           },
     );
@@ -997,6 +1064,7 @@ export function poDeepLinkLines(po: RawRow): PiLine[] {
     unitPriceSen: n(it, "unitPriceSen"),
     grnItemId: null,
     poId: s(po, "id"),
+    poItemId: s(it, "id") || null,
   }));
 }
 /** pi/create.tsx ?grnId= deep-link (GRN "Create Invoice"): lines with something left to invoice. */
@@ -1030,9 +1098,11 @@ export function mergeImport(
   const append = kept.length > 0 && opts.source === "po" && !opts.hasGrnSource;
   const label = opts.source === "grn" ? `From GRN ${opts.docLabel}` : `Created from PO ${opts.docLabel}`;
   if (!append) return { lines: incoming, remarks: label, appended: false };
-  const seen = new Set(kept.map((l) => `${l.poId ?? ""}:${l.materialCode}`));
+  // Keyed by the PO LINE when known (desktop's lineKey): two blank-code lines are not one line.
+  const key = (l: PiLine) => (l.poItemId ? `item:${l.poItemId}` : `${l.poId ?? ""}:${l.materialCode}`);
+  const seen = new Set(kept.map(key));
   return {
-    lines: [...kept, ...incoming.filter((l) => !seen.has(`${l.poId ?? ""}:${l.materialCode}`))],
+    lines: [...kept, ...incoming.filter((l) => !seen.has(key(l)))],
     remarks: opts.prevRemarks ? `${opts.prevRemarks} + PO ${opts.docLabel}` : label,
     appended: true,
   };
@@ -1071,7 +1141,14 @@ export function piCreateBody(h: {
       discountSen: 0,
       lineType: "STOCKED",
       grnItemId: l.grnItemId ?? null,
-      poId: l.poId ?? h.purchaseOrderId ?? null,
+      // BUG-2026-12-01-710: only a line that really came off a PO says so
+      // (desktop sends `l.poId ?? null`). Stamping the header PO on a
+      // hand-added line made the server measure it against that PO's
+      // ceiling — a valid extra line was refused, or ate the PO's room.
+      poId: l.poId ?? null,
+      poItemId: l.poItemId ?? null,
+      // No `uom`: mobile cannot bill in another unit, and a uom without its
+      // poQty would make the server's ceiling count this line as 0 (HK-0149).
     })),
   };
   if (h.purchaseOrderId) body.purchaseOrderId = h.purchaseOrderId;

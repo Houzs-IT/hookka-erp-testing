@@ -25,6 +25,7 @@ import {
   type GrnPoLineOutcome,
 } from "../lib/grn-po-line-link";
 import { ensureGrnItemPoRef, GRN_OF_PO_SQL } from "./grn";
+import { pairThreeWay, threeWaySummary } from "../lib/three-way-pairing";
 
 const app = new Hono<Env>();
 
@@ -244,12 +245,12 @@ app.get("/", async (c) => {
 //     }
 //   }
 //
-// Material aggregation key: materialCode (falls back to materialName when
-// missing). One PO line per material — historical PO imports don't always
-// dedupe, so we sum within material.
+// One row per PO line — see src/api/lib/three-way-pairing.ts for how the
+// receipt and invoice lines pair to it (BUG-2026-12-01-712).
 // ---------------------------------------------------------------------------
 type PoLineRow = {
   id: string;
+  materialCode: string | null;
   materialCategory: string | null;
   materialName: string | null;
   supplierSKU: string | null;
@@ -260,6 +261,9 @@ type PoLineRow = {
 };
 
 type GrnLineRow = {
+  id: string | number | null;
+  poItemId: string | null;
+  poItemIndex: number | null;
   materialCode: string | null;
   materialName: string | null;
   receivedQty: number;
@@ -274,32 +278,9 @@ type PiLineRow = {
   unitPriceSen: number;
   lineTotalSen: number;
   lineType: string | null;
+  poItemId: string | null;
+  grnItemId: string | null;
 };
-
-type LineAgg = {
-  materialCode: string;
-  materialName: string;
-  materialCategory: string;
-  unit: string;
-  poQty: number;
-  grnQty: number;
-  piQty: number;
-  poLineSen: number;
-  grnLineSen: number;
-  piLineSen: number;
-  poUnitPriceSen: number;
-  grnUnitPriceSen: number;
-  piUnitPriceSen: number;
-};
-
-function deriveMatCode(name: string | null, fallback: string | null): string {
-  // PO line items store "RM-CODE - description" in materialName. Split on
-  // " - " to recover the code.
-  if (fallback && fallback.trim().length > 0) return fallback.trim();
-  if (!name) return "";
-  const idx = name.indexOf(" - ");
-  return idx > 0 ? name.slice(0, idx).trim() : name.trim();
-}
 
 app.get("/by-po/:poId", async (c) => {
   const denied = await requirePermission(c, "three-way-match", "read");
@@ -324,13 +305,17 @@ app.get("/by-po/:poId", async (c) => {
     return c.json({ success: false, error: "Purchase order not found" }, 404);
   }
 
-  const [poItemsRes, grnsRes, pisRes] = await Promise.all([
+  // BUG-2026-12-01-712: one row per PO LINE, paired by id first
+  // (src/api/lib/three-way-pairing.ts). The PO lines come in PO_ITEMS_ORDER,
+  // the order a legacy GRN `poItemIndex` was taken in.
+  await ensurePoItemLineNo(c.var.DB);
+  const [poItemsRes, grnsRes] = await Promise.all([
     c.var.DB.prepare(
-      `SELECT id, materialCategory, materialName, supplierSKU, quantity,
+      `SELECT id, material_code AS "materialCode", materialCategory, materialName, supplierSKU, quantity,
               unitPriceSen, totalSen, unit
        FROM purchase_order_items
        WHERE purchaseOrderId = ?
-       ORDER BY id`,
+       ${PO_ITEMS_ORDER}`,
     )
       .bind(poId)
       .all<PoLineRow>(),
@@ -341,24 +326,18 @@ app.get("/by-po/:poId", async (c) => {
         .bind(poId, poId)
         .all<{ id: string }>(),
     ),
-    c.var.DB.prepare(
-      `SELECT id FROM purchase_invoices WHERE purchaseOrderId = ?`,
-    )
-      .bind(poId)
-      .all<{ id: string }>(),
   ]);
 
   const grnIds = (grnsRes.results ?? []).map((g) => g.id);
-  const piIds = (pisRes.results ?? []).map((p) => p.id);
 
   let grnLines: GrnLineRow[] = [];
-  let piLines: PiLineRow[] = [];
   if (grnIds.length > 0) {
     const ph = grnIds.map(() => "?").join(",");
     // A multi-PO receipt also holds other POs' lines: keep this PO's lines,
     // plus legacy lines with no po_id on a GRN whose header names this PO.
     const gRes = await c.var.DB.prepare(
-      `SELECT gi.materialCode, gi.materialName, gi.receivedQty, gi.acceptedQty, gi.unitPrice
+      `SELECT gi.id, gi.po_item_id AS "poItemId", gi.poItemIndex, gi.materialCode, gi.materialName,
+              gi.receivedQty, gi.acceptedQty, gi.unitPrice
        FROM grn_items gi JOIN grns g ON g.id = gi.grnId
        WHERE gi.grnId IN (${ph})
          AND (gi.po_id = ? OR (COALESCE(gi.po_id, '') = '' AND g.poId = ?))`,
@@ -367,154 +346,49 @@ app.get("/by-po/:poId", async (c) => {
       .all<GrnLineRow>();
     grnLines = gRes.results ?? [];
   }
-  if (piIds.length > 0) {
-    const ph = piIds.map(() => "?").join(",");
-    // purchase_invoice_items uses snake_case columns natively (pi_id,
-    // line_type, etc.) — see purchase-invoices.ts loadItemsForPI for the
-    // same pattern. Aliasing back to camelCase so the row-typed handler
-    // doesn't have to dual-key.
-    const pRes = await c.var.DB.prepare(
-      `SELECT material_code AS "materialCode",
-              material_name AS "materialName",
-              qty,
-              unit_price_sen AS "unitPriceSen",
-              line_total_sen AS "lineTotalSen",
-              line_type AS "lineType"
-       FROM purchase_invoice_items
-       WHERE pi_id IN (${ph})`,
-    )
-      .bind(...piIds)
-      .all<PiLineRow>();
-    // Only STOCKED lines compare against PO/GRN qty. FEE/TAX/REBATE/etc.
-    // are excluded — they have no PO match and would distort variance.
-    piLines = (pRes.results ?? []).filter(
-      (l) => (l.lineType ?? "STOCKED") === "STOCKED",
-    );
-  }
+  // Invoice lines that bill THIS PO: by the line's own po_id, else its
+  // header's — the same ownership rule as the PI ceiling (checkPoRemaining),
+  // so a multi-PO invoice counts here only for its lines on this PO.
+  // Invoice status is NOT filtered, exactly as before this branch (cancelled
+  // invoices still count — flagged for owner review, not changed here).
+  // purchase_invoice_items is snake_case natively; aliased back to camelCase.
+  const pRes = await c.var.DB.prepare(
+    `SELECT pii.material_code AS "materialCode",
+            pii.material_name AS "materialName",
+            pii.qty,
+            pii.unit_price_sen AS "unitPriceSen",
+            pii.line_total_sen AS "lineTotalSen",
+            pii.line_type AS "lineType",
+            pii.po_item_id AS "poItemId",
+            pii.grn_item_id AS "grnItemId"
+     FROM purchase_invoice_items pii
+     JOIN purchase_invoices pi ON pi.id = pii.pi_id
+     WHERE COALESCE(NULLIF(pii.po_id, ''), pi.purchaseOrderId) = ?`,
+  )
+    .bind(poId)
+    .all<PiLineRow>();
+  // Only STOCKED lines compare against PO/GRN qty. FEE/TAX/REBATE/etc.
+  // are excluded — they have no PO match and would distort variance.
+  const piLines = (pRes.results ?? []).filter(
+    (l) => (l.lineType ?? "STOCKED") === "STOCKED",
+  );
 
-  // Aggregate per material code
-  const agg = new Map<string, LineAgg>();
-  const ensure = (key: string): LineAgg => {
-    let v = agg.get(key);
-    if (!v) {
-      v = {
-        materialCode: key,
-        materialName: "",
-        materialCategory: "",
-        unit: "",
-        poQty: 0,
-        grnQty: 0,
-        piQty: 0,
-        poLineSen: 0,
-        grnLineSen: 0,
-        piLineSen: 0,
-        poUnitPriceSen: 0,
-        grnUnitPriceSen: 0,
-        piUnitPriceSen: 0,
-      };
-      agg.set(key, v);
-    }
-    return v;
-  };
-
-  for (const it of poItemsRes.results ?? []) {
-    const code = deriveMatCode(it.materialName, it.supplierSKU);
-    if (!code) continue;
-    const a = ensure(code);
-    if (!a.materialName) a.materialName = it.materialName ?? code;
-    if (!a.materialCategory) a.materialCategory = it.materialCategory ?? "";
-    if (!a.unit) a.unit = it.unit ?? "";
-    a.poQty += it.quantity;
-    a.poLineSen += it.totalSen;
-    if (a.poUnitPriceSen === 0) a.poUnitPriceSen = it.unitPriceSen;
-  }
-
-  for (const gl of grnLines) {
-    const code = deriveMatCode(gl.materialName, gl.materialCode);
-    if (!code) continue;
-    const a = ensure(code);
-    if (!a.materialName) a.materialName = gl.materialName ?? code;
-    a.grnQty += gl.acceptedQty;
-    a.grnLineSen += gl.acceptedQty * gl.unitPrice;
-    if (a.grnUnitPriceSen === 0) a.grnUnitPriceSen = gl.unitPrice;
-  }
-
-  for (const pl of piLines) {
-    const code = deriveMatCode(pl.materialName, pl.materialCode);
-    if (!code) continue;
-    const a = ensure(code);
-    if (!a.materialName) a.materialName = pl.materialName ?? code;
-    a.piQty += pl.qty;
-    a.piLineSen += pl.lineTotalSen;
-    if (a.piUnitPriceSen === 0) a.piUnitPriceSen = pl.unitPriceSen;
-  }
-
-  const QTY_TOL = 1e-6;
-  const FABRIC_TOL_PCT = 2;
-
-  const lines = Array.from(agg.values()).map((a) => {
-    const qtyVarianceVsPo = a.grnQty - a.poQty;
-    const piVsPoQtyVariance = a.piQty - a.poQty;
-    const senVarianceVsPo = a.grnLineSen - a.poLineSen;
-    const piVsPoSenVariance = a.piLineSen - a.poLineSen;
-
-    const isFabric =
-      a.materialCategory.toUpperCase().includes("FABR") ||
-      a.materialCategory.toUpperCase() === "FABRIC";
-    const fabricVariancePct =
-      isFabric && a.poQty > 0
-        ? Math.round(((a.grnQty - a.poQty) / a.poQty) * 10000) / 100
-        : null;
-    const fabricFlagged =
-      fabricVariancePct !== null && Math.abs(fabricVariancePct) > FABRIC_TOL_PCT;
-
-    const piMatched =
-      a.piQty === 0
-        ? true
-        : Math.abs(piVsPoQtyVariance) < QTY_TOL && piVsPoSenVariance === 0;
-    const grnMatched =
-      a.grnQty === 0
-        ? true
-        : Math.abs(qtyVarianceVsPo) < QTY_TOL && senVarianceVsPo === 0;
-    const status = grnMatched && piMatched ? "MATCH" : "VARIANCE";
-
-    return {
-      materialCode: a.materialCode,
-      materialName: a.materialName,
-      materialCategory: a.materialCategory,
-      unit: a.unit,
-      poQty: a.poQty,
-      grnQty: a.grnQty,
-      piQty: a.piQty,
-      poUnitPriceSen: a.poUnitPriceSen,
-      grnUnitPriceSen: a.grnUnitPriceSen,
-      piUnitPriceSen: a.piUnitPriceSen,
-      poLineSen: a.poLineSen,
-      grnLineSen: a.grnLineSen,
-      piLineSen: a.piLineSen,
-      qtyVarianceVsPo,
-      piVsPoQtyVariance,
-      senVarianceVsPo,
-      piVsPoSenVariance,
-      fabricVariancePct,
-      fabricFlagged,
-      status,
-    };
-  });
-
-  // Per-supplier summary footer
-  let overBilledSen = 0;
-  let underDeliveredSen = 0;
-  let poTotalSen = 0;
-  let grnTotalSen = 0;
-  let piTotalSen = 0;
-  for (const l of lines) {
-    poTotalSen += l.poLineSen;
-    grnTotalSen += l.grnLineSen;
-    piTotalSen += l.piLineSen;
-    if (l.piLineSen > l.poLineSen) overBilledSen += l.piLineSen - l.poLineSen;
-    if (l.grnLineSen < l.poLineSen) underDeliveredSen += l.poLineSen - l.grnLineSen;
-  }
+  const lines = pairThreeWay(
+    (poItemsRes.results ?? []).map((it) => ({ ...it, id: String(it.id) })),
+    grnLines.map((g) => ({
+      ...g,
+      id: g.id == null ? null : String(g.id),
+      acceptedQty: Number(g.acceptedQty) || 0,
+      unitPrice: Number(g.unitPrice) || 0,
+    })),
+    piLines.map((l) => ({
+      ...l,
+      qty: Number(l.qty) || 0,
+      unitPriceSen: Number(l.unitPriceSen) || 0,
+      lineTotalSen: Number(l.lineTotalSen) || 0,
+    })),
+  );
+  const { poTotalSen, grnTotalSen, piTotalSen, overBilledSen, underDeliveredSen } = threeWaySummary(lines);
 
   return c.json({
     success: true,
@@ -524,7 +398,7 @@ app.get("/by-po/:poId", async (c) => {
       supplierId: po.supplierId ?? "",
       supplierName: po.supplierName ?? "",
       hasGRN: grnIds.length > 0,
-      hasPI: piIds.length > 0,
+      hasPI: piLines.length > 0,
       lines,
       summary: {
         poTotalSen,

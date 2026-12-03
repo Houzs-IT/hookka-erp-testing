@@ -114,7 +114,7 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `buildPiApprovalLegs` | `src/lib/pi-posting.ts:35` | PI AP GL legs on CONFIRMED (DR mapped buckets · CR 400-0000) |
 | `isPiEditable` / `checkGrnLineQtyEdit` | `src/lib/purchase-edit-rules.ts:34 / 135` | Shared FE+BE edit gates |
 | `checkConvertAvailability` / `clampDecrement` | `src/lib/convert-chain.ts:81 / 138` | Line-level 409 guard + floor |
-| `app.get("/by-po/:poId")` | `src/api/routes/three-way-match.ts:303` | PO-scoped variance read |
+| `app.get("/by-po/:poId")` | `src/api/routes/three-way-match.ts:285` | PO-scoped variance read |
 | `app.post("/")` / `/knock-off` / `/un-knock` | `src/api/routes/supplier-payments.ts:161 / 698 / 859` | Pay PIs, apply/reverse advance |
 | `buildSupplierPaymentCreate` | `src/api/routes/supplier-payments.ts:485` | THE builder (rows + PI bumps + GL) shared by POST / and the Payment Vouchers AP road (2026-09-22) |
 | `buildSupplierPaymentLifecycle` | `src/api/routes/supplier-payments.ts:953` | Void/delete/unvoid shared core (exported — the AP voucher's cancel delegates here) |

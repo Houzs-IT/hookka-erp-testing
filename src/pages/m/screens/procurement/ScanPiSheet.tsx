@@ -23,7 +23,7 @@ import { FOLLOW_ORDER, failedKeys, hasOpenFollowUps, runFollowUps } from "../../
 import { DOC_FOLLOW_LABEL, loadDocs, newDocRecord, saveDocs, sameScanDoc, upsertDoc, type DocRecord } from "../../lib/scan-doc-recovery";
 import {
   blankLine, buildPiCard, cardTotals, changeSupplier, correctedExtraction, docsOfRow, isFutureInvoiceDate, matchTierHint, materialOptions, openPosFor, pickMaterial,
-  piBlockers, piDraftBody, piLineUnit, poOrderedFor, relinkToPos, todayIso, type PiCard, type PiCardLine, type PiContext, type SupplierDoc,
+  piBlockers, piCurrency, piDraftBody, piLineUnit, poOrderedFor, relinkToPos, todayIso, type PiCard, type PiCardLine, type PiContext, type SupplierDoc,
 } from "../../lib/scan-pi";
 import { fetchVariantsConfig } from "@/lib/kv-config";
 import { ALL_RM_UOMS, rmUnitsFrom } from "@/lib/material-variants";
@@ -430,7 +430,7 @@ export function ScanPiSheet({ open, onClose }: { open: boolean; onClose: () => v
 
           {[
             c.docType === "DELIVERY_NOTE" ? "This looks like a delivery note, not an invoice. Use Goods Receipt for the goods; continue here only if it really is the supplier's invoice." : "",
-            c.currency && !["MYR", "RM"].includes(c.currency.toUpperCase()) ? `The document is in ${c.currency}. Mobile invoices are saved in MYR — enter a foreign-currency invoice on the desktop, where the exchange rate is set.` : "",
+            piCurrency(c).foreign ? `The document is in ${piCurrency(c).code}. Amounts on this card are in ${piCurrency(c).code}; enter the exchange rate below and they are converted to MYR when the invoice is saved.` : "",
             c.unmatchedPoRefs.length ? `The document names ${c.unmatchedPoRefs.join(", ")}, which matches no order — pick the order below if there is one.` : "",
             reconcile > 5 && c.docTotalRm != null ? `The document's printed total is ${rm(c.docTotalRm)} but these lines come to ${sen(totals.totalSen)}. Check quantities, prices and tax against the source.` : "",
           ].filter(Boolean).map((t) => (
@@ -454,6 +454,11 @@ export function ScanPiSheet({ open, onClose }: { open: boolean; onClose: () => v
                 {!ctx.orgs.some((o) => o.code === c.purchaseOrgCode) ? <option value={c.purchaseOrgCode}>{c.purchaseOrgCode}</option> : null}
               </select>
             </Field>
+            {piCurrency(c).foreign ? (
+              <Field label={`Exchange rate (MYR per 1 ${piCurrency(c).code})`} flag={Number(c.fxRate) > 0 ? undefined : "missing"}>
+                <input value={c.fxRate} onChange={(e) => patch({ fxRate: e.target.value })} inputMode="decimal" aria-label="Exchange rate" style={input(Number(c.fxRate) > 0 ? undefined : "missing")} />
+              </Field>
+            ) : null}
             <Field label="Supplier invoice number"><input value={c.supplierInvoiceNo} onChange={(e) => patch({ supplierInvoiceNo: e.target.value })} aria-label="Supplier invoice number" style={input()} /></Field>
             <Field label="Supplier DO number"><input value={c.supplierDoNo} onChange={(e) => patch({ supplierDoNo: e.target.value })} aria-label="Supplier DO number" style={input()} /></Field>
             <Field label="Invoice date" flag={isFutureInvoiceDate(c.invoiceDate) ? "check" : undefined} hint={isFutureInvoiceDate(c.invoiceDate) ? "This date is in the future — check the supplier's invoice." : undefined}>
