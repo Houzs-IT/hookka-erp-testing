@@ -226,9 +226,10 @@ test("a worker whose only credit is a job card (or an approved extra-production 
   // the old figure (desktop's workerCount = union of hours + job cards + claims) would have said 3
   const cards = buildCards({ workers, hours, totals: { workerCount: 3, workingMinutes: 480, efficiencyPct: 90 } });
   assert.equal(cards[1].value, "1/3");
-  const model = readFileSync(new URL("../src/pages/m/screens/employees/overview-model.ts", import.meta.url), "utf8");
-  const body = model.slice(model.indexOf("export function buildCards"), model.indexOf("export function shortDay"));
-  assert.ok(!/workerCount/.test(body), "the card no longer reads totals.workerCount");
+  // Phase 5 (E-P1): the VALUE still ignores workerCount; it is read only to explain the gap on a second line, worked out each time.
+  assert.equal(cards[1].sub, "+2 job-card only");
+  assert.equal(buildCards({ workers, hours, totals: { workerCount: 99, workingMinutes: 480, efficiencyPct: 90 } })[1].value, "1/3");
+  assert.equal(buildCards({ workers, hours, totals: { workerCount: 1, workingMinutes: 480, efficiencyPct: 90 } })[1].sub, undefined);
 });
 
 test("positive hours only; each worker counted once across departments and rows; hours are added per worker", () => {

@@ -1,16 +1,17 @@
 // PayslipPage — the payslip detail of Employees → Payroll (Employees 3.dc.html `pyd`), VIEW-ONLY (HK-0125 Phase 6b): a full page with
-// Back and "EMP-001 - Dept · month" under the worker's name (no Print), the Net Pay + status card ("Total Pay … Gross + employer EPF /
+// Back, a Print payslip button (print-payslip.ts) and "EMP-001 - Dept · month" under the worker's name, the Net Pay + status card ("Total Pay … Gross + employer EPF /
 // SOCSO / EIS"), OT Calculation, Statutory Deductions, Pay Summary (with the advance / penalty chips where the permission allows) and
 // Day Detail (absent, overtime, late / short days). Amounts are the server's; an OT multiplier and the hourly-rate formula appear only
 // when they reproduce the server's figures (payslip-detail-model.ts). Piece wages appear only when the API sends them.
-import { useEffect, type ReactNode } from "react";
-import { ChevronLeft } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { ChevronLeft, Printer } from "lucide-react";
 import { M } from "../../theme";
 import { SHEET_CARD } from "./employees-styles";
 import { dayGroups, head, hourlyFormula, otLines, pcbNote, statutoryRows, summaryRows, type DetailRow, type Kv } from "./payslip-detail-model";
 import { formatRM } from "@/lib/utils";
 import { statusTone } from "./payroll-model";
 import { usePayslipDetail } from "./use-payslip-detail";
+import { printPayslip } from "./print-payslip";
 
 const SECTION: React.CSSProperties = { fontSize: 11, fontWeight: 700, letterSpacing: 1, color: "#6B5C32", textTransform: "uppercase", margin: "0 4px 8px" };
 
@@ -30,6 +31,8 @@ function KvCard({ rows, children }: { rows: Kv[]; children?: ReactNode }) {
 
 export default function PayslipPage({ row, monthLabel, estimate, onClose }: { row: DetailRow; monthLabel: string; estimate: boolean; onClose: () => void }) {
   const extra = usePayslipDetail(row);
+  const [printing, setPrinting] = useState(false);
+  const [printMsg, setPrintMsg] = useState("");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -57,8 +60,26 @@ export default function PayslipPage({ row, monthLabel, estimate, onClose }: { ro
             <ChevronLeft size={24} strokeWidth={1.9} />
           </button>
           <div style={{ flex: 1, minWidth: 0, fontSize: 17, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{h.name}</div>
+          <button
+            type="button"
+            disabled={printing}
+            aria-label="Print payslip"
+            onClick={() => {
+              // window.open must run inside this tap (print-payslip.ts), so nothing awaits before it.
+              setPrinting(true);
+              setPrintMsg("");
+              void printPayslip(row as unknown as Parameters<typeof printPayslip>[0]).then((r) => {
+                setPrinting(false);
+                if (!r.ok) setPrintMsg(r.message ?? "");
+              });
+            }}
+            style={{ width: 44, height: 44, border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: printing ? "default" : "pointer", color: M.raisin, opacity: printing ? 0.5 : 1 }}
+          >
+            <Printer size={20} strokeWidth={1.9} />
+          </button>
         </div>
         <div style={{ marginLeft: 50, fontSize: 12, color: M.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{h.sub}</div>
+        {printMsg ? <div role="alert" style={{ marginLeft: 50, marginTop: 2, fontSize: 12, color: "#7A2E24" }}>{printMsg}</div> : null}
       </div>
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "4px 18px 40px", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridAutoRows: "max-content", gap: 16 }}>
         <div style={{ ...SHEET_CARD, padding: 14 }}>

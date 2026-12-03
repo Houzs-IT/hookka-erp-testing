@@ -122,11 +122,14 @@ export default function LaborCostSection() {
   const [unitsPage, setUnitsPage] = useState(false);
   const [settleOpen, setSettleOpen] = useState(false);
 
+  const { hasPermission } = usePermissions();
   const data = useLaborCost(range);
   const st = laborCostState(data);
   const { workers, entries, depts, holidays, effSalary, versions, revenue } = data;
   // Payroll basis: the dashboard's labour per worker-day-department (owner 2026-11-20, same as desktop).
-  const paidLabour = useLabourCost(range.from, range.to, st.costDataOk);
+  // E-M3: the server route behind this (GET /api/dashboard/prototype/labour) needs `payroll:read`, and desktop enables the hook on
+  // exactly that (employees.tsx ~8960). Without it the call 403s and `ready` flips on an empty payroll, so the figure could differ.
+  const paidLabour = useLabourCost(range.from, range.to, st.costDataOk && hasPermission("payroll", "read"));
   // MEMOISED: the menu effect below depends on `result`. A fresh object every render re-ran that effect every render, and its
   // bridge.set() re-renders the shell, which re-renders this section: an endless loop that froze the other tabs (PR #1422 regression).
   const result = useMemo(
@@ -155,7 +158,6 @@ export default function LaborCostSection() {
   // "..." → Print report (the Production Breakdown; revenue only with revenue-figures:read) and Settle month. Settle month needs ONE
   // full finished month with no category and stored payslips (desktop's rule), plus the two permissions the server enforces.
   const bridge = useMenuBridge();
-  const { hasPermission } = usePermissions();
   const month = range.from.slice(0, 7);
   const settleRange = payrollEligible(range, category, today);
   const monthPayslips = useCachedJson<unknown>(data.allowed && settleRange ? `/api/payslips?period=${month}` : null, 120);

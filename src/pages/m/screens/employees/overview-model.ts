@@ -70,7 +70,19 @@ export type OverviewCard = {
   tone: CardTone;
   /** The Employees section the card opens. */
   target: "attendance" | "working-hours" | "efficiency";
+  /** A muted second line (E-P1): only the Logged-hours card uses it. */
+  sub?: string;
 };
+
+/**
+ * E-P1: people the server counts as present in the period (desktop's "Present": an hours row OR a completed job card) who are NOT in the
+ * logged-hours count, i.e. job-card-only crew such as outsource workers. Worked out from the same two inputs the cards use, never fixed.
+ * null when the summary figure is missing; 0 when the two agree. Desktop's number stays as it is; this only explains the gap.
+ */
+export function jobCardOnlyCount(presentCount: number | undefined, loggedCount: number): number | null {
+  if (typeof presentCount !== "number" || !Number.isFinite(presentCount)) return null;
+  return Math.max(0, Math.round(presentCount) - loggedCount);
+}
 
 /** Desktop's efficiency colours: >= 85 green, >= 70 amber, else red. */
 export function efficiencyTone(pct: number): CardTone {
@@ -91,6 +103,8 @@ export function buildCards(input: {
 }): OverviewCard[] {
   const total = input.workers ? countWorkers(input.workers, input.range) : null;
   const t = input.totals;
+  const logged = input.workers && input.hours ? countLoggedHours(input.workers, input.hours, input.range) : null;
+  const jc = logged === null ? null : jobCardOnlyCount(t?.workerCount, logged);
   const minutes = t?.workingMinutes ?? 0;
   const eff = t && minutes > 0 ? Number((t.efficiencyPct ?? 0).toFixed(1)) : 0;
   return [
@@ -100,9 +114,10 @@ export function buildCards(input: {
       icon: "UserCheck",
       label: "WORKERS WITH LOGGED HOURS",
       // Same roster on both sides: logged-hours workers within the active, non-test roster, over that roster.
-      value: input.workers && input.hours ? `${countLoggedHours(input.workers, input.hours, input.range)}/${total}` : "—",
+      value: logged !== null ? `${logged}/${total}` : "—",
       tone: "green",
       target: "working-hours",
+      ...(jc ? { sub: `+${jc} job-card only` } : {}),
     },
     { key: "hours", icon: "Clock", label: "WORKING HOURS", value: t ? `${(minutes / 60).toFixed(1)}h` : "—", tone: "ink", target: "working-hours" },
     {

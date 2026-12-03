@@ -19,6 +19,7 @@ import { M } from "../../theme";
 import { initialsOf } from "./employee-performance-model";
 import { SHEET_CARD } from "./employees-styles";
 import { useMenuBridge, useMenuOpen } from "./menu-context";
+import { ADVANCE_NOTICE, PENALTY_NOTICE, advanceDrift, penaltyDrift } from "./payroll-drift";
 import { csvFileName, payrollCsv, payrollPrint, type AdvanceDay, type PenaltyLine } from "./payroll-prints";
 import { runPrintDoc } from "./run-print";
 import { CardSheetView, FilterSheet, MonthSheet } from "./PayrollSheets";
@@ -42,7 +43,7 @@ import {
   type PayFilters,
 } from "./payroll-model";
 import { usePayroll } from "./use-payroll";
-import { todayYmdMY } from "@/lib/utils";
+import { formatRM, todayYmdMY } from "@/lib/utils";
 
 const PREVIEW = 5;
 
@@ -50,6 +51,12 @@ const Status = ({ children, sub }: { children: string; sub?: string }) => (
   <div role="status" style={{ ...SHEET_CARD, padding: "24px 18px", textAlign: "center" }}>
     <div style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin }}>{children}</div>
     {sub ? <div style={{ fontSize: 12, color: M.ink, marginTop: 4 }}>{sub}</div> : null}
+  </div>
+);
+
+const DriftBanner = ({ title, body }: { title: string; body: string }) => (
+  <div role="status" style={{ borderRadius: 12, border: "1px solid #E8C9C3", background: "#FBEFEC", padding: "9px 12px", fontSize: 12, lineHeight: 1.45, color: "#9A3A2D" }}>
+    <b style={{ fontWeight: 700 }}>{title}</b> {body}
   </div>
 );
 
@@ -94,6 +101,13 @@ export default function PayrollSection() {
   const advRes = useCachedJson<{ data?: { workerId: string; date: string; amountSen: number }[] }>(needAdv ? `/api/employee-advances?period=${month}` : null, 120);
   const penRes = useCachedJson<{ data?: { penaltyNo: string; poNo?: string; status?: string; lines?: { workerId: string; amountSen: number; payrollPeriod?: string }[] }[] }>(needPen ? `/api/worker-penalties?period=${month}` : null, 120);
   const rulesRes = useCachedJson<{ data?: { effectiveToday?: PayRulesConfig } }>(wantExtras && data.allowed ? "/api/pay-rules" : null, 300);
+  // E-M6: drift banners for a STORED month (desktop hides them for an estimate). Advances need payslips:read (the same gate as this tab),
+  // penalties need worker-penalties:read; without it that banner is simply absent, as on desktop.
+  const stored = data.view.kind === "stored";
+  const driftAdv = useCachedJson<{ data?: { workerId: string; amountSen?: number }[] }>(stored && data.allowed ? `/api/employee-advances?period=${month}` : null, 120);
+  const driftPen = useCachedJson<{ success?: boolean; data?: { status?: string; lines?: { workerId: string; amountSen?: number; payrollPeriod?: string }[] }[] }>(stored && hasPermission("worker-penalties", "read") ? `/api/worker-penalties?period=${month}` : null, 120);
+  const advDrift = stored && driftAdv.data ? advanceDrift(detailRows, driftAdv.data.data ?? []) : 0;
+  const penDrift = stored && driftPen.data?.success ? penaltyDrift(detailRows, driftPen.data.data ?? [], month) : 0;
   const monthRows = detailRows.length;
   const csvWaiting = (needAdv && advRes.data === null && !advRes.error) || (needPen && penRes.data === null && !penRes.error);
   useEffect(() => {
@@ -251,6 +265,9 @@ export default function PayrollSection() {
               ) : null}
             </div>
             {data.view.kind === "estimate" ? <div style={{ margin: "-6px 4px 0", fontSize: 11.5, lineHeight: 1.45, color: M.ink }}>Payslips for {label} are not generated yet. These figures are the live estimate.</div> : null}
+
+            {advDrift !== 0 ? <DriftBanner title={ADVANCE_NOTICE.title} body={ADVANCE_NOTICE.body(advDrift, formatRM(Math.abs(advDrift)))} /> : null}
+            {penDrift !== 0 ? <DriftBanner title={PENALTY_NOTICE.title} body={PENALTY_NOTICE.body(penDrift, formatRM(Math.abs(penDrift)))} /> : null}
 
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <label style={{ flex: 1, minWidth: 0, height: 40, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 8, padding: "0 12px", borderRadius: 12, background: "#FFFFFF", boxShadow: "0 1px 2px rgba(31,29,27,.05), 0 6px 16px -10px rgba(31,29,27,.18)" }}>

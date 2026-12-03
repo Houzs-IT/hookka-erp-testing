@@ -8,7 +8,7 @@
 //            • NONPROD  → writes a non-production hours row and moves the same hours OFF that day's production hours;
 //            • ADD_PROD → writes no hours row; credits the efficiency numerator.
 //   Reject   POST …/:id/reject   body { reason }  (required; the worker sees it)
-//   Not here: Remove on an approved row (a separate plan).
+//   Remove   POST …/:id/remove (APPROVED rows only; 409 if no longer APPROVED). Same confirm wording as desktop's removeApproved.
 import { fmtMin, shortDate } from "./employees-format";
 import { requestedMin, type NonprodReq } from "./time-adjustments-model";
 
@@ -45,6 +45,13 @@ export function approveConfirm(r: NonprodReq, deptName: string, minutes: number)
     return `${head}${partial} This credits ${fmtMin(minutes)} of extra production time to their efficiency. It does not add a working-hours row or change the day's hours.${rounded}`;
   }
   return `${head}${partial} This records ${fmtMin(minutes)} under ${deptName} on ${shortDate(r.date)} and takes the same time off their production-department hours that day, so the day's total hours stay the same and their efficiency goes up.${rounded}`;
+}
+
+/** Desktop's removeApproved confirm text (employees.tsx ~855), word for word, per kind. */
+export function removeConfirm(r: NonprodReq): string {
+  return r.kind === "ADD_PROD"
+    ? "This un-credits the extra production time from efficiency. This cannot be undone."
+    : "This deletes the approved non-production hours and adds the time back to that day's production hours. This cannot be undone.";
 }
 
 export type Outcome =

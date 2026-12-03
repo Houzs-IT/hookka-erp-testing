@@ -193,7 +193,7 @@ test("history search matches name, date, department, note, job and reason", () =
 });
 
 // ---- wiring ---------------------------------------------------------------------------------------------------------
-test("writes are limited to Approve / Reject of pending requests: Daily Working Hours, Attendance and Remove stay read-only", () => {
+test("writes are limited to Approve / Reject / Remove of time-adjustment requests: Daily Working Hours and Attendance stay read-only", () => {
   for (const f of ["WorkingHoursSection.tsx", "HoursCard.tsx", "HoursPage.tsx", "AttendanceSection.tsx", "AttendanceDetail.tsx", "PunchPhotoViewer.tsx"]) {
     const s = src(f);
     assert.ok(!/method:\s*["'](POST|PUT|PATCH|DELETE)["']|mutateJson|adjustment-actions/i.test(s), `${f} makes no write`);
@@ -201,7 +201,8 @@ test("writes are limited to Approve / Reject of pending requests: Daily Working 
   }
   const card = src("AdjustmentRequests.tsx");
   assert.ok(!/mutateJson|method:/.test(card), "the card calls the actions module, never fetch directly");
-  assert.ok(!/\/remove/.test(card + src("adjustment-actions.ts") + src("adjustment-calls.ts")), "Remove on approved rows is not built");
+  assert.ok(!/\/remove/.test((card + src("adjustment-actions.ts")).replace(/^\s*\/\/.*$/gm, "")), "the card and the rules module never call the endpoint");
+  assert.match(src("adjustment-calls.ts"), /\/remove`, "POST"/, "Phase 5 (E-M2): Remove is built, in the calls module only");
   const calls = src("adjustment-calls.ts");
   assert.match(calls, /nonprod-requests/);
   assert.match(calls, /\/approve/);
