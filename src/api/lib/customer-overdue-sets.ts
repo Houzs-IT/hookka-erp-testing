@@ -289,3 +289,21 @@ export function filterCustomersByProduction(customers: CustomerOverdueSets[], fi
     .filter((customer) => customer.orders.length > 0)
     .sort((first, second) => second.overdueSets - first.overdueSets || (first.oldestDueDate < second.oldestDueDate ? -1 : 1));
 }
+
+/** Owner 2026-12-03: the "Customer overdue sets" production chips also filter
+ *  "Upcoming due orders" — same rule per order, date groups and totals recounted. */
+export function filterUpcomingByProduction(summary: UpcomingDueSummary, filter: ProductionFilter): UpcomingDueSummary {
+  if (filter === "all") return summary;
+  const dates = summary.dates
+    .map((group) => {
+      const orders = group.orders.filter((order) => matchesProductionFilter(order, filter));
+      return { ...group, orders, totalOrders: orders.length, totalSets: orders.reduce((sum, order) => sum + order.remainingSets, 0) };
+    })
+    .filter((group) => group.orders.length > 0);
+  return {
+    ...summary,
+    dates,
+    totalSets: dates.reduce((sum, group) => sum + group.totalSets, 0),
+    totalOrders: dates.reduce((sum, group) => sum + group.totalOrders, 0),
+  };
+}
