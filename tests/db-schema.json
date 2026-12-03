@@ -2194,6 +2194,7 @@
     "pcb_status",
     "period",
     "piece_wages_sen",
+    "kpi_allowance_sen",
     "socso_employee_sen",
     "socso_employer_sen",
     "status",
