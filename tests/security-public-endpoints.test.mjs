@@ -203,6 +203,8 @@ const EXPECTED_PRE_AUTH_ROUTES = [
   "POST /api/internal/replay-audit-dlq",
   "POST /api/internal/distill-ocr-rules",
   "POST /api/internal/auto-clockout",
+  // Nightly payroll draft refresh (owner 2026-12-04), CRON_SECRET-gated.
+  "POST /api/internal/payroll-draft-refresh",
   // Background scan-queue sweep (added 2026-06-29). CRON_SECRET-gated like the
   // rest of /api/internal/*; re-queues 'processing' rows older than 5min.
   "POST /api/internal/scan-queue-sweep",
