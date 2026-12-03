@@ -26,7 +26,7 @@ import { CommandCenterSections } from "./CommandCenterSections";
 import { buildSalesTrend, computeSalesKpis } from "./dashboard-sales-lib";
 import { CustomerOverdueSetsCard } from "./CustomerOverdueSetsCard";
 import { UpcomingDueOrdersCard } from "./UpcomingDueOrdersCard";
-import type { ProductionFilter } from "@/api/lib/customer-overdue-sets";
+import type { CategoryFilter, ProductionFilter } from "@/api/lib/customer-overdue-sets";
 import type { OverdueSetsSummary, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 
 // Today, in the app's own local date. Used to cap the zero-fill: a future day
@@ -251,6 +251,8 @@ export function SalesOrdersView({
 
   // Owner 2026-12-03: one production chip drives both overdue and upcoming cards.
   const [productionFilter, setProductionFilter] = useState<ProductionFilter>("all");
+  // Owner 2026-12-04: Bedframe / Sofa filter, shared by both cards the same way.
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   // Layer 2: a state or a category opens the products sold there.
   const [saleDrill, setSaleDrill] = useState<{ kind: "state" | "category"; key: string } | null>(null);
   const saleDrillRows = useMemo(() => {
@@ -330,6 +332,8 @@ export function SalesOrdersView({
         unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
         productionFilter={productionFilter}
         onProductionFilterChange={setProductionFilter}
+        categoryFilter={categoryFilter}
+        onCategoryFilterChange={setCategoryFilter}
       />
 
       <UpcomingDueOrdersCard
@@ -337,6 +341,7 @@ export function SalesOrdersView({
         isLoading={loading}
         unavailableReason={data?.availability?.overdueSets?.reason ?? error ?? undefined}
         productionFilter={productionFilter}
+        categoryFilter={categoryFilter}
       />
 
       {/* Revenue: the Command Center chart itself (owner 2026-10-17: "换成

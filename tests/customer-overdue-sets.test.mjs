@@ -215,3 +215,39 @@ test("owner 2026-12-03: production chip also filters upcoming due orders", async
   assert.equal(wip.totalOrders + done.totalOrders, up.totalOrders);
   assert.equal(wip.totalSets + done.totalSets, up.totalSets);
 });
+
+test("owner 2026-12-04: Bedframe / Sofa filter slices each order to that category", async () => {
+  const { sliceOrderByCategory, filterUpcomingByProduction, filterCustomersByProduction } = await import("../src/api/lib/customer-overdue-sets.ts");
+  const cat = (orderedSets, dispatchedSets, unfinished, stages = []) => ({ orderedSets, cancelledSets: 0, dispatchedSets, productionOrders: orderedSets, unfinishedProductionOrders: unfinished, stages });
+  const rows = [
+    row({ soId: "mixed", orderedSets: 5, dispatchedSets: 0, productionOrders: 5, unfinishedProductionOrders: 2,
+      categories: { BEDFRAME: cat(2, 0, 0, [{ stage: "DONE", sets: 2 }]), SOFA: cat(3, 0, 2, [{ stage: "UPHOLSTERY", sets: 3 }]) } }),
+    row({ soId: "bed-gone", orderedSets: 1, dispatchedSets: 0, categories: { BEDFRAME: cat(1, 1, 0) } }),
+  ];
+  const customers = summarizeOverdueSets(rows, today).customers;
+  const mixed = customers[0].orders.find((o) => o.soId === "mixed");
+  assert.deepEqual(Object.keys(mixed.byCategory).sort(), ["BEDFRAME", "SOFA"]);
+  const sofa = sliceOrderByCategory(mixed, "SOFA");
+  assert.equal(sofa.remainingSets, 3);
+  assert.equal(sofa.isProductionComplete, false);
+  assert.deepEqual(sofa.stages, [{ stage: "UPHOLSTERY", sets: 3 }]);
+  assert.equal(sliceOrderByCategory(mixed, "all"), mixed);
+  // bed-gone has its only bedframe dispatched: it drops out of the Bedframe view.
+  const bed = filterCustomersByProduction(customers, "all", "BEDFRAME");
+  assert.deepEqual(bed[0].orders.map((o) => [o.soId, o.remainingSets]), [["mixed", 2]]);
+  assert.equal(bed[0].overdueSets, 2);
+  // Category and production combine: Sofa + Production complete is empty here.
+  assert.equal(filterCustomersByProduction(customers, "productionComplete", "SOFA").length, 0);
+  assert.equal(filterCustomersByProduction(customers, "productionComplete", "BEDFRAME")[0].overdueSets, 2);
+  const up = summarizeUpcomingDue(rows.map((r) => ({ ...r, customerDeliveryDate: today })), today);
+  const upSofa = filterUpcomingByProduction(up, "all", "SOFA");
+  assert.equal(upSofa.totalSets, 3);
+  assert.equal(upSofa.totalOrders, 1);
+});
+
+test("the feed splits counts by category in one grouped query and the cache key moved", () => {
+  const lib = readFileSync("src/api/lib/customer-overdue-sets.ts", "utf8");
+  assert.match(lib, /soi\.item_category IN \('BEDFRAME', 'SOFA'\)/);
+  assert.match(lib, /GROUP BY po\.sales_order_id, po\.item_category,/);
+  assert.match(readFileSync("src/api/routes/dashboard-prototype.ts", "utf8"), /const protoV = "v17";/);
+});
