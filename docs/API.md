@@ -1,7 +1,7 @@
 # API — generated reference
 
 > **GENERATED FILE — do not hand-edit.** Regenerate with `node scripts/gen-api-docs.mjs`.
-> **Last generated: 2026-12-02** from `src/api/worker.ts` + `src/api/routes/*.ts`.
+> **Last generated: 2026-12-03** from `src/api/worker.ts` + `src/api/routes/*.ts`.
 
 The backend is a single [Hono](https://hono.dev) app in `src/api/worker.ts`, served
 as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
@@ -94,7 +94,7 @@ offsets pointing past the end of their own file.
 | `/api/credit-notes` | `src/api/routes/credit-notes.ts` | `GET /` <sub>:201</sub><br>`GET /from-returns` <sub>:226</sub><br>`POST /` <sub>:318</sub><br>`GET /:id` <sub>:596</sub><br>`PUT /:id` <sub>:619</sub><br>`POST /:id/unpost` <sub>:806</sub><br>`PUT /:id/edit` <sub>:914</sub><br>`DELETE /:id` <sub>:1008</sub> | gated |
 | `/api/debit-notes` | `src/api/routes/debit-notes.ts` | `GET /` <sub>:122</sub><br>`POST /` <sub>:138</sub><br>`GET /:id` <sub>:283</sub><br>`PUT /:id` <sub>:303</sub><br>`POST /:id/unpost` <sub>:493</sub><br>`PUT /:id/edit` <sub>:610</sub><br>`DELETE /:id` <sub>:682</sub> | gated |
 | `/api/e-invoices` | `src/api/routes/e-invoices.ts` | `GET /` <sub>:218</sub><br>`GET /candidates` <sub>:238</sub><br>`POST /` <sub>:278</sub><br>`GET /:id` <sub>:366</sub><br>`PUT /:id` <sub>:383</sub> | gated |
-| `/api/three-way-match` | `src/api/routes/three-way-match.ts` | `GET /` <sub>:200</sub><br>`GET /by-po/:poId` <sub>:304</sub><br>`POST /` <sub>:546</sub> | gated |
+| `/api/three-way-match` | `src/api/routes/three-way-match.ts` | `GET /` <sub>:201</sub><br>`GET /by-po/:poId` <sub>:285</sub><br>`POST /` <sub>:420</sub> | gated |
 | `/api/delivery-orders` | `src/api/routes/delivery-orders.ts` | `GET /` <sub>:130</sub><br>`GET /stats` <sub>:377</sub><br>`GET /po-values` <sub>:479</sub><br>`GET /linked-po-ids` <sub>:531</sub><br>`GET /ready-planning` <sub>:751</sub><br>`GET /pending-value` <sub>:783</sub><br>`GET /pending-sos` <sub>:810</sub><br>`POST /` <sub>:853</sub><br>`POST /packing-list-first` <sub>:900</sub><br>`GET /:id/print-extras` <sub>:1395</sub><br>`POST /:id/notify-customer` <sub>:1406</sub><br>`POST /:id/resend-notice` <sub>:1450</sub><br>`POST /:id/resolve-incomplete` <sub>:1568</sub><br>`POST /:id/reverse-to-dispatched` <sub>:1736</sub><br>`GET /:id/qr-token` <sub>:1903</sub><br>`GET /:id/pod-photos` <sub>:1942</sub><br>`POST /:id/pod-photos` <sub>:1954</sub><br>`DELETE /:id/pod-photos/:photoId` <sub>:1996</sub><br>`GET /:id/billable-lines` <sub>:2015</sub><br>`GET /:id` <sub>:2061</sub><br>`PUT /:id` <sub>:2114</sub><br>`DELETE /:id` <sub>:2133</sub> | gated |
 | `/api/delivery-returns` | `src/api/routes/delivery-returns.ts` | `GET /` <sub>:177</sub><br>`GET /:id` <sub>:204</sub><br>`GET /do-items` <sub>:236</sub><br>`POST /` <sub>:257</sub><br>`POST /:id/return-to-stock` <sub>:510</sub><br>`POST /:id/set-outcome` <sub>:566</sub><br>`POST /:id/mark-redelivered` <sub>:631</sub><br>`POST /:id/cancel` <sub>:666</sub> | gated |
 | `/api/purchase-returns` | `src/api/routes/purchase-returns.ts` | `GET /` <sub>:41</sub><br>`GET /source/pi/:piId` <sub>:56</sub><br>`GET /source/grn/:grnId` <sub>:82</sub><br>`GET /:id` <sub>:108</sub><br>`POST /` <sub>:128</sub><br>`POST /:id/confirm` <sub>:226</sub><br>`POST /:id/issue-dn` <sub>:243</sub><br>`DELETE /:id` <sub>:259</sub> | gated |
