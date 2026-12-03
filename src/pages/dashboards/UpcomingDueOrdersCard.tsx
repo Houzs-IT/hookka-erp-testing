@@ -6,7 +6,7 @@ import { fmtN } from "./dashboard-shared-lib";
 import { PRODUCTION_FILTER_LABEL, StageSummary } from "./CustomerOverdueSetsCard";
 
 // HK-0180 (Violet, 2026-12-01): orders whose customer delivery date is today or
-// in the next six days, one group per date with its order and set totals.
+// in the next 20 days (21-day window, owner 2026-12-03), one group per date with its order and set totals.
 
 export interface UpcomingDueOrdersCardProps {
   summary: UpcomingDueSummary | null | undefined;
@@ -89,7 +89,7 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavail
           </p>
         )}
         <p className="mt-0.5 text-xs text-[#6B7280]">
-          Orders with sets not yet dispatched whose customer delivery date is today or in the next {summary?.days ? summary.days - 1 : 6} days, by date. Tap a date for its orders.
+          Orders with sets not yet dispatched whose customer delivery date is today or in the next {summary?.days ? summary.days - 1 : 20} days, by date. Tap a date for its orders.
         </p>
       </CardHeader>
       <CardContent className="p-0">

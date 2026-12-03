@@ -157,14 +157,14 @@ test("each overdue order carries its current stages, in floor order on the row",
 });
 
 // HK-0180 (Violet, 2026-12-01): orders due in the next 7 days, grouped by date.
-test("upcoming due: today through six days ahead, grouped by date with order and set totals", () => {
+test("upcoming due: today through twenty days ahead (21-day window, owner 2026-12-03), grouped by date with order and set totals", () => {
   const summary = summarizeUpcomingDue(
     [
       row({ soId: "late", customerDeliveryDate: "2026-11-04" }),
       row({ soId: "today-b", customerName: "Customer B", customerDeliveryDate: today, orderedSets: 2 }),
       row({ soId: "today-a", customerDeliveryDate: today, orderedSets: 5, dispatchedSets: 1 }),
-      row({ soId: "day6", customerDeliveryDate: "2026-11-11", orderedSets: 1 }),
-      row({ soId: "day7", customerDeliveryDate: "2026-11-12" }),
+      row({ soId: "day20", customerDeliveryDate: "2026-11-25", orderedSets: 1 }),
+      row({ soId: "day21", customerDeliveryDate: "2026-11-26" }),
       row({ soId: "gone", customerDeliveryDate: "2026-11-07", dispatchedSets: 3 }),
       row({ soId: "nodate", customerDeliveryDate: null }),
     ],
@@ -172,11 +172,11 @@ test("upcoming due: today through six days ahead, grouped by date with order and
   );
   assert.deepEqual(
     summary.dates.map((d) => [d.date, d.totalOrders, d.totalSets, d.orders.map((o) => o.soId)]),
-    [[today, 2, 6, ["today-a", "today-b"]], ["2026-11-11", 1, 1, ["day6"]]],
+    [[today, 2, 6, ["today-a", "today-b"]], ["2026-11-25", 1, 1, ["day20"]]],
   );
   assert.equal(summary.totalOrders, 3);
   assert.equal(summary.totalSets, 7);
-  assert.equal(summary.days, 7);
+  assert.equal(summary.days, 21);
   assert.equal(summary.dates[0].orders[1].customerName, "Customer B");
 });
 
@@ -186,7 +186,7 @@ test("upcoming due: the overdue list still ignores rows due today or later", () 
   assert.deepEqual(summarizeUpcomingDue(rows, today).dates.map((d) => d.date), ["2026-11-08"]);
 });
 
-test("upcoming due: the feed reads seven days past today and ships it on the Sales tab", () => {
+test("upcoming due: the feed reads UPCOMING_DAYS past today and ships it on the Sales tab", () => {
   const lib = readFileSync("src/api/lib/customer-overdue-sets.ts", "utf8");
   assert.match(lib, /\.bind\(orgId, addDays\(todayYmd, UPCOMING_DAYS\)\)/);
   const route = readFileSync("src/api/routes/dashboard-prototype.ts", "utf8");

@@ -401,7 +401,8 @@ app.get("/", async (c) => {
   // v13 (2026-11-21): workers carry joinDate / resignedAt / isOutsource (one employment rule).
   // v14 (2026-11-30): order rows carry customerId (customer-scope filter).
   // v15 (2026-12-02): sales.upcomingDue, orders due in the next 7 days (HK-0180).
-  const protoV = "v15";
+  // v16 (2026-12-03): upcomingDue window widened to 21 days.
+  const protoV = "v16";
   const kvKey = `dashboard:prototype:${orgId}:${protoV}`;
   const computePrototype = async () => {
   // ---- Sales ------------------------------------------------------------

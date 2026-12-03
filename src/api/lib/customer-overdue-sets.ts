@@ -59,7 +59,7 @@ export interface OverdueSetsSummary {
   customers: CustomerOverdueSets[];
 }
 
-/** HK-0180: orders due today and the next six days, grouped by date. */
+/** HK-0180: orders due today and the next UPCOMING_DAYS - 1 days, grouped by date (21-day window, owner 2026-12-03). */
 export interface UpcomingDueOrder extends OverdueSetsOrder {
   customerName: string;
 }
@@ -80,7 +80,8 @@ export interface UpcomingDueSummary {
 }
 
 const DAY_MILLISECONDS = 86_400_000;
-export const UPCOMING_DAYS = 7;
+// Owner 2026-12-03: widened from 7 (today + 6) to 21 days (today + 20).
+export const UPCOMING_DAYS = 21;
 
 export function todayInMalaysia(now: Date = new Date()): string {
   return mytYmd(now.toISOString());

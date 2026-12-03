@@ -1,7 +1,7 @@
 // Home Sales · "Upcoming due orders" card (Phase 6, owner-approved layout 2026-12-03). Phone port of the desktop
 // UpcomingDueOrdersCard (HK-0180): the SAME feed (/api/dashboard/prototype → sales.upcomingDue, shared cache with the Home),
 // the same grouping and totals (server: summarizeUpcomingDue). Orders with sets still to dispatch whose customer delivery
-// date is today or in the next six days, one group per date. Only Today is open by default; each date shows its first 5
+// date is today or in the next 20 days (21-day window, owner 2026-12-03), one group per date. Only Today is open by default; each date shows its first 5
 // orders with "Show all". A tap opens the Sales Order (needs sales-orders:read, else the row is plain text).
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
@@ -131,7 +131,7 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: "block", fontSize: 15, fontWeight: 700, color: M.raisin, letterSpacing: -0.2 }}>Upcoming due orders</span>
           <span style={{ display: "block", fontSize: 12, color: M.ink, marginTop: 2, ...TNUM }}>
-            {summary ? `${fmtN(summary.totalSets)} sets · next ${summary.days} days` : "Sets still to dispatch · next 7 days"}
+            {summary ? `${fmtN(summary.totalSets)} sets · next ${summary.days} days` : "Sets still to dispatch · next 21 days"}
           </span>
         </span>
         {summary ? <span style={{ flex: "none", height: 24, display: "inline-flex", alignItems: "center", padding: "0 10px", borderRadius: 999, background: M.card, boxShadow: `inset 0 0 0 1px ${G.rule}`, fontSize: 12, fontWeight: 700, color: M.raisin, ...TNUM }}>{fmtN(summary.totalOrders)} orders</span> : null}
