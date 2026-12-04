@@ -8,7 +8,7 @@ import { CirclePlus } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
-import { repairComponentsUrl, type ComponentPick, type ProductVariant, type RepairComponentOption } from "./repair-components";
+import { componentName, repairComponentsUrl, type ComponentPick, type ProductVariant, type RepairComponentOption } from "./repair-components";
 import { Chip, SearchField, Stepper } from "./case-ui";
 import { CC, SH_CARD } from "./case-style";
 
@@ -62,8 +62,8 @@ function PartsPickerInner({ open, onClose, productLabel, variant, picks, onDone 
             const max = Math.max(1, Math.floor(o.qty) || 1);
             return (
               <div key={o.key} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Chip role="checkbox" label={max > 1 ? `${o.label} ×${max}` : o.label} on={!!pick} onClick={() => toggle(o)} h={36} pad={14} />
-                {pick && max > 1 ? <Stepper label={`${o.label} quantity`} value={pick.qty} decDisabled={pick.qty <= 1} incDisabled={pick.qty >= max} onDec={() => setQty(o, -1)} onInc={() => setQty(o, 1)} /> : null}
+                <Chip role="checkbox" label={max > 1 ? `${componentName(o)} ×${max}` : componentName(o)} on={!!pick} onClick={() => toggle(o)} h={36} pad={14} />
+                {pick && max > 1 ? <Stepper label={`${componentName(o)} quantity`} value={pick.qty} decDisabled={pick.qty <= 1} incDisabled={pick.qty >= max} onDec={() => setQty(o, -1)} onInc={() => setQty(o, 1)} /> : null}
               </div>
             );
           })}

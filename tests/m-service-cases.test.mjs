@@ -3,7 +3,7 @@
 // list/detail (src/pages/m/screens/cases/case-model.ts + case-filters.ts).
 // The stage / age maths is the desktop's (case-pipeline.ts); these tests pin
 // that the mobile row builder feeds it the same way the desktop list does,
-// that the CSV is the desktop's 11 columns, and that filters / sort / the
+// that the CSV is the desktop's 12 columns, and that filters / sort / the
 // "counts before search" rule behave as specified.
 // ---------------------------------------------------------------------------
 import test from "node:test";
@@ -22,7 +22,7 @@ try {
 const url = (p) => pathToFileURL(resolve(process.cwd(), p)).href;
 const model = await import(url("src/pages/m/screens/cases/case-model.ts"));
 const filters = await import(url("src/pages/m/screens/cases/case-filters.ts"));
-const { toRow, indexBy, daysOpenLabel, stageDaysLabel, ordersLabel, isAged, CASE_CSV_COLUMNS, ALLOWED_TRANSITIONS, categoryCodesForCase, deptForCase } = model;
+const { toRow, indexBy, daysOpenLabel, stageDaysLabel, ordersLabel, CASE_CSV_COLUMNS, ALLOWED_TRANSITIONS, categoryCodesForCase, deptForCase } = model;
 const { matchesCase, sortCases, EMPTY_FILTERS, filterCount } = filters;
 
 const NOW = Date.parse("2026-11-09T00:00:00.000Z");
@@ -36,7 +36,7 @@ function mk(over = {}) {
     affectedProducts: [], orders: [], customerPO: "PO-1", ...over,
   };
 }
-const row = (over, dos = [], pos = []) => toRow(mk(over), indexBy(dos), indexBy(pos), NOW);
+const row = (over, dos = [], pos = [], targets = null) => toRow(mk(over), indexBy(dos), indexBy(pos), NOW, targets);
 
 test("an OPEN case with no orders is at Opened; ages count from createdAt", () => {
   const r = row({});
@@ -45,7 +45,8 @@ test("an OPEN case with no orders is at Opened; ages count from createdAt", () =
   assert.equal(r.daysOpen, 10);
   assert.equal(r.stageDays, 10);
   assert.equal(daysOpenLabel(r), "10d");
-  assert.ok(isAged(r), "open 10 days is aged (>= 7)");
+  assert.equal(r.overdue, false, "no targets loaded -> never flagged overdue (no hardcoded 7-day rule)");
+  assert.equal(r.overdueText, "");
 });
 
 test("IN_PROGRESS with no order is Investigating; a legacy order moves it to Service Order", () => {
@@ -66,7 +67,7 @@ test("an SV order that was DELIVERED reads Delivered; CANCELLED overrides it and
   assert.equal(cancelled.daysOpen, null);
   assert.equal(daysOpenLabel(cancelled), "—");
   assert.equal(stageDaysLabel(cancelled), "—");
-  assert.ok(!isAged(cancelled));
+  assert.equal(cancelled.overdue, false);
 });
 
 test("production job-card completion moves an SV case to Repair in progress (pos matched by salesOrderId)", () => {
@@ -75,21 +76,30 @@ test("production job-card completion moves an SV case to Repair in progress (pos
   assert.equal(r.stageLabel, "Repair in progress");
 });
 
-test("CLOSED freezes ages at closedAt and is not 'aged'", () => {
+test("CLOSED freezes ages at closedAt and is never overdue", () => {
   const r = row({ status: "CLOSED", createdAt: days(20), closedAt: days(5) });
   assert.equal(r.daysOpen, 15);
-  assert.ok(!isAged(r));
+  assert.equal(row({ status: "CLOSED", createdAt: days(20), closedAt: days(5) }, [], [], { Closed: 1, Opened: 1 }).overdue, false);
   assert.equal(daysOpenLabel(r), "15d");
+});
+
+test("overdue = the desktop SLA rule: stage days past the stage's official target", () => {
+  const over = row({}, [], [], { Opened: 7 });
+  assert.equal(over.overdue, true, "10 days at Opened vs a 7-day target");
+  assert.equal(over.overdueText, "3d over the 7d target for Opened");
+  assert.equal(row({}, [], [], { Opened: 10 }).overdue, false, "exactly on target is not overdue (strictly past)");
+  assert.equal(row({}, [], [], { Investigating: 1 }).overdue, false, "a target on another stage does not apply");
+  assert.equal(row({}, [], [], {}).overdue, false, "no target for the stage = never overdue");
 });
 
 test("an open case under a day old reads 'today'", () => {
   assert.equal(daysOpenLabel(row({ createdAt: days(0) })), "today");
 });
 
-test("CSV has the desktop's 11 columns in order", () => {
+test("CSV has the desktop's 12 columns in order (incl. Overdue)", () => {
   assert.deepEqual(
     CASE_CSV_COLUMNS.map((c) => c.header),
-    ["Case No", "Customer", "Source", "Customer PO", "Category", "Department", "Stage", "Days Open", "Status Days", "Orders", "Created"],
+    ["Case No", "Customer", "Source", "Customer PO", "Category", "Department", "Stage", "Days Open", "Status Days", "Overdue", "Orders", "Created"],
   );
   const r = row({ status: "CANCELLED", closedAt: days(1) });
   const cells = Object.fromEntries(CASE_CSV_COLUMNS.map((c) => [c.header, c.accessor(r)]));
@@ -122,11 +132,12 @@ test("search + filters + sort", () => {
   assert.deepEqual(m("", { ...EMPTY_FILTERS, cats: ["DESIGN"] }), ["a"]);
   assert.deepEqual(m("", { ...EMPTY_FILTERS, depts: ["Foam"] }), ["a"]);
   assert.deepEqual(m("", { ...EMPTY_FILTERS, created: "30" }), ["a", "c"]);
-  assert.deepEqual(m("", { ...EMPTY_FILTERS, aged: true }), ["c"], "aged = active and 7+ days (b is closed)");
+  const od = [a, b, c].map((r) => (r.id === "c" ? { ...r, overdue: true } : r));
+  assert.deepEqual(od.filter((r) => matchesCase(r, "", { ...EMPTY_FILTERS, overdue: true }, NOW)).map((r) => r.id), ["c"], "Overdue only keeps rows the SLA flagged");
   assert.deepEqual(sortCases(all, "created").map((r) => r.id), ["a", "c", "b"], "newest first");
   assert.deepEqual(sortCases(all, "daysOpen").map((r) => r.id), ["b", "c", "a"].sort((x, y) => all.find((r) => r.id === y).daysOpen - all.find((r) => r.id === x).daysOpen));
   assert.deepEqual(sortCases(all, "no").map((r) => r.id), ["c", "b", "a"], "case no descending");
-  assert.equal(filterCount({ ...EMPTY_FILTERS, src: ["SO"], aged: true, sort: "stage" }), 3);
+  assert.equal(filterCount({ ...EMPTY_FILTERS, src: ["SO"], overdue: true, sort: "stage" }), 3);
 });
 
 test("'This month' filter requires the same YEAR (prototype only compared the month)", () => {

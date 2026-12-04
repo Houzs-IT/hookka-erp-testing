@@ -18,7 +18,6 @@ import { useResponsiveLayout } from "../lib/responsive-layout";
 import { M } from "../theme";
 import { useDebounced } from "../lib/use-debounced";
 import {
-  AGED_DAYS,
   CASE_CSV_COLUMNS,
   CASE_PIPELINE_STEPS,
   CASE_STATUSES,
@@ -31,8 +30,6 @@ import {
   STATUS_TONE,
   daysOpenLabel,
   fmtDay,
-  isAged,
-  isStageAged,
   ordersLabel,
   stageDaysLabel,
   type CaseRow,
@@ -51,7 +48,7 @@ export function ServiceCasesScreen() {
   const { mode } = useResponsiveLayout();
   const perms = useCasePerms();
   const toast = useCaseToast();
-  const { rows, loading, error, stageReady, now } = useCaseRows();
+  const { rows, loading, error, stageReady, stageFailed, stageTargets, now } = useCaseRows();
   const [q, setQ] = useState("");
   const dq = useDebounced(q).trim().toLowerCase();
   const [chip, setChip] = useState<"ALL" | CaseStatus>("ALL");
@@ -59,6 +56,9 @@ export function ServiceCasesScreen() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+
+  const overdueCount = useMemo(() => rows.filter((r) => r.overdue).length, [rows]);
+  const targetsUnavailable = stageTargets.status === "unavailable";
 
   // Counts are taken before search + filters (desktop casesInPeriod).
   const counts = useMemo(() => {
@@ -69,8 +69,8 @@ export function ServiceCasesScreen() {
 
   const shown = useMemo(() => {
     const byChip = chip === "ALL" ? rows : rows.filter((r) => r.status === chip);
-    return sortCases(byChip.filter((r) => matchesCase(r, dq, filters, now)), filters.sort);
-  }, [rows, chip, dq, filters, now]);
+    return sortCases(byChip.filter((r) => matchesCase(r, dq, targetsUnavailable ? { ...filters, overdue: false } : filters, now)), filters.sort);
+  }, [rows, chip, dq, filters, now, targetsUnavailable]);
 
   const departments = useMemo(() => Array.from(new Set(rows.map((r) => r.department).filter(Boolean))).sort(), [rows]);
   const fCount = filterCount(filters);
@@ -90,7 +90,7 @@ export function ServiceCasesScreen() {
   filters.depts.forEach((d) => activeChips.push({ label: d, clear: () => setFilters({ ...filters, depts: filters.depts.filter((x) => x !== d) }) }));
   filters.stages.forEach((s) => activeChips.push({ label: CASE_PIPELINE_STEPS[s], clear: () => setFilters({ ...filters, stages: filters.stages.filter((x) => x !== s) }) }));
   if (filters.created !== "all") activeChips.push({ label: filters.created === "month" ? "This month" : "Last 30 days", clear: () => setFilters({ ...filters, created: "all" }) });
-  if (filters.aged) activeChips.push({ label: `Open ${AGED_DAYS}+ days`, clear: () => setFilters({ ...filters, aged: false }) });
+  if (filters.overdue) activeChips.push({ label: "Overdue only", clear: () => setFilters({ ...filters, overdue: false }) });
   if (filters.sort !== "created") activeChips.push({ label: `Sort: ${SORT_LABEL[filters.sort]}`, clear: () => setFilters({ ...filters, sort: "created" }) });
 
   const emptyCopy = narrowed
@@ -140,7 +140,7 @@ export function ServiceCasesScreen() {
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 18px 4px" }}>
             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "1px", color: CC.brown, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-              {shown.length} CASE{shown.length === 1 ? "" : "S"}
+              {shown.length} CASE{shown.length === 1 ? "" : "S"}{stageTargets.status === "ready" && overdueCount > 0 ? <span style={{ color: CC.danger }}> · {overdueCount} OVERDUE</span> : null}
             </span>
             <span style={{ flex: 1, minWidth: 8, height: 1, background: "#E6E0D9" }} />
             <button
@@ -187,7 +187,8 @@ export function ServiceCasesScreen() {
                 {shown.map((r) => <CaseCard key={r.id} r={r} onOpen={() => navigate(`/m/servicecases/${encodeURIComponent(r.id)}`)} />)}
               </div>
               <div style={{ margin: "16px 18px 0" }}>
-                <Note>{rows.length >= LIST_CAP ? `Newest ${LIST_CAP} cases loaded. Search and export cover loaded cases.` : `${rows.length} case${rows.length === 1 ? "" : "s"} loaded. Search and export cover loaded cases.`}{!stageReady ? " Stages are still updating…" : ""}</Note>
+                <Note>{rows.length >= LIST_CAP ? `Newest ${LIST_CAP} cases loaded. Search and export cover loaded cases.` : `${rows.length} case${rows.length === 1 ? "" : "s"} loaded. Search and export cover loaded cases.`}{stageFailed ? " Some stage data couldn’t be loaded, so stages and ages may be incomplete." : !stageReady ? " Stages are still updating…" : ""}</Note>
+                {targetsUnavailable ? <div style={{ marginTop: 8 }}><Note icon={Info}>Stage targets couldn’t be loaded, so overdue status is unavailable. It isn’t estimated.</Note></div> : null}
               </div>
               <div style={{ height: 120 }} />
             </>
@@ -195,7 +196,7 @@ export function ServiceCasesScreen() {
         </div>
       )}
 
-      <CaseFilterSheet open={filterOpen} onClose={() => setFilterOpen(false)} value={filters} onChange={setFilters} departments={departments} matchCount={shown.length} />
+      <CaseFilterSheet open={filterOpen} onClose={() => setFilterOpen(false)} value={filters} onChange={setFilters} departments={departments} matchCount={shown.length} targetsReady={stageTargets.status === "ready"} />
 
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More">
         <div style={{ background: M.card, borderRadius: 16, overflow: "hidden", boxShadow: SH_CARD }}>
@@ -208,7 +209,7 @@ export function ServiceCasesScreen() {
           </button>
         </div>
         <div style={{ margin: "12px 0 8px" }}>
-          <Note icon={Info}>Newest {LIST_CAP} cases are loaded. Search and export cover loaded cases. Export always includes all 11 desktop columns.</Note>
+          <Note icon={Info}>Newest {LIST_CAP} cases are loaded. Search and export cover loaded cases. Export always includes all 12 desktop columns.</Note>
         </div>
       </Sheet>
 
@@ -244,6 +245,7 @@ function CaseCard({ r, onOpen }: { r: CaseRow; onOpen: () => void }) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
         <span style={{ minWidth: 0, fontSize: 14, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{r.caseNo}</span>
         <Pill label={STATUS_LABEL[r.status]} tone={st} dot={st.fg} />
+        {r.overdue ? <span title={r.overdueText} style={{ flex: "none", height: 20, display: "inline-flex", alignItems: "center", padding: "0 7px", borderRadius: 6, background: "#F5DCDC", color: "#7A2E24", fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}>Overdue</span> : null}
         <span style={{ flex: 1 }} />
         <span style={{ flex: "none", fontSize: 11.5, color: M.ink, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmtDay(r.createdAt)}</span>
         <ChevronRight size={18} strokeWidth={1.9} color={CC.brownSoft} />
@@ -268,8 +270,8 @@ function CaseCard({ r, onOpen }: { r: CaseRow; onOpen: () => void }) {
         )}
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))", marginTop: 10, paddingTop: 8, borderTop: `1px solid ${CC.sep}` }}>
-        <Metric label="DAYS OPEN" value={daysOpenLabel(r)} red={isAged(r)} first />
-        <Metric label="STATUS DAYS" value={stageDaysLabel(r)} red={isStageAged(r)} />
+        <Metric label="DAYS OPEN" value={daysOpenLabel(r)} first />
+        <Metric label="STATUS DAYS" value={stageDaysLabel(r)} red={r.overdue} />
         <Metric label="ORDERS" value={ord === "none" ? "None" : String(r.ordersCount)} ink />
       </div>
     </div>

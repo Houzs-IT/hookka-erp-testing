@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-04**: mobile Phase 9 Service Cases / Service Orders (damaged-part names and quantities, department labels, live day counters, Malaysia time, official stage-target overdue, Change customer gate, sofa model, SV list filters) added (branch `fix/mobile-phase9-service-cases-orders`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-04**: mobile Phase 8 Finance (Daily Cash toggles / planned / tick warnings, P&L purchase basis + L4, "updated at" line, AP bills settled, read-only Older payments, Overview additions, dashboard row gate) added (branch `feat/mobile-phase8-finance`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 6 Home / Dashboard / Comms (D6-H1, D6-H2, D6-H3, D6-H4, D6-M2, D6-M4, D6-M6, D6-M11, D6-M12, E6-2, O-1, Floor Live filter and worker links) added (branch `feat/mobile-phase6-home-dashboard`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 5 Employees (E-M2, E-M3, E-M5, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1) added (branch `feat/mobile-employees-phase5`, to `main`, not pushed); nothing else re-checked.
@@ -354,6 +355,20 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - [x] Regression test `tests/kpi-dept-efficiency-is-department.test.mjs` (KPI == tab figure; visitor's hours count for the host department; multi-dept sums).
 - [x] Live 2026-12-04 after #1705: Department Performance UPHOLSTERY Nov = 87.3%; KPI Chee [UPHOLSTERY] = 87.3%; Laphii [UPHOLSTERY,PACKING] = 94.1% (= summed UPH + PACKING). Subtitle text fixed in a follow-up PR.
 - Note: November payslips are APPROVED (locked), so this changes the KPI from December's draft onward; Nov KPI cards display the new figure.
+
+## 🔵 Mobile Phase 9 Service Cases / Service Orders (owner 2026-12-04 「approved, all 10 items + the case-list fetch error fix, one mobile PR」, fix/mobile-phase9-service-cases-orders)
+
+Ask: all approved mobile-only Phase 9 fixes in ONE branch / PR to `main`; desktop rules are the reference; overdue reuses the desktop SLA logic and shows UNAVAILABLE (never a guessed 7 days) when the stage targets do not load; existing mobile chips / filter sheet / cards only; Change customer must not widen permissions; production read-only (mocked data for write paths); owner reviews before commit / push / PR. Audit notes stay local in `docs/audits/mobile-qa/` until all phases are done.
+
+1. ✅ Damaged-part name never shows the raw BOM key (BUG-2026-12-04-752); quantity shown as `×picked of BOM count` (BUG-2026-12-04-753, root cause confirmed in code; stored value UNMEASURED).
+2. ✅ SV cards print `Fab Cut`, not `FAB_CUT` (BUG-2026-12-04-754).
+3. ✅ Overdue = desktop `isStageOverdue` over the real stage targets; chip, filter, CSV column, detail cue; UNAVAILABLE state when targets fail (BUG-2026-12-04-755).
+4. ✅ Live day counters (BUG-2026-12-04-756). 5. ✅ Malaysia time for the case month filter and the SV order-date default (BUG-2026-12-04-757). 6. ✅ Case list says so when a stage read failed (BUG-2026-12-04-758).
+7. ✅ Change customer not offered to SALES (server 403) (BUG-2026-12-04-759). 8. ✅ Sofa line needs a model; catalogue fills it for saved / copied lines (BUG-2026-12-04-760).
+9. ✅ Case-to-SV hand-off caption fixed, prefill verified with mocked data (BUG-2026-12-04-761). 10. ✅ SV list Date / Category / Customer DD filters + In production chip (BUG-2026-12-04-762).
+11. ✅ Bundle gate: the two remaining flags are NOT from this branch. Measured on a clean `upstream/main` build (6a9175ee8): the same `service-cases` (0.16 → 31.49 KB) and `create` (163.97 → 196.84 KB) failures, identical numbers (chunk-hash collisions in the gate's stem names, two different chunks merged under one stem). The one real growth was `export-csv` +0.75 KB: rolldown folded the shared `src/lib/service-case-sla.ts` rule into that tiny chunk because desktop and mobile share the same importers. Fixed in `vite.config.ts` with two `codeSplitting` groups (`case-pipeline` kept as its own chunk, `service-case-sla` as its own chunk). `export-csv` back to 0.48 KB, `case-pipeline` 2.04 KB, new stem `service-case-sla` 0.33 KB. The SLA rule is still ONE file, nothing duplicated. Baseline NOT regenerated, gate not weakened.
+12. 🟡 HELD, owner / separate review: stock matching before confirm (O3), Edit Prices, line discounts (O1), per-production-order pause / resume / cancel, Stock Swap and Scrap, issue-part finished-goods source + Idempotency-Key, case approvals UI (D9-4), Company filter.
+13. 🟡 SHARED BACKEND / SECURITY, own PR + approval, not touched: S-9-1 .. S-9-11 in `docs/audits/mobile-qa/phase-9-shared-backend-security.md` (no read gate on service reads, SALES write scoping, closed-case edits via API, issue-part permission, legacy list LIMIT, case list LIMIT 500, whole-array writes). Desktop anomalies S-9-8..10 untouched.
 
 ## 🔵 Mobile Phase 8 Finance (owner 2026-12-04 「approve items 1–11, one mobile PR」, feat/mobile-phase8-finance)
 

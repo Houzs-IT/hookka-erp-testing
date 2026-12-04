@@ -15,7 +15,9 @@ import {
 import { isUnknownOutcome, useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { parseRepairScope, REPAIR_DEPT_LABELS, REPAIR_SCOPE_PRESET_LABELS } from "@/lib/repair-scope";
+import { getCurrentUser } from "@/lib/auth";
 import { Sheet } from "../../components";
+import { componentName } from "../cases/repair-components";
 import { useContainerLayout, useResponsiveLayout } from "../../lib/responsive-layout";
 import { M } from "../../theme";
 import { money, num, str } from "../../config/helpers";
@@ -31,7 +33,7 @@ import { Btn, Card, EmptyCard, IconBtn, IconTile, Msg, Pill, RefChip, Tag } from
 import { CC, SH_CARD, SH_CTRL } from "../cases/case-style";
 import type { ServiceCaseApi } from "../cases/case-model";
 import { ORDERS_LIST, SV_NEW_PATH, SV_STATUS_LABEL, casePath, fmtDMY, svEditPath, svTone } from "./order-model";
-import { SV_CANCEL_COPY, svActionPlan, svRestoreTarget, svTapOutcome, type SvAction, type SvEligibility } from "./sv-actions";
+import { SV_CANCEL_COPY, isCustomerScopedRole, svActionPlan, svRestoreTarget, svTapOutcome, type SvAction, type SvEligibility } from "./sv-actions";
 import { SV_PATH, svChain, svCurrentDept, svProduction, svStageInfo } from "./sv-detail-model";
 
 type Row = Record<string, unknown>;
@@ -174,6 +176,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
     deliveryCreate: hasPermission("delivery-orders", "create"),
     invoiceCreate: hasPermission("invoices", "create"),
     caseCreate: hasPermission("service-cases", "create"),
+    customerScoped: isCustomerScopedRole(getCurrentUser()?.role),
   };
   const plan = svActionPlan({ status, perms, eligibility: eligibility.data ?? null, lockReason: env.lockReason ?? null, locks });
   const jcByPo: Record<string, Row[]> = {};
@@ -427,8 +430,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
                           {comps.map((c) => (
                             <div key={c.key} style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 6, minWidth: 0 }}>
                               <span style={{ flex: 1, minWidth: 0 }}>
-                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: M.raisin }}>{c.label || c.key}</span>
-                                <span style={{ display: "block", fontSize: 11, color: CC.hint, overflowWrap: "anywhere" }}>{c.key}</span>
+                                <span style={{ display: "block", fontSize: 12.5, fontWeight: 600, color: M.raisin, overflowWrap: "anywhere" }}>{componentName(c)}</span>
                               </span>
                               <span style={{ flex: "none", fontSize: 12.5, fontWeight: 700, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>× {c.qty}</span>
                             </div>

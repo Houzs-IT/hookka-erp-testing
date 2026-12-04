@@ -15,6 +15,8 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CircleAlert, ChevronRight, Copy, Info, Receipt, Wrench, Lock, Plus } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { isCustomerScopedRole } from "./sv-actions";
+import { todayYmdMY } from "@/lib/utils";
 import { verifiedSave, formatMismatchError } from "@/lib/verified-save";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { mutateJson, newIdOf, refreshList, refreshOne } from "../../config/mutate";
@@ -28,7 +30,7 @@ import { ORDERS_LIST, SV_STATUS_LABEL, casePath, svDetailPath } from "./order-mo
 import { FootBtn, SvItemEditor } from "./sv-form-item";
 import { CustomerPickerSheet, HubPickerSheet, SourcePickerScreen, type SourceChoice } from "./sv-form-pickers";
 import {
-  blankHeader, blankLine, createBody, editBody, entryFromQuery, fmtRm, formBlockers, formSignature, headerFromCopyDraft, headerFromDoc,
+  blankHeader, blankLine, createBody, editBody, entryFromQuery, fmtRm, formBlockers, formSignature, hydrateBaseModels, headerFromCopyDraft, headerFromDoc,
   lineFromServer, linesFromCase, linesFromCopyDraft, lockFromResponse, lockedMessage, lineTotalSen, unitPriceSen, createOutcome, resultCard, SCOPE_PRESET_LABEL, totals,
   cloneSeedFromDoc, companyForCustomer, type CaseForSv, type CopyDraft, type Eligibility, type SvEntry, type SvHeader, type SvLine,
 } from "./sv-form-model";
@@ -37,10 +39,8 @@ type Row = Record<string, unknown>;
 type Seed = { header: SvHeader; lines: SvLine[]; caseLink: { id: string; caseNo: string } | null; source: { title: string; sub: string } | null; meta?: { status: string; no: string } };
 type Loaded = { status: "loading" } | { status: "error"; text: string; manual?: Seed } | { status: "ready"; seed: Seed };
 
-const todayIso = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+/** Order date default = today in Malaysia (desktop todayYmdMY), not the device's local day. */
+const todayIso = () => todayYmdMY();
 const actor = (): string => {
   try { return getCurrentUser()?.displayName?.trim() || "Admin"; } catch { return "Admin"; }
 };
@@ -208,6 +208,16 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
   const orgs = useCachedJson<{ organisations?: { code: string; name: string; isActive?: boolean }[] }>(isEdit ? null : "/api/organisations", 300);
   const activeOrgs = useMemo(() => (orgs.data?.organisations ?? []).filter((o) => o.isActive !== false), [orgs.data]);
 
+  // Sofa lines from a saved order / copy / case have no model; fill it from the catalogue like desktop (create.tsx:521).
+  const needsModel = lines.some((l) => l.itemCategory === "SOFA" && !l.baseModel.trim());
+  const catalogue = useCachedJson<{ data?: Array<Record<string, unknown>> }>(needsModel ? "/api/products" : null, 300);
+  useEffect(() => {
+    const prods = catalogue.data?.data;
+    if (!prods) return;
+    setLines((ls) => hydrateBaseModels(ls, prods));
+    setBase((b) => ({ ...b, lines: hydrateBaseModels(b.lines, prods) }));
+  }, [catalogue.data]);
+
   const dirty = formSignature(header, lines) !== formSignature(base.header, base.lines);
   const blockers = formBlockers(header, lines);
   const sum = totals(lines);
@@ -307,7 +317,11 @@ function FormBody({ editId, seed }: { editId: string | null; seed: Seed }) {
   };
 
   // Customer / hub rows.
-  const onCustomer = () => setSheet(isEdit && !draft ? "changeCustomer" : "customer");
+  const onCustomer = () => {
+    // Post-draft customer moves go through PATCH /:id/customer, which the server refuses for row-scoped roles.
+    if (isEdit && !draft && isCustomerScopedRole(getCurrentUser()?.role)) { setErr("Your role can’t change an order’s customer."); return; }
+    setSheet(isEdit && !draft ? "changeCustomer" : "customer");
+  };
   const onHub = () => { if (!header.customerId) { setErr("Choose a customer first."); return; } setSheet(isEdit && !draft ? "changeHub" : "hub"); };
   // After PATCH …/customer or …/hub: re-read the order so the rows show what the server now holds.
   const reloadParty = async (message: string) => {

@@ -200,6 +200,26 @@ export default defineConfig({
               minSize: 0,
             },
             {
+              // service-case-sla imports case-pipeline. Group dependencies are pulled in recursively, so without this
+              // group (higher priority, so it claims the module first) case-pipeline was swallowed by the group below
+              // and its existing `case-pipeline` chunk stem disappeared. This keeps that chunk exactly as it was.
+              name: 'case-pipeline',
+              test: /[\\/]lib[\\/]case-pipeline\.ts$/,
+              priority: 101,
+              minSize: 0,
+            },
+            {
+              // Service-case SLA rule (isStageOverdue / overdueLabel / TARGET_STAGES). Desktop Service Cases and the
+              // mobile case screens both import it. With no group of its own rolldown folds it into whichever shared
+              // chunk has the same two importers, which is the ~0.5 KB `export-csv` chunk, and the bundle gate flags
+              // that tiny stem for +67%. A named chunk keeps it a separate, new stem and leaves `export-csv` as it
+              // was. The rule itself still lives in ONE file (src/lib/service-case-sla.ts); nothing is duplicated.
+              name: 'service-case-sla',
+              test: /[\\/]lib[\\/]service-case-sla\.ts$/,
+              priority: 100,
+              minSize: 0,
+            },
+            {
               // The former `manualChunks` callback, unchanged. rolldown wants
               // `string | null`; the callback returns `undefined` for "no
               // opinion, use automatic chunking".
