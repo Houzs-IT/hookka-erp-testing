@@ -62,7 +62,7 @@ import {
 import { bumpPoListCacheVersion } from "../lib/po-list-cache";
 import { loadDeliveredItemsValueSen } from "../lib/do-value";
 import {
-  createProductionOrdersForOrder,
+  buildProductionRebuild,
   type CreatedProductionOrder,
 } from "./_shared/production-builder";
 import { checkSalesOrderLocked, lockedResponse } from "../lib/lock-helpers";
@@ -4457,12 +4457,9 @@ app.put("/:id", async (c) => {
       const freshItems = freshItemsRes.results ?? [];
 
       if (freshSO && freshItems.length > 0) {
-        // Build the rebuild statements FIRST (read-only), then run DELETE
-        // + INSERTs in one batch. forceRebuild=true so the builder doesn't
-        // bail on the about-to-be-deleted POs (deterministic poId
-        // pord-{soId}-NN collides with the existing rows, but the DELETE
-        // in the same batch frees them first).
-        const built = await createProductionOrdersForOrder(
+        // Shared with the CO PUT (HK-0208): archive printed PACKING tokens,
+        // then DELETE fg_units → job_cards → POs and re-fan-out, one batch.
+        const built = await buildProductionRebuild(
           c.var.DB,
           {
             id: freshSO.id,
@@ -4495,61 +4492,8 @@ app.put("/:id", async (c) => {
             // folded-lowercase key (runtime-added column).
             repairScope: it.repairScope ?? it.repairscope ?? null,
           })),
-          { forceRebuild: true },
         );
-
-        const deleteFgUnitsStmt = c.var.DB
-          .prepare(
-            `DELETE FROM fg_units WHERE po_id IN (
-               SELECT id FROM production_orders WHERE salesOrderId = ?)`,
-          )
-          .bind(id);
-        const deleteJcsStmt = c.var.DB
-          .prepare(
-            `DELETE FROM job_cards WHERE productionOrderId IN (
-               SELECT id FROM production_orders WHERE salesOrderId = ?)`,
-          )
-          .bind(id);
-        const deletePosStmt = c.var.DB
-          .prepare("DELETE FROM production_orders WHERE salesOrderId = ?")
-          .bind(id);
-
-        // FIX 5 — preserve packing-sticker tokens across the re-explosion. The
-        // rebuild DELETEs every job_card for this SO's POs and recreates them
-        // with brand-new ids, orphaning the qr_token on any already-printed
-        // PACKING sticker → its /p/<token> page would 404. Copy the about-to-be-
-        // deleted PACKING cards (that have a minted token) into job_cards_archive
-        // FIRST, so the archive-aware resolver (FIX 1) keeps those old stickers
-        // working. Archive the FULL rows (SELECT jc.*) exactly like the admin
-        // archive run, so the column list always matches. Best-effort + awaited
-        // before the batch: a failure here must NEVER block the rebuild.
-        try {
-          const archivedAt = new Date().toISOString();
-          await c.var.DB.prepare(
-            `INSERT INTO job_cards_archive
-               SELECT jc.*, ? AS "archivedAt"
-                 FROM job_cards jc
-                WHERE jc.productionOrderId IN (
-                        SELECT id FROM production_orders WHERE salesOrderId = ?)
-                  AND jc.departmentCode = 'PACKING'
-                  AND jc.qr_token IS NOT NULL
-                  AND jc.qr_token <> ''`,
-          )
-            .bind(archivedAt, id)
-            .run();
-        } catch (e) {
-          console.warn(
-            "[sales-orders PUT] preserve packing qr_token to archive skipped",
-            e,
-          );
-        }
-
-        await c.var.DB.batch([
-          deleteFgUnitsStmt,
-          deleteJcsStmt,
-          deletePosStmt,
-          ...built.statements,
-        ]);
+        await c.var.DB.batch(built.statements);
         createdProductionOrders = built.created;
       }
     }

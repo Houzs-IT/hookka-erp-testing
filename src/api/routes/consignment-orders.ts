@@ -21,7 +21,11 @@
 import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
-import { createProductionOrdersForOrder } from "./_shared/production-builder";
+import {
+  buildProductionRebuild,
+  createProductionOrdersForOrder,
+} from "./_shared/production-builder";
+import { soProductionLinesChanged } from "../lib/so-production-fields";
 import {
   snapItemToCatalog,
   loadProductCatalog,
@@ -1240,8 +1244,10 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // DRAFT/CONFIRMED short-circuit — no production to inspect.
-  if (co.status === "DRAFT" || co.status === "CONFIRMED") {
+  // DRAFT short-circuit — no production yet. CONFIRMED is NOT: a CO stays
+  // CONFIRMED while its job cards run (HK-0208: CO-2611-002 read "editable"
+  // with fabric already cut), and the PUT gates CONFIRMED the same way.
+  if (co.status === "DRAFT") {
     return c.json({
       success: true,
       editable: true,
@@ -1249,7 +1255,7 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // IN_PRODUCTION — Option D, same as the SO endpoint: editable only while
+  // CONFIRMED / IN_PRODUCTION — Option D: editable only while
   // every JC under the CO's POs is still WAITING or CANCELLED (HK-0123).
   const productionStartedRes = await c.var.DB
     .prepare(
@@ -2004,6 +2010,7 @@ app.put("/:id", async (c) => {
     // If items are provided, replace them (and recompute totals)
     let subtotalSen = existing.subtotalSen;
     let totalSen = existing.totalSen;
+    let productionRebuild: Awaited<ReturnType<typeof buildProductionRebuild>> | null = null;
     if (Array.isArray(body.items)) {
       const itemsArr = body.items as Array<Record<string, unknown>>;
 
@@ -2252,6 +2259,59 @@ app.put("/:id", async (c) => {
       }
       subtotalSen = runningSubtotal;
       totalSen = runningSubtotal;
+
+      // HK-0208 — Option D rebuild, the SO PUT's twin. The gate above proved
+      // every job card is still WAITING, so a change to what production is
+      // built from (qty, product, size, fabric, specials, notes) re-fans the
+      // POs from the new items. Price-only edits leave production alone.
+      if (
+        (existing.status === "CONFIRMED" || existing.status === "IN_PRODUCTION") &&
+        merged.status !== "CANCELLED" &&
+        merged.status !== "ON_HOLD"
+      ) {
+        const oldItems = await c.var.DB.prepare(
+          "SELECT * FROM consignment_order_items WHERE consignmentOrderId = ?",
+        )
+          .bind(id)
+          .all<ConsignmentOrderItemRow>();
+        if (soProductionLinesChanged(oldItems.results ?? [], newRows)) {
+          // HK-0118 twin: finished-goods lots (fg_batches) FK-block the delete.
+          const fgBatch = await c.var.DB.prepare(
+            `SELECT b.id FROM fg_batches b
+               JOIN production_orders po ON po.id = b.productionOrderId
+              WHERE po.consignmentOrderId = ?
+              LIMIT 1`,
+          )
+            .bind(id)
+            .first<{ id: string }>();
+          if (fgBatch) {
+            return c.json(
+              {
+                success: false,
+                error:
+                  "This order already has finished goods from an earlier production run, so its products, quantities, sizes, fabrics, specials and notes can't be changed. Price and discount changes still save.",
+              },
+              409,
+            );
+          }
+          productionRebuild = await buildProductionRebuild(
+            c.var.DB,
+            {
+              id,
+              sourceType: "CO",
+              companyOrderId: existing.companyCOId ?? "",
+              companyOrderDate: merged.companyCODate,
+              customerPOId: null,
+              reference: merged.reference,
+              customerName: existing.customerName,
+              customerState: existing.customerState,
+              hookkaExpectedDD: merged.hookkaExpectedDD,
+              customerDeliveryDate: merged.customerDeliveryDate,
+            },
+            newRows,
+          );
+        }
+      }
     }
 
     stmts.push(
@@ -2350,6 +2410,12 @@ app.put("/:id", async (c) => {
       );
       stmts.push(...cascade.statements);
       cascadedPoCount = cascade.affectedPoCount;
+    }
+    // Same batch as the item rewrite: production can never disagree with
+    // the saved lines (HK-0208).
+    if (productionRebuild) {
+      stmts.push(...productionRebuild.statements);
+      cascadedPoCount += productionRebuild.created.length;
     }
 
     await c.var.DB.batch(stmts);

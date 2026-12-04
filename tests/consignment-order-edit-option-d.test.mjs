@@ -113,3 +113,16 @@ test("the CO PUT carries no 2-day production_window gate", () => {
   const put = src.slice(src.indexOf('app.put("/:id"'));
   assert.doesNotMatch(put.slice(0, put.indexOf("CO_VALID_TRANSITIONS")), /production_window/);
 });
+
+// HK-0208 — a CO stays CONFIRMED while its job cards run. The GET used to
+// short-circuit CONFIRMED to editable, so CO-2611-002 offered Edit with its
+// fabric already cut, and the save then hit the PUT's 403.
+test("a CONFIRMED CO with a started job card is not editable", async () => {
+  const started = { ...waiting("FAB_CUT"), status: "COMPLETED", completedDate: "2026-12-04" };
+  const res = await mount(makeDb({ ...co, status: "CONFIRMED" }, [started])).request(
+    "/co-1/edit-eligibility",
+  );
+  const body = await res.json();
+  assert.equal(body.editable, false);
+  assert.equal(body.reason, "production_started");
+});
