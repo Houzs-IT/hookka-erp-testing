@@ -350,7 +350,15 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
-## 🔵 Customers Outstanding / Available use the Debtor Aging rule (owner 2026-12-04 「两个算法应该都要跟by debtor的算法」, fix/customer-outstanding-net)
+## 🟡 Overdue lock (owner 2026-12-04 「如果是两个月账期 过了两个月 就是10月的货 2个月就是12月要给钱，如果1月7号都没给就lock」)
+- Ask: a NET60 customer's October invoices fall due in December; if still unpaid on 7 January, lock the customer.
+- Status: clarifying with the owner what "lock" blocks (new DO / new SO), who can unlock, and whether a part payment counts. Not started.
+
+## 🔵 DO credit check uses the same net outstanding (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」, fix/do-credit-net)
+- Single DO create and packing-list-first both check the credit limit against outstanding minus unapplied receipt advances (the Customers page / Aging figure). Consignment notes unchanged.
+- Test: `tests/do-credit-check-net-of-advance.test.mjs`.
+
+## ✅ Customers Outstanding / Available use the Debtor Aging rule (owner 2026-12-04 「两个算法应该都要跟by debtor的算法」, fix/customer-outstanding-net)
 - Ask: Customers list showed Carress RM 194,310.18 vs Aging "By debtor" RM 144,310.18 — make the Customers Outstanding and Available use the By-debtor rule.
 - Cause: one un-allocated RM 50,000 Carress receipt. Aging nets unapplied advances off; Customers read the raw invoice counter.
 - Fix: `GET /api/customers` (list, not the ?search palette) and `GET /api/customers/:id` subtract `loadUnappliedCustomerAdvancesUntimed` (moved to `src/api/lib/customer-advances.ts`, shared with the Aging). Display only: the stored counter and the DO / consignment credit checks are unchanged (asked the owner separately).
