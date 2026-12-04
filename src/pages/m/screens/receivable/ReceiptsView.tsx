@@ -2,9 +2,13 @@
 // Receivable › Receipts (Batch 3 prototype "rrcptB" / "rdetB rc"): every
 // payment in, one list — the desktop Receipts hub (ReceiptsHubTab in
 // src/pages/accounting/index.tsx) merged from the same three reads:
-//   customer      GET /api/payments            (only with payments:read)
-//   other debtor  GET /api/accounting/other-party-payments?type=DEBTOR
-//   official      GET /api/accounting/official-receipts
+//   customer      GET /api/payments            (server: payments:read)
+//   other debtor  GET /api/accounting/other-party-payments?type=DEBTOR  (server: accounting:read)
+//   official      GET /api/accounting/official-receipts                  (server: accounting:read)
+// Each read is made — and its kind shown — only for a role the SERVER lets read
+// it (Phase 7, owner D7), so a role without accounting:read never sees an
+// "Other debtor" / "Official" list or chip, and a role with neither permission
+// gets "No access" instead of an empty or failed list.
 // Status pill = receiptStatus (src/lib/finance-daily.ts); "on account" =
 // unallocatedSen (src/lib/customer-receipt.ts). Approved correction 7: the
 // Cancelled chip is "lifecycle not ACTIVE", as on the desktop — a bounced
@@ -23,6 +27,7 @@ import { FinCard, FinChips, FinDoc, FinHero, FinScreen, FinSearch, FinState, typ
 import { F, docAmt, rm } from "../finance/fin-format";
 import { LoadOr, NotFound } from "./rcv-lib";
 import { failedOf, kvRows, listOf, words } from "./rcv-data";
+import { receiptCategories } from "../../lib/receivable-filters";
 
 type Kind = "customer" | "other" | "official";
 type OdPay = { paymentNo: string; partyName: string; date: string; bankAccount: string; totalSen: number; lifecycleState?: string; reference?: string; lines: { billId: string; billNo: string; amountSen: number }[] };
@@ -46,12 +51,13 @@ function pillOf(label: string): { label: string; fg: string; bg: string } {
 }
 
 function useReceipts() {
-  const { hasPermission } = usePermissions();
-  const canCust = hasPermission("payments", "read");
+  const { hasPermission, loading: permLoading } = usePermissions();
+  const canCust = !permLoading && hasPermission("payments", "read");
+  const canAcct = !permLoading && hasPermission("accounting", "read");
   const cust = useCachedJson<unknown>(canCust ? "/api/payments" : null);
-  const od = useCachedJson<{ success?: boolean; data?: OdPay[] }>("/api/accounting/other-party-payments?type=DEBTOR");
-  const ors = useCachedJson<{ success?: boolean; data?: OrRow[] }>("/api/accounting/official-receipts");
-  const coa = useCachedJson<{ success?: boolean; data?: Coa[] }>("/api/accounting/coa");
+  const od = useCachedJson<{ success?: boolean; data?: OdPay[] }>(canAcct ? "/api/accounting/other-party-payments?type=DEBTOR" : null);
+  const ors = useCachedJson<{ success?: boolean; data?: OrRow[] }>(canAcct ? "/api/accounting/official-receipts" : null);
+  const coa = useCachedJson<{ success?: boolean; data?: Coa[] }>(canAcct ? "/api/accounting/coa" : null);
   const bankName = (code: string) => {
     const nm = coa.data?.data?.find((a) => a.code === code)?.name;
     return nm ? `${code} · ${nm}` : code;
@@ -87,15 +93,15 @@ function useReceipts() {
     return out.sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- bankName reads coa
   }, [cust.data, od.data, ors.data, coa.data]);
-  const loading = (canCust && !cust.data && cust.loading) || (!od.data && od.loading) || (!ors.data && ors.loading);
-  const failed = (canCust && failedOf(cust.data, cust.error)) || failedOf(od.data, od.error) || failedOf(ors.data, ors.error);
-  const retry = () => { if (canCust) cust.refresh(); od.refresh(); ors.refresh(); };
-  return { rows, loading, failed, retry, canCust, bankName };
+  const loading = permLoading || (canCust && !cust.data && cust.loading) || (canAcct && ((!od.data && od.loading) || (!ors.data && ors.loading)));
+  const failed = (canCust && failedOf(cust.data, cust.error)) || (canAcct && (failedOf(od.data, od.error) || failedOf(ors.data, ors.error)));
+  const retry = () => { if (canCust) cust.refresh(); if (canAcct) { od.refresh(); ors.refresh(); } };
+  return { rows, loading, failed, retry, canCust, canAcct, permLoading, bankName };
 }
 
 export function ReceiptsView({ nav, onBack }: { nav: ReactNode; onBack: () => void }) {
   const navigate = useNavigate();
-  const { rows, loading, failed, retry } = useReceipts();
+  const { rows, loading, failed, retry, canCust, canAcct, permLoading } = useReceipts();
   const [cat, setCat] = useState<"all" | Kind | "cancelled">("all");
   const [q, setQ] = useState("");
   const match = (r: Hub, c: typeof cat) => (c === "all" ? true : c === "cancelled" ? r.state !== "ACTIVE" : r.kind === c);
@@ -103,7 +109,16 @@ export function ReceiptsView({ nav, onBack }: { nav: ReactNode; onBack: () => vo
   const list = rows.filter((r) => match(r, cat) && (!kw || `${r.no} ${r.from} ${r.note} ${r.via}`.toLowerCase().includes(kw)));
   const live = list.filter((r) => r.state === "ACTIVE");
   const liveSum = live.reduce((t, r) => t + r.totalSen, 0);
-  const cats: { k: typeof cat; l: string }[] = [{ k: "all", l: "All" }, { k: "customer", l: "Customer" }, { k: "other", l: "Other debtor" }, { k: "official", l: "Official" }, { k: "cancelled", l: "Cancelled" }];
+  const cats = receiptCategories({ canCust, canAcct });
+  // Neither read is allowed (permissions loaded): say so rather than show an empty list.
+  if (!permLoading && !canCust && !canAcct) {
+    return (
+      <FinScreen title="Receipts" onBack={onBack}>
+        {nav}
+        <FinState icon={Banknote} bg={F.track} c={F.muted} t="No access" s="You don't have permission to see receipts." />
+      </FinScreen>
+    );
+  }
 
   return (
     <FinScreen title="Receipts" onBack={onBack}>

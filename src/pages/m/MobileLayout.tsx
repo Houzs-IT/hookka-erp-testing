@@ -31,6 +31,7 @@ import { ComingSoon } from "./screens/ComingSoon";
 import { ModuleListScreen } from "./screens/ModuleListScreen";
 import { DocumentDetailScreen } from "./screens/DocumentDetailScreen";
 import { LineItemDetailScreen } from "./screens/LineItemDetailScreen";
+const InvoiceLineItemScreen = lazy(() => import("./screens/invoices/InvoiceLineItemScreen"));
 import { WarehouseScreen } from "./screens/WarehouseScreen";
 import { ProductionScreen } from "./screens/ProductionScreen";
 import { SalesScreen } from "./screens/SalesScreen";
@@ -632,10 +633,10 @@ export default function MobileLayout() {
                         // detail (owner 2026-10-22); every other module keeps the
                         // generic detail. The right pane is unchanged.
                         left={cfg.slug === "invoices" && CustomL2 ? <CustomL2 /> : <DocumentDetailScreen config={cfg} />}
-                        right={<LineItemDetailScreen config={cfg} />}
+                        right={cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />}
                       />
                     ) : (
-                      <LineItemDetailScreen config={cfg} />
+                      cfg.slug === "invoices" ? <Suspense fallback={null}><InvoiceLineItemScreen config={cfg} /></Suspense> : <LineItemDetailScreen config={cfg} />
                     )
                   }
                 />

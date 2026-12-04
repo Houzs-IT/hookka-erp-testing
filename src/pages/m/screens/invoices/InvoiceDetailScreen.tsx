@@ -18,10 +18,10 @@
 // Kept from the generic detail but not in the HTML: Edit and QR (header "⋯"
 // menu), Files (collapsible), line details & files (each expanded line).
 // ===========================================================================
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  Ban, Calendar, CalendarClock, CircleAlert, CloudOff, CreditCard, FileText, Files, History, Info, Lock, MapPin, Paperclip, Pencil, QrCode, Route, Wallet,
+  Ban, Calendar, CalendarClock, ChevronRight, CircleAlert, CloudOff, CreditCard, FileText, Files, History, Info, Lock, MapPin, Paperclip, Pencil, QrCode, Route, Users, Wallet,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
@@ -30,6 +30,7 @@ import { MobileHeader, FormSheet, QrModal, Sheet } from "../../components";
 import { M } from "../../theme";
 import { money } from "../../config/helpers";
 import { editSpecFor, recordPaymentSpec } from "../../config/forms";
+import { editBlockedReason } from "../../lib/invoice-actions";
 import { refreshOne } from "../../config/mutate";
 import type { FormSpec } from "../../config/form-types";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
@@ -47,6 +48,9 @@ import {
   CardHead, Collapsible, FlowNote, IconFact, InfoRow, InvoicePdfCard, LifecycleSteps, LineItemCard, MoneyTile, MoreButton,
   NoticeBanner, PaymentRow, SectionCard, StatusTag,
 } from "./detail-parts";
+
+// Customer statement body: loaded only when the section is first opened.
+const StatementBody = lazy(() => import("./StatementBody"));
 
 type Env = {
   success?: boolean;
@@ -77,6 +81,9 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
   const { hasPermission } = usePermissions();
   const canUpdate = hasPermission("invoices", "update");
   const canRead = hasPermission("invoices", "read");
+  // Adjustment rows open the Receivable note screen, which has its own read gates.
+  const canCn = hasPermission("credit-notes", "read");
+  const canDn = hasPermission("debit-notes", "read");
 
   const docUrl = id ? `/api/invoices/${encodeURIComponent(id)}` : null;
   const { data, loading, error, failure, refresh } = useCachedJson<Env>(docUrl);
@@ -88,6 +95,8 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
   const toast = useMobileToast();
   const [allItems, setAllItems] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [stmtOpen, setStmtOpen] = useState(false);
+  const [stmtCount, setStmtCount] = useState<number | undefined>(undefined);
   const [filesOpen, setFilesOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -171,7 +180,10 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
   const events = auditLines(audit.data?.data);
   const fileList = Array.isArray(files.data?.data) ? files.data.data : [];
   const payable = canRecordPayment(st, canUpdate);
-  const editSpec = canUpdate ? editSpecFor("invoices", doc, id) : null;
+  // Edit follows the server: line replacement is DRAFT-only and refused once a
+  // payment or an issued note locks the invoice (lib/invoice-actions.ts).
+  const editBlocked = editBlockedReason({ status: st, lockReason, canUpdate });
+  const editSpec = canUpdate && !editBlocked ? editSpecFor("invoices", doc, id) : null;
   // Tablet line route: this detail is the left (list-width) pane, so the dock
   // stays over it instead of covering the line item on the right.
   const dockScope = !layout.canSplitDetail ? "content" : inLinePane ? "list" : "detail";
@@ -351,8 +363,17 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
           {adj.rows.length ? (
             <>
               <div style={{ borderTop: "1px solid var(--m-segment-track)", padding: "12px 15px 6px", fontSize: 11, fontWeight: 700, letterSpacing: 1, color: M.taupe }}>ADJUSTMENTS</div>
-              {adj.rows.map((a) => (
-                <div key={a.key} style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 48, padding: "6px 15px 10px" }}>
+              {adj.rows.map((a) => {
+                const noteHref = a.noteId && (a.kind === "CN" ? canCn : canDn) ? `/m/receivables/rnote/${encodeURIComponent(`${a.kind === "CN" ? "cn" : "dn"}:${a.noteId}`)}` : null;
+                return (
+                <div
+                  key={a.key}
+                  role={noteHref ? "link" : undefined}
+                  tabIndex={noteHref ? 0 : undefined}
+                  onClick={noteHref ? () => open(noteHref) : undefined}
+                  onKeyDown={noteHref ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(noteHref); } } : undefined}
+                  style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 48, padding: "6px 15px 10px", cursor: noteHref ? "pointer" : undefined }}
+                >
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
                       <span style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin }}>{a.no}</span>
@@ -368,8 +389,10 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
                   >
                     {a.amountSen == null ? "—" : `${a.kind === "CN" ? "− " : "+ "}${money(a.amountSen)}`}
                   </span>
+                  {noteHref ? <ChevronRight size={15} strokeWidth={2} color={M.taupe} aria-hidden style={{ flex: "none" }} /> : null}
                 </div>
-              ))}
+                );
+              })}
               {adj.issuedSen != null ? (
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "10px 15px 14px", borderTop: "1px solid var(--m-segment-track)", fontSize: 12.5, color: M.ink }}>
                   <span>Invoice as issued</span>
@@ -390,7 +413,26 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
           ) : null}
           {s(doc, "hubName") ? <InfoRow k="Hub" v={s(doc, "hubName")} /> : null}
           {s(doc, "notes") ? <InfoRow k="Notes" v={s(doc, "notes")} /> : null}
+          {s(doc, "createdAt", "created_at") ? <InfoRow k="Created" v={longDate(s(doc, "createdAt", "created_at"))} /> : null}
+          {s(doc, "updatedAt", "updated_at") ? <InfoRow k="Last updated" v={longDate(s(doc, "updatedAt", "updated_at"))} /> : null}
         </Collapsible>
+
+        {/* Customer statement (desktop card of the same name): the customer's other invoices, read-only. */}
+        {canRead && s(doc, "customerName") ? (
+          <Collapsible
+            icon={Users}
+            title="Customer statement"
+            summary={stmtCount === undefined ? undefined : String(stmtCount)}
+            open={stmtOpen}
+            onToggle={() => setStmtOpen((v) => !v)}
+          >
+            {stmtOpen ? (
+              <Suspense fallback={<div style={{ padding: "8px 0 4px", fontSize: 12.5, color: M.ink }}>Loading…</div>}>
+                <StatementBody customerName={s(doc, "customerName")} excludeId={id} onOpen={(to) => open(`/m/invoices/${encodeURIComponent(to)}`)} onCount={setStmtCount} />
+              </Suspense>
+            ) : null}
+          </Collapsible>
+        ) : null}
 
         {/* Files (kept from the generic detail; not in the HTML). */}
         <Collapsible
@@ -483,10 +525,16 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title="More actions">
         <MenuGroup>
           {editSpec ? <MenuRow icon={Pencil} label="Edit invoice" first onClick={startEdit} /> : null}
+          {editBlocked ? (
+            <div role="note" style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "12px 14px", fontSize: 12.5, lineHeight: 1.45, color: M.ink }}>
+              <Lock size={15} strokeWidth={2} color={M.taupe} aria-hidden style={{ flex: "none", marginTop: 1 }} />
+              <span>Edit isn’t available: {editBlocked}</span>
+            </div>
+          ) : null}
           <MenuRow
             icon={QrCode}
             label="Show QR code"
-            first={!editSpec}
+            first={!editSpec && !editBlocked}
             onClick={() => {
               setMoreOpen(false);
               setQrOpen(true);

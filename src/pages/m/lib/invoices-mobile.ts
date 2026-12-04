@@ -693,7 +693,7 @@ export function relatedChain(doc: RawRow, sourceCn: { id?: string; noteNumber?: 
   return out;
 }
 
-export type AdjustmentVM = { kind: "CN" | "DN"; key: string; no: string; status: string; tone: InvTone; sub: string; amountSen: number | null };
+export type AdjustmentVM = { kind: "CN" | "DN"; key: string; /** real note id ("" when the row has none) */ noteId: string; no: string; status: string; tone: InvTone; sub: string; amountSen: number | null };
 
 /**
  * Linked credit / debit notes. `issuedSen` (desktop's "Invoice as issued",
@@ -710,6 +710,7 @@ export function adjustments(
       return {
         kind,
         key: s(x, "id") || `${kind}-${i}`,
+        noteId: s(x, "id"),
         no: s(x, "noteNumber") || "—",
         status: st,
         tone: noteTone(st),
@@ -727,6 +728,29 @@ export function adjustments(
   const debitSen = issuedDn.reduce((a, x) => a + (x.amountSen ?? 0), 0);
   const anyIssued = issuedCn.length + issuedDn.length > 0;
   return { rows: [...cn, ...dn], issuedSen: anyIssued ? invoiceIssuedSen(invoiceTotalSen, { creditSen, debitSen }) : null };
+}
+
+export type StatementRow = { id: string; invoiceNo: string; status: string; balanceSen: number; date: string };
+
+/**
+ * The invoice detail's "Customer statement" (desktop detail.tsx customerInvoices):
+ * the same customer's OTHER invoices — matched by customer name, as the desktop
+ * does — newest first. Money comes straight from the list rows (total − paid).
+ */
+export function customerStatementRows(resp: unknown, customerName: string, excludeId: string): StatementRow[] {
+  const name = customerName.trim();
+  if (!name) return [];
+  return invoiceList(resp)
+    .rows.filter((r) => s(r, "customerName", "customer_name").trim() === name && s(r, "id") !== excludeId)
+    .map((r) => ({
+      id: s(r, "id"),
+      invoiceNo: s(r, "invoiceNo", "invoice_no") || "—",
+      status: statusOf(r),
+      balanceSen: balanceSen(r),
+      date: s(r, "invoiceDate", "invoice_date").slice(0, 10),
+    }))
+    .filter((r) => r.id)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.invoiceNo.localeCompare(a.invoiceNo));
 }
 
 export type AuditLine = { key: string; title: string; detail: string; actor: string; ts: string };

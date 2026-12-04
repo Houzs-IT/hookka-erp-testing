@@ -6,6 +6,9 @@
 // Summary tiles use the desktop pages' own counts (total of totalAmount,
 // Draft, Posted). A switch side the role cannot read is not offered. Notes
 // are created, posted and returned to draft on the desktop (Batch 3 scope).
+// Phase 7 (owner D6): a search box (note no., customer, invoice, reason) and a
+// status chip rail narrow the LIST only; the summary tiles keep counting the
+// whole set the role may read, so their figures never change with a filter.
 // ---------------------------------------------------------------------------
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
@@ -13,10 +16,11 @@ import { FileMinus2, FilePlus2, FileText, ListOrdered } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import type { CreditNote, DebitNote } from "@/types";
-import { FinCard, FinDoc, FinHero, FinScreen, FinSeg, FinState, type Row } from "../finance/fin-kit";
+import { FinCard, FinChips, FinDoc, FinHero, FinScreen, FinSearch, FinSeg, FinState, type Row } from "../finance/fin-kit";
 import { F, docAmt, rm, tile } from "../finance/fin-format";
 import { LoadOr, NotFound } from "./rcv-lib";
 import { failedOf, kvRows, listOf, words } from "./rcv-data";
+import { filterNotes } from "../../lib/receivable-filters";
 
 type Note = CreditNote | DebitNote;
 type Side = "cn" | "dn";
@@ -45,10 +49,17 @@ export function NotesView({ nav, onBack }: { nav: ReactNode; onBack: () => void 
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
   const canCn = hasPermission("credit-notes", "read");
-  const [pick, setPick] = useState<Side>(canCn ? "cn" : "dn");
-  const side: Side = pick === "cn" && !canCn ? "dn" : pick;
+  // No explicit pick yet → the first side the role may read, decided AFTER permissions load
+  // (a cold start has an empty set on the first render and used to lock the screen on Debit notes).
+  const [pick, setPick] = useState<Side | null>(null);
+  const want: Side = pick ?? (canCn ? "cn" : "dn");
+  const side: Side = want === "cn" && !canCn ? "dn" : want;
   const { canDn, notes, loading, failed, retry } = useNotes(side);
   const dn = side === "dn";
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("");
+  const shown = filterNotes(notes, q, status);
+  const statusOpts = [{ k: "", l: "All" }, ...Object.keys(ST).map((k) => ({ k, l: ST[k].l }))].map((o) => ({ ...o, n: o.k ? notes.filter((n) => n.status === o.k).length : notes.length }));
   const opts = [...(canCn ? [{ k: "cn" as const, l: "Credit notes" }] : []), ...(canDn ? [{ k: "dn" as const, l: "Debit notes" }] : [])];
   const total = notes.reduce((t, n) => t + (Number(n.totalAmount) || 0), 0);
 
@@ -67,10 +78,18 @@ export function NotesView({ nav, onBack }: { nav: ReactNode; onBack: () => void 
           ]}
           note={dn ? "Debit notes count in aging only when Posted." : "Approved credit notes count as issued."}
         />
+        {notes.length > 0 ? (
+          <>
+            <FinSearch v={q} on={setQ} ph="Note no., customer, invoice, reason" />
+            <FinChips opts={statusOpts} cur={status} set={setStatus} />
+          </>
+        ) : null}
         {notes.length === 0 ? (
           <FinState icon={dn ? FilePlus2 : FileMinus2} bg={F.cream} c={F.gold} t={dn ? "No debit notes" : "No credit notes"} s="Notes are raised against invoices on the desktop." />
+        ) : shown.length === 0 ? (
+          <FinState icon={dn ? FilePlus2 : FileMinus2} bg={F.cream} c={F.gold} t="No notes match" s="Nothing matches your search or filter." />
         ) : (
-          [...notes].sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? ""))).map((n) => {
+          [...shown].sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? ""))).map((n) => {
             const T = stOf(n.status);
             return (
               <FinDoc

@@ -617,6 +617,11 @@ const INVOICE_FIELDS = [
 
 /** `deliveryOrderId` pre-picks the DO (a DO page's "Convert to Invoice"). */
 export function newInvoiceSpec(deliveryOrderId = ""): FormSpec {
+  // Phase 7 (I7-H2): same Idempotency-Key discipline as the desktop create — the
+  // key is held while an attempt is unresolved (timeout / network drop, so a
+  // retry replays the first result instead of billing the DO twice) and dropped
+  // as soon as the server answers. One spec = one open form = one key.
+  let idemKey = "";
   return {
     title: "New Invoice",
     submitLabel: "Generate",
@@ -628,7 +633,9 @@ export function newInvoiceSpec(deliveryOrderId = ""): FormSpec {
       const body: Record<string, unknown> = { deliveryOrderId: s(v.deliveryOrderId) };
       const notes = s(v.notes);
       if (notes) body.notes = notes;
-      const res = await mutateJson("/api/invoices", "POST", body);
+      idemKey ||= uuid();
+      const res = await mutateJson("/api/invoices", "POST", body, { "Idempotency-Key": idemKey });
+      if (resultAnswered(res)) idemKey = "";
       if (!res.ok) return { ok: false, error: res.error };
       refreshList("/api/invoices", "/api/delivery-orders");
       const id = newIdOf(res.body);
@@ -1326,21 +1333,27 @@ export function recordPaymentSpec(doc: Record<string, unknown>, id: string): For
       paymentReference: "",
     },
     submit: async (v) => {
-      const amountSen = n(v.amount);
-      if (amountSen <= 0) return { ok: false, error: "Enter a payment amount." };
-      const body = {
-        paidAmount: paidSen + amountSen,
-        paymentMethod: s(v.paymentMethod) || "BANK_TRANSFER",
-        paymentDate: s(v.paymentDate) || undefined,
-        paymentReference: s(v.paymentReference),
-      };
-      const res = await mutateJson(`/api/invoices/${encodeURIComponent(id)}`, "PUT", body);
-      if (!res.ok) return { ok: false, error: res.error };
-      refreshOne(`/api/invoices/${encodeURIComponent(id)}`);
-      refreshList("/api/invoices");
-      return { ok: true };
+      // Loaded on first save: keeps verified-save out of the forms chunk.
+      const { recordInvoicePayment } = await import("../lib/invoice-payment");
+      const result = await recordInvoicePayment({
+        id,
+        opened: { totalSen, paidSen },
+        amountSen: n(v.amount),
+        method: s(v.paymentMethod) || "BANK_TRANSFER",
+        date: s(v.paymentDate) || undefined,
+        reference: s(v.paymentReference),
+      });
+      // Every outcome except "the server refused / nothing was read" may have changed the invoice.
+      if (result.touched) refreshInvoiceCaches(id);
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
     },
   };
+}
+
+/** Every cached read a payment can change: the invoice, lists, aging, audit trail, customer + ledger figures. */
+function refreshInvoiceCaches(id: string): void {
+  refreshOne(`/api/invoices/${encodeURIComponent(id)}`);
+  refreshList("/api/invoices", "/api/audit-events", "/api/customers", "/api/accounting");
 }
 
 // ===========================================================================

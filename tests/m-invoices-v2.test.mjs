@@ -470,15 +470,16 @@ test("summary tile: 'PAST DUE' label, amount only (count kept for a11y + filter)
   assert.match(parts, /aria-label="Remove Past Due filter"/);
 });
 
-test("search bar: Invoices keeps Scan QR, Filter & sort is gone; list stays newest-first", () => {
+test("search bar: Invoices keeps Scan QR and (Phase 7, owner D6) has Filter & sort; list defaults newest-first", () => {
   const src = read("src/pages/m/screens/invoices/InvoicesScreen.tsx");
   const parts = read("src/pages/m/screens/invoices/parts.tsx");
   assert.match(src, /placeholder="Search invoice, customer, DO, SO"\s*onScan=\{\(\) => setScanOpen\(true\)\}\s*\/>/);
   assert.match(src, /<ScanSheet/);
-  assert.doesNotMatch(src, /FilterSheet|onFilter|filterCount|applyFilters|setFilterOpen/);
-  assert.doesNotMatch(parts, /onFilter|filterCount|SlidersHorizontal|Filter and sort/);
-  assert.match(src, /const sort = INVOICE_DEFAULT_SORT;/);
-  assert.match(src, /const INVOICE_DEFAULT_SORT: Sort = \{ key: "invoiceDate", dir: "desc" \};/);
+  assert.match(src, /<SalesFilterSheet/);
+  assert.match(src, /FilterButton/);
+  assert.match(src, /<CountLine text=\{countText\} trailing=\{isInv \? <FilterButton/);
+  assert.match(src, /useState<Sort>\(INVOICE_DEFAULT_SORT\)/);
+  assert.match(read("src/pages/m/screens/invoices/invoice-columns.ts"), /export const INVOICE_DEFAULT_SORT: \{ key: string; dir: "asc" \| "desc" \} \| null = \{ key: "invoiceDate", dir: "desc" \};/);
 });
 
 test("meRole: only a successful /api/auth/me user body confirms a role", () => {
@@ -563,7 +564,7 @@ test("Invoice Detail: Record Payment guarded in the button AND the handler; PDF 
   assert.match(handler, /recordPaymentSpec\(doc, id\)/, "the existing payment form + API");
   assert.match(src, /hasPermission\("invoices", "update"\)/);
   assert.match(src, /canRead \? \(\s*<InvoicePdfCard/);
-  assert.match(src, /editSpec = canUpdate \?/, "Edit only with invoices:update");
+  assert.match(src, /editSpec = canUpdate && !editBlocked \?/, "Edit only with invoices:update and when the server would accept it");
   assert.doesNotMatch(src, /Illustrative sample data|desktop-only|runs in the desktop app/);
   // Only a 404 may say "not found" (class C15).
   assert.match(src, /failure\?\.kind === "notFound"/);

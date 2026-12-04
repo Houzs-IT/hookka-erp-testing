@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-04**: mobile Phase 7 Invoices / Customers / Receivables PR 1 (B1 create idempotency, B2 Record Payment re-read + verify, B4 "+" gate, B5 Edit lock, D7 Receipts permissions, D6 invoice filters / sort and Credit / Debit Note search, B6 read-only detail info) added (branch `feat/mobile-phase7-invoices-receivables`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 6 Home / Dashboard / Comms (D6-H1, D6-H2, D6-H3, D6-H4, D6-M2, D6-M4, D6-M6, D6-M11, D6-M12, E6-2, O-1, Floor Live filter and worker links) added (branch `feat/mobile-phase6-home-dashboard`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 5 Employees (E-M2, E-M3, E-M5, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1) added (branch `feat/mobile-employees-phase5`, to `main`, not pushed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
@@ -346,6 +347,20 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile Phase 7 Invoices / Customers / Receivables, PR 1 (owner 2026-12-04 「approve PR 1」, feat/mobile-phase7-invoices-receivables)
+
+Ask: all approved mobile-only Phase 7 fixes in ONE branch / PR; desktop and server rules are the reference; production read-only (mocked / sandbox data for writes); owner reviews before commit / push / PR. Owner decisions: D4 keep Record Payment on OVERDUE; D5 keep the existing Record Payment workflow (no receipt / allocation / ledger change); D6 include invoice filters, sort and Credit / Debit Note search; D7 Receipts permissions follow the server. Audit notes (phase-7-*.md) are local under `docs/audits/mobile-qa/`, not in the repo.
+
+1. ✅ B1 / I7-H2 invoice create sends an Idempotency-Key (BUG-2026-12-04-739).
+2. ✅ B2 / I7-M2 Record Payment: latest invoice read first, saved result verified, cached data refreshed (BUG-2026-12-04-740). **Concurrent-update risk remains** (read + PUT are two requests; server has no version check).
+3. ✅ B4 "+" needs `invoices:create`; B5 Edit follows the server DRAFT + lock rules and shows the lock reason (BUG-2026-12-04-741).
+4. ✅ D7 / B9 Receipts read each kind only with the permission its server route checks (BUG-2026-12-04-742).
+5. ✅ D6 Invoices sort & filter (round ⇅ button on the count line + Sales-style sheet; owner 2026-12-04), invoice Line item page restyled to the Invoices design, Credit / Debit Note search + status chips (BUG-2026-12-04-743).
+6. ✅ B6 invoice detail: Customer statement, Created / Last updated, adjustment rows link to the notes (BUG-2026-12-04-744). Desktop's From / Bill To / Last Payment cards deliberately not copied (placeholder text / already shown).
+7. 🟡 OWNER / FINANCE, not changed: D1 the RM 355,254.69 outstanding gap (opening-date floor), D2 one "overdue" definition (B7 label), accounting definitions and opening balances, ledger treatment.
+8. 🟡 SHARED BACKEND, own PR + approval: S-7-3 server-side payment increment / version check and customer-create idempotency, S-7-2 customers read gate, S-7-5 OVERDUE never set, S-7-6 Collected (MTD) formula, S-7-7 whether invoice-PUT payments reach the ledger, S-7-8 no overpayment cap. Also to check with finance: a second payment on a PARTIAL_PAID invoice looks refused by the edit lock (code reading only, not live-tested).
+9. ⚪ NEW FINANCIAL WRITE WORKFLOWS (need a mobile design + approval): receipt with allocation, credit / debit note create / post, e-invoice actions, Send / Delete invoice, customer delete.
 
 ## 🔵 Mobile Phase 6 Home / Dashboard / Comms (owner 2026-12-03 「approve, one mobile batch」, feat/mobile-phase6-home-dashboard)
 
