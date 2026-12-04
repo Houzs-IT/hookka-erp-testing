@@ -20,22 +20,31 @@ test("the menu: four sections, nine screens, each with the desktop page's gate",
   assert.equal(rows.find((r) => r.screen === "dashboard").navGate, "/finance-dashboard");
   assert.equal(rows.find((r) => r.screen === "vouchers").navGate, "/accounting?tab=payments");
   assert.equal(rows.find((r) => r.screen === "debtors").navGate, "/accounting?tab=ar");
-  assert.equal(FINANCE_NAV_GATES.length, 9);
+  assert.equal(rows.find((r) => r.screen === "dashboard").alsoGate, "/accounting", "Phase 8 F8-H3: the endpoints behind the dashboard need accounting:read");
+  assert.equal(FINANCE_NAV_GATES.length, 10, "nine page gates + the dashboard's second gate");
 });
 
-test("no permission, no row: a role without accounting sees only the dashboard row", () => {
+test("no permission, no row: a role without accounting sees no finance row (the dashboard's reports all need accounting:read)", () => {
   const isAllowed = gate(["/accounting"]);
-  const menu = allowedFinanceMenu(isAllowed);
-  assert.deepEqual(menu.map((s) => s.title), ["Finance"], "empty sections are dropped");
-  assert.deepEqual(menu[0].rows.map((r) => r.screen), ["dashboard"]);
+  assert.deepEqual(allowedFinanceMenu(isAllowed), [], "no dead dashboard row for a forecasts-only role");
   assert.equal(financeRowFor("debtors", isAllowed), null, "a deep link is refused");
-  assert.equal(financeRowFor("dashboard", isAllowed).label, "Finance Dashboard");
+  assert.equal(financeRowFor("dashboard", isAllowed), null);
   assert.equal(financeRowFor("nonsense", () => true), null);
+});
+
+test("a role with accounting but not forecasts keeps every report row except the dashboard (nothing is widened)", () => {
+  const isAllowed = gate(["/finance-dashboard"]);
+  const rows = allowedFinanceMenu(isAllowed).flatMap((s) => s.rows.map((r) => r.screen));
+  assert.deepEqual(rows, ["cash", "overview", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"]);
+  const both = allowedFinanceMenu(() => true).flatMap((s) => s.rows.map((r) => r.screen));
+  assert.ok(both.includes("dashboard"));
+  assert.equal(financeRowFor("dashboard", isAllowed), null);
 });
 
 test("a role with no finance page at all gets no Finance row in More", () => {
   assert.equal(anyFinanceAllowed(gate(["/accounting", "/finance-dashboard"])), false);
   assert.equal(anyFinanceAllowed(gate(["/finance-dashboard"])), true);
+  assert.equal(anyFinanceAllowed(gate(["/accounting"])), false, "forecasts alone opens nothing on the phone");
 });
 
 test("More: the Finance row (any gate) and Receivables gated like Debtor Aging", () => {

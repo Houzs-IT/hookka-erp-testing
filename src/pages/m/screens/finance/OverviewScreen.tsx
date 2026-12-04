@@ -14,19 +14,23 @@ import { BedDouble, ChartColumn, CloudOff, Coins, HandCoins, HardHat, Package, R
 import { useCachedJson } from "@/lib/cached-fetch";
 import { explainMonth, shareOfSales, type ModelQty, type OverviewMetric, type OverviewMonth } from "@/lib/overview-trend";
 import type { APAgingEntry, ARAgingEntry } from "@/types";
-import { AGING_BUCKETS, agingBarWidths, agingTotals } from "./m-finance-lib";
-import { FinCard, FinScreen, FinSeg, FinSheet, FinSkel, FinState, type SheetRow } from "./fin-kit";
+import { AGING_BUCKETS, agingBarWidths, agingTotals, type AgingBucketKey } from "./m-finance-lib";
+import { agingPartiesInBucket } from "./fin-overview-lib";
+import { FinCard, FinChips, FinScreen, FinSeg, FinSheet, FinSkel, FinState, type SheetRow } from "./fin-kit";
+import { FinFresh } from "./fin-fresh";
 import { AGE_COLOURS, F, barGeometry, monYear, rm, rmShort, tile } from "./fin-format";
 
 type Range = "3" | "6" | "12";
 const pctTxt = (v: number | null | undefined) => (v == null ? "—" : `${v.toFixed(1)}%`);
 const shortMon = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
 
-type Series = { title: string; icon: LucideIcon; c: string; metric: OverviewMetric; bar: (m: OverviewMonth) => number | null; label: (m: OverviewMonth) => string; head: (m: OverviewMonth) => string; sub: (m: OverviewMonth) => string };
+type Series = { title: string; icon: LucideIcon; c: string; metric: OverviewMetric; /** a dashed marker over the bar (orders over invoices) and what the two mean */ tick?: (m: OverviewMonth) => number | null; tickNote?: string; bar: (m: OverviewMonth) => number | null; label: (m: OverviewMonth) => string; head: (m: OverviewMonth) => string; sub: (m: OverviewMonth) => string };
 
 const SERIES: Series[] = [
   {
     title: "Sales Orders vs Invoices", icon: ShoppingCart, c: "#2B5797", metric: "orders",
+    tick: (m) => m.so.sen,
+    tickNote: "bar = invoiced · dashed line = ordered",
     bar: (m) => m.inv.sen,
     label: (m) => (m.so.sen > 0 ? pctTxt((m.inv.sen / m.so.sen) * 100) : "—"),
     head: (m) => (m.so.sen > 0 ? pctTxt((m.inv.sen / m.so.sen) * 100) : "—"),
@@ -68,9 +72,12 @@ export function OverviewScreen() {
   const navigate = useNavigate();
   const [range, setRange] = useState<Range>("3");
   const [expl, setExpl] = useState<{ s: Series; m: OverviewMonth } | null>(null);
-  const { data: resp, loading, error, refresh } = useCachedJson<{ success?: boolean; error?: string; data?: { months: OverviewMonth[] } }>(
-    `/api/accounting/overview-trend?months=${range}`,
-  );
+  // The Top 5 models' month (the desktop's picker); the latest month until one is picked.
+  const [topPick, setTopPick] = useState<string | null>(null);
+  // An aging bucket opened to list its parties.
+  const [bucket, setBucket] = useState<{ title: string; label: string; key: AgingBucketKey; rows: (ARAgingEntry | APAgingEntry)[] } | null>(null);
+  const ovUrl = `/api/accounting/overview-trend?months=${range}`;
+  const { data: resp, loading, error, updating, refresh } = useCachedJson<{ success?: boolean; error?: string; data?: { months: OverviewMonth[] } }>(ovUrl, undefined, { retryStale: true });
   const { data: aging } = useCachedJson<AgingResp>("/api/accounting/aging");
   const months = resp?.success ? resp.data?.months ?? [] : [];
   const last = months[months.length - 1];
@@ -78,17 +85,19 @@ export function OverviewScreen() {
   const n = months.length;
   const crowded = n > 6;
   const lastName = last ? `${monYear(last.ym)}${last.running ? " *" : ""}` : "";
+  const topMonth = months.find((m) => m.ym === topPick) ?? last;
+  const topName = topMonth ? `${monYear(topMonth.ym)}${topMonth.running ? " *" : ""}` : "";
 
   const chart = (s: Series) => {
     const vals = months.map(s.bar);
-    const geo = barGeometry(vals, null, 100);
+    const geo = barGeometry(vals, s.tick ? months.map(s.tick) : null, 100);
     return (
       <FinCard
         key={s.title}
         test={`ov-${s.metric}`}
         title={s.title}
         icon={s.icon}
-        sub={`Last ${n} month${n === 1 ? "" : "s"}`}
+        sub={`Last ${n} month${n === 1 ? "" : "s"}${s.tickNote ? ` · ${s.tickNote}` : ""}`}
         val={{ v: s.head(last), s: `${lastName} · ${s.sub(last)}` }}
         bars={months.map((m, i) => ({
           l: crowded ? shortMon(m.ym)[0] : `${shortMon(m.ym)}${m.running ? "*" : ""}`,
@@ -96,6 +105,7 @@ export function OverviewScreen() {
           v: crowded ? "" : s.label(m),
           vneg: (vals[i] ?? 0) < 0,
           h: vals[i] == null ? 0 : geo[i].h,
+          fh: s.tick ? geo[i].fh : undefined,
           c: (vals[i] ?? 0) < 0 ? (i === n - 1 ? F.neg : `${F.neg}88`) : i === n - 1 ? s.c : `${s.c}88`,
           aria: `${monYear(m.ym)}: ${s.label(m)}`,
           onTap: () => setExpl({ s, m }),
@@ -109,7 +119,7 @@ export function OverviewScreen() {
       key={title}
       title={title}
       icon={icon}
-      sub={`${lastName} · pieces completed`}
+      sub={`${topName} · pieces completed`}
       rows={items.length ? items.map((t, i) => ({ key: t.model, l: t.model, s: `${t.orders} order${t.orders === 1 ? "" : "s"}`, v: `${t.qty.toLocaleString("en-MY")} pcs`, rail: i === 0 ? "#C9A24B" : "transparent" })) : undefined}
       empty={items.length ? undefined : "No pieces completed this month."}
     />
@@ -125,7 +135,7 @@ export function OverviewScreen() {
         icon={icon}
         sub={`${who} · ${rm(t.total)}`}
         stack={w.map((x, i) => ({ w: x, c: AGE_COLOURS[i] }))}
-        tiles={AGING_BUCKETS.map((b, i) => tile(b.label, rm(t.buckets[b.key]), { dot: AGE_COLOURS[i] }))}
+        tiles={AGING_BUCKETS.map((b, i) => tile(b.label, rm(t.buckets[b.key]), { dot: AGE_COLOURS[i], onTap: t.buckets[b.key] !== 0 ? () => setBucket({ title, label: b.label, key: b.key, rows }) : undefined, s: t.buckets[b.key] !== 0 ? "Tap to see who" : undefined }))}
         btn={{ l: btn, onTap: () => navigate(to) }}
       />
     );
@@ -144,6 +154,7 @@ export function OverviewScreen() {
   return (
     <FinScreen title="Overview" onBack={() => navigate("/m/finance")}>
       <FinSeg opts={[{ k: "3", l: "3 months" }, { k: "6", l: "6 months" }, { k: "12", l: "12 months" }]} cur={range} set={setRange} aria="Months shown" />
+      <FinFresh url={ovUrl} resp={resp} updating={updating} error={error} />
       {loading && !resp ? (
         <FinSkel n={3} h={220} />
       ) : failed ? (
@@ -153,16 +164,24 @@ export function OverviewScreen() {
       ) : (
         <>
           {SERIES.map(chart)}
-          {topCard("Top 5 Sofa models", Sofa, last.top?.SOFA ?? [])}
-          {topCard("Top 5 Bedframe models", BedDouble, last.top?.BEDFRAME ?? [])}
+          {n > 1 ? <FinChips opts={months.map((m) => ({ k: m.ym, l: `${shortMon(m.ym)}${m.running ? " *" : ""}` })).reverse()} cur={topMonth?.ym ?? last.ym} set={setTopPick} /> : null}
+          {topCard("Top 5 Sofa models", Sofa, topMonth?.top?.SOFA ?? [])}
+          {topCard("Top 5 Bedframe models", BedDouble, topMonth?.top?.BEDFRAME ?? [])}
           {aging?.success ? (
             <>
               {agingCard("AR Aging", HandCoins, "Who owes us", aging.data?.ar ?? [], "/m/finance/debtors", "Open Debtor Aging")}
-              {agingCard("AP Aging", Receipt, "What we owe", aging.data?.ap ?? [], "/m/finance/creditors", "Open Creditor Aging")}
+              {agingCard("AP Aging", Receipt, "Suppliers only · what we owe them", aging.data?.ap ?? [], "/m/finance/creditors", "Open Creditor Aging")}
             </>
           ) : null}
         </>
       )}
+      <FinSheet
+        open={!!bucket}
+        onClose={() => setBucket(null)}
+        title={bucket ? `${bucket.title} · ${bucket.label}` : ""}
+        rows={bucket ? agingPartiesInBucket(bucket.rows, bucket.key).map((x) => ({ key: x.id, l: x.name, v: rm(x.sen), w: 600 })) : []}
+        note="Open the aging screen for each party's documents."
+      />
       <FinSheet
         open={!!expl}
         onClose={() => setExpl(null)}

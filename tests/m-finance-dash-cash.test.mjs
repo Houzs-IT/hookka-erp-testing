@@ -48,7 +48,7 @@ test("the dashboard's lines are the desktop card's tabs, in order", () => {
 test("Daily Cash: the desktop read, the shared image through the share sheet, read-only", () => {
   const cash = read(dir + "CashScreen.tsx");
   assert.match(cash, /`\/api\/accounting\/cash-position\?date=\$\{date\}`/);
-  assert.match(cash, /const totals = cur \? cashAfterRepayReceive\(cur, date\.slice\(0, 7\)\) : null;/);
+  assert.match(cash, /const totals = cur \? cashScopedTotals\(cur, date\.slice\(0, 7\), \{ repayAll, recvAll, tfAll \}\) : null;/, "the desktop's three scopes");
   assert.match(cash, /const blob = await drawCashPositionImage\(cur, totals\);/);
   assert.match(cash, /if \(nav\.share && nav\.canShare\?\.\(\{ files: \[file\] \}\)\)/);
   assert.match(cash, /a\.download = file\.name;/, "saved where file sharing is not offered");

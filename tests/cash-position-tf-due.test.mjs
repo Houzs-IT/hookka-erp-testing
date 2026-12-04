@@ -61,5 +61,7 @@ test("the desktop lists it under TO REPAY and takes it off the bottom line; imag
   // Batch 3: the phone shows trade finance as its own hero tile and takes it off the bottom line.
   const cash = read("src/pages/m/screens/finance/CashScreen.tsx");
   assert.match(cash, /\{ k: "Trade finance", v: rm\(shown\.tfShownSen\), dot: "#C9A24B" \}/);
-  assert.match(cash, /netAfterSen: cur\.totalAvailableSen - repayShownSen - tfShownSen \+ recvShownSen/);
+  // Phase 8: the bottom line is computed once in the shared lib (cashScopedTotals), for the three scope toggles.
+  assert.match(cash, /cashScopedTotals\(cur, date\.slice\(0, 7\), \{ repayAll, recvAll, tfAll \}\)/);
+  assert.match(read("src/lib/cash-position-image.ts"), /netAfterSen: cur\.totalAvailableSen - repayShownSen - tfShownSen \+ recvShownSen/);
 });

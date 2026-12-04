@@ -37,6 +37,19 @@ export const pvChip = (r: PvRaw): "CANCELLED" | PvState => (pvIsVoid(r) ? "CANCE
 export const PV_CHIP_LABEL: Record<string, string> = { DRAFT: "Draft", PREPARED: "Prepared", CHECKED: "Checked", APPROVED: "Approved", CANCELLED: "Cancelled" };
 export const pvBillNo = (r: PvRaw): string => str(get(r, "billNo", "bill_no"));
 
+/** The bills an AP payment settled (desktop `allocs`: PI = purchase invoice, AP = other creditor bill, TF = trade finance draw). */
+export type PvAllocRow = { kind: string; docNo: string; docRef: string; amountSen: number };
+export function pvAllocs(r: PvRaw): PvAllocRow[] {
+  const raw = (r as { allocs?: unknown }).allocs;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((a) => {
+    const o = (a ?? {}) as Record<string, unknown>;
+    return { kind: str(o.docKind), docNo: str(o.docNo) || str(o.docId), docRef: str(o.docRef), amountSen: Math.round(Number(o.amountSen) || 0) };
+  });
+}
+/** Money paid beyond the bills (a supplier advance), sen. */
+export const pvAdvanceSen = (r: PvRaw): number => Math.round(Number((r as { advanceSen?: unknown }).advanceSen) || 0);
+
 export type PvActionKey = "EDIT" | "PREPARE" | "WITHDRAW" | "REJECT" | "CHECK" | "APPROVE" | "RESTATE" | "SETTLE" | "VOID" | "DELETE" | "UNVOID";
 export const PV_ACTION_PERM: Record<PvActionKey, [string, string]> = {
   EDIT: ["accounting", "update"], PREPARE: ["accounting", "update"], WITHDRAW: ["accounting", "update"],

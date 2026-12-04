@@ -18,6 +18,7 @@ import { COMPANY } from "@/lib/constants";
 import { monthOptions, periodLabel } from "@/lib/finance-reports";
 import { cfColumnIndex } from "./m-finance-lib";
 import { FinBanner, FinCard, FinChips, FinHero, FinScreen, FinSeg, FinSkel, FinState, FinStep, type Row } from "./fin-kit";
+import { FinFresh } from "./fin-fresh";
 import { F, monYear, rm } from "./fin-format";
 import { CfDrillSheet } from "./fin-statement";
 
@@ -41,7 +42,8 @@ export function CashFlowScreen() {
   const period = months[at];
   const [level, setLevel] = useState(2);
   const [forecast, setForecast] = useState(false);
-  const { data, loading, error, refresh } = useCachedJson<CfResp>(`/api/accounting/cashflow-statement?period=${period}`);
+  const cfUrl = `/api/accounting/cashflow-statement?period=${period}`;
+  const { data, loading, error, updating, refresh } = useCachedJson<CfResp>(cfUrl, undefined, { retryStale: true });
   const { data: fcResp, loading: fcLoading } = useCachedJson<CfResp>(forecast ? `/api/accounting/cashflow-forecast?period=${period}` : null);
   const fc = forecast && fcResp?.success ? fcResp.data : undefined;
   const fcFailed = forecast && !fcLoading && !!fcResp && !fcResp.success;
@@ -136,6 +138,7 @@ export function CashFlowScreen() {
         onPrev={at < months.length - 1 ? () => setAt(at + 1) : undefined} onNext={at > 0 ? () => setAt(at - 1) : undefined} />
       <FinSeg opts={[1, 2, 3].map((n) => ({ k: String(n), l: `Level ${n}` }))} cur={String(level)} set={(k) => setLevel(Number(k))} aria="Detail level" h={40} />
       <FinChips opts={[{ k: "fc", l: "Forecast" }]} cur={null} on={() => forecast} set={() => setForecast((f) => !f)} />
+      <FinFresh url={cfUrl} resp={data} updating={updating} error={error} />
       {loading && !data ? (
         <FinSkel n={2} h={150} />
       ) : failed ? (
