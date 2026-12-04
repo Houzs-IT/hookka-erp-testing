@@ -91,7 +91,7 @@ import { loadSpecialsConfig, loadHeightsConfig } from "../lib/specials-config";
 import { validateRepairScopeInput } from "../../lib/repair-scope";
 import { buildOrderFootprint } from "../lib/order-footprint";
 import { toIsoDate, normaliseBodyDates } from "../lib/iso-date";
-import { soProductionHeaderChanged, soProductionLinesChanged } from "../lib/so-production-fields";
+import { SO_ITEMS_LOCKED_ERROR, soItemsLocked, soProductionHeaderChanged, soProductionLinesChanged } from "../lib/so-production-fields";
 
 import {
   parseCustomSpecials,
@@ -1460,8 +1460,10 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // DRAFT/CONFIRMED short-circuit — no production to inspect.
-  if (so.status === "DRAFT" || so.status === "CONFIRMED") {
+  // DRAFT short-circuit — no production to inspect. CONFIRMED (legacy, or
+  // resumed from hold) can carry started job cards, so it falls through to
+  // the same check the PUT runs for it.
+  if (so.status === "DRAFT") {
     return c.json({
       success: true,
       editable: true,
@@ -3984,6 +3986,13 @@ app.put("/:id", async (c) => {
       // NOTE (owner 2026-06-11): NO RM0 gate on edit either — by explicit request.
 
       productionLinesChanged = soProductionLinesChanged(oldItems, newItems);
+      // HK-0207 — a confirmed order's items are fixed. Stored status and stored
+      // service-order flag (never the body's), so a DRAFT confirmed in this same
+      // save can still edit and a client can't opt out by sending isServiceOrder.
+      const storedRow = existing as unknown as Record<string, unknown>;
+      if (productionLinesChanged && soItemsLocked(existing.status, storedRow.isServiceOrder ?? storedRow.is_service_order)) {
+        return c.json({ success: false, error: SO_ITEMS_LOCKED_ERROR, reason: "items_locked" }, 409);
+      }
 
       subtotalSen = newItems.reduce((sum, i) => sum + i.lineTotalSen, 0);
       totalSen = subtotalSen;

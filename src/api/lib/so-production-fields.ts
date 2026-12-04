@@ -75,3 +75,17 @@ export function soProductionHeaderChanged(before: SoProductionHeader, after: SoP
     str(before.companySODate).slice(0, 10) !== str(after.companySODate).slice(0, 10)
   );
 }
+
+// HK-0207 — confirming an SO moves it into production (status IN_PRODUCTION),
+// and from then on its items are fixed: no line added, removed or changed in
+// any field above. Delivery dates (PATCH /:id/dates) and prices (PATCH
+// /:id/prices, and price-only PUTs) stay editable. Service orders (SV) are
+// not covered: the ticket is about sales orders only.
+export const SO_ITEMS_LOCKED_ERROR =
+  "This order is already in production, so its items can't be added, removed or changed. The delivery date can still be changed.";
+
+export function soItemsLocked(status: unknown, isServiceOrder?: unknown): boolean {
+  if (isServiceOrder === true || isServiceOrder === 1 || isServiceOrder === "true") return false;
+  const s = String(status ?? "").toUpperCase();
+  return s !== "DRAFT" && s !== "PENDING";
+}
