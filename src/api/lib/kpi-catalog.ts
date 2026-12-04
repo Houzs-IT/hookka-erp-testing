@@ -509,7 +509,7 @@ export const KPI_CATALOG: KpiDef[] = [
     // Kept apart from production_efficiency, which stays the payslip figure.
     key: "department_efficiency",
     label: "Department efficiency",
-    detail: "The Dashboard Experimental efficiency for the departments you are assigned. 100% is the norm",
+    detail: "The Department Performance efficiency of the departments you are assigned. 100% is the norm",
     shape: "RATIO",
     direction: "HIGHER_IS_BETTER",
     unit: "%",

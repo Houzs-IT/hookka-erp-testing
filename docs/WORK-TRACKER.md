@@ -348,11 +348,11 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
-## 🔵 KPI "Department efficiency" scores the department (owner 2026-12-04 「KPI 也要根据department perfomance啊 不是看人的 是看部门」, fix/kpi-dept-efficiency)
+## ✅ KPI "Department efficiency" scores the department (owner 2026-12-04 「KPI 也要根据department perfomance啊 不是看人的 是看部门」, fix/kpi-dept-efficiency)
 - [x] `departmentEfficiency` (src/api/lib/kpi-metrics.ts) now calls `computeDepartmentPerformance` — the exact code behind /employees > Department Performance — per assigned department (or dept:category), earned / clocked summed across several. No more "home-department workers across every department".
 - [x] KPI page Why / What is counted / steps text says department; drill link → /employees?tab=department-performance&month={period} (new deep link, src/lib/employees-deep-link.ts).
 - [x] Regression test `tests/kpi-dept-efficiency-is-department.test.mjs` (KPI == tab figure; visitor's hours count for the host department; multi-dept sums).
-- [ ] After deploy: Upholstery Nov 2026 must read 87.3% on both the KPI page and Department Performance (was KPI 97.1%).
+- [x] Live 2026-12-04 after #1705: Department Performance UPHOLSTERY Nov = 87.3%; KPI Chee [UPHOLSTERY] = 87.3%; Laphii [UPHOLSTERY,PACKING] = 94.1% (= summed UPH + PACKING). Subtitle text fixed in a follow-up PR.
 - Note: November payslips are APPROVED (locked), so this changes the KPI from December's draft onward; Nov KPI cards display the new figure.
 
 ## 🔵 Mobile Phase 8 Finance (owner 2026-12-04 「approve items 1–11, one mobile PR」, feat/mobile-phase8-finance)
