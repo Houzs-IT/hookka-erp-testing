@@ -20,6 +20,7 @@ import {
 import { loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
 import { getOrgId } from "../../lib/tenant";
 import { netOutstandingSen } from "../../lib/customer-advances";
+import { loadOverdueLocks, overdueLockBody } from "../../lib/overdue-lock";
 import { denyForeignCustomerWrite } from "../../lib/customer-scope";
 import { emitAudit } from "../../lib/audit";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../../lib/status-cas";
@@ -2884,6 +2885,19 @@ export async function createDeliveryOrderForPOs(
     // DB-only shim with no user (delivery-agent.ts): system work, not scoped.
     if (typeof c.get === "function" && (await denyForeignCustomerWrite(c, customerRow.id))) {
       return { ok: false, status: 404, body: { success: false, error: "Not found" } };
+    }
+    // Overdue lock (owner 2026-12-04, src/lib/overdue-lock.ts): an invoice
+    // still owed after its credit term + grace to the 7th blocks every new DO
+    // for the customer until paid in full. Independent of the credit limit.
+    {
+      const locked = (await loadOverdueLocks(c.var.DB, [customerRow.id])).get(customerRow.id);
+      if (locked) {
+        return {
+          ok: false,
+          status: 409,
+          body: overdueLockBody(customerRow.name, locked),
+        };
+      }
     }
 
     // Resolve the (optional) default delivery hub so address/contact default
