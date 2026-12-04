@@ -118,3 +118,10 @@ test("the KPI card's link opens Department Performance on the card's month", asy
   assert.match(page, /deepLink\?\.from \?\? readPersistedDateRangeThisMonth\("employees:dept-perf:dateRange"\)\.from/);
   assert.match(page, /readDeptPerfDeepLink\(window\.location\.search\)\s*\?\s*"department-performance"/);
 });
+
+test("the KPI's one-line subtitle names Department Performance too", () => {
+  const src = readFileSync(new URL("../src/api/lib/kpi-catalog.ts", import.meta.url), "utf8");
+  const i = src.indexOf('key: "department_efficiency"');
+  const entry = src.slice(i, src.indexOf("purpose:", i));
+  assert.doesNotMatch(entry, /Dashboard Experimental/);
+});
