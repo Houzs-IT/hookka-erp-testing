@@ -350,11 +350,13 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
-## 🟡 Overdue lock (owner 2026-12-04 「如果是两个月账期 过了两个月 就是10月的货 2个月就是12月要给钱，如果1月7号都没给就lock」)
-- Ask: a NET60 customer's October invoices fall due in December; if still unpaid on 7 January, lock the customer.
-- Status: clarifying with the owner what "lock" blocks (new DO / new SO), who can unlock, and whether a part payment counts. Not started.
+## 🔵 Overdue lock (owner 2026-12-04 「如果是两个月账期 过了两个月 就是10月的货 2个月就是12月要给钱，如果1月7号都没给就lock」, feat/overdue-lock)
+- Rule: invoice month M + credit term N months (NET60 = 2, NET30 = 1, CASH = 0) is due end of M+N; grace to the 7th of M+N+1; from the 8th any balance left locks the customer.
+- Owner answers 2026-12-04: lock blocks new DOs only (not SO); no manual release — paid in full unlocks; a part payment still locks; by invoice month. Credit limit and credit terms are independent — either one over blocks (「两个都over都会lock」).
+- Code: `src/lib/overdue-lock.ts` (rule), `src/api/lib/overdue-lock.ts` (loader + 409 `PAYMENT_OVERDUE` body the phone sheet already renders); single DO create + packing-list-first. Test `tests/overdue-lock.test.mjs`.
+- Live impact on 2026-12-04: RX HOMICE, SL HOME DESIGN, SOON locked now; 2990 HOME joins on 2026-12-08.
 
-## 🔵 DO credit check uses the same net outstanding (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」, fix/do-credit-net)
+## ✅ DO credit check uses the same net outstanding (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」, fix/do-credit-net)
 - Single DO create and packing-list-first both check the credit limit against outstanding minus unapplied receipt advances (the Customers page / Aging figure). Consignment notes unchanged.
 - Test: `tests/do-credit-check-net-of-advance.test.mjs`.
 
