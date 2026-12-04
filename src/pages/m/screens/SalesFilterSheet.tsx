@@ -49,11 +49,15 @@ export function SalesFilterSheet({
   onClose,
   columns,
   rows,
-  search,
+  search = "",
   filters,
-  chip,
-  chipKeys,
-  withSort = false,
+  chip = "all",
+  chipKeys = [],
+  variant,
+  withSort = variant === "invoices",
+  title = variant === "invoices" ? "Filter invoices" : "Filter orders",
+  noun = variant === "invoices" ? "invoice" : "order",
+  mainSorts = variant === "invoices" ? INVOICE_SORTS : MAIN_SORTS,
   sort = null,
   sortDefault = null,
   onApply,
@@ -63,12 +67,18 @@ export function SalesFilterSheet({
   columns: ColumnDef[];
   /** Every fetched row (the main chip is folded into the draft's Status). */
   rows: Record<string, unknown>[];
-  search: string;
+  search?: string;
   filters: Record<string, ActiveFilter>;
-  chip: string;
-  chipKeys: string[];
+  chip?: string;
+  chipKeys?: string[];
+  /** "invoices": the Invoices list reuses this sheet (owner 2026-12-04) — its wording and readable sorts. */
+  variant?: "invoices";
   /** Wider screens: show a "Sort by" section (the phone sheet is filter-only). */
   withSort?: boolean;
+  /** Invoices reuse this sheet (owner 2026-12-04): sheet title, the noun on the apply button, and the readable sort list. */
+  title?: string;
+  noun?: string;
+  mainSorts?: SortOpt[];
   sort?: Sort;
   /** What Reset returns the sort to (the list's own default). */
   sortDefault?: Sort;
@@ -113,9 +123,9 @@ export function SalesFilterSheet({
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Filter orders">
+    <Sheet open={open} onClose={onClose} title={title}>
           <div style={{ display: "grid", gap: 22 }}>
-            {withSort ? <SortBy columns={columns} sort={draftSort} onChange={setDraftSort} /> : null}
+            {withSort ? <SortBy columns={columns} sort={draftSort} onChange={setDraftSort} mainSorts={mainSorts} /> : null}
 
             {statusCol ? (
               <section aria-label="Status">
@@ -330,7 +340,7 @@ export function SalesFilterSheet({
                 boxShadow: SHADOW_PRIMARY,
               }}
             >
-              {n === 1 ? "Show 1 order" : `Show ${n} orders`}
+              {n === 1 ? `Show 1 ${noun}` : `Show ${n} ${noun}s`}
             </button>
           </div>
     </Sheet>
@@ -546,7 +556,7 @@ function Expander({
 // (any column, either direction, or none) stays under "All columns". The choice is
 // a draft: it applies together with the filters on "Show N orders".
 
-type SortOpt = { key: string; dir: "asc" | "desc"; label: string; hint: string; icon: LucideIcon };
+export type SortOpt = { key: string; dir: "asc" | "desc"; label: string; hint: string; icon: LucideIcon };
 
 const MAIN_SORTS: SortOpt[] = [
   { key: "expectedDD", dir: "asc", label: "Expected DD", hint: "Soonest first", icon: Calendar },
@@ -560,9 +570,20 @@ const MAIN_SORTS: SortOpt[] = [
 
 const sameSort = (a: Sort, b: { key: string; dir: "asc" | "desc" }) => !!a && a.key === b.key && a.dir === b.dir;
 
-function sortSubtitle(sort: Sort, columns: ColumnDef[]): string {
+/** Invoices' readable sorts; "expectedDD" = Due Date and "amount" = Total (the keys the presets know). */
+const INVOICE_SORTS: SortOpt[] = [
+  { key: "invoiceDate", dir: "desc", label: "Invoice Date", hint: "Newest first", icon: CalendarPlus },
+  { key: "expectedDD", dir: "asc", label: "Due Date", hint: "Soonest first", icon: Calendar },
+  { key: "expectedDD", dir: "desc", label: "Due Date", hint: "Latest first", icon: Calendar },
+  { key: "amount", dir: "desc", label: "Total", hint: "Highest first", icon: Wallet },
+  { key: "amount", dir: "asc", label: "Total", hint: "Lowest first", icon: Wallet },
+  { key: "outstanding", dir: "desc", label: "Balance", hint: "Highest first", icon: Wallet },
+  { key: "customer", dir: "asc", label: "Customer", hint: "A – Z", icon: Building2 },
+];
+
+function sortSubtitle(sort: Sort, columns: ColumnDef[], mainSorts: SortOpt[]): string {
   if (!sort) return "None · list order";
-  const main = MAIN_SORTS.find((o) => sameSort(sort, o));
+  const main = mainSorts.find((o) => sameSort(sort, o));
   if (main) return `${main.label} · ${main.hint}`;
   const label = columns.find((c) => c.key === sort.key)?.label ?? sort.key;
   return `${label} · ${sort.dir === "asc" ? "Ascending" : "Descending"}`;
@@ -572,19 +593,21 @@ function SortBy({
   columns,
   sort,
   onChange,
+  mainSorts,
 }: {
   columns: ColumnDef[];
   sort: Sort;
   onChange: (s: Sort) => void;
+  mainSorts: SortOpt[];
 }) {
-  const options = MAIN_SORTS.filter((o) => columns.some((c) => c.key === o.key));
+  const options = mainSorts.filter((o) => columns.some((c) => c.key === o.key));
   const [open, setOpen] = useState(false);
   // A sort that is not one of the seven opens straight to "All columns".
   const [all, setAll] = useState(() => sort != null && !options.some((o) => sameSort(sort, o)));
 
   return (
     <section aria-label="Sort by">
-      <Expander label="Sort by" subtitle={sortSubtitle(sort, columns)} open={open} onToggle={() => setOpen((o) => !o)} />
+      <Expander label="Sort by" subtitle={sortSubtitle(sort, columns, mainSorts)} open={open} onToggle={() => setOpen((o) => !o)} />
       {open ? (
         <div
           style={{

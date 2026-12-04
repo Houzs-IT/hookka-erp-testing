@@ -125,6 +125,7 @@ const CONSUMERS = [
   ["src/pages/service-cases/detail.tsx", "isUnknownOutcome", "eternal Loading…"],
   ["src/pages/service-orders/detail.tsx", "isUnknownOutcome", "eternal Loading…"],
   ["src/pages/m/screens/LineItemDetailScreen.tsx", "failure", '"Line item not found."'],
+  ["src/pages/m/screens/invoices/InvoiceLineItemScreen.tsx", "failure", '"Line item not found."'],
   // --- asserted an empty child set ----------------------------------------
   ["src/components/ui/document-chain-map.tsx", "failure", '"No job cards on this production order yet."'],
   // --- already gated on the hook's error; correct the moment the primitive

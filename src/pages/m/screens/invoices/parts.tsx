@@ -321,11 +321,11 @@ export function SearchPill({
   q: string;
   setQ: (v: string) => void;
   placeholder: string;
-  /** Omitted = no Scan QR button (AR Aging tab). No Filter & sort (owner 2026-10-22). */
+  /** Omitted = no Scan QR button (AR Aging tab). */
   onScan?: () => void;
 }) {
   const iconBtn: CSSProperties = {
-    width: 36, height: 44, flexShrink: 0, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
+    width: 40, height: 44, flexShrink: 0, padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
     background: "none", border: "none", color: M.ink, cursor: "pointer", WebkitTapHighlightColor: "transparent", position: "relative",
   };
   return (

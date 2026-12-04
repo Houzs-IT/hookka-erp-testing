@@ -52,7 +52,7 @@ test("read-only: no view sends a write", () => {
 
 test("Receipts: customer receipts need payments:read; Cancelled = lifecycle not ACTIVE (a bounced receipt stays in its kind)", () => {
   const s = read(dir + "ReceiptsView.tsx");
-  assert.match(s, /const canCust = hasPermission\("payments", "read"\);/);
+  assert.match(s, /const canCust = !permLoading && hasPermission\("payments", "read"\);/);
   assert.match(s, /c === "cancelled" \? r\.state !== "ACTIVE" : r\.kind === c/);
 });
 

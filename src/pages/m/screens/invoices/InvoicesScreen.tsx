@@ -7,8 +7,10 @@
 //
 // Two tabs on the shared segmented switch:
 //   Invoices  GET /api/invoices        → v2 invoice card, status chips, summary,
-//                                        search + Scan QR, "+" (no Filter & sort:
-//                                        owner 2026-10-22; newest invoice first)
+//                                        search + Scan QR + Filter & sort (owner
+//                                        D6, Phase 7: the shared FilterSheet over
+//                                        INVOICE_COLUMNS; default newest invoice
+//                                        first), "+" only with invoices:create
 //   AR Aging  GET /api/invoices/aging  → summary, customer cards, customer sheet;
 //                                        customer-name search only. Server
 //                                        buckets (SEN), never recomputed here.
@@ -34,20 +36,21 @@ import { MobileHeader, FormSheet, ScanSheet } from "../../components";
 import { M } from "../../theme";
 import { invoicesConfig } from "../../config/modules";
 import { createSpecFor } from "../../config/forms";
-import { applySort } from "../../config/helpers";
-import type { ColumnDef, DataSource } from "../../config/types";
+import { activeFilterCount, applyFilters, applySort } from "../../config/helpers";
+import type { ActiveFilter, DataSource } from "../../config/types";
 import type { FormSpec } from "../../config/form-types";
 import { useResponsiveLayout } from "../../lib/responsive-layout";
 import { useDebounced } from "../../lib/use-debounced";
 import {
   AGING_SERVER_SCOPED, INVOICE_STATUSES, agingList, canUseArAging, agingTotals, allowedTabs, filterAging, filterInvoices, invoiceList, invoiceTone,
-  isForbidden, meRole, pickTab, statusCounts, summarize, type RawRow,
+  isForbidden, meRole, pickTab, statusCounts, summarize,
 } from "../../lib/invoices-mobile";
-import { s } from "../../lib/do-mobile";
 import { EmptyCard } from "../delivery/DeliveryCards";
 import { useMobileToast } from "../delivery/ui-hooks";
-import { ErrorCard, HeaderPlus, SkeletonCards } from "../procurement/parts";
+import { ErrorCard, FilterButton, HeaderPlus, SkeletonCards } from "../procurement/parts";
 import { CountLine, InvoiceCard, ModuleSwitch, SearchPill, StatusChips, SummaryCard } from "./parts";
+import { SalesFilterSheet } from "../SalesFilterSheet";
+import { INVOICE_COLUMNS, INVOICE_DEFAULT_SORT } from "./invoice-columns";
 import { AgingCustomerCard, AgingCustomerSheet, AgingSummaryCard } from "./aging-parts";
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
@@ -67,29 +70,7 @@ const ALL_TABS = [
 ];
 const NO_AGING_TABS = ALL_TABS.filter((t) => t.key !== "aging");
 
-// Columns the Invoices list sorts by (fixed: newest invoice date first). The
-// Filter & sort sheet was removed from this screen (owner 2026-10-22, two-tab
-// design); status is filtered by the chips. Labels follow the desktop grid.
-const sd = (r: RawRow, ...k: string[]) => s(r, ...k).slice(0, 10);
-const num = (r: RawRow, ...k: string[]) => {
-  for (const key of k) {
-    const v = Number(r[key]);
-    if (Number.isFinite(v)) return v;
-  }
-  return 0;
-};
-const INVOICE_COLUMNS: ColumnDef[] = [
-  { key: "invoiceNo", label: "Invoice No", type: "text", value: (r) => s(r, "invoiceNo", "invoice_no") },
-  { key: "customer", label: "Customer", type: "text", value: (r) => s(r, "customerName", "customer_name") },
-  { key: "doNo", label: "DO No", type: "text", value: (r) => s(r, "doNo", "do_no") },
-  { key: "companySOId", label: "SO No", type: "text", value: (r) => s(r, "companySOId", "company_so_id") },
-  { key: "customerPOId", label: "Customer PO", type: "text", value: (r) => s(r, "customerPOId", "customer_po_id") },
-  { key: "invoiceDate", label: "Invoice Date", type: "date", value: (r) => sd(r, "invoiceDate", "invoice_date") },
-  { key: "dueDate", label: "Due Date", type: "date", value: (r) => sd(r, "dueDate", "due_date") },
-  { key: "amount", label: "Total", type: "number", value: (r) => num(r, "totalSen", "total_sen") },
-  { key: "outstanding", label: "Balance", type: "number", value: (r) => num(r, "totalSen", "total_sen") - num(r, "paidAmount", "paid_amount") },
-];
-const INVOICE_DEFAULT_SORT: Sort = { key: "invoiceDate", dir: "desc" };
+
 
 const STATUS_CHIPS = [{ key: "", label: "All" }, ...INVOICE_STATUSES.map((x) => ({ ...x, tone: invoiceTone(x.key) }))];
 
@@ -156,7 +137,12 @@ export function InvoicesScreen() {
   const [q, setQ] = useState("");
   const dq = useDebounced(q).trim();
 
-  const sort = INVOICE_DEFAULT_SORT;
+  // Filter & sort sheet (shared FilterSheet). Filters scope the chips + summary
+  // (as the totals header below says); search and the chips narrow within them.
+  const [filters, setFilters] = useState<Record<string, ActiveFilter>>({});
+  const [sort, setSort] = useState<Sort>(INVOICE_DEFAULT_SORT);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterCount = activeFilterCount(filters);
 
   // ---- data: each tab fetches only while it is active ----
   const invResp = useCachedJson<unknown>(isInv ? INVOICE_SOURCE.url : null);
@@ -166,7 +152,7 @@ export function InvoicesScreen() {
 
   // Invoices pipeline (unchanged): filter-sheet scope → chips + summary; search does not.
   const inv = useMemo(() => (isInv ? invoiceList(invResp.data) : null), [isInv, invResp.data]);
-  const scoped = useMemo(() => inv?.rows ?? [], [inv]);
+  const scoped = useMemo(() => applyFilters(inv?.rows ?? [], INVOICE_COLUMNS, filters, ""), [inv, filters]);
   const complete = !!inv?.complete;
   const counts = useMemo(() => (isInv && complete ? statusCounts(scoped) : null), [isInv, complete, scoped]);
   const sum = useMemo(() => (isInv && complete ? summarize(scoped, chip, today) : null), [isInv, complete, scoped, chip, today]);
@@ -185,7 +171,7 @@ export function InvoicesScreen() {
   // Paint in pages (a long book must not freeze a phone); reset when the set changes.
   const shownCount = isAging ? shownAging.length : shownInvoices.length;
   const [visible, setVisible] = useState(PAGE_SIZE);
-  const resetKey = `${tabKey}|${chip}|${pastDue}|${dq}`;
+  const resetKey = `${tabKey}|${chip}|${pastDue}|${dq}|${JSON.stringify(filters)}|${sort?.key}:${sort?.dir}`;
   const [lastKey, setLastKey] = useState(resetKey);
   if (resetKey !== lastKey) {
     setLastKey(resetKey);
@@ -196,13 +182,16 @@ export function InvoicesScreen() {
   // ---- create / scan / feedback ----
   const toast = useMobileToast();
   const [createSpec, setCreateSpec] = useState<FormSpec | null>(null);
-  const canCreate = createSpecFor(invoicesConfig.slug) != null;
+  // "+" needs the form AND invoices:create (the server's POST gate) — Phase 7 B4.
+  const canCreate = createSpecFor(invoicesConfig.slug) != null && !permLoading && hasPermission("invoices", "create");
   const [scanOpen, setScanOpen] = useState(false);
 
   // Switching tab resets search and the status chip to All (handoff §2.2).
   const goTab = (k: string) => {
     setUrl({ tab: k === allowed[0]?.key ? null : k, status: null, due: null });
     setQ("");
+    setFilters({});
+    setSort(INVOICE_DEFAULT_SORT);
     setSheetKey(null);
   };
   const goChip = (k: string) => setUrl({ status: k || null });
@@ -215,7 +204,8 @@ export function InvoicesScreen() {
   const forbidden = !hasData && isForbidden(active.failure);
   // AR Aging: a wrong-shaped / error envelope is an error too — never "No outstanding invoices".
   const failed = (!!active.error && !hasData && !forbidden) || (isAging && hasData && !aging?.ok);
-  const summaryTitle = chip ? (INVOICE_STATUSES.find((x) => x.key === chip)?.label ?? chip).toUpperCase() : "ALL INVOICES";
+  const summaryBase = chip ? (INVOICE_STATUSES.find((x) => x.key === chip)?.label ?? chip).toUpperCase() : "ALL INVOICES";
+  const summaryTitle = filterCount ? `${summaryBase} · FILTERED` : summaryBase;
 
   const header = (
     <MobileHeader
@@ -252,7 +242,7 @@ export function InvoicesScreen() {
       : `${shownCount} INVOICE${shownCount === 1 ? "" : "S"}`;
   const emptyText = isAging
     ? dq ? "No customers match this filter." : "No outstanding invoices found."
-    : dq || chip || pastDue ? "No records match." : "Nothing here yet.";
+    : dq || chip || pastDue || filterCount ? "No records match." : "Nothing here yet.";
 
   return (
     <>
@@ -288,7 +278,7 @@ export function InvoicesScreen() {
 
       {isAging && aging?.ok && !showSkeleton ? <AgingSummaryCard totals={agingSum} /> : null}
 
-      <CountLine text={countText} />
+      <CountLine text={countText} trailing={isInv ? <FilterButton onClick={() => setFilterOpen(true)} count={filterCount} /> : undefined} />
 
       <div style={{ padding: "0 18px 32px" }}>
         {showSkeleton ? (
@@ -335,6 +325,22 @@ export function InvoicesScreen() {
       </div>
 
       {isAging ? <AgingCustomerSheet row={sheetRow} onClose={() => setSheetKey(null)} /> : null}
+
+      {/* Sales-style sort & filter sheet (owner 2026-12-04). */}
+      <SalesFilterSheet
+        variant="invoices"
+        open={filterOpen && isInv}
+        onClose={() => setFilterOpen(false)}
+        columns={INVOICE_COLUMNS}
+        rows={inv?.rows ?? []}
+        filters={filters}
+        sort={sort}
+        sortDefault={INVOICE_DEFAULT_SORT}
+        onApply={(f, _c, s2) => {
+          setFilters(f);
+          setSort(s2 ?? null);
+        }}
+      />
 
       {/* "+" — the existing New Invoice form; on save, open the new document. */}
       <FormSheet
