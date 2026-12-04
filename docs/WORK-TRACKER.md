@@ -350,6 +350,12 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Customers Outstanding / Available use the Debtor Aging rule (owner 2026-12-04 「两个算法应该都要跟by debtor的算法」, fix/customer-outstanding-net)
+- Ask: Customers list showed Carress RM 194,310.18 vs Aging "By debtor" RM 144,310.18 — make the Customers Outstanding and Available use the By-debtor rule.
+- Cause: one un-allocated RM 50,000 Carress receipt. Aging nets unapplied advances off; Customers read the raw invoice counter.
+- Fix: `GET /api/customers` (list, not the ?search palette) and `GET /api/customers/:id` subtract `loadUnappliedCustomerAdvancesUntimed` (moved to `src/api/lib/customer-advances.ts`, shared with the Aging). Display only: the stored counter and the DO / consignment credit checks are unchanged (asked the owner separately).
+- Test: `tests/customer-outstanding-matches-aging.test.mjs`.
+
 ## ✅ KPI "Department efficiency" scores the department (owner 2026-12-04 「KPI 也要根据department perfomance啊 不是看人的 是看部门」, fix/kpi-dept-efficiency)
 - [x] `departmentEfficiency` (src/api/lib/kpi-metrics.ts) now calls `computeDepartmentPerformance` — the exact code behind /employees > Department Performance — per assigned department (or dept:category), earned / clocked summed across several. No more "home-department workers across every department".
 - [x] KPI page Why / What is counted / steps text says department; drill link → /employees?tab=department-performance&month={period} (new deep link, src/lib/employees-deep-link.ts).
