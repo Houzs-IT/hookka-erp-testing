@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { filterUpcomingByProduction } from "@/api/lib/customer-overdue-sets";
+import { categorySetsLabel, filterUpcomingByProduction, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
 import type { CategoryFilter, ProductionFilter, UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "./dashboard-shared-lib";
 import { CATEGORY_FILTER_LABEL, PRODUCTION_FILTER_LABEL, StageSummary } from "./CustomerOverdueSetsCard";
@@ -45,7 +45,7 @@ function OrderRow({ order }: { order: UpcomingDueOrder }) {
   );
 }
 
-function DateRow({ group, asOf }: { group: UpcomingDueDate; asOf: string }) {
+function DateRow({ group, asOf, categorySets }: { group: UpcomingDueDate; asOf: string; categorySets: string | null }) {
   return (
     <details className="group border-b border-[#E2DDD8] last:border-b-0" open={group.date === asOf}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 px-4 py-2.5 hover:bg-[#F7F5F3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#6B5C32] [&::-webkit-details-marker]:hidden">
@@ -55,6 +55,7 @@ function DateRow({ group, asOf }: { group: UpcomingDueDate; asOf: string }) {
         <p className="shrink-0 text-xs text-[#6B7280] tabular-nums">
           {fmtN(group.totalOrders)} {group.totalOrders === 1 ? "order" : "orders"}
         </p>
+        {categorySets && <p className="hidden shrink-0 text-xs font-medium text-[#6B5C32] tabular-nums sm:block">{categorySets}</p>}
         <p className="shrink-0 text-right text-base font-bold tabular-nums text-[#9A7B2E]">
           {fmtN(group.totalSets)} <span className="text-xs font-medium text-[#6B7280]">sets</span>
         </p>
@@ -77,6 +78,8 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavail
     productionFilter === "all" ? null : PRODUCTION_FILTER_LABEL[productionFilter],
   ].filter((part): part is string => part !== null);
   const filterLabel = filterParts.length > 0 ? filterParts.join(" · ") : null;
+  // Sofa / Bedframe split, only in the All products view (a chip already shows one category).
+  const categorySets = fullSummary && categoryFilter === "all" ? upcomingSetsByCategory(fullSummary, productionFilter) : null;
   const body = (() => {
     if (summary) {
       if (summary.dates.length === 0) {
@@ -92,7 +95,7 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavail
             {showBand && (
               <p className="sticky top-0 z-[1] border-b border-[#E2DDD8] bg-[#F7F5F3] px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#8A8178]">{band}</p>
             )}
-            <DateRow group={group} asOf={summary.asOf} />
+            <DateRow group={group} asOf={summary.asOf} categorySets={categorySetsLabel(categorySets?.byDate.get(group.date))} />
           </div>
         );
       });
@@ -107,6 +110,9 @@ export function UpcomingDueOrdersCard({ summary: fullSummary, isLoading, unavail
         <CardTitle>
           Upcoming due orders{summary ? ` · ${fmtN(summary.totalOrders)} orders · ${fmtN(summary.totalSets)} sets` : ""}
         </CardTitle>
+        {categorySets && categorySetsLabel(categorySets.total) && (
+          <p className="mt-0.5 text-xs font-medium text-[#6B5C32] tabular-nums">{categorySetsLabel(categorySets.total)} (sofa: 1 order = 1 set)</p>
+        )}
         {filterLabel && (
           <p className="mt-1 inline-flex w-fit items-center rounded-full bg-[#6B5C32] px-2.5 py-0.5 text-[11px] font-medium text-white">
             Showing: {filterLabel}

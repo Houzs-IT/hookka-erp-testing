@@ -444,3 +444,31 @@ export function filterUpcomingByProduction(summary: UpcomingDueSummary, filter: 
     totalOrders: dates.reduce((sum, group) => sum + group.totalOrders, 0),
   };
 }
+
+export interface CategorySetCounts {
+  sofaSets: number;
+  bedframeSets: number;
+}
+
+/** HK-0180 (Violet 2026-12-04): sofa and bedframe sets left per date and in total.
+ *  Sofa = 1 SO = 1 set (Active Jobs rule, YH 2026-12-04); bedframe = line quantity, as the Bedframe chip counts. */
+export function upcomingSetsByCategory(summary: UpcomingDueSummary, filter: ProductionFilter = "all"): { total: CategorySetCounts; byDate: Map<string, CategorySetCounts> } {
+  const total: CategorySetCounts = { sofaSets: 0, bedframeSets: 0 };
+  const byDate = new Map<string, CategorySetCounts>();
+  const add = (date: string, key: keyof CategorySetCounts, sets: number) => {
+    const counts = byDate.get(date) ?? { sofaSets: 0, bedframeSets: 0 };
+    counts[key] += sets;
+    total[key] += sets;
+    byDate.set(date, counts);
+  };
+  for (const group of filterUpcomingByProduction(summary, filter, "SOFA").dates) add(group.date, "sofaSets", group.totalOrders);
+  for (const group of filterUpcomingByProduction(summary, filter, "BEDFRAME").dates) add(group.date, "bedframeSets", group.totalSets);
+  return { total, byDate };
+}
+
+/** "Sofa 3 · Bedframe 4" (Violet 2026-12-04); a category with none is left out, null when both are. */
+export function categorySetsLabel(counts: CategorySetCounts | undefined): string | null {
+  if (!counts) return null;
+  const parts = [counts.sofaSets ? `Sofa ${counts.sofaSets.toLocaleString("en-MY")}` : null, counts.bedframeSets ? `Bedframe ${counts.bedframeSets.toLocaleString("en-MY")}` : null].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
