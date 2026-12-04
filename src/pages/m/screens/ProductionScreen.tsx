@@ -160,9 +160,17 @@ export function ProductionScreen() {
     setSheet(true);
   };
 
-  const overdueTiles: { key: OverdueKey; label: string; count: number | null; unit: string }[] = [
+  // Owner-verified rule (2026-06-12), unchanged: bedframe counts overdue PIECES, sofa counts SETS (one sales
+  // order). The list behind the sofa tile shows every overdue piece, so its piece count is shown beside the sets.
+  const overdueTiles: { key: OverdueKey; label: string; count: number | null; unit: string; pieces?: string }[] = [
     { key: "BEDFRAME", label: "BEDFRAME", count: odOk ? odData?.data?.bedframeCount ?? 0 : null, unit: "pieces overdue" },
-    { key: "SOFA", label: "SOFA", count: odOk ? odData?.data?.sofaCount ?? 0 : null, unit: "sets overdue" },
+    {
+      key: "SOFA",
+      label: "SOFA",
+      count: odOk ? odData?.data?.sofaCount ?? 0 : null,
+      unit: "sets overdue",
+      pieces: odOk ? `${sofaIds.size} ${sofaIds.size === 1 ? "piece" : "pieces"} in the list` : undefined,
+    },
   ];
 
   return (
@@ -290,7 +298,7 @@ export function ProductionScreen() {
                   type="button"
                   disabled={!enabled}
                   aria-pressed={on}
-                  aria-label={enabled ? `${t.label}: ${t.count} ${t.unit}` : `${t.label}: overdue count unavailable`}
+                  aria-label={enabled ? `${t.label}: ${t.count} ${t.unit}${t.pieces ? `, ${t.pieces}` : ""}` : `${t.label}: overdue count unavailable`}
                   onClick={() => {
                     if (on) setOd(null);
                     else {
@@ -333,9 +341,13 @@ export function ProductionScreen() {
                     </span>
                     <span style={{ fontSize: 11.5, color: M.ink }}>{t.unit}</span>
                   </div>
+                  {t.pieces ? <div style={{ fontSize: 11, color: M.ink, marginTop: 2, whiteSpace: "nowrap" }}>{t.pieces}</div> : null}
                 </button>
               );
             })}
+          </div>
+          <div style={{ fontSize: 11.5, lineHeight: 1.4, color: M.ink, marginTop: 8 }}>
+            Bedframe counts pieces. Sofa counts sets (one sales order); the list shows each overdue piece.
           </div>
         </div>
       </section>

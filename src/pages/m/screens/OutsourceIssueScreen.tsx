@@ -10,6 +10,7 @@ import { useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { ListChecks, RefreshCw, ScanQrCode } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
+import { mytWallClock } from "@/lib/utils";
 import { useOutsourceIssue } from "@/pages/production/use-outsource-issue";
 import type { OutsourceIssueWithDone } from "@/pages/production/use-outsource-issue";
 import { useNavDrawer } from "../lib/nav-drawer";
@@ -29,9 +30,10 @@ const TABS: { key: Tab; l: string; icon: typeof ScanQrCode }[] = [
   { key: "tracking", l: "Tracking", icon: ListChecks },
 ];
 
+// Malaysia time (UTC+8), not the device clock. Read the shifted Date through getUTC* only.
 function clockLabel(): string {
-  const d = new Date();
-  return `Updated ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const d = mytWallClock();
+  return `Updated ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 }
 
 function scrollPageTo(y: number): void {

@@ -9,7 +9,7 @@ import { Calendar, CalendarX, Search, X } from "lucide-react";
 import { M, titleCaseStatus } from "../../theme";
 import { CHIP_COUNT, CHIP_ROW, CHIP_ROW_CLASS, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { useDebounced } from "../../lib/use-debounced";
-import { useHookkaDd, usePlanningOrders } from "../../lib/planning-data";
+import { usePlanningOrders } from "../../lib/planning-data";
 import { shortDate } from "../../lib/planning-schedule";
 import type { PlanOrder } from "../../lib/planning-capacity";
 import { deptLabel, filterTracker, progressOf, segments, targetState, trackerCount, type SegState, type TrackerCategory } from "../../lib/planning-tracker";
@@ -53,7 +53,6 @@ export function TrackerTab({
   const [cat, setCat] = useState<TrackerCategory>("ALL");
   const dq = useDebounced(q);
   const { orders, loading, error, hasData, refresh } = usePlanningOrders(canRead);
-  const hookkaDd = useHookkaDd(canRead);
 
   const rows = useMemo(() => filterTracker(orders, dq, cat), [orders, dq, cat]);
 
@@ -110,7 +109,7 @@ export function TrackerTab({
         ) : (
           <ResponsiveGrid maxColumns={gridMaxColumns} gap={10}>
             {rows.map((o) => (
-              <TrackerCard key={o.id} o={o} hookkaDd={hookkaDd.get(o.id)} onOpen={() => onOpenOrder(o.id)} />
+              <TrackerCard key={o.id} o={o} onOpen={() => onOpenOrder(o.id)} />
             ))}
           </ResponsiveGrid>
         )}
@@ -120,7 +119,7 @@ export function TrackerTab({
   );
 }
 
-function TrackerCard({ o, hookkaDd, onOpen }: { o: PlanOrder; hookkaDd?: string; onOpen: () => void }) {
+function TrackerCard({ o, onOpen }: { o: PlanOrder; onOpen: () => void }) {
   const tone = STATUS_TONE[o.status] ?? "neutral";
   const segs = segments(o);
   const prog = progressOf(o);
@@ -163,7 +162,7 @@ function TrackerCard({ o, hookkaDd, onOpen }: { o: PlanOrder; hookkaDd?: string;
           icon={t.kind === "late" ? <CalendarX size={12} strokeWidth={2} aria-hidden /> : <Calendar size={12} strokeWidth={2} aria-hidden />}
         />
         <div style={{ flex: "none" }}>
-          <Cell label="HOOKKA DD" value={hookkaDd ? shortDate(hookkaDd) : "—"} qty align="right" />
+          <Cell label="HOOKKA DD" value={o.hookkaExpectedDD ? shortDate(o.hookkaExpectedDD) : "—"} qty align="right" />
         </div>
       </div>
     </RailCard>
