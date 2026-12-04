@@ -1244,8 +1244,10 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // DRAFT/CONFIRMED short-circuit — no production to inspect.
-  if (co.status === "DRAFT" || co.status === "CONFIRMED") {
+  // DRAFT short-circuit — no production yet. CONFIRMED is NOT: a CO stays
+  // CONFIRMED while its job cards run (HK-0208: CO-2611-002 read "editable"
+  // with fabric already cut), and the PUT gates CONFIRMED the same way.
+  if (co.status === "DRAFT") {
     return c.json({
       success: true,
       editable: true,
@@ -1253,7 +1255,7 @@ app.get("/:id/edit-eligibility", async (c) => {
     });
   }
 
-  // IN_PRODUCTION — Option D, same as the SO endpoint: editable only while
+  // CONFIRMED / IN_PRODUCTION — Option D: editable only while
   // every JC under the CO's POs is still WAITING or CANCELLED (HK-0123).
   const productionStartedRes = await c.var.DB
     .prepare(
