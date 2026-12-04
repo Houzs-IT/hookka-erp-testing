@@ -1041,3 +1041,53 @@ export async function createProductionOrdersForOrder(
 
   return { statements, created, preExisting: false };
 }
+
+// ---------------------------------------------------------------------------
+// Option D teardown + re-fan-out, shared by the SO PUT and the CO PUT
+// (HK-0208: the CO PUT rewrote its items but never rebuilt production, so a
+// qty edit never reached the production orders). Callers must already have
+// proved every job card is still WAITING (or CANCELLED).
+//
+// Returns statements to run in ONE batch: DELETE fg_units → job_cards →
+// production_orders, then the builder INSERTs. fg_units.po_id is a NOT-NULL
+// FK without CASCADE; pre-WAITING orders only hold PENDING stubs, so removing
+// them is lossless. forceRebuild: the builder's "POs already exist" bail would
+// see the rows this same batch deletes.
+//
+// Already-printed PACKING stickers keep resolving: their job cards are copied
+// to job_cards_archive first (best-effort, awaited, never blocks the rebuild).
+// ---------------------------------------------------------------------------
+export async function buildProductionRebuild(
+  db: D1Database,
+  order: OrderForProduction,
+  items: OrderItemForProduction[],
+): Promise<{ statements: D1PreparedStatement[]; created: CreatedProductionOrder[] }> {
+  const fk = order.sourceType === "SO" ? "salesOrderId" : "consignmentOrderId";
+  const built = await createProductionOrdersForOrder(db, order, items, { forceRebuild: true });
+  try {
+    await db
+      .prepare(
+        `INSERT INTO job_cards_archive
+           SELECT jc.*, ? AS "archivedAt"
+             FROM job_cards jc
+            WHERE jc.productionOrderId IN (
+                    SELECT id FROM production_orders WHERE ${fk} = ?)
+              AND jc.departmentCode = 'PACKING'
+              AND jc.qr_token IS NOT NULL
+              AND jc.qr_token <> ''`,
+      )
+      .bind(new Date().toISOString(), order.id)
+      .run();
+  } catch (e) {
+    console.warn(`[production rebuild ${order.sourceType}] preserve packing qr_token to archive skipped`, e);
+  }
+  return {
+    statements: [
+      db.prepare(`DELETE FROM fg_units WHERE po_id IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
+      db.prepare(`DELETE FROM job_cards WHERE productionOrderId IN (SELECT id FROM production_orders WHERE ${fk} = ?)`).bind(order.id),
+      db.prepare(`DELETE FROM production_orders WHERE ${fk} = ?`).bind(order.id),
+      ...built.statements,
+    ],
+    created: built.created,
+  };
+}
