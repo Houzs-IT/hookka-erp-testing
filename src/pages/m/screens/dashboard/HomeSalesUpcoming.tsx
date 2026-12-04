@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { CalendarClock, ChevronRight } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
+import { categorySetsLabel, upcomingSetsByCategory } from "@/api/lib/customer-overdue-sets";
 import type { UpcomingDueDate, UpcomingDueOrder, UpcomingDueSummary } from "@/api/lib/customer-overdue-sets";
 import { fmtN } from "../../../dashboards/dashboard-shared-lib";
 import { orderStages } from "../../../dashboards/ops-floor-lib";
@@ -53,8 +54,8 @@ function OrderRow({ o, first, colorOf, onOpen }: { o: UpcomingDueOrder; first: b
     : <div style={box}>{inner}</div>;
 }
 
-function DateGroup({ group, asOf, open, onToggle, colorOf, onOpenOrder }: {
-  group: UpcomingDueDate; asOf: string; open: boolean; onToggle: () => void; colorOf: (c: string) => string; onOpenOrder: ((soId: string) => void) | null;
+function DateGroup({ group, asOf, categorySets, open, onToggle, colorOf, onOpenOrder }: {
+  group: UpcomingDueDate; asOf: string; categorySets: string | null; open: boolean; onToggle: () => void; colorOf: (c: string) => string; onOpenOrder: ((soId: string) => void) | null;
 }) {
   const [all, setAll] = useState(false);
   const shown = all ? group.orders : group.orders.slice(0, ORDERS_SHOWN);
@@ -62,7 +63,10 @@ function DateGroup({ group, asOf, open, onToggle, colorOf, onOpenOrder }: {
     <div style={{ borderTop: `1px solid ${G.rule}` }}>
       <button type="button" onClick={onToggle} aria-expanded={open} style={{ width: "100%", display: "flex", alignItems: "center", gap: 8, minHeight: 48, padding: "8px 12px", border: "none", background: "none", fontFamily: "inherit", textAlign: "left", cursor: "pointer", WebkitTapHighlightColor: "transparent" }}>
         <span style={{ display: "flex", transform: open ? "rotate(90deg)" : "none", transition: "transform .18s ease", color: M.muted }}><ChevronRight size={14} strokeWidth={2.2} aria-hidden="true" /></span>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin, ...ellipsis }}>{upcomingDateLabel(group.date, asOf)}</span>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontSize: 13.5, fontWeight: 700, color: M.raisin, ...ellipsis }}>{upcomingDateLabel(group.date, asOf)}</span>
+          {categorySets ? <span style={{ display: "block", marginTop: 2, fontSize: 11.5, fontWeight: 600, color: M.taupe, ...ellipsis, ...TNUM }}>{categorySets}</span> : null}
+        </span>
         <span style={{ fontSize: 11.5, color: M.ink, whiteSpace: "nowrap", ...TNUM }}>{fmtN(group.totalOrders)} {group.totalOrders === 1 ? "order" : "orders"}</span>
         <span style={{ fontSize: 15, fontWeight: 800, color: M.gold, whiteSpace: "nowrap", ...TNUM }}>{fmtN(group.totalSets)}<span style={{ fontSize: 11, fontWeight: 600, color: M.ink }}> sets</span></span>
       </button>
@@ -93,6 +97,8 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   if (!enabled) return null;
   const summary = data?.sales?.upcomingDue ?? null;
+  const categorySets = summary ? upcomingSetsByCategory(summary) : null;
+  const totalCategorySets = categorySetsLabel(categorySets?.total);
   const canOpen = hasPermission("sales-orders", "read");
   const failed = data?.availability?.overdueSets?.live === false || (!data && !!error);
 
@@ -105,7 +111,7 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
           {summary.dates.map((g, i) => (
             <div key={g.date} style={i === 0 ? { marginTop: -1 } : undefined}>
               <DateGroup
-                group={g} asOf={summary.asOf} colorOf={colorOf}
+                group={g} asOf={summary.asOf} colorOf={colorOf} categorySets={categorySetsLabel(categorySets?.byDate.get(g.date))}
                 open={toggled[g.date] ?? g.date === summary.asOf}
                 onToggle={() => setToggled((t) => ({ ...t, [g.date]: !(t[g.date] ?? g.date === summary.asOf) }))}
                 onOpenOrder={canOpen ? (soId) => navigate(`/m/sales/${encodeURIComponent(soId)}`) : null}
@@ -132,6 +138,7 @@ export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
           <span style={{ display: "block", fontSize: 15, fontWeight: 700, color: M.raisin, letterSpacing: -0.2 }}>Upcoming due orders</span>
           <span style={{ display: "block", fontSize: 12, color: M.ink, marginTop: 2, ...TNUM }}>
             {summary ? `${fmtN(summary.totalSets)} sets · next ${summary.days} days` : "Sets still to dispatch · next 21 days"}
+            {totalCategorySets ? <span style={{ display: "block", marginTop: 2, fontWeight: 600, color: M.taupe }}>{totalCategorySets} (sofa: 1 order = 1 set)</span> : null}
           </span>
         </span>
         {summary ? <span style={{ flex: "none", height: 24, display: "inline-flex", alignItems: "center", padding: "0 10px", borderRadius: 999, background: M.card, boxShadow: `inset 0 0 0 1px ${G.rule}`, fontSize: 12, fontWeight: 700, color: M.raisin, ...TNUM }}>{fmtN(summary.totalOrders)} orders</span> : null}
