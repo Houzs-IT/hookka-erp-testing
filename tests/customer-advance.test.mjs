@@ -24,6 +24,8 @@ import { resolve } from "node:path";
 const read = (p) => readFileSync(resolve(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
 const PAY = read("src/api/routes/payments.ts");
 const ACC = read("src/api/routes/accounting.ts");
+// The loader moved to a shared lib 2026-12-04 (Customers list uses it too).
+const ADV = read("src/api/lib/customer-advances.ts");
 const PAGE = read("src/pages/invoices/payments.tsx");
 // The receipt helpers moved to a lib (2026-09-22, shared with the Receipts hub).
 const LIB = read("src/lib/customer-receipt.ts");
@@ -63,7 +65,7 @@ test("invoice bumps still follow the ALLOCATIONS, never the received amount", ()
 });
 
 test("unapplied customer advances are netted off the AR control", () => {
-  assert.match(ACC, /async function loadUnappliedCustomerAdvances/);
+  assert.match(ADV, /export async function loadUnappliedCustomerAdvancesUntimed/);
   assert.match(ACC, /const netOutstandingSen = invoiceOutstandingSen - unappliedAdvanceSen;/);
   assert.match(ACC, /driftControlVsInvoicesSen: tradeControlSen - netOutstandingSen/);
 });
@@ -76,7 +78,7 @@ test("…and appear in the AR aging as negative rows, like the supplier side", (
 });
 
 test("a voided receipt holds nothing — excluded from the advance set", () => {
-  const fn = ACC.slice(ACC.indexOf("async function loadUnappliedCustomerAdvances"));
+  const fn = ADV.slice(ADV.indexOf("async function loadUnappliedCustomerAdvances"));
   assert.match(fn.slice(0, 1600), /dl\.state <> 'ACTIVE'/);
 });
 

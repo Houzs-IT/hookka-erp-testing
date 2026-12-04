@@ -22,6 +22,7 @@ import type { Env } from "../worker";
 import { requirePermission, requireFinance, hasPermission, getRolePermissions } from "../lib/rbac";
 import { monthsOverdue, nextMonthDueDate } from "../../lib/terms";
 import { getOrgId, companyFilter, type CompanyFilter } from "../lib/tenant";
+import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import {
   buildJournalEntryStatements,
   ledgerHasSource,
@@ -562,47 +563,6 @@ const loadUnappliedSupplierAdvances = timedFn("supplier-advances", loadUnapplied
 // reports a drift for every advance — the same false alarm the supplier side
 // carried until BUG-2026-07-08-003. Voided / deleted receipts are excluded for
 // the same reason they are on the supplier side: they hold nothing.
-async function loadUnappliedCustomerAdvancesUntimed(
-  db: Env["Variables"]["DB"],
-  orgId: string,
-): Promise<Map<string, { customerName: string; sen: number; items: { receiptNumber: string; date: string; sen: number }[] }>> {
-  const out = new Map<string, { customerName: string; sen: number; items: { receiptNumber: string; date: string; sen: number }[] }>();
-  try {
-    const res = await db
-      .prepare(
-        `SELECT p.id AS id, p.customerId AS customerId, p.customerName AS customerName,
-                p.amount AS amount, p.allocations AS allocations,
-                p.receiptNumber AS receiptNumber, p.date AS date
-           FROM payment_records p
-          WHERE NOT EXISTS (
-              SELECT 1 FROM document_lifecycle dl
-               WHERE dl.source_type = 'payment'
-                 AND dl.source_id = p.id
-                 AND dl.state <> 'ACTIVE'
-            )`,
-      )
-      .all<{ id: string; customerId?: string; customerName?: string; amount?: number; allocations?: string | null; receiptNumber?: string; date?: string }>();
-    for (const r of res.results ?? []) {
-      const custId = String(r.customerId ?? "");
-      if (!custId) continue;
-      let allocated = 0;
-      try {
-        const parsed = JSON.parse(String(r.allocations ?? "[]")) as { amount?: number }[];
-        if (Array.isArray(parsed)) for (const a of parsed) allocated += Math.round(Number(a?.amount) || 0);
-      } catch { /* malformed JSON → treat as unallocated, which the card shows */ }
-      const sen = Math.round(Number(r.amount) || 0) - allocated;
-      if (sen <= 0) continue;
-      const item = { receiptNumber: String(r.receiptNumber ?? ""), date: String(r.date ?? "").slice(0, 10), sen };
-      const cur = out.get(custId);
-      if (cur) { cur.sen += sen; cur.items.push(item); }
-      else out.set(custId, { customerName: String(r.customerName ?? ""), sen, items: [item] });
-    }
-  } catch {
-    /* payment_records unavailable → no advance rows */
-  }
-  void orgId; // payment_records is not org-scoped; kept for signature symmetry
-  return out;
-}
 const loadUnappliedCustomerAdvances = timedFn("customer-advances", loadUnappliedCustomerAdvancesUntimed);
 
 // The Debtor / Creditor Aging — live, or as at a past date (`asOf`, rolled
