@@ -348,6 +348,13 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 KPI "Department efficiency" scores the department (owner 2026-12-04 「KPI 也要根据department perfomance啊 不是看人的 是看部门」, fix/kpi-dept-efficiency)
+- [x] `departmentEfficiency` (src/api/lib/kpi-metrics.ts) now calls `computeDepartmentPerformance` — the exact code behind /employees > Department Performance — per assigned department (or dept:category), earned / clocked summed across several. No more "home-department workers across every department".
+- [x] KPI page Why / What is counted / steps text says department; drill link → /employees?tab=department-performance&month={period} (new deep link, src/lib/employees-deep-link.ts).
+- [x] Regression test `tests/kpi-dept-efficiency-is-department.test.mjs` (KPI == tab figure; visitor's hours count for the host department; multi-dept sums).
+- [ ] After deploy: Upholstery Nov 2026 must read 87.3% on both the KPI page and Department Performance (was KPI 97.1%).
+- Note: November payslips are APPROVED (locked), so this changes the KPI from December's draft onward; Nov KPI cards display the new figure.
+
 ## 🔵 Mobile Phase 8 Finance (owner 2026-12-04 「approve items 1–11, one mobile PR」, feat/mobile-phase8-finance)
 
 Ask: mobile-only Phase 8 Finance fixes in ONE branch / PR; desktop calculations, rules and permissions are the reference; production read-only (mocked data for write-path checks); owner reviews before commit / push / PR. Owner adjustment to D5: show the older supplier / other-creditor payments and fund transfers READ-ONLY if practical, no new Void / Delete / allocation / write action. Audit notes (phase-8-*.md) are local under `docs/audits/mobile-qa/`, not in the repo.

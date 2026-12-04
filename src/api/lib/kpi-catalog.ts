@@ -521,14 +521,14 @@ export const KPI_CATALOG: KpiDef[] = [
     efficiencyFloorScore: 0,
     efficiencyZeroPct: 0,
     purpose:
-      "A department lead answers for how well their people's paid hours turn into finished work. This is the number they already watch on Dashboard Experimental, so the score never comes as a surprise.",
+      "A department lead answers for how well the department's paid hours turn into finished work. The department is scored, not the people on its list: it is the number they already watch on Employees > Department Performance, so the score never comes as a surprise.",
     definition:
-      "For the workers whose home department is one of the assigned departments: the production time their completed job cards earned, divided by the hours they clocked in production departments, as a percentage. It is the same figure Dashboard Experimental > People > Efficiency shows for those departments and month.",
+      "For the assigned department(s): the standard time earned by job cards completed in that department, divided by the hours clocked in that department, as a percentage — whoever did the work. It is the same figure Employees > Department Performance shows for that department and month.",
     measurement: [
-      "Workers: everyone whose home department (on their worker record) is one of the assigned departments. With no department assigned, the whole floor.",
-      "Production time: each completed or transferred job card in the month, valued at its standard time and shared between the people on it.",
-      "Clocked time: hours those workers logged against production departments that day. Days with no clocked hours are left out.",
-      "Efficiency % = production time ÷ clocked time × 100, over the whole month.",
+      "Department: the hours and job cards recorded IN the assigned department, by anyone who worked there. With several departments assigned, earned and clocked time are added up across them. With no department assigned, all production departments.",
+      "Earned time: each job card completed or transferred in the department during the month, valued at its standard time, plus approved extra production time. Only people who clocked hours that day earn time.",
+      "Clocked time: hours logged against the department during the month. Helpers are kept out of both sides, as on the Department Performance tab.",
+      "Efficiency % = earned time ÷ clocked time × 100, over the whole month.",
       "The score is the efficiency itself: 1% is 1 point, so 50% scores 50 and 79% scores 79. 100% or better scores the full 100.",
     ],
     formula:
@@ -536,7 +536,9 @@ export const KPI_CATALOG: KpiDef[] = [
     defaultTarget: 100,
     defaultWeight: 30,
     available: true,
-    drillPath: "/dashboard-experimental?tab=people&sub=efficiency&month={period}",
+    // Opens /employees > Department Performance on the card's month
+    // (src/lib/employees-deep-link.ts reads tab + month).
+    drillPath: "/employees?tab=department-performance&month={period}",
     roles: ["OFFICE", "PRODUCTION", "QA"],
   },
   {

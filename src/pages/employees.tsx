@@ -42,6 +42,7 @@ import { printReport, type PrintColumn, type PrintCard, type PrintSection } from
 import { normalizePaymentMethod, paymentDestinationLabel } from "@/lib/payment-method";
 import { EmployeeDrawer, type EmployeeDraft } from "@/components/employee-drawer";
 import { HelperTag } from "@/components/helper-tag";
+import { readDeptPerfDeepLink } from "@/lib/employees-deep-link";
 import { HelperOverallLine } from "@/pages/dashboards/HelperOverallLine";
 import { useLabourCost } from "@/pages/dashboards/use-labour-cost";
 import { employedDuring } from "@/lib/employment";
@@ -6280,17 +6281,22 @@ function DepartmentPerformanceTab({
     return copy;
   }, [allDepts]);
 
-  const [departmentCode, setDepartmentCode] = useState<string>("");
+  // A KPI card's link (?tab=department-performance&month=YYYY-MM[&dept=X])
+  // opens the tab on that month and department; read once, on mount.
+  const [deepLink] = useState(() =>
+    typeof window === "undefined" ? null : readDeptPerfDeepLink(window.location.search),
+  );
+  const [departmentCode, setDepartmentCode] = useState<string>(() => deepLink?.dept ?? "");
   const [category, setCategory] = useState<string>("");
 
   // Date range — last 7 days inclusive by default, persisted per-tab so
   // reopening the page restores the operator's window. Mirrors the pattern
   // every other tab on this page uses.
   const [dateFrom, setDateFrom] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").from
+    deepLink?.from ?? readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").from
   );
   const [dateTo, setDateTo] = useState<string>(() =>
-    readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").to
+    deepLink?.to ?? readPersistedDateRangeThisMonth("employees:dept-perf:dateRange").to
   );
   useEffect(() => {
     writePersistedDateRange("employees:dept-perf:dateRange", dateFrom, dateTo);
@@ -12043,7 +12049,11 @@ function AttendanceTab({
 }
 
 export default function EmployeesPage() {
-  const [activeTab, setActiveTab] = useState<TabKey>("working-hours");
+  const [activeTab, setActiveTab] = useState<TabKey>(() =>
+    typeof window !== "undefined" && readDeptPerfDeepLink(window.location.search)
+      ? "department-performance"
+      : "working-hours",
+  );
   // When the operator double-clicks a row on Efficiency Overview we stash the
   // workerId here and flip to the "detail" (Employee Performance) tab. The
   // detail tab is guarded by {activeTab === "detail" && ...} so it unmounts
