@@ -1,5 +1,5 @@
 // Filter / sort state for the Service Cases list.
-import { isAged, ordersLabel, type CaseRow, type SourceType } from "./case-model";
+import { ordersLabel, type CaseRow, type SourceType } from "./case-model";
 
 export type SortKey = "created" | "daysOpen" | "statusDays" | "stage" | "orders" | "no";
 export const SORT_LABEL: Record<SortKey, string> = {
@@ -17,13 +17,14 @@ export type CaseFilters = {
   depts: string[];
   stages: number[];
   created: CreatedRange;
-  aged: boolean;
+  /** Overdue per the official stage targets (desktop "Overdue only"). */
+  overdue: boolean;
   sort: SortKey;
 };
-export const EMPTY_FILTERS: CaseFilters = { src: [], cats: [], depts: [], stages: [], created: "all", aged: false, sort: "created" };
+export const EMPTY_FILTERS: CaseFilters = { src: [], cats: [], depts: [], stages: [], created: "all", overdue: false, sort: "created" };
 
 export function filterCount(f: CaseFilters): number {
-  return f.src.length + f.cats.length + f.depts.length + f.stages.length + (f.created !== "all" ? 1 : 0) + (f.aged ? 1 : 0) + (f.sort !== "created" ? 1 : 0);
+  return f.src.length + f.cats.length + f.depts.length + f.stages.length + (f.created !== "all" ? 1 : 0) + (f.overdue ? 1 : 0) + (f.sort !== "created" ? 1 : 0);
 }
 
 export function toggle<T>(list: T[], v: T): T[] {
@@ -32,6 +33,9 @@ export function toggle<T>(list: T[], v: T): T[] {
 
 
 const DAY = 86400000;
+
+/** YYYY-MM of an instant in Malaysia time (UTC+8, no DST). */
+export const mytMonthKey = (ms: number): string => new Date(ms + 8 * 3600000).toISOString().slice(0, 7);
 
 export function matchesCase(r: CaseRow, q: string, f: CaseFilters, now: number): boolean {
   if (q) {
@@ -49,12 +53,10 @@ export function matchesCase(r: CaseRow, q: string, f: CaseFilters, now: number):
     const d = new Date(r.createdAt);
     if (isNaN(d.getTime())) return false;
     if (f.created === "30" && (now - d.getTime()) / DAY > 30) return false;
-    if (f.created === "month") {
-      const n = new Date(now);
-      if (d.getMonth() !== n.getMonth() || d.getFullYear() !== n.getFullYear()) return false;
-    }
+    // "This month" is the Malaysia calendar month (the desktop's period is MYT), never the device's.
+    if (f.created === "month" && mytMonthKey(d.getTime()) !== mytMonthKey(now)) return false;
   }
-  if (f.aged && !isAged(r)) return false;
+  if (f.overdue && !r.overdue) return false;
   return true;
 }
 

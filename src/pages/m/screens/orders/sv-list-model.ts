@@ -8,6 +8,8 @@
 //     "On hold" and "Cancelled" chips are single-status filters on top of them.
 //   • Production "Done" only when EVERY linked production order is COMPLETED — never because a rounded % is 100.
 // ===========================================================================
+import { getPrimarySoCategory } from "../../../../lib/so-category";
+
 type Row = Record<string, unknown>;
 
 const s = (r: Row, ...keys: string[]): string => {
@@ -42,6 +44,8 @@ export type SvRow = {
   lines: number;
   totalSen: number;
   createdAt: string;
+  /** ONE primary category per order, SOFA > BEDFRAME > ACCESSORY (desktop sales/index.tsx:653). */
+  category: "SOFA" | "BEDFRAME" | "ACCESSORY";
 };
 
 export function toSvRow(r: Row): SvRow {
@@ -62,15 +66,17 @@ export function toSvRow(r: Row): SvRow {
     lines: items.length,
     totalSen: n(r, "totalSen", "total_sen"),
     createdAt: s(r, "createdAt", "created_at", "companySODate"),
+    category: getPrimarySoCategory(items.map((it) => ({ itemCategory: s(it, "itemCategory", "item_category") }))),
   };
 }
 
 // ---- Tabs + chips ----------------------------------------------------------------------------------
 export type SvTab = "confirmed" | "drafts";
-export type SvChip = "ALL" | "OUTSTANDING" | "PENDING_DELIVERY" | "COMPLETED" | "ON_HOLD" | "CANCELLED";
+export type SvChip = "ALL" | "OUTSTANDING" | "IN_PRODUCTION" | "PENDING_DELIVERY" | "COMPLETED" | "ON_HOLD" | "CANCELLED";
 export const SV_CHIPS: { key: SvChip; label: string }[] = [
   { key: "ALL", label: "All" },
   { key: "OUTSTANDING", label: "Outstanding" },
+  { key: "IN_PRODUCTION", label: "In production" },
   { key: "PENDING_DELIVERY", label: "Pending delivery" },
   { key: "COMPLETED", label: "Completed" },
   { key: "ON_HOLD", label: "On hold" },
@@ -86,6 +92,7 @@ export function inChip(status: string, chip: SvChip): boolean {
   switch (chip) {
     case "ALL": return true;
     case "OUTSTANDING": return OUTSTANDING.has(status);
+    case "IN_PRODUCTION": return status === "IN_PRODUCTION"; // desktop KPI card: IN_PRODUCTION only
     case "PENDING_DELIVERY": return PENDING_DELIVERY.has(status);
     case "COMPLETED": return COMPLETED.has(status);
     case "ON_HOLD": return status === "ON_HOLD";
@@ -103,9 +110,13 @@ export const SV_SORT_LABEL: Record<SvSort, string> = {
   total: "Total (high to low)",
 };
 export type SvCaseFilter = "any" | "linked" | "standalone";
-export type SvFilters = { sort: SvSort; caseLink: SvCaseFilter };
-export const EMPTY_SV_FILTERS: SvFilters = { sort: "newest", caseLink: "any" };
-export const svFilterCount = (f: SvFilters): number => (f.sort !== "newest" ? 1 : 0) + (f.caseLink !== "any" ? 1 : 0);
+export type SvCategory = "" | "SOFA" | "BEDFRAME" | "ACCESSORY";
+export const SV_CATEGORY_LABEL: Record<Exclude<SvCategory, "">, string> = { SOFA: "Sofa", BEDFRAME: "Bedframe", ACCESSORY: "Accessory" };
+/** Desktop grid filters (sales/index.tsx:636-662): order date range, primary category, customer delivery date range. All YYYY-MM-DD, inclusive. */
+export type SvFilters = { sort: SvSort; caseLink: SvCaseFilter; dateFrom: string; dateTo: string; category: SvCategory; ddFrom: string; ddTo: string };
+export const EMPTY_SV_FILTERS: SvFilters = { sort: "newest", caseLink: "any", dateFrom: "", dateTo: "", category: "", ddFrom: "", ddTo: "" };
+export const svFilterCount = (f: SvFilters): number =>
+  (f.sort !== "newest" ? 1 : 0) + (f.caseLink !== "any" ? 1 : 0) + (f.dateFrom || f.dateTo ? 1 : 0) + (f.category ? 1 : 0) + (f.ddFrom || f.ddTo ? 1 : 0);
 
 // ---- Case link resolution ------------------------------------------------------------------------------
 // GET /api/sales-orders rows carry NO case field. The only link source is GET /api/service-cases (each case's
@@ -147,6 +158,17 @@ export function classifyListFailure(failure: { status?: number } | null | undefi
 export function matchesSv(r: SvRow, q: string, f: SvFilters, caseNo: string, link: CaseLink = "unknown"): boolean {
   if (f.caseLink === "linked" && link !== "linked") return false;
   if (f.caseLink === "standalone" && link !== "standalone") return false;
+  // Same predicates as desktop (string compare on YYYY-MM-DD; a row with no customer DD never matches a DD range).
+  const od = r.orderDate.slice(0, 10);
+  if (f.dateFrom && od < f.dateFrom) return false;
+  if (f.dateTo && od > f.dateTo) return false;
+  if (f.category && r.category !== f.category) return false;
+  if (f.ddFrom || f.ddTo) {
+    const dd = r.customerDD.slice(0, 10);
+    if (!dd) return false;
+    if (f.ddFrom && dd < f.ddFrom) return false;
+    if (f.ddTo && dd > f.ddTo) return false;
+  }
   const needle = q.trim().toLowerCase();
   if (!needle) return true;
   return [r.no, r.customerName, r.customerPO, r.customerSO, r.reference, caseNo].some((v) => v.toLowerCase().includes(needle));

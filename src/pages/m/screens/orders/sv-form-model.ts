@@ -209,6 +209,7 @@ export function lineFromServer(raw: Raw, idx: number): SvLine {
     productCode: str(raw.productCode),
     productName: str(raw.productName),
     itemCategory: str(raw.itemCategory),
+    baseModel: str(raw.baseModel),
     sizeCode: str(raw.sizeCode),
     sizeLabel: str(raw.sizeLabel),
     fabricCode: str(raw.fabricCode),
@@ -340,6 +341,24 @@ export function lineProblem(l: SvLine): string {
   return "";
 }
 
+/**
+ * Sofa lines loaded from a saved order / a copy / a case carry no `baseModel`; desktop derives it from the product
+ * catalogue by id, then code (create.tsx:521-528) so the Model is never blank. Same here. Pure; returns the SAME array
+ * when nothing changed.
+ */
+export function hydrateBaseModels(lines: SvLine[], products: Array<{ id?: unknown; code?: unknown; baseModel?: unknown }>): SvLine[] {
+  let changed = false;
+  const out = lines.map((l) => {
+    if (l.itemCategory !== "SOFA" || l.baseModel.trim()) return l;
+    const p = products.find((x) => l.productId && String(x.id ?? "") === l.productId) ?? products.find((x) => l.productCode && String(x.code ?? "") === l.productCode);
+    const bm = p ? String(p.baseModel ?? "").trim() : "";
+    if (!bm) return l;
+    changed = true;
+    return { ...l, baseModel: bm };
+  });
+  return changed ? out : lines;
+}
+
 /** Everything that stops a save, first message first (desktop handleSubmit order). Empty list = ready. */
 export function formBlockers(header: Pick<SvHeader, "customerId">, lines: SvLine[]): string[] {
   const out: string[] = [];
@@ -348,6 +367,8 @@ export function formBlockers(header: Pick<SvHeader, "customerId">, lines: SvLine
   lines.forEach((l, i) => {
     const n = i + 1;
     if (!l.productId && !l.productCode) { out.push(`Item ${n}: choose a product.`); return; }
+    // Desktop create.tsx:1800 — a sofa line needs its model, then its seat size (both from the pickers, never blank).
+    if (l.itemCategory === "SOFA" && !l.baseModel.trim()) out.push(`Item ${n}: choose a model.`);
     if (l.itemCategory === "SOFA" && !l.sizeLabel.trim()) out.push(`Item ${n}: choose a seat size.`);
     if (!l.fabricCode.trim()) out.push(`Item ${n}: choose a fabric.`);
     const p = lineProblem(l);

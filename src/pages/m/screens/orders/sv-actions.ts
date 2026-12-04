@@ -20,7 +20,16 @@ export type SvPerms = {
   deliveryCreate: boolean; // delivery-orders:create
   invoiceCreate: boolean; // invoices:create
   caseCreate: boolean; // service-cases:create
+  /**
+   * The signed-in role is row-scoped (server customer-scope.ts SCOPED_ROLES). PATCH /:id/customer answers 403 to it
+   * whatever its permissions, so the action is not offered. Unknown role = not scoped: the server still decides.
+   */
+  customerScoped?: boolean;
 };
+
+/** Mirror of the server's SCOPED_ROLES (src/api/lib/customer-scope.ts) — pinned by tests/m-service-orders-phase9.test.mjs. */
+export const CUSTOMER_SCOPED_ROLES: ReadonlySet<string> = new Set(["SALES"]);
+export const isCustomerScopedRole = (role: string | null | undefined): boolean => CUSTOMER_SCOPED_ROLES.has(String(role ?? "").trim().toUpperCase());
 
 /** GET /api/sales-orders/:id/edit-eligibility */
 export type SvEligibility = {
@@ -103,7 +112,7 @@ export function svActionPlan(ctx: SvActionCtx): SvActionPlan {
   if (SV_CANCEL_STATUSES.includes(s) && p.update) menu.push(A("cancel", "Cancel order", { danger: true }));
   if (s === "CANCELLED" && p.update) menu.push(A("undo-cancel", "Undo cancel"));
   if (p.update && s !== "CANCELLED") {
-    menu.push(A("change-customer", "Change customer", locks.customer ? { disabled: true, reason: locks.customer } : undefined));
+    if (!p.customerScoped) menu.push(A("change-customer", "Change customer", locks.customer ? { disabled: true, reason: locks.customer } : undefined));
     menu.push(A("change-hub", "Change delivery hub", locks.hub ? { disabled: true, reason: locks.hub } : undefined));
   }
   if (p.create) menu.push(A("clone", "Clone"));

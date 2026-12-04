@@ -12,6 +12,7 @@ import {
   caseStageDays,
   computeCasePipeline,
 } from "../../../../lib/case-pipeline";
+import { isStageOverdue, overdueLabel, type StageTargets } from "../../../../lib/service-case-sla";
 import { formatDateDMY } from "../../../../lib/utils";
 import type { CsvColumn } from "../../../../lib/export-csv";
 
@@ -77,8 +78,6 @@ export const CATEGORY_TONE: Record<string, { bg: string; fg: string }> = {
 };
 export const DEFAULT_TONE = { bg: "#F0ECE9", fg: "#5A5550" };
 
-/** Active-case ages go red at this many days (desktop list rule). */
-export const AGED_DAYS = 7;
 /** The list endpoint is capped server-side (ORDER BY created_at DESC LIMIT 500). */
 export const LIST_CAP = 500;
 
@@ -172,6 +171,10 @@ export type CaseRow = ServiceCaseApi & {
   doneFlags: boolean[];
   enteredAt: string | null;
   cancelled: boolean;
+  /** Past the current stage's OFFICIAL target (lib/service-case-sla.ts). false when targets are unavailable. */
+  overdue: boolean;
+  /** "3d over the 2d target for Investigating", or "". */
+  overdueText: string;
 };
 
 export function deptForCase(details: Record<string, unknown> | null | undefined): string {
@@ -239,8 +242,13 @@ export function toRow(
   dosBySo: Map<string, DeliveryOrderApi[]>,
   posBySo: Map<string, ProductionOrderApi[]>,
   now: number,
+  /** Official stage targets; null/undefined = not loaded or unavailable → never flagged overdue. */
+  targets?: StageTargets | null,
 ): CaseRow {
   const { pipe, daysOpen, stageDays } = pipelineFor(c, dosBySo, posBySo, now);
+  const stageLabel = pipe.cancelled ? "Cancelled" : pipe.label;
+  const slaRow = { status: c.status, stageLabel, stageDays };
+  const overdue = targets ? isStageOverdue(slaRow, targets) : false;
   const categoryCodes = categoryCodesForCase(c);
   return {
     ...c,
@@ -248,7 +256,7 @@ export function toRow(
     categoryCodes,
     categoriesText: categoriesLabel(categoryCodes),
     department: deptForCase(c.rootCauseDetails),
-    stageLabel: pipe.cancelled ? "Cancelled" : pipe.label,
+    stageLabel,
     stageIndex: pipe.index,
     daysOpen,
     stageDays,
@@ -256,6 +264,8 @@ export function toRow(
     doneFlags: pipe.doneFlags,
     enteredAt: pipe.enteredAt,
     cancelled: pipe.cancelled,
+    overdue,
+    overdueText: overdue && targets ? overdueLabel(slaRow, targets) : "",
   };
 }
 
@@ -283,12 +293,8 @@ export function ordersLabel(r: Pick<CaseRow, "orders">): string {
   const nos = (r.orders ?? []).map((o) => o.serviceOrderNo).filter(Boolean);
   return nos.length === 0 ? "none" : nos.join(", ");
 }
-export const isAged = (r: Pick<CaseRow, "status" | "daysOpen">) =>
-  (r.status === "OPEN" || r.status === "IN_PROGRESS") && (r.daysOpen ?? 0) >= AGED_DAYS;
-export const isStageAged = (r: Pick<CaseRow, "status" | "stageDays">) =>
-  (r.status === "OPEN" || r.status === "IN_PROGRESS") && r.stageDays >= AGED_DAYS;
 
-/** The desktop's 11 CSV columns, one-for-one (index.tsx handleExportCsv). */
+/** The desktop's 12 CSV columns, one-for-one (index.tsx handleExportCsv). */
 export const CASE_CSV_COLUMNS: CsvColumn<CaseRow>[] = [
   { header: "Case No", accessor: (r) => r.caseNo },
   { header: "Customer", accessor: (r) => r.customerName },
@@ -299,6 +305,7 @@ export const CASE_CSV_COLUMNS: CsvColumn<CaseRow>[] = [
   { header: "Stage", accessor: (r) => r.stageLabel },
   { header: "Days Open", accessor: (r) => r.daysOpen ?? "" },
   { header: "Status Days", accessor: (r) => (r.status === "CANCELLED" ? "" : r.stageDays) },
+  { header: "Overdue", accessor: (r) => (r.overdue ? r.overdueText : "") },
   { header: "Orders", accessor: (r) => ordersLabel(r) },
   { header: "Created", accessor: (r) => formatDateDMY(r.createdAt) },
 ];
