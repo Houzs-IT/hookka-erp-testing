@@ -19,6 +19,7 @@ import {
 } from "../../lib/do-cost-cascade";
 import { loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
 import { getOrgId } from "../../lib/tenant";
+import { netOutstandingSen } from "../../lib/customer-advances";
 import { denyForeignCustomerWrite } from "../../lib/customer-scope";
 import { emitAudit } from "../../lib/audit";
 import { casGuardSql, isCasMiss, staleStatusMessage } from "../../lib/status-cas";
@@ -3136,6 +3137,13 @@ export async function createDeliveryOrderForPOs(
         const unit = priceByCode.get(it.productCode) ?? 0;
         projectedDoTotalSen += unit * it.quantity;
       }
+      // Net of unapplied receipt advances — the Customers page / Debtor Aging
+      // figure (owner 2026-12-04), so "Available" there is what a DO can use.
+      customerRow.outstandingSen = await netOutstandingSen(
+        c.var.DB,
+        customerRow.id,
+        customerRow.outstandingSen,
+      );
       const projectedOutstanding =
         customerRow.outstandingSen + projectedDoTotalSen;
       if (projectedOutstanding > customerRow.creditLimitSen) {

@@ -12,6 +12,7 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Context } from "hono";
@@ -1150,13 +1151,16 @@ app.post("/packing-list-first", async (c) => {
         }>();
       priceRows = priceRes.results ?? [];
     }
+    // Net of unapplied receipt advances — the Customers page / Debtor Aging
+    // figure (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」).
+    const advByCustomer = await loadUnappliedCustomerAdvancesUntimed(c.var.DB, "");
     const creditFail = projectCreditFailure(
       creditGroups,
       priceRows,
       [...customerById.values()].map((r) => ({
         id: r.id,
         creditLimitSen: Number(r.creditLimitSen) || 0,
-        outstandingSen: Number(r.outstandingSen) || 0,
+        outstandingSen: (Number(r.outstandingSen) || 0) - (advByCustomer.get(r.id)?.sen ?? 0),
       })),
     );
     if (creditFail) {

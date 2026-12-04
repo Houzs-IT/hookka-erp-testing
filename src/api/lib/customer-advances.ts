@@ -46,3 +46,17 @@ export async function loadUnappliedCustomerAdvancesUntimed(
   void orgId; // payment_records is not org-scoped; kept for signature symmetry
   return out;
 }
+
+// Net outstanding for a credit check — the same figure the Customers page and
+// the Debtor Aging "By debtor" show (owner 2026-12-04: 「DO 的信用额度检查也改成
+// 一样的算法」). Stored counter MINUS money the customer has paid on account.
+// orgId is unused by the loader (payment_records is not org-scoped), so the
+// delivery agent's DB-only shim can call this too.
+export async function netOutstandingSen(
+  db: Env["Variables"]["DB"],
+  customerId: string,
+  counterSen: number,
+): Promise<number> {
+  const adv = await loadUnappliedCustomerAdvancesUntimed(db, "");
+  return (Number(counterSen) || 0) - (adv.get(customerId)?.sen ?? 0);
+}
