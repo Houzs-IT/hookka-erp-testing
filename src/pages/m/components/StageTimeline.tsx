@@ -23,6 +23,8 @@ export type StageRow = {
   meta: string;
   /** Bold the department name (the order's current department). */
   current: boolean;
+  /** Optional: one muted line per job card ("Frame A · In progress · Sent 3 Nov · Due 5 Nov · 45 min"). */
+  cards?: string[];
 };
 
 // Stage pill look per desktop stageKind. "Done" is the teal --m-po-done.
@@ -143,6 +145,15 @@ export function StageTimeline({ rows }: { rows: StageRow[] }) {
                 >
                   {r.meta}
                 </div>
+              ) : null}
+              {r.cards && r.cards.length ? (
+                <ul aria-label={`${r.name} job cards`} style={{ listStyle: "none", margin: "5px 0 0", padding: 0, display: "grid", gap: 3 }}>
+                  {r.cards.map((line, i) => (
+                    <li key={i} style={{ fontSize: 11.5, lineHeight: 1.4, color: "var(--m-inv-ref-key)", wordBreak: "break-word", fontVariantNumeric: "tabular-nums" }}>
+                      {line}
+                    </li>
+                  ))}
+                </ul>
               ) : null}
             </div>
           </li>

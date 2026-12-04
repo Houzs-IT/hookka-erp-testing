@@ -30,7 +30,11 @@ export const LEAD_ROW_ORDER = [
   "FAB_CUT", "FAB_SEW", "FOAM_CUTTING", "FOAM", "FIBRE", "WOOD_CUT", "FRAMING", "UPHOLSTERY", "PACKING", "WEBBING",
 ] as const;
 
-const deptName = (code: string) => PLAN_DEPARTMENTS.find((d) => d.code === code)?.name ?? code;
+/** The buffer is stored apart from the department rows; the desktop lists it as the 11th row, code HOOKKA_DD. */
+export const HOOKKA_DD_CODE = "HOOKKA_DD";
+export const HOOKKA_DD_LABEL = "Hookka Expected DD";
+
+const deptName = (code: string) => (code === HOOKKA_DD_CODE ? HOOKKA_DD_LABEL : PLAN_DEPARTMENTS.find((d) => d.code === code)?.name ?? code);
 const catName = (c: string) => (c === "SOFA" ? "Sofa" : c === "BEDFRAME" ? "Bedframe" : c);
 
 export type LeadRow = { n: number; code: string; dept: string; days: number };
@@ -38,15 +42,20 @@ export type LeadChange = { id: string; title: string; from: string; change: stri
 
 export type LeadView = {
   rows: LeadRow[];
-  /** Sum of the department lead days (the lead-times library's "end-to-end total"). */
-  total: number;
+  /**
+   * The LONGEST single department lead, in calendar days. The departments run in parallel (each job card's
+   * due date = anchor − its own department's days), so they are never added up.
+   */
+  longest: number;
   buffer: number;
   autoSchedule: boolean;
   pending: LeadChange[];
   history: LeadChange[];
 };
 
-const rowKey = (r: LeadHistoryRow) => (r.kind === "hookkaBuffer" ? `${r.category}|BUFFER` : `${r.category}|${r.deptCode ?? ""}`);
+// A buffer change can arrive as a hookkaBuffer row, or as a leadTime row with code HOOKKA_DD; both are the same series.
+const isBuffer = (r: LeadHistoryRow) => r.kind === "hookkaBuffer" || r.deptCode === HOOKKA_DD_CODE;
+const rowKey = (r: LeadHistoryRow) => (isBuffer(r) ? `${r.category}|BUFFER` : `${r.category}|${r.deptCode ?? ""}`);
 const byNewest = (a: LeadHistoryRow, b: LeadHistoryRow) =>
   a.effectiveFrom === b.effectiveFrom
     ? (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
@@ -62,7 +71,14 @@ export function buildLeadView(lead: LeadPayload | null, history: LeadHistory | n
   const rows: LeadRow[] = LEAD_ROW_ORDER.map((code, i) => ({ n: i + 1, code, dept: deptName(code), days: Number(map[code] ?? 0) || 0 }));
   const buffer = Number(lead?.hookkaDDBuffer?.[cat] ?? 0) || 0;
 
-  const all = [...(history?.leadTimes ?? []), ...(history?.hookkaBuffer ?? [])];
+  // De-duplicate: the same buffer change must not be listed twice (once per source list).
+  const seen = new Set<string>();
+  const all = [...(history?.leadTimes ?? []), ...(history?.hookkaBuffer ?? [])].filter((r) => {
+    const k = `${rowKey(r)}|${r.effectiveFrom}|${r.days}|${r.status}|${(r.notes ?? "").trim()}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   const groups = new Map<string, LeadHistoryRow[]>();
   for (const r of all) {
     const k = rowKey(r);
@@ -73,7 +89,7 @@ export function buildLeadView(lead: LeadPayload | null, history: LeadHistory | n
   // A pending change with no earlier history row still has a CURRENT value (the
   // live map) to change from.
   const currentOf = (r: LeadHistoryRow): number | undefined => {
-    const v = r.kind === "hookkaBuffer" ? lead?.hookkaDDBuffer?.[r.category as "BEDFRAME" | "SOFA"] : (r.category === "SOFA" ? lead?.SOFA : lead?.BEDFRAME)?.[r.deptCode ?? ""];
+    const v = isBuffer(r) ? lead?.hookkaDDBuffer?.[r.category as "BEDFRAME" | "SOFA"] : (r.category === "SOFA" ? lead?.SOFA : lead?.BEDFRAME)?.[r.deptCode ?? ""];
     return typeof v === "number" ? v : undefined;
   };
   const toChange = (r: LeadHistoryRow, prev: LeadHistoryRow | undefined): LeadChange => {
@@ -81,7 +97,7 @@ export function buildLeadView(lead: LeadPayload | null, history: LeadHistory | n
     const before = prev ? prev.days : r.status === "Pending" ? currentOf(r) : undefined;
     return {
       id: r.id,
-      title: `${r.kind === "hookkaBuffer" ? "Hookka DD buffer" : deptName(r.deptCode ?? "")} · ${catName(r.category)}`,
+      title: `${isBuffer(r) ? HOOKKA_DD_LABEL : deptName(r.deptCode ?? "")} · ${catName(r.category)}`,
       from: r.effectiveFrom,
       change: before !== undefined ? `${unit(before)} → ${unit(r.days)}` : unit(r.days),
       notes: (r.notes ?? "").trim(),
@@ -111,7 +127,7 @@ export function buildLeadView(lead: LeadPayload | null, history: LeadHistory | n
   hist.sort(sortChanges);
   return {
     rows,
-    total: rows.reduce((s, r) => s + r.days, 0),
+    longest: rows.reduce((m, r) => Math.max(m, r.days), 0),
     buffer,
     autoSchedule: lead?.autoScheduleEnabled !== false,
     pending,

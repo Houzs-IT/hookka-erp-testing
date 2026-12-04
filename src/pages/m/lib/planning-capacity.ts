@@ -66,6 +66,8 @@ export type PlanOrder = {
   currentDepartment?: string | null;
   targetEndDate?: string | null;
   customerDeliveryDate?: string | null;
+  /** The order's own Hookka Expected DD (sales_orders.hookkaExpectedDD, joined onto the list payload). */
+  hookkaExpectedDD?: string | null;
   jobCards: PlanJobCard[];
 };
 
