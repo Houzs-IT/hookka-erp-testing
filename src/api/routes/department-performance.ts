@@ -33,7 +33,7 @@
 // pulling the average down.
 // ---------------------------------------------------------------------------
 import { employedDuring } from "../../lib/employment";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { creditCardToPics, jcMinutesTotal } from "../../lib/job-card-minutes";
@@ -291,6 +291,95 @@ app.get("/", async (c) => {
   const _snap_currentMax = _snap_check[1].maxUpdatedAt;
   const _snap_sourceRows = _snap_check[1].rowCount;
 
+  const { _snap_payload, totalWorking, totalPair, employedPresent } =
+    await computeDepartmentPerformance(c, fromStr, toStr, departmentCode, category);
+  // PR 7 — write-back. Errors swallowed; cache is best-effort.
+  try {
+    await writeSnapshot(
+      c.var.DB,
+      snapConfig,
+      orgId,
+      _snap_payload,
+      _snap_currentMax ?? new Date().toISOString(),
+      cacheKey,
+      _snap_sourceRows,
+    );
+  } catch (e) {
+    console.warn("[department-performance-snapshot] write-back failed:", e);
+  }
+
+  // Employee state daily snapshot (2026-06-03). The Employees page state
+  // metrics (Headcount / Working Minutes / Labor Cost / Efficiency) are
+  // point-in-time counts not reconstructible for a PAST period from
+  // current-state-only tables. Capture a daily row from now on, reusing the
+  // totals this handler ALREADY computed — fire-and-forget via waitUntil so
+  // the Employees page render is never slowed (no added compute, no added
+  // fetch on the page). Idempotent on (org_id, snap_date).
+  //
+  // Only capture when this request reflects today's LIVE, FULL-SCOPE state:
+  // the default unfiltered view ending today. A filtered (dept/category) or
+  // past-range view must never be written back as "today's" snapshot.
+  // labor_cost_sen is not computed by this handler → stored as 0 (additive
+  // column; a future labor-cost-aware caller can populate it).
+  // See src/api/lib/employee-state-snapshot.ts and
+  // migrations-postgres/0146_employee_state_snapshots.sql.
+  try {
+    const isFullScope = !departmentCode && !category;
+    const endsToday = toStr === defaultTo;
+    if (isFullScope && endsToday) {
+      const metrics: EmployeeStateMetrics = {
+        activeHeadcount: employedPresent.size,
+        totalWorkingMinutes: totalWorking,
+        laborCostSen: 0,
+        avgEfficiencyPct: totalPair.efficiencyPct,
+        range: { from: fromStr, to: toStr },
+      };
+      const write = writeEmployeeStateSnapshot(
+        c.var.DB,
+        orgId,
+        defaultTo,
+        metrics,
+      ).catch((e) =>
+        console.warn("[employee-state-snapshot] write failed:", e),
+      );
+      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(write);
+      else void write;
+    }
+  } catch (e) {
+    console.warn("[employee-state-snapshot] capture skipped:", e);
+  }
+
+  if (summaryView) {
+    return c.json({
+      success: true,
+      data: projectPerformanceSummary(
+        _snap_payload.data as unknown as FullPerfPayload,
+      ),
+    });
+  }
+
+  return c.json({
+    success: true,
+    ..._snap_payload,
+    // Preserve old shape: data field at top level (above).
+    // The original return had `data: {...}` here too.
+    ...{} as Record<string, never>,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The computation behind GET / — exported so the KPI "Department efficiency"
+// (src/api/lib/kpi-metrics.ts) reads EXACTLY this figure for a department and
+// month (owner 2026-12-04: "KPI 也要根据department perfomance … 是看部门"). Pure
+// read: no snapshot read/write, no employee-state capture — the route does those.
+// ---------------------------------------------------------------------------
+export async function computeDepartmentPerformance(
+  c: Context<Env>,
+  fromStr: string,
+  toStr: string,
+  departmentCode: string | null,
+  category: "SOFA" | "BEDFRAME" | null,
+) {
   // ---- Per-date accumulators.
   type WorkerJobCell = {
     jobCardId: string;
@@ -789,78 +878,7 @@ app.get("/", async (c) => {
       daily,
     },
   };
-  // PR 7 — write-back. Errors swallowed; cache is best-effort.
-  try {
-    await writeSnapshot(
-      c.var.DB,
-      snapConfig,
-      orgId,
-      _snap_payload,
-      _snap_currentMax ?? new Date().toISOString(),
-      cacheKey,
-      _snap_sourceRows,
-    );
-  } catch (e) {
-    console.warn("[department-performance-snapshot] write-back failed:", e);
-  }
-
-  // Employee state daily snapshot (2026-06-03). The Employees page state
-  // metrics (Headcount / Working Minutes / Labor Cost / Efficiency) are
-  // point-in-time counts not reconstructible for a PAST period from
-  // current-state-only tables. Capture a daily row from now on, reusing the
-  // totals this handler ALREADY computed — fire-and-forget via waitUntil so
-  // the Employees page render is never slowed (no added compute, no added
-  // fetch on the page). Idempotent on (org_id, snap_date).
-  //
-  // Only capture when this request reflects today's LIVE, FULL-SCOPE state:
-  // the default unfiltered view ending today. A filtered (dept/category) or
-  // past-range view must never be written back as "today's" snapshot.
-  // labor_cost_sen is not computed by this handler → stored as 0 (additive
-  // column; a future labor-cost-aware caller can populate it).
-  // See src/api/lib/employee-state-snapshot.ts and
-  // migrations-postgres/0146_employee_state_snapshots.sql.
-  try {
-    const isFullScope = !departmentCode && !category;
-    const endsToday = toStr === defaultTo;
-    if (isFullScope && endsToday) {
-      const metrics: EmployeeStateMetrics = {
-        activeHeadcount: employedPresent.size,
-        totalWorkingMinutes: totalWorking,
-        laborCostSen: 0,
-        avgEfficiencyPct: totalPair.efficiencyPct,
-        range: { from: fromStr, to: toStr },
-      };
-      const write = writeEmployeeStateSnapshot(
-        c.var.DB,
-        orgId,
-        defaultTo,
-        metrics,
-      ).catch((e) =>
-        console.warn("[employee-state-snapshot] write failed:", e),
-      );
-      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(write);
-      else void write;
-    }
-  } catch (e) {
-    console.warn("[employee-state-snapshot] capture skipped:", e);
-  }
-
-  if (summaryView) {
-    return c.json({
-      success: true,
-      data: projectPerformanceSummary(
-        _snap_payload.data as unknown as FullPerfPayload,
-      ),
-    });
-  }
-
-  return c.json({
-    success: true,
-    ..._snap_payload,
-    // Preserve old shape: data field at top level (above).
-    // The original return had `data: {...}` here too.
-    ...{} as Record<string, never>,
-  });
-});
+  return { _snap_payload, totalWorking, totalProduction, totalHelperWorking, totalHelperProduction, totalPair, employedPresent };
+}
 
 export default app;
