@@ -3,7 +3,6 @@
 // nothing new on the server:
 //   • production orders (job cards, "lite")  GET /api/production-orders?fields=minimal&include=jobCards-lite&excludeCompleted=true
 //   • public holidays                          GET /api/kv-config/public_holidays
-//   • Hookka DD per order                      GET /api/scheduling
 //   • department schedule snapshot             GET /api/planning/schedule/:slug
 //   • order lookup for the visible SOs         GET /api/production-orders?…&scope=<SO ids>
 //   • lead times + history                     GET /api/production-leadtimes, /history
@@ -54,18 +53,6 @@ export function useProductionDepartments(enabled = true): { code: string; name: 
     const live = r.data?.data;
     if (!live || live.length === 0) return null;
     return live.filter((d) => d.isProduction).sort((a, b) => a.sequence - b.sequence).map((d) => ({ code: d.code, name: d.name }));
-  }, [r.data]);
-}
-
-/** productionOrderId → hookkaExpectedDD (the desktop Master Tracker's Hookka DD column). */
-export function useHookkaDd(enabled = true): Map<string, string> {
-  const r = useCachedJson<Envelope<{ productionOrderId?: string; hookkaExpectedDD?: string }[]>>(
-    enabled ? "/api/scheduling" : null,
-  );
-  return useMemo(() => {
-    const m = new Map<string, string>();
-    for (const s of r.data?.data ?? []) if (s.productionOrderId && s.hookkaExpectedDD) m.set(s.productionOrderId, s.hookkaExpectedDD);
-    return m;
   }, [r.data]);
 }
 
@@ -181,6 +168,8 @@ export type ProposalRow = {
   proposedDue: string;
   reason: string;
   status: "PENDING" | "APPROVED" | "REJECTED" | string;
+  decidedAt?: string | null;
+  decidedBy?: string | null;
 };
 
 export const PROPOSAL_STATUSES = ["PENDING", "APPROVED", "REJECTED"] as const;
@@ -219,5 +208,5 @@ export function generatedLabel(iso: string | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return longDate(iso);
-  return `Generated ${d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`;
+  return `Generated ${d.toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}`;
 }

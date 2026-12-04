@@ -10,6 +10,7 @@ import { CalendarClock, ChevronRight, Info } from "lucide-react";
 import { M } from "../../theme";
 import { segmentTrack, segmentButton } from "../../lib/control-styles";
 import { buildCapacity, hoursLabel, pressureBand, ROLLING_WINDOW_DAYS, type CapacityScope, type DeptCapacity } from "../../lib/planning-capacity";
+import { pendingBanner } from "../../lib/planning-proposals";
 import { useHolidays, usePendingProposalCount, usePlanningOrders, useProductionDepartments } from "../../lib/planning-data";
 import { DL, sem, type Tone } from "../delivery/ui-tokens";
 import { ResponsiveGrid } from "../../components";
@@ -42,6 +43,8 @@ export function CapacityTab({
   const { orders, loading, error, hasData, refresh } = usePlanningOrders(canReadProposals);
   const holidays = useHolidays(canReadProposals);
   const pendingCount = usePendingProposalCount(canReadProposals);
+  // The Pending list is cut at the server's 1,000-row limit; at the limit the banner says it is incomplete.
+  const pendingText = pendingBanner(pendingCount);
   // Desktop lists a department in Capacity Loading only when it is a live production department.
   const prodDepts = useProductionDepartments(canReadProposals);
 
@@ -104,9 +107,9 @@ export function CapacityTab({
           <CalendarClock size={16} strokeWidth={2} color="var(--pl-note-icon)" aria-hidden />
           <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: DL.body }}>
             <b style={{ color: M.raisin }}>
-              {pendingCount} schedule proposal{pendingCount === 1 ? "" : "s"}
+              {pendingText.bold}
             </b>{" "}
-            pending · review on desktop
+            {pendingText.rest}
           </span>
           <ChevronRight size={16} strokeWidth={2} color={DL.icon} aria-hidden />
         </button>

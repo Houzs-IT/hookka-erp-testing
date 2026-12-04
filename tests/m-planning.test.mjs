@@ -465,7 +465,7 @@ test("commonValue / scopeTokens / dates / customer DD overdue", () => {
 });
 
 // ── Lead times view ─────────────────────────────────────────────────────────
-test("lead times: rows, total, buffer, pending and derived 'from -> to' (no actor in the API)", () => {
+test("lead times: rows, longest lead, buffer, pending and derived 'from -> to' (no actor in the API)", () => {
   const lead = { BEDFRAME: { FAB_CUT: 1, WOOD_CUT: 2, UPHOLSTERY: 2 }, SOFA: { FAB_SEW: 2 }, hookkaDDBuffer: { BEDFRAME: 2, SOFA: 1 }, autoScheduleEnabled: false };
   const hist = {
     leadTimes: [
@@ -478,7 +478,7 @@ test("lead times: rows, total, buffer, pending and derived 'from -> to' (no acto
   const v = buildLeadView(lead, hist, "BEDFRAME");
   assert.equal(v.rows.length, 10);
   assert.equal(v.rows[0].dept, "Fabric Cutting");
-  assert.equal(v.total, 5);
+  assert.equal(v.longest, 2); // parallel offsets: the LONGEST department, never the sum (1 + 2 + 2 = 5)
   assert.equal(v.buffer, 2);
   assert.equal(v.autoSchedule, false);
   assert.equal(v.pending.length, 1);
@@ -487,7 +487,7 @@ test("lead times: rows, total, buffer, pending and derived 'from -> to' (no acto
   assert.deepEqual(v.history.map((h) => h.id), ["4", "2", "1"]);
   assert.equal(v.history.find((h) => h.id === "2").change, "1 day → 2 days");
   assert.equal(v.history.find((h) => h.id === "1").change, "1 day");
-  assert.equal(v.history.find((h) => h.id === "4").title, "Hookka DD buffer · Bedframe");
+  assert.equal(v.history.find((h) => h.id === "4").title, "Hookka Expected DD · Bedframe");
   assert.equal(buildLeadView(null, null, "SOFA").rows[0].days, 0);
   // A pending row with NO earlier history changes from the live value in the lead-time map.
   const onlyPending = { leadTimes: [{ id: "9", kind: "leadTime", category: "SOFA", deptCode: "FAB_SEW", days: 1, effectiveFrom: "2026-12-01", status: "Pending" }], hookkaBuffer: [] };
@@ -508,4 +508,94 @@ test("unmatched jobs stay in the list: matching only decides tappability, never 
   const idx = buildOrderIndex([]);
   assert.ok(day.every((j) => resolveJob(j, idx).order === null));
   assert.equal(jobsOnDay(jobs, "2026-11-02").length, 3);
+});
+
+// ── Phase 10: Lead Times semantics, Hookka DD source, proposals cap ──────────
+test("lead times: headline is the longest department (parallel), not the sum; calendar days", () => {
+  const lead = { BEDFRAME: { FAB_CUT: 7, FAB_SEW: 5, WOOD_CUT: 4, FRAMING: 3, UPHOLSTERY: 2, PACKING: 2, FOAM: 3, WEBBING: 3 }, hookkaDDBuffer: { BEDFRAME: 2 }, autoScheduleEnabled: true };
+  const v = buildLeadView(lead, null, "BEDFRAME");
+  assert.equal(v.longest, 7);
+  assert.equal(v.autoSchedule, true);
+  const SERVER = read("src/api/routes/production-leadtimes.ts");
+  assert.match(SERVER, /Parallel-dept schedule/); // the server rule the headline relies on
+  const SCREEN = read("src/pages/m/screens/planning/LeadTimesScreen.tsx");
+  assert.doesNotMatch(SCREEN, /TOTAL LEAD TIME|working days/);
+  assert.match(SCREEN, /calendar day/);
+  // The Auto-schedule line follows the real setting, in both directions.
+  assert.match(SCREEN, /view\.autoSchedule\s*\?\s*"Auto-schedule is on/);
+  assert.match(SCREEN, /: "Auto-schedule is off/);
+});
+
+test("lead times: buffer rows read 'Hookka Expected DD' and are listed once", () => {
+  const lead = { BEDFRAME: {}, hookkaDDBuffer: { BEDFRAME: 2 } };
+  const hist = {
+    leadTimes: [{ id: "a", kind: "leadTime", category: "BEDFRAME", deptCode: "HOOKKA_DD", days: 2, effectiveFrom: "2026-10-01", status: "Active", notes: "Migrated" }],
+    hookkaBuffer: [{ id: "b", kind: "hookkaBuffer", category: "BEDFRAME", days: 2, effectiveFrom: "2026-10-01", status: "Active", notes: "Migrated" }],
+  };
+  const v = buildLeadView(lead, hist, "BEDFRAME");
+  assert.equal(v.history.length, 1);
+  assert.equal(v.history[0].title, "Hookka Expected DD · Bedframe");
+  assert.doesNotMatch(JSON.stringify(v), /HOOKKA_DD/);
+  // Desktop wording, and the desktop's 11th row is HOOKKA_DD.
+  assert.match(DESKTOP, /code: "HOOKKA_DD",\s+label: "Hookka Expected DD"/);
+  assert.match(DESKTOP, /Hookka Expected DD is the\s+offset from customer DD/);
+});
+
+test("Tracker Hookka DD is the order's own hookkaExpectedDD; /api/scheduling is gone from the phone", () => {
+  const TAB = read("src/pages/m/screens/planning/TrackerTab.tsx");
+  const DATA = read("src/pages/m/lib/planning-data.ts");
+  assert.match(TAB, /o\.hookkaExpectedDD/);
+  assert.doesNotMatch(TAB + DATA, /useHookkaDd|\/api\/scheduling/);
+  // The list payload the Tracker reads carries it (joined onto every minimal row), and the overdue rule uses the same column.
+  assert.match(read("src/api/routes/production-orders/_helpers.ts"), /p\.hookkaExpectedDD = dates\?\.hookkaExpectedDD/);
+  assert.match(read("src/api/routes/production-orders.ts"), /so\.hookkaExpectedDD FROM sales_orders so/);
+});
+
+test("proposals: a list at the server cap is shown as loaded, never as complete", async () => {
+  const P = await import("../src/pages/m/lib/planning-proposals.ts");
+  const mk = (status, n) => Array.from({ length: n }, () => ({ status }));
+  assert.equal(P.PROPOSAL_SERVER_CAP, 1000);
+  assert.equal(P.PROPOSAL_PAGE, 100);
+  assert.equal(P.loadedLabel(1000), "1,000 loaded");
+  assert.equal(P.loadedLabel(999), "999");
+  assert.equal(P.chipCount(1000, true), "1,000 loaded");
+  assert.equal(P.chipCount(1003, true), "1,003 loaded");
+  assert.equal(P.chipCount(5, false), "5");
+  const rows = [...mk("APPROVED", 1000), ...mk("PENDING", 3)];
+  assert.deepEqual(P.capState(rows, "APPROVED"), { cappedStatuses: ["APPROVED"], showWarning: true });
+  assert.equal(P.capState(rows, "ALL").showWarning, true);
+  assert.equal(P.capState(rows, "PENDING").showWarning, false);
+  assert.equal(P.capState(mk("PENDING", 999), "ALL").showWarning, false);
+  assert.match(P.CAP_WARNING, /may be missing/);
+  assert.match(P.CAP_WARNING, /only reveals more of the 1,000 already loaded/);
+  const fmt = (s) => s.slice(0, 10);
+  assert.equal(P.decidedLine({ status: "APPROVED", decidedAt: "2026-10-01", decidedBy: "AGENT_AUTO" }, fmt), "Decided 2026-10-01 · Auto");
+  assert.equal(P.decidedLine({ status: "PENDING", decidedAt: "2026-10-01" }, fmt), "");
+  // The server cap this mirrors.
+  assert.match(read("src/api/routes/schedule-proposals.ts"), /ORDER BY so_ref, dept, jc_id\s+LIMIT 1000/);
+  const SCREEN = read("src/pages/m/screens/planning/ProposalsScreen.tsx");
+  assert.match(SCREEN, /unscheduled/);
+  assert.doesNotMatch(SCREEN, /"Not set"/);
+});
+
+test("pending count at the server cap says it is incomplete (Capacity banner and More sheet)", async () => {
+  const P = await import("../src/pages/m/lib/planning-proposals.ts");
+  assert.deepEqual(P.pendingBanner(5), { bold: "5 schedule proposals", rest: "pending · review on desktop" });
+  assert.equal(P.pendingBanner(1).bold, "1 schedule proposal");
+  const capped = P.pendingBanner(1000);
+  assert.equal(capped.bold, "1,000 schedule proposals loaded");
+  assert.match(capped.rest, /server limit may hide more/);
+  assert.doesNotMatch(capped.rest + P.pendingSub(1000), /desktop/); // desktop cannot fetch the full list either
+  assert.equal(P.pendingSub(0), "No pending proposals");
+  assert.equal(P.pendingSub(3), "3 pending · approve on desktop");
+  assert.match(P.pendingSub(1000), /1,000 loaded, may be incomplete/);
+  assert.match(read("src/pages/m/screens/planning/CapacityTab.tsx"), /pendingBanner\(pendingCount\)/);
+  assert.match(read("src/pages/m/screens/planning/MoreSheet.tsx"), /pendingSub\(pendingCount\)/);
+});
+
+test("'Generated' proposal timestamp is Malaysia time", () => {
+  assert.match(read("src/pages/m/lib/planning-data.ts"), /timeZone: "Asia\/Kuala_Lumpur"[^}]*hour12: false/);
+  // 2026-10-01T00:32Z is 08:32 in Malaysia whatever the machine's own zone is.
+  const out = new Date("2026-10-01T00:32:00Z").toLocaleString("en-GB", { timeZone: "Asia/Kuala_Lumpur", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  assert.match(out, /1 Oct.*08:32/);
 });
