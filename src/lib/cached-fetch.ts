@@ -75,6 +75,15 @@ export function peekCache<T>(url: string): T | null {
   return readCache<T>(url)?.data ?? null;
 }
 
+/**
+ * When the saved copy of `url` was last received from the server (ms since
+ * epoch), or null. A finance screen shows it as "Updated hh:mm" so an old copy
+ * painted at once can never pass for today's figures. No network.
+ */
+export function cachedAt(url: string | null): number | null {
+  return url ? readCache<unknown>(url)?.fetchedAt ?? null : null;
+}
+
 // Bodies too big for localStorage. The /production dept sheets are 6-7 MB
 // decoded and the Overview ~12 MB (measured on staging 2026-10-07), over the
 // ~5 MB quota, so their writes always failed and every tab switch downloaded

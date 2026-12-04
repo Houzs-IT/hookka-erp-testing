@@ -5,22 +5,25 @@
 // vouchers awaiting approval, each bank (tap Available for its pending
 // items), then the desktop's panels — to repay, to receive, trade finance,
 // foreign-currency bank amounts pending, planned payments and ticked items —
-// all display only. The "Before this month / All outstanding" switch is the
-// desktop panels' scope (default: before this month, trade finance due by the
-// month end — cashAfterRepayReceive); "All outstanding" widens repay, receive
-// and trade finance together, as the desktop's three toggles do when all on.
+// all display only. Each panel has its own "Before this month / All outstanding"
+// switch, as the desktop's three toggles (default: before this month, trade
+// finance due by the month end — cashScopedTotals). On a future day the cash
+// available is what is left after the planned payments due by then, and a
+// ticked item the bank statement does not show is warned about, both as on
+// the desktop (Phase 8, F8-M1 / F8-B3).
 // Share sends the desktop's own image (drawCashPositionImage) through the
 // phone's share sheet, or saves it where sharing a file is not offered.
 // Read-only: ticks and planned payments stay on the desktop.
 // ---------------------------------------------------------------------------
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowDownLeft, ArrowUpRight, Banknote, CalendarClock, CircleCheck, CloudOff, Globe, Hourglass, Landmark, Share2, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Banknote, CalendarClock, CircleCheck, CloudOff, Globe, Hourglass, Landmark, Share2, TriangleAlert, Wallet } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { formatCurrency, todayYmdMY } from "@/lib/utils";
 import { fmtDocDate, pendingReceiptsFirst } from "@/lib/finance-daily";
-import { cashAfterRepayReceive, drawCashPositionImage, tfDueByMonthEnd, type CashImageAccount, type CashImageTotals } from "@/lib/cash-position-image";
+import { cashAvailableForDate, cashScopedTotals, drawCashPositionImage, plannedDueByDate, tfDueByMonthEnd, type CashImageAccount, type CashImageTotals } from "@/lib/cash-position-image";
 import { shareWidths } from "./m-finance-lib";
+import { FinFresh } from "./fin-fresh";
 import { FinBanner, FinCard, FinHero, FinLabel, FinScreen, FinSeg, FinSkel, FinState, FinStep, type Row } from "./fin-kit";
 import { F, dayMon, monYear, rm, tile } from "./fin-format";
 
@@ -38,6 +41,7 @@ type CashResp = {
     receive: PartyRow[];
     receiveOpeningCreditsSen?: number;
     planned?: { id: string; partyName: string; ref: string; expectedDate: string; amountSen: number }[];
+    tickWarnings?: { account: string; day: string; sourceId: string; description: string; amountSen: number }[];
     openingMonth?: string | null;
     awaitingApproval?: { id: string; state: string; amountSen: number }[];
     awaitingCheckedSen?: number;
@@ -45,6 +49,8 @@ type CashResp = {
     tradeFinance?: TfRow[];
   };
 };
+
+const SCOPE_OPTS = [{ k: "before" as const, l: "Before this month" }, { k: "all" as const, l: "All outstanding" }];
 
 const shiftDay = (ymd: string, d: number) => {
   const t = new Date(`${ymd}T00:00:00Z`);
@@ -58,28 +64,28 @@ export function CashScreen() {
   const today = todayYmdMY();
   const [date, setDate] = useState(today);
   const [open, setOpen] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
+  // The desktop's three panel toggles, each on its own.
+  const [repayAll, setRepayAll] = useState(false);
+  const [recvAll, setRecvAll] = useState(false);
+  const [tfAll, setTfAll] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
-  const { data: resp, loading, error, refresh } = useCachedJson<CashResp>(`/api/accounting/cash-position?date=${date}`);
+  const url = `/api/accounting/cash-position?date=${date}`;
+  const { data: resp, loading, error, refresh } = useCachedJson<CashResp>(url);
   const cur = resp?.success && resp.data?.date === date ? resp.data : null;
-  const totals = cur ? cashAfterRepayReceive(cur, date.slice(0, 7)) : null;
+  const totals = cur ? cashScopedTotals(cur, date.slice(0, 7), { repayAll, recvAll, tfAll }) : null;
   const failed = !!error || resp?.success === false;
   const curMonth = date.slice(0, 7);
   const future = date > today;
 
-  // The panels' scope (the desktop's): before this month by default; all outstanding when widened.
-  const repayRows = (cur?.repay ?? []).filter((r) => all || r.month < curMonth);
-  const recvRows = (cur?.receive ?? []).filter((r) => all || r.month < curMonth);
-  const tfRows = (cur?.tradeFinance ?? []).filter((t) => all || tfDueByMonthEnd(t, curMonth));
-  const shown: CashImageTotals | null = !cur || !totals ? null : all
-    ? (() => {
-        const repayShownSen = repayRows.reduce((s, r) => s + (r.outstandingSen ?? 0), 0);
-        const recvShownSen = recvRows.reduce((s, r) => s + (r.totalSen ?? 0), 0);
-        const tfShownSen = tfRows.reduce((s, t) => s + t.outstandingSen, 0);
-        return { repayShownSen, recvShownSen, tfShownSen, netAfterSen: cur.totalAvailableSen - repayShownSen - tfShownSen + recvShownSen };
-      })()
-    : totals;
+  // The panels' scopes (the desktop's): before this month by default; all outstanding when widened.
+  const repayRows = (cur?.repay ?? []).filter((r) => repayAll || r.month < curMonth);
+  const recvRows = (cur?.receive ?? []).filter((r) => recvAll || r.month < curMonth);
+  const tfRows = (cur?.tradeFinance ?? []).filter((t) => tfAll || tfDueByMonthEnd(t, curMonth));
+  const shown: CashImageTotals | null = totals;
+  const planned = plannedDueByDate(cur?.planned, date, today);
+  const heroSen = cur ? cashAvailableForDate(cur.totalAvailableSen, planned) : 0;
+  const tickWarnings = cur?.tickWarnings ?? [];
 
   const share = async () => {
     if (!cur || !shown) return;
@@ -116,7 +122,7 @@ export function CashScreen() {
   const openingYm = cur?.openingMonth ?? null;
   const ticked = (cur?.accounts ?? []).flatMap((a) => a.pending.filter((p) => p.ticked).map((p) => ({ a, p })));
 
-  const scopeSub = all ? "All outstanding" : `Before ${monYear(curMonth)}`;
+  const scopeSub = (all: boolean) => (all ? "All outstanding" : `Before ${monYear(curMonth)}`);
   const partyRows = (rows: PartyRow[], pay: boolean): Row[] =>
     rows.map((r, i) => {
       const sen = (pay ? r.outstandingSen : r.totalSen) ?? 0;
@@ -147,7 +153,11 @@ export function CashScreen() {
         onPrev={() => { setDate(shiftDay(date, -1)); setOpen(null); }}
         onNext={() => { setDate(shiftDay(date, 1)); setOpen(null); }}
       />
-      {future ? <FinBanner tone="warn" icon={CalendarClock} t="Projection." s="A future day: nothing has gone through the bank yet." /> : null}
+      {future ? <FinBanner tone="warn" icon={CalendarClock} t="Projection." s={`A future day: nothing has gone through the bank yet.${planned.count > 0 ? ` Includes ${planned.count} planned payment${planned.count === 1 ? "" : "s"} (${rm(planned.sen)}).` : ""}`} /> : null}
+      {tickWarnings.length > 0 ? (
+        <FinBanner tone="bad" icon={TriangleAlert} t="Ticked as cleared, but the bank statement for that month has no such transaction — check these:" s={tickWarnings.map((w) => `${w.sourceId || w.day} (${rm(Math.abs(w.amountSen))})`).join(" · ")} />
+      ) : null}
+      <FinFresh url={url} resp={resp} error={failed && cur ? error || resp?.error || "failed" : null} />
       {shareNote ? <FinBanner tone="bad" icon={CloudOff} t="Share failed." s={shareNote} /> : null}
       {loading && !cur ? (
         <FinSkel n={3} h={150} />
@@ -160,10 +170,10 @@ export function CashScreen() {
           <FinHero
             k="Cash available"
             tag={date === today ? "Live" : undefined}
-            v={rm(cur.totalAvailableSen)}
-            vc={cur.totalAvailableSen < 0 ? F.neg : F.ink}
-            s={`After repay & receive · ${rm(shown.netAfterSen)}`}
-            stack={shareWidths([Math.max(0, cur.totalAvailableSen), shown.repayShownSen, shown.tfShownSen, shown.recvShownSen]).map((w, i) => ({ w, c: ["#C9A24B", "#9A3A2D", "#B8601A", "#4F7C3A"][i] }))}
+            v={rm(heroSen)}
+            vc={heroSen < 0 ? F.neg : F.ink}
+            s={`After repay & receive · ${rm(shown.netAfterSen)}${planned.future && planned.sen > 0 ? ` · after ${rm(planned.sen)} planned` : ""}`}
+            stack={shareWidths([Math.max(0, heroSen), shown.repayShownSen, shown.tfShownSen, shown.recvShownSen]).map((w, i) => ({ w, c: ["#C9A24B", "#9A3A2D", "#B8601A", "#4F7C3A"][i] }))}
             tiles={[
               { k: "To repay", v: rm(shown.repayShownSen), dot: "#9A3A2D" },
               { k: "Trade finance", v: rm(shown.tfShownSen), dot: "#C9A24B" },
@@ -206,24 +216,28 @@ export function CashScreen() {
           })}
 
           <FinLabel l="TO REPAY & RECEIVE" />
-          <FinSeg opts={[{ k: "before", l: "Before this month" }, { k: "all", l: "All outstanding" }]} cur={all ? "all" : "before"} set={(k) => setAll(k === "all")} aria="Range" h={40} />
-          <FinCard title="To Repay" icon={ArrowUpRight} sub={scopeSub} rows={repayRows.length ? partyRows(repayRows, true) : undefined} empty={repayRows.length ? undefined : "Nothing to repay in this range."} />
+          <FinSeg opts={SCOPE_OPTS} cur={repayAll ? "all" : "before"} set={(k) => setRepayAll(k === "all")} aria="To repay range" h={40} />
+          <FinCard title="To Repay" icon={ArrowUpRight} sub={scopeSub(repayAll)} rows={repayRows.length ? partyRows(repayRows, true) : undefined} empty={repayRows.length ? undefined : "Nothing to repay in this range."} />
+          <FinSeg opts={SCOPE_OPTS} cur={recvAll ? "all" : "before"} set={(k) => setRecvAll(k === "all")} aria="To receive range" h={40} />
           <FinCard
             title="To Receive"
             icon={ArrowDownLeft}
-            sub={scopeSub}
+            sub={scopeSub(recvAll)}
             rows={recvRows.length ? partyRows(recvRows, false) : undefined}
             empty={recvRows.length ? undefined : "Nothing to receive in this range."}
             note={(cur.receiveOpeningCreditsSen ?? 0) > 0 ? `Left out, as on Debtor Aging: ${rm(cur.receiveOpeningCreditsSen ?? 0)} received in the opening period and not knocked off yet — it pays invoices from before the opening.` : undefined}
           />
           {(cur.tradeFinance?.length ?? 0) > 0 ? (
+            <>
+            <FinSeg opts={SCOPE_OPTS} cur={tfAll ? "all" : "before"} set={(k) => setTfAll(k === "all")} aria="Trade finance range" h={40} />
             <FinCard
               title="Trade Finance"
               icon={Banknote}
-              sub={`${tfRows.length} draw${tfRows.length === 1 ? "" : "s"} · ${all ? "all still owed" : "due by the month end"}`}
+              sub={`${tfRows.length} draw${tfRows.length === 1 ? "" : "s"} · ${tfAll ? "all still owed" : "due by the month end"}`}
               rows={tfRows.length ? tfRows.map((t, i) => ({ key: `${t.ref}-${i}`, l: `${t.lender}${t.ref ? ` · ${t.ref}` : ""}`, s: `Due ${dayMon(t.dueDate)}${t.paidFor ? ` · paid to ${t.paidFor}` : ""}`, v: rm(t.outstandingSen), vc: t.dueDate && t.dueDate < date ? F.neg : F.ink })) : undefined}
               empty={tfRows.length ? undefined : "No draw due in this range."}
             />
+            </>
           ) : null}
           {(cur.fxBankPending?.length ?? 0) > 0 ? (
             <FinCard
@@ -238,7 +252,7 @@ export function CashScreen() {
             <FinCard
               title="Planned Payments"
               icon={CalendarClock}
-              sub="Display only"
+              sub="Counted in a future day's projection · display only"
               rows={(cur.planned ?? []).map((p) => ({ key: p.id, l: p.partyName, s: `Planned ${dayMon(p.expectedDate)}${p.ref ? ` · ${p.ref}` : ""}`, v: rm(p.amountSen) }))}
             />
           ) : null}

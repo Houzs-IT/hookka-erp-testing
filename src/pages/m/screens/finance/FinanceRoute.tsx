@@ -8,13 +8,13 @@
 // scan-to-draft and documents, gated by the same permissions as the desktop).
 // Every screen backs out to this menu.
 // ---------------------------------------------------------------------------
-import { type ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Lock } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
 import { allowedFinanceMenu, financeRowFor, type FinanceScreen } from "../../finance-menu";
 import { SwipeBack } from "./finance-shell";
-import { FinLabel, FinMenu, FinScreen, FinState } from "./fin-kit";
+import { FinLabel, FinMenu, FinScreen, FinSkel, FinState } from "./fin-kit";
 import { F } from "./fin-format";
 import { AgingScreen } from "./AgingScreen";
 import { OverviewScreen } from "./OverviewScreen";
@@ -23,7 +23,11 @@ import { CashFlowScreen } from "./CashFlowScreen";
 import { BalanceSheetScreen } from "./BalanceSheetScreen";
 import { DashScreen } from "./DashScreen";
 import { CashScreen } from "./CashScreen";
-import { VoucherDetailScreen, VoucherListScreen } from "./VoucherScreens";
+// The Payment Voucher screens (the biggest Finance module: ladder, edit, scan, documents) load when a voucher page opens,
+// so the report screens and the menu do not download them (bundle gate, Phase 8).
+const VoucherListScreen = lazy(() => import("./VoucherScreens").then((m) => ({ default: m.VoucherListScreen })));
+const VoucherDetailScreen = lazy(() => import("./VoucherScreens").then((m) => ({ default: m.VoucherDetailScreen })));
+const OlderPaymentDetailScreen = lazy(() => import("./OlderPayments").then((m) => ({ default: m.OlderPaymentDetailScreen })));
 
 const toMenu = "/m/finance";
 
@@ -37,8 +41,16 @@ const SCREENS: Partial<Record<FinanceScreen, (back: () => void) => ReactNode>> =
   bs: () => <BalanceSheetScreen />,
   debtors: (back) => <AgingScreen side="debtor" onBack={back} />,
   creditors: (back) => <AgingScreen side="creditor" onBack={back} />,
-  vouchers: () => <VoucherListScreen />,
+  vouchers: () => <Suspense fallback={<VoucherLoading />}><VoucherListScreen /></Suspense>,
 };
+
+function VoucherLoading() {
+  return (
+    <FinScreen title="Payment Vouchers" onBack={() => undefined}>
+      <FinSkel n={3} h={108} />
+    </FinScreen>
+  );
+}
 
 /** "No access" in the prototype's state card, under a header that backs out. */
 export function FinanceNoAccessScreen({ title, note, onBack }: { title: string; note?: string; onBack: () => void }) {
@@ -58,7 +70,7 @@ export default function FinanceRoute() {
   if (screen) {
     const row = financeRowFor(screen, isNavAllowed);
     if (!row) return <FinanceNoAccessScreen title="Finance" onBack={back} />;
-    if (row.screen === "vouchers" && id) return <VoucherDetailScreen id={id} />;
+    if (row.screen === "vouchers" && id) return id.startsWith("pay:") ? <Suspense fallback={<VoucherLoading />}><OlderPaymentDetailScreen id={id} /></Suspense> : <Suspense fallback={<VoucherLoading />}><VoucherDetailScreen id={id} /></Suspense>;
     const render = SCREENS[row.screen];
     if (!render) return <FinanceNoAccessScreen title={row.label} note="Not on the phone yet — open it on the desktop." onBack={back} />;
     // A swipe from the left edge backs out to this menu (the iPhone home-screen app).

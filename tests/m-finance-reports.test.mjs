@@ -50,7 +50,8 @@ test("Cash Flow: the month's own column or none — never another month's", () =
 
 test("each screen reads its desktop endpoint", () => {
   const pl = read(dir + "PlScreen.tsx");
-  assert.match(pl, /useCachedJson<StmtResp>\(`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}`\)/);
+  assert.match(pl, /useCachedJson<StmtResp>\(url, undefined, \{ retryStale: true \}\)/);
+  assert.match(pl, /`\/api\/accounting\/pl-statement\?period=\$\{period\}&line=\$\{line\}\$\{basisQs\(basis\)\}`/);
   assert.match(pl, /const shown = foldStatementRows\(rows, folded\);/);
   assert.match(pl, /const head = plHeadline\(rows, net\);/);
   assert.match(pl, /company|COMPANY\.HOOKKA\.name/);

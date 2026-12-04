@@ -1,5 +1,5 @@
 # Hookka ERP — Work Tracker
-> **Last verified: 2026-12-04**: mobile Phase 7 Invoices / Customers / Receivables PR 1 (B1 create idempotency, B2 Record Payment re-read + verify, B4 "+" gate, B5 Edit lock, D7 Receipts permissions, D6 invoice filters / sort and Credit / Debit Note search, B6 read-only detail info) added (branch `feat/mobile-phase7-invoices-receivables`, to `main`, not committed); nothing else re-checked.
+> **Last verified: 2026-12-04**: mobile Phase 8 Finance (Daily Cash toggles / planned / tick warnings, P&L purchase basis + L4, "updated at" line, AP bills settled, read-only Older payments, Overview additions, dashboard row gate) added (branch `feat/mobile-phase8-finance`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 6 Home / Dashboard / Comms (D6-H1, D6-H2, D6-H3, D6-H4, D6-M2, D6-M4, D6-M6, D6-M11, D6-M12, E6-2, O-1, Floor Live filter and worker links) added (branch `feat/mobile-phase6-home-dashboard`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 5 Employees (E-M2, E-M3, E-M5, E-M6, E-M7, Public Holidays, Dept Labor toggle, E-P1) added (branch `feat/mobile-employees-phase5`, to `main`, not pushed); nothing else re-checked.
 > **Last verified: 2026-12-01**: mobile QA Batches 1–4 (broken buttons, production tracking, edit conflict / revenue / kept search, late tag / production summary / Open chip) added (branch `fix/mobile-batch1-broken-buttons`, PR to `main`, not merged, not deployed); nothing else re-checked.
@@ -347,6 +347,21 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Mobile Phase 8 Finance (owner 2026-12-04 「approve items 1–11, one mobile PR」, feat/mobile-phase8-finance)
+
+Ask: mobile-only Phase 8 Finance fixes in ONE branch / PR; desktop calculations, rules and permissions are the reference; production read-only (mocked data for write-path checks); owner reviews before commit / push / PR. Owner adjustment to D5: show the older supplier / other-creditor payments and fund transfers READ-ONLY if practical, no new Void / Delete / allocation / write action. Audit notes (phase-8-*.md) are local under `docs/audits/mobile-qa/`, not in the repo.
+
+1. ✅ Daily Cash: three scope toggles, planned payments deducted on a future day, reconciliation (tick) warnings (BUG-2026-12-04-745).
+2. ✅ P&L: purchase-basis switch (statement + monthly, receipt-shifts card), L4 default (BUG-2026-12-04-746).
+3. ✅ "Updated hh:mm" / "Updating…" / stale-copy / refresh-failed line on P&L, Balance Sheet, Cash Flow, Overview, Dashboard, Daily Cash, using the snapshot's own timestamp where the server sends one (BUG-2026-12-04-747).
+4. ✅ AP payment voucher shows "Bills settled"; list gets an "Advance open" chip and says its count and total are payment vouchers only (BUG-2026-12-04-748).
+5. ✅ "Older payments" tab (read-only): supplier payments, other-creditor payments, fund transfers, de-duplicated against voucher numbers (BUG-2026-12-04-749). Bundle gate: new helpers kept out of the shared `m-finance-lib.ts` / `pv-data.ts` (Aging and Scan chunks unchanged), the Older payments screens and the Payment Voucher screens load on demand; baseline NOT regenerated.
+6. ✅ Overview: ordered-vs-invoiced marker, Top 5 month picker, tappable aging buckets, AP card says suppliers only (BUG-2026-12-04-750).
+7. ✅ Finance Dashboard menu row needs both `forecasts` and `accounting` access (no widening) (BUG-2026-12-04-751).
+8. 🟡 OWNER / FINANCE, not changed: D1 creditor control RM 11,326.89 below purchase invoices, D7 November moved between two reads, D9 six ticked-but-not-on-statement items (RM 34,593.70) and six older items (-RM 1,564.00), balance-sheet equity / GST presentation.
+9. 🟡 SHARED BACKEND / POLICY, own PR + approval: D6 stale-serve snapshot (wait for rebuild / key by day / warm nightly), PV server rules (payee, duplicate bill, opening floor, "post now", segregation of duties, delete gate, closed-year draft), restate / settle idempotency, UTC vs Malaysia month boundary, per-screen gate on the phone (D3), report cache key without user / org, Delete on an approved voucher (D8), voucher list cap of 501.
+10. ⚪ NEEDS A DESIGN: Balance Sheet monthly side-by-side and by-company profit, multi-month Cash Flow, Dashboard span / From-To / Material Trend, aging export and statements, voucher print / batch approve, AP payment with allocation, fund transfer create (money-moving).
 
 ## 🔵 Mobile Phase 7 Invoices / Customers / Receivables, PR 1 (owner 2026-12-04 「approve PR 1」, feat/mobile-phase7-invoices-receivables)
 

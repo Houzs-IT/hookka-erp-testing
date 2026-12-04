@@ -10,18 +10,18 @@
 // The phone edits the EXPENSE kind only; AP payments and fund transfers are listed and ride the ladder, their forms stay
 // on the desktop.
 // ---------------------------------------------------------------------------
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Ban, BadgeCheck, Camera, ClipboardCheck, Clock, CloudOff, Database, ExternalLink, FileSearch, FileText, ListOrdered, Lock, Monitor,
   Paperclip, Pencil, RefreshCw, RotateCcw, ScanLine, Send, Trash2, Undo, Undo2, Upload, Wallet, type LucideIcon, Ellipsis } from "lucide-react";
 import { useCachedJson, invalidateCachePrefix, isUnknownOutcome } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import {
-  PV_ACTION_LABEL, PV_ACTION_PERM, PV_CHIP_LABEL, bankAccounts, pvActions, pvBillNo, pvBody, pvChip, pvFormBlockers, pvFormFromRow, pvIsPosted, pvKind,
+  PV_ACTION_LABEL, PV_ACTION_PERM, PV_CHIP_LABEL, bankAccounts, pvActions, pvAdvanceSen, pvAllocs, pvBillNo, pvBody, pvChip, pvFormBlockers, pvFormFromRow, pvIsPosted, pvKind,
   type CoaAccount, type PvActionKey, type PvForm, type PvRaw,
 } from "../../lib/pv-mobile";
-import { FinBanner, FinCard, FinChips, FinDock, FinDoc, FinHero, FinLabel, FinScreen, FinSearch, FinSheet, FinSkel, FinState, type Row, type SheetRow } from "./fin-kit";
+import { FinBanner, FinCard, FinChips, FinDock, FinDoc, FinHero, FinLabel, FinNote, FinScreen, FinSearch, FinSeg, FinSheet, FinSkel, FinState, type Row, type SheetRow } from "./fin-kit";
 import { F, dayMon, docAmt, rm } from "./fin-format";
 import { useFinToast } from "./fin-toast";
 import { FinPage, PageBanner, type DialogSpec } from "./fin-overlay";
@@ -29,6 +29,8 @@ import { useFinDialog } from "./fin-dialog";
 import { PvFormFields } from "./pv-ui";
 import { attachPvFileOnce, listPvAttachments, useCoa, type PvAttachment, type PvAttachments } from "./pv-data";
 import { ScanPvSheet } from "./ScanPvSheet";
+// Loaded only when the Older payments tab opens: it keeps the list, detail and merge code out of the Finance chunk.
+const OlderPaymentsPane = lazy(() => import("./OlderPayments").then((m) => ({ default: m.OlderPaymentsPane })));
 
 type ListResp = { success?: boolean; data?: PvRaw[]; migrationMissing?: boolean };
 const LIST_URL = "/api/accounting/payment-vouchers";
@@ -55,7 +57,8 @@ const fileSub = (f: PvAttachment): string => {
 
 // ================================ list ==================================================================================
 const FILTERS = ["ALL", "DRAFT", "PREPARED", "CHECKED", "APPROVED", "CANCELLED"] as const;
-type Filter = (typeof FILTERS)[number];
+type Filter = (typeof FILTERS)[number] | "ADVANCE_OPEN";
+type Tab = "pv" | "older";
 
 export function VoucherListScreen() {
   const navigate = useNavigate();
@@ -63,13 +66,19 @@ export function VoucherListScreen() {
   const { coa } = useCoa();
   const { data, loading, error, refresh } = useCachedJson<ListResp>(LIST_URL);
   const [filter, setFilter] = useState<Filter>("ALL");
+  // Vouchers = the desktop's payment vouchers; Older payments = its supplier / creditor payments and old fund transfers (read-only).
+  // In the address (?tab=older) so backing out of an older payment lands on the same list.
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = params.get("tab") === "older" ? "older" : "pv";
+  const setTab = (t: Tab) => setParams(t === "older" ? { tab: "older" } : {}, { replace: true });
   const [q, setQ] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
   const all = data?.data ?? [];
+  const advanceOpenCount = all.filter((r) => pvChip(r) === "APPROVED" && n(r.advanceOpenSen) > 0).length;
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     return all
-      .filter((r) => filter === "ALL" || pvChip(r) === filter)
+      .filter((r) => filter === "ALL" || (filter === "ADVANCE_OPEN" ? pvChip(r) === "APPROVED" && n(r.advanceOpenSen) > 0 : pvChip(r) === filter))
       .filter((r) => !t || [s(r.pvNo), s(r.payee), s(r.description), pvBillNo(r)].some((x) => x.toLowerCase().includes(t)));
   }, [all, filter, q]);
   const back = () => navigate("/m/finance");
@@ -87,7 +96,8 @@ export function VoucherListScreen() {
       onBack={back}
       actions={canScan ? [{ icon: ScanLine, aria: "Scan a bill to create a draft", gold: true, onTap: () => setScanOpen(true) }] : undefined}
     >
-      {loading && !data ? (
+      <FinSeg opts={[{ k: "pv" as Tab, l: "Vouchers" }, { k: "older" as Tab, l: "Older payments" }]} cur={tab} set={setTab} aria="Payment list" h={40} />
+      {tab === "older" ? <Suspense fallback={<FinSkel n={3} h={108} />}><OlderPaymentsPane /></Suspense> : loading && !data ? (
         <FinSkel n={3} h={108} />
       ) : error && !data ? (
         <FinState icon={CloudOff} bg="#FBE7E3" c={F.neg} t="Couldn't load vouchers" s="Could not load the vouchers. The finance service didn't answer." btn={{ l: "Try again", onTap: () => refresh() }} />
@@ -97,16 +107,20 @@ export function VoucherListScreen() {
         <>
           <FinSearch v={q} on={setQ} ph="Voucher no., payee or bill" />
           <FinChips
-            opts={FILTERS.map((f) => ({
-              k: f,
-              l: f === "ALL" ? "All" : PV_CHIP_LABEL[f],
-              n: f === "ALL" ? all.length : all.filter((r) => pvChip(r) === f).length,
-              dot: f === "ALL" ? undefined : PVST[f][0],
-            }))}
+            opts={[
+              ...FILTERS.map((f) => ({
+                k: f as Filter,
+                l: f === "ALL" ? "All" : PV_CHIP_LABEL[f],
+                n: f === "ALL" ? all.length : all.filter((r) => pvChip(r) === f).length,
+                dot: f === "ALL" ? undefined : PVST[f][0],
+              })),
+              ...(advanceOpenCount > 0 ? [{ k: "ADVANCE_OPEN" as Filter, l: "Advance open", n: advanceOpenCount }] : []),
+            ]}
             cur={filter}
             set={setFilter}
           />
           <FinLabel l={`${rows.length} ${rows.length === 1 ? "VOUCHER" : "VOUCHERS"}`} r={rm(rows.reduce((t, r) => t + n(r.totalSen), 0))} />
+          <FinNote mt={0}>Payment vouchers only. Older supplier payments, other creditor payments and fund transfers are under Older payments.</FinNote>
           {rows.length === 0 ? (
             <FinState icon={FileSearch} bg={F.cream} c={F.gold} t="No vouchers" s={q.trim() ? "Nothing matches your search." : "No vouchers in this status."} />
           ) : (
@@ -330,6 +344,14 @@ export function VoucherDetailScreen({ id }: { id: string }) {
     })),
     { key: "total", l: "Total", w: 800, v: rm(n(r.totalSen)), vw: 800, bg: F.cream },
   ];
+  // What an AP payment settled: the bills (and any advance paid beyond them), from the voucher's own allocations.
+  const allocs = pvAllocs(r);
+  const advanceSen = pvAdvanceSen(r);
+  const KIND_WORD: Record<string, string> = { PI: "Purchase invoice", AP: "Creditor bill", TF: "Trade finance draw" };
+  const allocRows: Row[] = [
+    ...allocs.map((a, i) => ({ key: `a${i}`, l: a.docNo || "—", s: [KIND_WORD[a.kind] ?? "", a.docRef].filter(Boolean).join(" · ") || undefined, v: rm(a.amountSen) })),
+    ...(advanceSen > 0 ? [{ key: "adv", l: "Advance", s: "Paid beyond the bills — not matched to an invoice yet", v: rm(advanceSen) }] : []),
+  ];
   const fileRows: Row[] | undefined = files && files.rows.length
     ? files.rows.map((f) => ({ key: f.id, l: f.filename, s: fileSub(f), go: true, onTap: () => setDocOpen(f) }))
     : undefined;
@@ -359,7 +381,8 @@ export function VoucherDetailScreen({ id }: { id: string }) {
       {kind !== "EXPENSE" ? <FinBanner tone="info" icon={Monitor} t="Edit on desktop." s={`Changes to ${kindLabel(r).toLowerCase()} vouchers are made on desktop. You can still prepare, check and approve here.`} /> : null}
       {chip === "APPROVED" && accrued(r) && !(r.settledAt ?? r.settled_at) ? <FinBanner tone="warn" icon={Clock} t="Accrued, not settled." s="Settle it once it's paid from a bank or cash account." /> : null}
       <FinCard title="Details" icon={FileText} rows={details} />
-      <FinCard title="Account lines" icon={ListOrdered} head={{ a: "Account", b: "RM" }} rows={lineRows} />
+      {allocRows.length > 0 ? <FinCard title="Bills settled" icon={ListOrdered} sub={`${allocs.length} bill${allocs.length === 1 ? "" : "s"}`} head={{ a: "Bill", b: "RM" }} rows={allocRows} /> : null}
+      {kind === "AP" && lines.length === 0 ? null : <FinCard title="Account lines" icon={ListOrdered} head={{ a: "Account", b: "RM" }} rows={lineRows} />}
       <FinCard
         title="Supporting documents"
         icon={Paperclip}

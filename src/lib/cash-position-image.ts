@@ -160,6 +160,21 @@ export function drawCashPositionImage(cur: CashImageData, totals: CashImageTotal
   });
 }
 
+export type CashScopeFlags = { repayAll?: boolean; recvAll?: boolean; tfAll?: boolean };
+
+/** The bottom line for the desktop's three independent scope toggles (repay, receive, trade finance): off = the default
+ *  scope above, on = every ringgit still owed. Same arithmetic as the desktop Daily Cash tab. */
+export function cashScopedTotals(
+  cur: { totalAvailableSen: number; repay: { month: string; outstandingSen?: number }[]; receive: { month: string; totalSen?: number }[]; tradeFinance?: CashTfRow[] },
+  curMonth: string,
+  scope: CashScopeFlags = {},
+): CashImageTotals {
+  const repayShownSen = cur.repay.filter((r) => scope.repayAll || r.month < curMonth).reduce((s, r) => s + (r.outstandingSen ?? 0), 0);
+  const recvShownSen = cur.receive.filter((r) => scope.recvAll || r.month < curMonth).reduce((s, r) => s + (r.totalSen ?? 0), 0);
+  const tfShownSen = (cur.tradeFinance ?? []).filter((t) => scope.tfAll || tfDueByMonthEnd(t, curMonth)).reduce((s, t) => s + t.outstandingSen, 0);
+  return { repayShownSen, recvShownSen, tfShownSen, netAfterSen: cur.totalAvailableSen - repayShownSen - tfShownSen + recvShownSen };
+}
+
 /** The phone's and the desktop's bottom line, with the desktop's default
  *  scopes: suppliers owed from before this month, customers owing from before
  *  this month (owner 2026-09-05), trade finance due by this month's end
@@ -168,8 +183,17 @@ export function cashAfterRepayReceive(
   cur: { totalAvailableSen: number; repay: { month: string; outstandingSen?: number }[]; receive: { month: string; totalSen?: number }[]; tradeFinance?: CashTfRow[] },
   curMonth: string,
 ): CashImageTotals {
-  const repayShownSen = cur.repay.filter((r) => r.month < curMonth).reduce((s, r) => s + (r.outstandingSen ?? 0), 0);
-  const recvShownSen = cur.receive.filter((r) => r.month < curMonth).reduce((s, r) => s + (r.totalSen ?? 0), 0);
-  const tfShownSen = (cur.tradeFinance ?? []).filter((t) => tfDueByMonthEnd(t, curMonth)).reduce((s, t) => s + t.outstandingSen, 0);
-  return { repayShownSen, recvShownSen, tfShownSen, netAfterSen: cur.totalAvailableSen - repayShownSen - tfShownSen + recvShownSen };
+  return cashScopedTotals(cur, curMonth);
 }
+
+/** Planned payments due by the viewed date. On a FUTURE date they reduce the projected cash (desktop
+ *  DailyCashTab: plannedDue / plannedDueSen, `CURRENT CASH AVAILABLE`); on today or a past day they do not. */
+export function plannedDueByDate(planned: { expectedDate: string; amountSen: number }[] | undefined, date: string, today: string): { count: number; sen: number; future: boolean } {
+  const future = date > today;
+  const due = (planned ?? []).filter((p) => p.expectedDate <= date);
+  return { count: due.length, sen: due.reduce((s, p) => s + p.amountSen, 0), future };
+}
+
+/** The cash-available figure the desktop shows for the viewed date. */
+export const cashAvailableForDate = (totalAvailableSen: number, planned: { sen: number; future: boolean }): number =>
+  totalAvailableSen + (planned.future ? -planned.sen : 0);

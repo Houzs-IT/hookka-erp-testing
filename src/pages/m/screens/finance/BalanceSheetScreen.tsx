@@ -24,6 +24,7 @@ import { orgIdParam, useCompanyOptions } from "@/pages/accounting/shared";
 import type { BalanceSheetEntry } from "@/types";
 import { bsSides } from "./m-finance-lib";
 import { FinBanner, FinCard, FinChips, FinRow, FinScreen, FinSeg, FinSkel, FinState, FinStep, type Row } from "./fin-kit";
+import { FinFresh } from "./fin-fresh";
 import { F, monYear, rm } from "./fin-format";
 import { BsDrillSheet } from "./fin-statement";
 
@@ -43,7 +44,7 @@ export function BalanceSheetScreen() {
   const companies = useCompanyOptions();
   const [company, setCompany] = useState("");
   const bsUrl = company ? `/api/accounting/pl?period=${period}${orgIdParam(company)}` : `/api/accounting/pl?period=${period}`;
-  const { data, loading, error, refresh } = useCachedJson<BsResp>(bsUrl);
+  const { data, loading, error, updating, refresh } = useCachedJson<BsResp>(bsUrl, undefined, { retryStale: true });
   const entries = data?.success ? data.data?.balanceSheet ?? [] : [];
   const sides = bsSides(entries);
   const label = periodLabel(period, today);
@@ -105,6 +106,7 @@ export function BalanceSheetScreen() {
         onPrev={at < months.length - 1 ? () => setAt(at + 1) : undefined} onNext={at > 0 ? () => setAt(at - 1) : undefined} />
       <FinSeg opts={[{ k: "stmt", l: "Statement" }, { k: "monthly", l: "Monthly" }]} cur={view} set={setView} aria="View" h={40} />
       <FinChips opts={companies.map((o) => ({ k: o.value, l: o.value ? o.label : "Consolidated" }))} cur={company} set={(k) => { setCompany(k); setOpen({}); }} />
+      {view === "stmt" ? <FinFresh url={bsUrl} resp={data} updating={updating} error={error} /> : null}
       {view === "monthly" ? (
         <MonthlyCard months={months.slice(at, at + 6)} company={company} today={today} />
       ) : loading && !data ? (

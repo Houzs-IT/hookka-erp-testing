@@ -23,6 +23,7 @@ import { dashGap, monthName, phoneDashMonths, shortName, type DashLine } from ".
 import { FinBanner, FinChips, FinScreen, FinSeg, FinSkel, FinState } from "./fin-kit";
 import { F } from "./fin-format";
 import { BalanceSheetCard, CashFlowCard, CostStructureCard, IncomeCard, RatiosCard, SalaryCard, type DashFullRow } from "./DashSections";
+import { FinFresh } from "./fin-fresh";
 
 type DashResp = { success?: boolean; error?: string; data?: { rows: DashFullRow[] } };
 
@@ -81,6 +82,7 @@ export function DashScreen() {
       {updating ? (
         <div role="status" aria-live="polite" data-testid="m-dash-updating" style={{ fontSize: 11.5, color: F.muted, textAlign: "right", marginTop: -4 }}>Updating…</div>
       ) : null}
+      <FinFresh url={quarter ? "/api/accounting/dashboard?granularity=quarter&periods=8" : "/api/accounting/dashboard?granularity=month&periods=12"} resp={resp} error={error} />
       {loading && !resp ? (
         <FinSkel n={4} h={160} />
       ) : failed ? (

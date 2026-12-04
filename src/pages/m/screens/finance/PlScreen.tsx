@@ -30,6 +30,7 @@ import { FinCard, FinChips, FinHero, FinScreen, FinSeg, FinSheet, FinSkel, FinSt
 import { F, monYear, pctOf, rm } from "./fin-format";
 import { useFinToast } from "./fin-toast";
 import { PlDrillSheet } from "./fin-statement";
+import { FinFresh } from "./fin-fresh";
 import { csGroupsFor, type CsData } from "./fin-cs";
 
 type Line = "all" | "sofa" | "bedframe";
@@ -47,11 +48,16 @@ type StmtRow = {
 };
 type StmtResp = {
   success?: boolean; error?: string;
-  data?: { rows: StmtRow[]; netSalesSen: number; ytdNetSalesSen?: number; fyLabel?: string; materialWarnings?: { negatives: unknown[]; unresolved: unknown[] } };
+  data?: { rows: StmtRow[]; netSalesSen: number; ytdNetSalesSen?: number; fyLabel?: string; materialWarnings?: { negatives: unknown[]; unresolved: unknown[] }; purchaseBasis?: PurchaseBasis; receiptShifts?: ReceiptShift[] };
 };
+// The purchase basis (owner 2026-12-02), as the desktop's P&L: supplier invoices dated by invoice date or by goods received.
+type PurchaseBasis = "invoice" | "received";
+type ReceiptShift = { piNo: string; supplierName: string; invoiceDate: string; receivedDate: string; amountSen: number };
+const BASIS_OPTS: { k: PurchaseBasis; l: string }[] = [{ k: "invoice", l: "By invoice date" }, { k: "received", l: "By goods received" }];
+const basisQs = (b: PurchaseBasis) => (b === "received" ? "&basis=received" : "");
 type MonthlyCol = { key: string; label: string; accum: boolean; forecast?: boolean; future?: boolean; ym?: string };
 type MonthlyRow = { kind: string; depth: number; label: string; values: number[]; pctValues: number[] };
-type MonthlyResp = { success?: boolean; error?: string; data?: { fyLabel: string; columns: MonthlyCol[]; rows: MonthlyRow[] } };
+type MonthlyResp = { success?: boolean; error?: string; data?: { fyLabel: string; columns: MonthlyCol[]; rows: MonthlyRow[]; receiptShifts?: ReceiptShift[] } };
 
 const LINES: { k: Line; l: string }[] = [{ k: "all", l: "Overall" }, { k: "sofa", l: "Sofa" }, { k: "bedframe", l: "Bedframe" }];
 const VIEWS = [{ k: "stmt", l: "Statement" }, { k: "monthly", l: "Monthly" }, { k: "cost", l: "Cost structure" }] as const;
@@ -64,16 +70,18 @@ export function PlScreen() {
   const navigate = useNavigate();
   const [view, setView] = useState<View>("stmt");
   const [line, setLine] = useState<Line>("all");
+  const [basis, setBasis] = useState<PurchaseBasis>("invoice");
   return (
     <FinScreen title="P&L" onBack={() => navigate("/m/finance")}>
       <FinSeg opts={VIEWS.map((v) => ({ k: v.k, l: v.l }))} cur={view} set={setView} aria="P&L view" />
-      {view === "stmt" ? <StatementView line={line} setLine={setLine} /> : view === "monthly" ? <MonthlyView line={line} setLine={setLine} /> : <CostView />}
+      {view === "cost" ? null : <FinSeg opts={BASIS_OPTS} cur={basis} set={setBasis} aria="Purchases basis" h={40} />}
+      {view === "stmt" ? <StatementView line={line} setLine={setLine} basis={basis} /> : view === "monthly" ? <MonthlyView line={line} setLine={setLine} basis={basis} /> : <CostView />}
     </FinScreen>
   );
 }
 
 // ---- Statement -----------------------------------------------------------------
-function StatementView({ line, setLine }: { line: Line; setLine: (l: Line) => void }) {
+function StatementView({ line, setLine, basis }: { line: Line; setLine: (l: Line) => void; basis: PurchaseBasis }) {
   const today = todayYmdMY();
   const ym = today.slice(0, 7);
   const months = monthOptions(ym, 18);
@@ -87,7 +95,9 @@ function StatementView({ line, setLine }: { line: Line; setLine: (l: Line) => vo
   const [mi, setMi] = useState(0);
   const [qi, setQi] = useState(0);
   const period = per === "m" ? months[mi] : per === "q" ? quarters[qi] ?? months[0] : per === "fy" && thisFy ? fyKey(thisFy) : per === "fyp" && lastFy ? fyKey(lastFy) : months[0];
-  const { data, loading, error, refresh } = useCachedJson<StmtResp>(`/api/accounting/pl-statement?period=${period}&line=${line}`);
+  const url = `/api/accounting/pl-statement?period=${period}&line=${line}${basisQs(basis)}`;
+  // retryStale: the first open after a quiet night is answered with the older snapshot; ask again until the rebuilt one lands.
+  const { data, loading, error, updating, refresh } = useCachedJson<StmtResp>(url, undefined, { retryStale: true });
   const rows = data?.success ? data.data?.rows ?? [] : [];
   const net = data?.success ? data.data?.netSalesSen ?? 0 : 0;
   const ytdNet = data?.success ? data.data?.ytdNetSalesSen ?? 0 : 0;
@@ -97,7 +107,8 @@ function StatementView({ line, setLine }: { line: Line; setLine: (l: Line) => vo
   const failed = !!error || data?.success === false;
 
   // L1–L4: every group at depth >= L-1 starts folded (the desktop's collapseForLevel); a tap opens or folds one.
-  const [level, setLevel] = useState(2);
+  // L4 on load, as the desktop's statement (every account open); L1–L3 fold the deeper groups.
+  const [level, setLevel] = useState(4);
   const [toggled, setToggled] = useState<{ key: string; ids: Set<string> }>({ key: "", ids: new Set() });
   const viewKey = `${period}|${line}|${level}`;
   const baseline = useMemo(() => new Set(rows.filter((r) => r.kind === "group" && r.groupId && r.depth >= level - 1).map((r) => r.groupId as string)), [rows, level]);
@@ -172,6 +183,7 @@ function StatementView({ line, setLine }: { line: Line; setLine: (l: Line) => vo
       {stepper}
       <FinChips opts={perChips} cur={per} set={setPer} />
       <FinSeg opts={LINES} cur={line} set={setLine} aria="Product line" h={40} />
+      <FinFresh url={url} resp={data} updating={updating} error={error} />
       {loading && !data ? (
         <FinSkel n={2} h={150} />
       ) : failed ? (
@@ -201,6 +213,7 @@ function StatementView({ line, setLine }: { line: Line; setLine: (l: Line) => vo
             note={notes || undefined}
             test="pl-statement"
           />
+          {basis === "received" ? <ReceiptShiftsCard shifts={data?.data?.receiptShifts ?? []} /> : null}
           <PlDrillSheet period={period} account={drill?.code ?? null} label={drill?.label ?? ""} onClose={() => setDrill(null)} />
         </>
       )}
@@ -209,7 +222,7 @@ function StatementView({ line, setLine }: { line: Line; setLine: (l: Line) => vo
 }
 
 // ---- Monthly -------------------------------------------------------------------
-function MonthlyView({ line, setLine }: { line: Line; setLine: (l: Line) => void }) {
+function MonthlyView({ line, setLine, basis }: { line: Line; setLine: (l: Line) => void; basis: PurchaseBasis }) {
   const today = todayYmdMY();
   const thisMonth = today.slice(0, 7);
   const anchors = useMemo(() => monthOptions(thisMonth, 18), [thisMonth]);
@@ -220,7 +233,8 @@ function MonthlyView({ line, setLine }: { line: Line; setLine: (l: Line) => void
   const fcOn = forecast && line === "all";
   const [hidePast, setHidePast] = useState(false);
   const toast = useFinToast();
-  const { data, loading, error, refresh } = useCachedJson<MonthlyResp>(`/api/accounting/pl-monthly?line=${line}&anchor=${anchor}${fcOn ? "&forecast=1" : ""}`);
+  const url = `/api/accounting/pl-monthly?line=${line}&anchor=${anchor}${fcOn ? "&forecast=1" : ""}${basisQs(basis)}`;
+  const { data, loading, error, updating, refresh } = useCachedJson<MonthlyResp>(url, undefined, { retryStale: true });
   const d = data?.success ? data.data : undefined;
   const failed = !!error || data?.success === false;
   const cols = d?.columns ?? [];
@@ -257,6 +271,7 @@ function MonthlyView({ line, setLine }: { line: Line; setLine: (l: Line) => void
       <FinStep l={`Anchor ${monYear(anchor)}`} s={d?.fyLabel ?? (anchor === thisMonth ? "Running month" : "Closed month")}
         onPrev={ai < anchors.length - 1 ? () => setAi(ai + 1) : undefined} onNext={ai > 0 ? () => setAi(ai - 1) : undefined} />
       <FinSeg opts={LINES} cur={line} set={(l) => { setLine(l); if (l !== "all") setHidePast(false); }} aria="Product line" h={40} />
+      <FinFresh url={url} resp={data} updating={updating} error={error} />
       {loading && !data ? (
         <FinSkel n={1} h={260} />
       ) : failed ? (
@@ -286,6 +301,7 @@ function MonthlyView({ line, setLine }: { line: Line; setLine: (l: Line) => void
           note="Forecast applies to Overall only. Hide past months hides the forecasts of months already past; their actuals stay."
         />
       )}
+      {basis === "received" && d ? <ReceiptShiftsCard shifts={d.receiptShifts ?? []} /> : null}
       {toast.node}
     </>
   );
@@ -307,7 +323,8 @@ function CostView() {
   const [meas, setMeas] = useState<Meas>("spend");
   const [line, setLine] = useState<Line>("all");
   const [trend, setTrend] = useState<string | null>(null);
-  const { data, loading, error, refresh } = useCachedJson<{ success?: boolean; error?: string; data?: CsData }>(`/api/accounting/cost-structure${fy ? `?fy=${fy}` : ""}`);
+  const url = `/api/accounting/cost-structure${fy ? `?fy=${fy}` : ""}`;
+  const { data, loading, error, updating, refresh } = useCachedJson<{ success?: boolean; error?: string; data?: CsData }>(url, undefined, { retryStale: true });
   const d = data?.success ? data.data : undefined;
   const failed = !!error || data?.success === false;
   // The months to date (the desktop table's Total row covers these).
@@ -325,6 +342,7 @@ function CostView() {
   return (
     <>
       <FinSeg opts={fyOpts} cur={fy} set={setFy} aria="Financial year" h={40} />
+      <FinFresh url={url} resp={data} updating={updating} error={error} />
       {loading && !data ? (
         <FinSkel n={1} h={280} />
       ) : failed ? (
@@ -345,5 +363,18 @@ function CostView() {
       )}
       <FinSheet open={!!trendGroup} onClose={() => setTrend(null)} title={`${trendGroup?.description || trendGroup?.group || ""} · trend`} sub="Last 6 months" rows={trendRows} />
     </>
+  );
+}
+
+// ---- Purchases by goods received: the invoices counted in another month ---------------------------------------
+function ReceiptShiftsCard({ shifts }: { shifts: ReceiptShift[] }) {
+  return (
+    <FinCard
+      title="Purchases by goods received"
+      icon={FileSpreadsheet}
+      sub={shifts.length === 0 ? "No invoice in this period has a received date in another month, so the figures are the same as by invoice date." : `${shifts.length} invoice${shifts.length === 1 ? "" : "s"} counted in the month the goods arrived, not the invoice month.`}
+      rows={shifts.length ? shifts.map((x) => ({ key: x.piNo, l: `${x.piNo} · ${x.supplierName}`, s: `Invoice ${x.invoiceDate} · received ${x.receivedDate}`, v: rm(x.amountSen) })) : undefined}
+      test="pl-receipt-shifts"
+    />
   );
 }
