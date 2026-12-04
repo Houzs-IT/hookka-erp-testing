@@ -178,13 +178,6 @@ Entries themselves stay newest-first.
 
 ---
 
-## BUG-2026-12-04-001 — Customers Outstanding did not match the Debtor Aging when a receipt was unallocated `accounting` `ui` 🟡
-
-- **Symptom:** Customers list showed Carress Outstanding RM 194,310.18 (Available RM 5,689.82); Accounting → Debtor Aging → By debtor showed RM 144,310.18. Every other customer matched.
-- **Cause:** a RM 50,000 Carress receipt not allocated to any invoice. The Aging nets unapplied advances off as a negative row; the Customers page read the raw `customers.outstandingSen` invoice counter.
-- **Fix:** `GET /api/customers` and `/:id` return outstanding minus the customer's unapplied advance (shared loader `src/api/lib/customer-advances.ts`), plus `unappliedAdvanceSen`. Display only.
-- **Regression test:** `tests/customer-outstanding-matches-aging.test.mjs`.
-
 ## BUG-2026-11-21-003 — Attendance log counted days before joining / after leaving as "not in" `hr` `dashboard` 🟡
 
 - **Symptom:** Dashboard → Employees → Attendance log → This month showed SAN WIN (joined and left 2026-11-10, worked that day) with "10 days not in"; the phone month log said the same.
