@@ -350,6 +350,10 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## ✅ Upcoming due orders — week band totals (owner 2026-12-05 「in 2-3weeks titles 可以show summary就可以知道total 多少套sofa bedframe」, feat/upcoming-group-summary)
+- Each week band header (This week / Next week / In 2–3 weeks) on the Sales dashboard's Upcoming due orders card now shows the band's total orders · Sofa N · Bedframe M · sets.
+- Same counting rule as the date rows (sofa = 1 order = 1 set, bedframe = pieces); follows the production chip; the sofa / bedframe split only in All products.
+
 ## 🔵 Overdue lock (owner 2026-12-04 「如果是两个月账期 过了两个月 就是10月的货 2个月就是12月要给钱，如果1月7号都没给就lock」, feat/overdue-lock)
 - Rule: invoice month M + credit term N months (NET60 = 2, NET30 = 1, CASH = 0) is due end of M+N; grace to the 7th of M+N+1; from the 8th any balance left locks the customer.
 - Owner answers 2026-12-04: lock blocks new DOs only (not SO); no manual release — paid in full unlocks; a part payment still locks; by invoice month. Credit limit and credit terms are independent — either one over blocks (「两个都over都会lock」).

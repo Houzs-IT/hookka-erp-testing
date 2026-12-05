@@ -276,3 +276,13 @@ test("HK-0180 (Violet 2026-12-04): sofa / bedframe sets per date; sofa = 1 order
   assert.equal(categorySetsLabel({ sofaSets: 0, bedframeSets: 0 }), null);
   assert.equal(categorySetsLabel(undefined), null);
 });
+
+test("Owner 2026-12-05: each week band header on Upcoming due orders shows its own totals", () => {
+  const card = readFileSync("src/pages/dashboards/UpcomingDueOrdersCard.tsx", "utf8");
+  // Band totals add up the dates in the band: orders, sets and the sofa / bedframe split.
+  assert.match(card, /const band = weekBand\(group\.date, asOf\);/);
+  assert.match(card, /t\.orders \+= group\.totalOrders;/);
+  assert.match(card, /t\.sets \+= group\.totalSets;/);
+  assert.match(card, /t\.category\.sofaSets \+= c\.sofaSets; t\.category\.bedframeSets \+= c\.bedframeSets;/);
+  assert.match(card, /<BandHeader band=\{band\} totals=\{totalsByBand\.get\(band\)\}/);
+});
