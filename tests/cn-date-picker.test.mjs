@@ -58,7 +58,7 @@ test("the form has the picker, sends it, and blocks a date before the invoice", 
   assert.match(page, /min=\{selectedInvoiceDate \|\| undefined\}/);
   assert.match(page, /max=\{todayYmdMY\(\)\}/);
   assert.match(page, /const body = \{\n\s+invoiceId: selectedInvoiceId,\n[^\n]*allocations[^\n]*\n\s+date: noteDate,/);
-  assert.match(page, /noteDate < selectedInvoiceDate\) \|\| items\.every/);
+  assert.match(page, /noteDate < selectedInvoiceDate\)\}/);
   // Edit opens on the note's date; Duplicate and New start on today.
   assert.match(page, /openEdit = \(cn: CreditNote\) => \{[^}]*setNoteDate\(\(cn\.date/);
   assert.match(page, /openDuplicate = \(cn: CreditNote\) => \{[^}]*setNoteDate\(todayYmdMY\(\)\)/);

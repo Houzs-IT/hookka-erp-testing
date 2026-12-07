@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cnInvoiceLabel, parseCnAllocations, planCnAllocations } from "../src/lib/cn-allocation-plan.ts";
+import { autoCnLines, cnInvoiceLabel, isAutoCnLines, parseCnAllocations, planCnAllocations } from "../src/lib/cn-allocation-plan.ts";
 import { foldCnRowsByNote } from "../src/api/lib/cn-allocations.ts";
 
 const inv = (id, extra = {}) => ({ id, invoiceNo: `INV-${id}`, customerId: "c1", status: "SENT", totalSen: 10000, paidAmount: 0, ...extra });
@@ -64,5 +64,23 @@ test("pins: per-invoice readers use the allocation view", () => {
   assert.match(routes, /cnAllocationStatements/);
   const page = readFileSync("src/pages/invoices/credit-notes.tsx", "utf8");
   assert.match(page, /data-cn-invoice-picker/);
-  assert.match(page, /allocations: allocs\.map/);
+  // Knock-off table like a supplier payment: CN Amount + Full per invoice.
+  assert.match(page, /data-cn-alloc-amount=""/);
+  assert.match(page, />Full<\/th>/);
+  assert.match(page, /const payloadItems = itemsBlank\n\s+\? autoCnLines\(reason,/);
+  assert.match(page, /allocOk = activeAllocs\.length > 0 && overBalance\.length === 0 && \(itemsBlank \|\| postedTotal === knockOffSen\)/);
+});
+
+test("blank details: one line per invoice; Edit recognises them", () => {
+  const parts = [{ invoiceNo: "INV-2612-016", amountSen: 50000 }, { invoiceNo: "INV-2612-008", amountSen: 12345 }];
+  const lines = autoCnLines("RETURN", parts);
+  assert.deepEqual(lines, [
+    { description: "Return — INV-2612-016", quantity: 1, unitPriceSen: 50000 },
+    { description: "Return — INV-2612-008", quantity: 1, unitPriceSen: 12345 },
+  ]);
+  assert.equal(autoCnLines("PRICE_ADJUSTMENT", parts)[0].description, "Price Adjustment — INV-2612-016");
+  assert.equal(isAutoCnLines("RETURN", parts, lines), true);
+  assert.equal(isAutoCnLines("DAMAGE", parts, lines), false, "reason changed: no longer the auto text");
+  assert.equal(isAutoCnLines("RETURN", parts, [{ description: "Sofa leg", quantity: 1, unitPriceSen: 50000 }]), false);
+  assert.equal(isAutoCnLines("RETURN", parts, []), false);
 });
