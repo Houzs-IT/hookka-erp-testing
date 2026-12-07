@@ -350,6 +350,12 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Finance can change a sales invoice's date; a re-issue keeps the first date (owner 2026-12-07 「照建议做」, fix/invoice-date-edit)
+- Invoice detail: "Change" on Invoice Date for an unpaid, un-noted, not e-invoiced, not cancelled invoice (`PUT /api/invoices/:id/invoice-date`, invoices:update, both dates in an open year, due date = end of next month, audited `set-invoice-date`). Reports move with it (they date invoice legs by invoice_date).
+- Re-issue after cancel (DO auto-invoice and manual DO invoice) takes the earliest cancelled invoice's date for that DO instead of the re-dispatch day / today. Bug: docs/bugs/BUG-2026-12-07-794.md.
+- Not opened (owner agreed): customer, lines / quantities on a sent invoice, paid invoices (credit note).
+- Then: re-date INV-2611-100 → 2026-11-24 and INV-2611-092 → 2026-11-21 with the new control.
+
 ## ✅ Upcoming due orders — week band totals (owner 2026-12-05 「in 2-3weeks titles 可以show summary就可以知道total 多少套sofa bedframe」, feat/upcoming-group-summary)
 - Each week band header (This week / Next week / In 2–3 weeks) on the Sales dashboard's Upcoming due orders card now shows the band's total orders · Sofa N · Bedframe M · sets.
 - Same counting rule as the date rows (sofa = 1 order = 1 set, bedframe = pieces); follows the production chip; the sofa / bedframe split only in All products.
