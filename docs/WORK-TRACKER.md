@@ -350,6 +350,10 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 CN knock-off like a supplier payment; details optional (owner 2026-12-07 「照这样改」, feat/cn-knockoff-table)
+- CN form: a table of the customer's unsettled invoices (Amount / Paid / Balance / CN Amount / Full), total = what is knocked off. Details lines optional: blank = one line per invoice ("Return — INV-…", qty 1, its amount); filled = must add up to the knock-off. Edit shows auto lines as blank details again.
+- Tests: tests/cn-multi-invoice.test.mjs.
+
 ## 🔵 One credit note can knock off several invoices (owner 2026-12-07 「一张cn 可能knock off多张」, feat/cn-multi-invoice)
 - CN form: pick the customer, tick one or more unsettled invoices; with more than one, type the amount off each (must add up to the note total, each ≤ the invoice's uncollected balance, one customer). One note number.
 - Stored in `credit_note_allocations` (self-applied); a single-invoice note is stored exactly as before. Issue / unpost cascade each invoice. Per-invoice readers (invoice lock, linked notes, print extras, aging, aging-as-at, statement / debtor-ledger note sums, sales-line has_notes) read `CN_PER_INVOICE_SQL`; statement / ledger lines still show the note once.

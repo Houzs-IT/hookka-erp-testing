@@ -87,3 +87,39 @@ export function planCnAllocations(
 export function cnInvoiceLabel(parts: readonly { invoiceNo: string }[]): string {
   return parts.map((p) => p.invoiceNo).join(", ");
 }
+
+// Knock-off first, details optional (owner 2026-12-07 「照PI payment那样」):
+// a note saved without its own lines gets one line per invoice it credits.
+export const CN_REASON_LABEL: Record<string, string> = {
+  RETURN: "Return",
+  PRICE_ADJUSTMENT: "Price Adjustment",
+  DAMAGE: "Damage",
+  OVERCHARGE: "Overcharge",
+  OTHER: "Other",
+};
+
+export interface CnLine {
+  description: string;
+  quantity: number;
+  unitPriceSen: number;
+}
+
+/** One line per credited invoice: "Return — INV-2612-016", qty 1, its amount. */
+export function autoCnLines(reason: string, parts: readonly { invoiceNo: string; amountSen: number }[]): CnLine[] {
+  const label = CN_REASON_LABEL[reason] ?? "Credit";
+  return parts.map((p) => ({ description: `${label} — ${p.invoiceNo}`, quantity: 1, unitPriceSen: p.amountSen }));
+}
+
+/** Are these a note's auto lines (so Edit shows the details as blank)? */
+export function isAutoCnLines(
+  reason: string,
+  parts: readonly { invoiceNo: string; amountSen: number }[],
+  items: readonly { description?: string; quantity?: number; unitPriceSen?: number }[],
+): boolean {
+  const auto = autoCnLines(reason, parts);
+  return (
+    items.length > 0 &&
+    items.length === auto.length &&
+    items.every((it, i) => it.description === auto[i].description && Number(it.quantity) === 1 && Number(it.unitPriceSen) === auto[i].unitPriceSen)
+  );
+}
