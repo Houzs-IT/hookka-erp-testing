@@ -8094,3 +8094,7 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 
 ## 2026-12-02 — P&L "By goods received" did not move the purchase (bug in #1689/#1690)
 1. DONE (branch `fix/pl-received-moves-gl-purchase`): measured on prod after setting PI-2611-071 received 2026-10-31 — the moved-invoice list showed it, but Oct/Nov net profit did not change. Cause: the statement's PURCHASE lines come from the ledger (computePnlWindow step 2), not the material map #1689 re-dated. Fix: on the received view the request's document-date context puts a supplier invoice's ledger legs (edit / unvoid legs too) on its received date (`receivedDocDate`), with its own GL memo and ledger memo tag. New test walks the real `prepareLedger` / `windowNet`.
+
+## 2026-12-07 — P&L: a month not counted yet shows no raw-material opening / closing (owner 「如果当月还没有close 就不要显示」, accumulated 「用第一种」)
+1. DONE (branch `fix/pl-unclosed-month-rm-stock`): under stock_take_only, a window's RM opening / closing come from the last counted month at or before each end (`src/lib/rm-closed-month.ts`). A window with no counted month shows neither, so its raw materials are its purchases; the FY accumulated closes on the last count. WIP / FG unchanged (owner: 「FG 和wip 不需要」).
+2. MEASURED before (prod, Monthly P&L anchor 2026-12): Dec TOTAL RAW MATERIALS RM 108,932.31 = all of November's count expensed in December, Dec NP −16,137.31.
