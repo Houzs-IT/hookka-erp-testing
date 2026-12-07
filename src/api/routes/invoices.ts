@@ -41,7 +41,8 @@ import {
   ledgerHasSource,
   type LedgerEntryInput,
 } from "../lib/journal-hash";
-import { ClosedYearError } from "../lib/fiscal";
+import { ClosedYearError, closedYearError } from "../lib/fiscal";
+import { invoiceDateEditBlock, normInvoiceDate } from "../../lib/invoice-date-edit";
 import { nextSelfNumber } from "../lib/doc-number-service";
 import { getOpeningDate } from "./accounting";
 import { getOrgId } from "../lib/tenant";
@@ -1802,7 +1803,7 @@ app.post("/", async (c) => {
     // uses; delivery-orders already imports nextInvoiceNo from here).
     const { ensureDeliveryIncompleteColumn, fireCustomerNoticeBestEffort } =
       await import("./delivery-orders");
-    const { reclaimVoidedInvoiceNo } = await import("./delivery-orders");
+    const { reclaimVoidedInvoiceNo, cancelledInvoiceDateForDo } = await import("./delivery-orders");
     await ensureDeliveryIncompleteColumn(c.var.DB);
     const doRow = await c.var.DB.prepare(
       `SELECT id, doNo, salesOrderId, companySOId, customerId, customerName,
@@ -1975,7 +1976,10 @@ app.post("/", async (c) => {
     const taxSen = Math.max(0, Math.round((subtotalSen * ratePct) / 100));
     const totalSen = subtotalSen + taxSen;
     const now = new Date().toISOString();
-    const invoiceDate = now.split("T")[0];
+    // A re-issue (this DO's earlier invoice was cancelled) keeps the first
+    // issue's date instead of today's (owner 2026-12-07).
+    const invoiceDate =
+      (await cancelledInvoiceDateForDo(c.var.DB, doRow.id)) || now.split("T")[0];
     // Owner term: fixed 1 month, by calendar month — due = end of next
     // month (src/lib/terms.ts). Enforced server-side, not client-supplied.
     const dueDate = nextMonthDueDate(invoiceDate);
@@ -2445,6 +2449,56 @@ async function cnReleaseStatements(
   });
   return audit ? [...release.statements, audit] : release.statements;
 }
+
+// PUT /api/invoices/:id/invoice-date { invoiceDate } — Finance re-dates an
+// issued invoice (owner 2026-12-07). Unpaid, un-noted, not e-invoiced only;
+// both the old and the new date must sit in an open financial year. The due
+// date follows the owner's term (end of the next month). No ledger re-post:
+// every report dates invoice legs by invoices.invoice_date (doc-date.ts).
+app.put("/:id/invoice-date", async (c) => {
+  const denied = await requirePermission(c, "invoices", "update");
+  if (denied) return denied;
+  const db = c.var.DB;
+  const id = c.req.param("id");
+  const body = (await c.req.json().catch(() => ({}))) as { invoiceDate?: unknown };
+  const newDate = normInvoiceDate(body.invoiceDate);
+  if (!newDate) return c.json({ success: false, error: "invoiceDate must be a date in YYYY-MM-DD" }, 400);
+  const inv = await db
+    .prepare("SELECT id, invoiceNo, status, paidAmount, invoiceDate, dueDate FROM invoices WHERE id = ? AND orgId = ?")
+    .bind(id, getOrgId(c))
+    .first<{ id: string; invoiceNo: string; status: string; paidAmount: number | null; invoiceDate: string | null; dueDate: string | null }>();
+  if (!inv) return c.json({ success: false, error: "Invoice not found" }, 404);
+  const oldDate = String(inv.invoiceDate ?? "").slice(0, 10);
+  if (oldDate === newDate) return c.json({ success: true, data: { invoiceDate: newDate, dueDate: inv.dueDate, unchanged: true } });
+  let hasEInvoice = false;
+  try {
+    hasEInvoice = !!(await db.prepare("SELECT id FROM e_invoices WHERE invoiceId = ? LIMIT 1").bind(id).first());
+  } catch {
+    /* e_invoices table not present — nothing was submitted */
+  }
+  const blocked = invoiceDateEditBlock({
+    status: inv.status,
+    paidAmountSen: Number(inv.paidAmount ?? 0),
+    hasIssuedNotes: (await issuedNotesOnInvoice(db, id)).length > 0,
+    hasEInvoice,
+  });
+  if (blocked) return c.json({ success: false, error: blocked }, 409);
+  const closed = await closedYearError(db, [oldDate || null, newDate]);
+  if (closed) return c.json({ success: false, error: closed }, 409);
+  const dueDate = nextMonthDueDate(newDate);
+  await db
+    .prepare("UPDATE invoices SET invoiceDate = ?, dueDate = ?, updated_at = ? WHERE id = ?")
+    .bind(newDate, dueDate, new Date().toISOString(), id)
+    .run();
+  await emitAudit(c, {
+    resource: "invoices",
+    resourceId: id,
+    action: "set-invoice-date",
+    before: { invoiceDate: oldDate || null, dueDate: inv.dueDate ?? null },
+    after: { invoiceDate: newDate, dueDate },
+  });
+  return c.json({ success: true, data: { invoiceDate: newDate, dueDate } });
+});
 
 app.put("/:id", async (c) => {
   // RBAC gate (P3.3-followup) — base permission is invoices:update.

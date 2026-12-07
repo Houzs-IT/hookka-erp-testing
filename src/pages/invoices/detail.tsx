@@ -718,9 +718,17 @@ export default function InvoiceDetailPage() {
                     <Calendar className="h-3.5 w-3.5 text-[#9CA3AF]" />
                     <p className="text-xs text-[#9CA3AF] uppercase">Invoice Date</p>
                   </div>
-                  <p className="font-medium text-[#1F1D1B]">
-                    {formatDate(invoice.invoiceDate)}
-                  </p>
+                  {canChangeInvoiceDate(invoice, invResp?.lockReason ?? null) ? (
+                    <InvoiceDateField
+                      invoiceId={invoice.id}
+                      value={String(invoice.invoiceDate ?? "").slice(0, 10)}
+                      onSaved={() => { invalidateCachePrefix("/api/invoices"); refreshInvoice(); refreshAllInvoices(); }}
+                    />
+                  ) : (
+                    <p className="font-medium text-[#1F1D1B]">
+                      {formatDate(invoice.invoiceDate)}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5 mb-2">
@@ -1613,5 +1621,57 @@ export default function InvoiceDetailPage() {
       {/* Audit trail for this invoice */}
       {invoice && <AuditHistoryPanel resource="invoices" resourceId={invoice.id} />}
     </div>
+  );
+}
+
+// Finance re-dates an unpaid issued invoice (owner 2026-12-07). The server
+// (PUT /api/invoices/:id/invoice-date) holds the rules; this only hides the
+// control where it would certainly be refused.
+function canChangeInvoiceDate(inv: Invoice, lockReason: string | null): boolean {
+  const st = String(inv.status ?? "").toUpperCase();
+  if (st === "CANCELLED" || st === "PAID" || st === "PARTIAL_PAID") return false;
+  if (Number(inv.paidAmount ?? 0) > 0) return false;
+  return !lockReason;
+}
+
+function InvoiceDateField({ invoiceId, value, onSaved }: { invoiceId: string; value: string; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}/invoice-date`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceDate: draft }),
+      });
+      const j = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok || !j.success) { toast.error(j.error || "Could not change the invoice date"); return; }
+      toast.success("Invoice date changed");
+      setEditing(false);
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!editing) {
+    return (
+      <p data-invoice-date-edit className="font-medium text-[#1F1D1B]">
+        {formatDate(value)}
+        <button type="button" onClick={() => { setDraft(value); setEditing(true); }} className="ml-2 text-xs font-medium text-[#6B5C32] hover:underline">
+          Change
+        </button>
+      </p>
+    );
+  }
+  return (
+    <span data-invoice-date-edit className="inline-flex flex-wrap items-center gap-2">
+      <input type="date" value={draft} onChange={(e) => setDraft(e.target.value)} className="h-7 rounded border border-[#E2DDD8] px-1.5 text-sm" disabled={busy} />
+      <button type="button" disabled={busy || !draft || draft === value} onClick={() => void save()} className="text-xs font-semibold text-[#6B5C32] hover:underline disabled:opacity-50">Save</button>
+      <button type="button" disabled={busy} onClick={() => setEditing(false)} className="text-xs text-[#6B7280] hover:underline">Cancel</button>
+      <span className="w-full text-xs text-[#9CA3AF]">The due date moves to the end of the next month.</span>
+    </span>
   );
 }
