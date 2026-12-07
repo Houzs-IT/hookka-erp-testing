@@ -178,6 +178,7 @@ import { casGuardSql, isCasMiss } from "../lib/status-cas";
 import { grantsApprove, pvRemindLink, pvRemindNotificationId, remindTooSoonMessage, remindWaitMinutes } from "../lib/pv-remind";
 import { getUserOverride } from "../lib/user-permissions";
 import { todayYmdMY } from "../../lib/utils";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations, foldCnRowsByNote } from "../lib/cn-allocations";
 
 const app = new Hono<Env>();
 
@@ -579,6 +580,7 @@ async function computeAgingData(
   const arWhere = coFilter.active ? ` WHERE ${coFilter.sql}` : "";
   const apWhere = coFilter.active ? ` WHERE ${coFilter.sql}` : "";
   const nowRef = asOf ? asAtNow(asOf) : undefined;
+  await ensureCnAllocations(db);
   const [invRes, piRes, cnAgRes, dnAgRes, custCodeRes, supCodeRes] = await Promise.all([
     db.prepare(
       `SELECT id, customerId, customerName, invoiceNo, totalSen, paidAmount, status, dueDate, invoiceDate, isOpening FROM invoices${arWhere}`,
@@ -616,7 +618,7 @@ async function computeAgingData(
       isOpening: number | null;
     }>(),
     db.prepare(
-      "SELECT invoiceId, noteNumber, date, totalAmount, status FROM credit_notes WHERE status IN ('APPROVED','POSTED')",
+      `SELECT invoiceId, noteNumber, date, totalAmount, status FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED')`,
     ).all<Record<string, unknown>>(),
     db.prepare(
       "SELECT invoiceId, noteNumber, date, totalAmount, status FROM debit_notes WHERE status = 'POSTED'",
@@ -2157,6 +2159,7 @@ app.get("/customer-statement", async (c) => {
   }
   const from = c.req.query("from") || "";
   const to = c.req.query("to") || "9999-12-31";
+  await ensureCnAllocations(c.var.DB);
   const [cust, invRes, payRes, cnRes, dnRes] = await Promise.all([
     c.var.DB.prepare(
       "SELECT id, name, code, outstandingSen FROM customers WHERE id = ?",
@@ -2181,7 +2184,8 @@ app.get("/customer-statement", async (c) => {
       .bind(customerId)
       .all<{ receiptNumber: string; date: string; amount: number; status: string; method: string }>(),
     c.var.DB.prepare(
-      `SELECT noteNumber, invoiceId, date, totalAmount, status FROM credit_notes
+      // One row per credited invoice (a note may credit several).
+      `SELECT noteNumber, invoiceId, date, totalAmount, status FROM ${CN_PER_INVOICE_SQL} credit_notes
         WHERE customerId = ? AND status IN ('APPROVED','POSTED')`,
     )
       .bind(customerId)
@@ -2235,7 +2239,7 @@ app.get("/customer-statement", async (c) => {
         creditSen: 0,
       });
   }
-  for (const n of cnRes.results ?? [])
+  for (const n of foldCnRowsByNote(cnRes.results ?? []))
     lines.push({
       date: n.date ?? "",
       ref: n.noteNumber,
@@ -4012,11 +4016,12 @@ app.get("/debtor-ledger", async (c) => {
   if (denied) return denied;
   const from = c.req.query("from") || "";
   const to = c.req.query("to") || "9999-12-31";
+  await ensureCnAllocations(c.var.DB);
   const [custRes, invRes, payRes, cnRes, dnRes] = await Promise.all([
     c.var.DB.prepare("SELECT id, name, code FROM customers").all<{ id: string; name: string; code: string }>(),
     c.var.DB.prepare(`SELECT id, customerId, invoiceNo, invoiceDate, totalSen, isOpening FROM invoices WHERE status NOT IN ('DRAFT','CANCELLED')`).all<{ id: string; customerId: string; invoiceNo: string; invoiceDate: string; totalSen: number; isOpening: number | null }>(),
     c.var.DB.prepare(`SELECT customerId, receiptNumber, date, amount, status FROM payment_records WHERE id NOT IN (SELECT sourceId FROM document_lifecycle WHERE sourceType = 'payment' AND state IN ('VOID','DELETED'))`).all<{ customerId: string; receiptNumber: string; date: string; amount: number; status: string }>(),
-    c.var.DB.prepare(`SELECT customerId, invoiceId, noteNumber, date, totalAmount, status FROM credit_notes WHERE status IN ('APPROVED','POSTED')`).all<{ customerId: string; invoiceId: string | null; noteNumber: string; date: string; totalAmount: number; status: string }>(),
+    c.var.DB.prepare(`SELECT customerId, invoiceId, noteNumber, date, totalAmount, status FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED')`).all<{ customerId: string; invoiceId: string | null; noteNumber: string; date: string; totalAmount: number; status: string }>(),
     c.var.DB.prepare(`SELECT customerId, invoiceId, noteNumber, date, totalAmount, status FROM debit_notes WHERE status = 'POSTED'`).all<{ customerId: string; invoiceId: string | null; noteNumber: string; date: string; totalAmount: number; status: string }>(),
   ]);
   const byParty = new Map<string, LedgerLine[]>();
@@ -4029,7 +4034,7 @@ app.get("/debtor-ledger", async (c) => {
     push(p.customerId, { date: p.date ?? "", ref: p.receiptNumber, type: "RECEIPT", debitSen: 0, creditSen: Number(p.amount) || 0 });
     if (p.status === "BOUNCED") push(p.customerId, { date: p.date ?? "", ref: p.receiptNumber, type: "BOUNCED", debitSen: Number(p.amount) || 0, creditSen: 0 });
   }
-  for (const n of cnRes.results ?? []) push(n.customerId, { date: n.date ?? "", ref: n.noteNumber, type: "CREDIT_NOTE", debitSen: 0, creditSen: Number(n.totalAmount) || 0 });
+  for (const n of foldCnRowsByNote(cnRes.results ?? [])) push(n.customerId, { date: n.date ?? "", ref: n.noteNumber, type: "CREDIT_NOTE", debitSen: 0, creditSen: Number(n.totalAmount) || 0 });
   for (const n of dnRes.results ?? []) push(n.customerId, { date: n.date ?? "", ref: n.noteNumber, type: "DEBIT_NOTE", debitSen: Number(n.totalAmount) || 0, creditSen: 0 });
 
   const obDateDl = await getOpeningDate(c.var.DB);

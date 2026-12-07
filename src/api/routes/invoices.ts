@@ -77,6 +77,7 @@ import {
 } from "../lib/do-partial-invoice";
 import type { DoDraw } from "../lib/do-partial-invoice";
 import { notDeletedSql } from "../lib/note-edit";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "../lib/cn-allocations";
 
 const app = new Hono<Env>();
 
@@ -1695,7 +1696,7 @@ app.get("/line-summary", async (c) => {
     return c.json({ success: false, error: "from and to are required (YYYY-MM-DD)." }, 400);
   }
   const db = c.var.DB;
-  await Promise.all([ensureDiscountColumn(db), ensureInvoicePoLinkColumn(db)]);
+  await Promise.all([ensureDiscountColumn(db), ensureInvoicePoLinkColumn(db), ensureCnAllocations(db)]);
   const where = ["i.orgId = ?", "i.invoiceDate >= ?", "i.invoiceDate <= ?", "i.status <> 'CANCELLED'"];
   const params: unknown[] = [getOrgId(c), from, to];
   const scope = await customerScopeSql(c, "i.customerId");
@@ -1713,7 +1714,7 @@ app.get("/line-summary", async (c) => {
               ii.specialOrderPriceSen, ii.totalHeightPriceSen,
               po.itemCategory, po.gapInches, po.divanHeightInches,
               po.legHeightInches, po.specialOrder,
-              EXISTS (SELECT 1 FROM credit_notes cn WHERE cn.invoiceId = i.id AND cn.status IN ('APPROVED','POSTED'))
+              EXISTS (SELECT 1 FROM ${CN_PER_INVOICE_SQL} cnpi WHERE cnpi.invoiceId = i.id AND cnpi.status IN ('APPROVED','POSTED'))
                 OR EXISTS (SELECT 1 FROM debit_notes dn WHERE dn.invoiceId = i.id AND dn.status = 'POSTED') AS has_notes
          FROM invoice_items ii
          JOIN invoices i ON i.id = ii.invoiceId
@@ -2211,14 +2212,16 @@ app.get("/:id", async (c) => {
   // detail read on a fresh isolate does not run the two note queries against
   // an unindexed column. Memoised, so it costs one round trip per isolate.
   await ensureInvoiceNoteIndexes(c.var.DB);
+  await ensureCnAllocations(c.var.DB);
   const [inv, lockReason, cnRes, dnRes] = await Promise.all([
     fetchInvoiceWithChildren(c.var.DB, id),
     // Lock status (payment recorded / status=PAID?) — surfaced to the
     // detail page so it can render a "credit note required" banner.
     checkInvoiceLocked(c.var.DB, id),
     c.var.DB.prepare(
+      // totalAmount = this invoice's part of a note that credits several.
       `SELECT id, noteNumber, date, reason, totalAmount, status
-         FROM credit_notes
+         FROM ${CN_PER_INVOICE_SQL} credit_notes
         WHERE invoiceId = ? AND ${notDeletedSql("credit_note", "credit_notes")}
         ORDER BY date DESC`,
     )

@@ -43,7 +43,8 @@ function makeDb() {
       return {
         args: [],
         bind(...a) { this.args = a; return this; },
-        async run() { log.push({ sql, args: this.args }); return { success: true, meta: {} }; },
+        // Self-applied DDL (e.g. credit_note_allocations) is schema, not a data write.
+        async run() { if (!/^\s*CREATE /i.test(sql)) log.push({ sql, args: this.args }); return { success: true, meta: {} }; },
         async all() { return { results: answer(sql, this.args) }; },
         async first() { return answer(sql, this.args)[0] ?? null; },
       };

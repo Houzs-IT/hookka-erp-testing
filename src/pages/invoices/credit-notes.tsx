@@ -99,7 +99,17 @@ export default function CreditNotesPage() {
     () => (invResp?.success ? invResp.data ?? [] : Array.isArray(invResp) ? invResp : []),
     [invResp]
   );
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
+  // One note may credit several invoices of the customer (owner 2026-12-07
+  // 「一张cn 可能knock off多张」): tick each invoice; with more than one,
+  // type how much comes off each — the amounts must add up to the total.
+  type AllocRow = { invoiceId: string; amountStr: string };
+  const [allocs, setAllocs] = useState<AllocRow[]>([]);
+  const selectedInvoiceId = allocs[0]?.invoiceId ?? "";
+  const setSelectedInvoiceId = (id: string) => setAllocs(id ? [{ invoiceId: id, amountStr: "" }] : []);
+  const toggleAlloc = (id: string) =>
+    setAllocs((prev) => (prev.some((a) => a.invoiceId === id) ? prev.filter((a) => a.invoiceId !== id) : [...prev, { invoiceId: id, amountStr: "" }]));
+  const setAllocAmount = (id: string, amountStr: string) =>
+    setAllocs((prev) => prev.map((a) => (a.invoiceId === id ? { ...a, amountStr } : a)));
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   // Edit / Duplicate (owner 2026-10-20 「edit, duplicate, delete 可以做， approve
   // 不需要」): the same form, filled from a note. Edit saves over the draft
@@ -117,17 +127,24 @@ export default function CreditNotesPage() {
     for (const inv of invoices) if (inv.customerId) m.set(inv.customerId, inv.customerName);
     return [...m].map(([id, name]) => ({ value: id, label: name })).sort((a, b) => a.label.localeCompare(b.label));
   }, [invoices]);
-  const keepInvoiceId = editingNote?.invoiceId ?? "";
+  const keepInvoiceIds = useMemo(
+    () => new Set(editingNote ? (editingNote.allocations?.map((a) => a.invoiceId) ?? [editingNote.invoiceId]) : []),
+    [editingNote],
+  );
   const cnInvoices = useMemo(
-    () => invoices.filter((inv) => inv.customerId === selectedCustomerId && ((inv.status !== "PAID" && inv.status !== "CANCELLED") || inv.id === keepInvoiceId)),
-    [invoices, selectedCustomerId, keepInvoiceId],
+    () => invoices.filter((inv) => inv.customerId === selectedCustomerId && ((inv.status !== "PAID" && inv.status !== "CANCELLED") || keepInvoiceIds.has(inv.id))),
+    [invoices, selectedCustomerId, keepInvoiceIds],
   );
   const [reason, setReason] = useState<CreditNote["reason"]>("RETURN");
   const [reasonDetail, setReasonDetail] = useState("");
   // The note's own date (owner 2026-11-17 「开cn 日期放5月31」): today unless
   // picked; never after today, never before the invoice (the server checks).
   const [noteDate, setNoteDate] = useState(todayYmdMY);
-  const selectedInvoiceDate = (invoices.find((inv) => inv.id === selectedInvoiceId)?.invoiceDate ?? "").slice(0, 10);
+  // The latest of the ticked invoices' dates — the note may not be dated before any of them.
+  const selectedInvoiceDate = allocs
+    .map((a) => (invoices.find((inv) => inv.id === a.invoiceId)?.invoiceDate ?? "").slice(0, 10))
+    .sort()
+    .pop() ?? "";
   // Editor rows carry a client-only `_uid` so React keys stay stable across
   // add / remove / reorder. The uid is stripped before POST in handleCreate().
   // PR 0 (2026-05-20) — field renamed from `unitPrice` to `unitPriceSen` so
@@ -232,8 +249,13 @@ export default function CreditNotesPage() {
   const fillFromNote = (cn: CreditNote) => {
     setFromReturnDraft(null);
     setSelectedCustomerId(cn.customerId);
-    pendingInvoiceId.current = cn.invoiceId;
-    setSelectedInvoiceId(cn.invoiceId);
+    if ((cn.allocations?.length ?? 0) > 1) {
+      pendingInvoiceId.current = "";
+      setAllocs(cn.allocations!.map((a) => ({ invoiceId: a.invoiceId, amountStr: (a.amountSen / 100).toFixed(2) })));
+    } else {
+      pendingInvoiceId.current = cn.invoiceId;
+      setSelectedInvoiceId(cn.invoiceId);
+    }
     setReason(cn.reason);
     setReasonDetail(cn.reasonDetail);
     setItems(cn.items.length
@@ -267,7 +289,7 @@ export default function CreditNotesPage() {
   // anything in the form changed since it opened — a dropdown pick counts
   // (review pass 2 C2-1). Cancel and ✕ still close at once.
   const [formDirty] = useFormDirty(
-    { selectedCustomerId, selectedInvoiceId, noteDate, reason, reasonDetail, items: items.map((it) => [it.description, it.quantity, it.priceStr, it.unitPriceSen]) },
+    { selectedCustomerId, allocs: allocs.map((a) => [a.invoiceId, a.amountStr]), noteDate, reason, reasonDetail, items: items.map((it) => [it.description, it.quantity, it.priceStr, it.unitPriceSen]) },
     showCreateModal,
   );
   const formGuard = useDiscardGuard({ open: showCreateModal, dirty: formDirty, onClose: closeForm, busy: creating });
@@ -290,6 +312,17 @@ export default function CreditNotesPage() {
   };
 
   const totalAmount = items.reduce((sum, item) => sum + item.quantity * item.unitPriceSen, 0);
+  // What the server will total: only lines with a description and a price.
+  const postedTotal = items
+    .filter((i) => i.description && i.unitPriceSen > 0)
+    .reduce((sum, i) => sum + i.quantity * i.unitPriceSen, 0);
+  const allocSen = (a: AllocRow) => {
+    const rm = parseMoneyInput(a.amountStr);
+    return rm !== null && rm > 0 ? Math.round(rm * 100) : 0;
+  };
+  const multiInvoice = allocs.length > 1;
+  const allocatedSen = multiInvoice ? allocs.reduce((s, a) => s + allocSen(a), 0) : postedTotal;
+  const allocOk = allocs.length === 1 || (multiInvoice && allocs.every((a) => allocSen(a) > 0) && allocatedSen === postedTotal);
 
   const handleCreate = async () => {
     if (!selectedInvoiceId || items.length === 0) return;
@@ -300,7 +333,14 @@ export default function CreditNotesPage() {
       const payloadItems = items
         .filter((i) => i.description && i.unitPriceSen > 0)
         .map((i) => ({ description: i.description, quantity: i.quantity, unitPriceSen: i.unitPriceSen }));
-      const body = { invoiceId: selectedInvoiceId, date: noteDate, reason, reasonDetail, items: payloadItems };
+      const body = {
+        invoiceId: selectedInvoiceId,
+        ...(multiInvoice ? { allocations: allocs.map((a) => ({ invoiceId: a.invoiceId, amountSen: allocSen(a) })) } : {}),
+        date: noteDate,
+        reason,
+        reasonDetail,
+        items: payloadItems,
+      };
       const data = editingNote
         ? await fetchJson(`/api/credit-notes/${encodeURIComponent(editingNote.id)}/edit`, CNMutationSchema, { method: "PUT", body })
         : await createIdem.withKey((key) =>
@@ -675,23 +715,56 @@ export default function CreditNotesPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Invoice <span className="font-normal text-gray-400">(unsettled only)</span>
+                  Invoices <span className="font-normal text-gray-400">(unsettled only — tick one or more)</span>
                 </label>
-                <select
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm disabled:bg-gray-100"
-                  value={selectedInvoiceId}
-                  onChange={(e) => setSelectedInvoiceId(e.target.value)}
-                  disabled={!selectedCustomerId}
-                >
-                  <option value="">
-                    {selectedCustomerId ? (cnInvoices.length ? "Select invoice..." : "No unsettled invoices") : "Select a customer first"}
-                  </option>
-                  {cnInvoices.map((inv) => (
-                    <option key={inv.id} value={inv.id}>
-                      {inv.invoiceNo} ({formatCurrency(inv.totalSen)})
-                    </option>
-                  ))}
-                </select>
+                {!selectedCustomerId ? (
+                  <p className="text-sm text-gray-400">Select a customer first</p>
+                ) : cnInvoices.length === 0 ? (
+                  <p className="text-sm text-gray-400">No unsettled invoices</p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto rounded-md border border-gray-300 divide-y" data-cn-invoice-picker="">
+                    {cnInvoices.map((inv) => {
+                      const row = allocs.find((a) => a.invoiceId === inv.id);
+                      const balance = Math.max(0, (Number(inv.totalSen) || 0) - (Number(inv.paidAmount) || 0));
+                      // A note from a delivery return credits that return's one invoice.
+                      const locked = !!fromReturnDraft && !row && allocs.length > 0;
+                      return (
+                        <div key={inv.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4"
+                            checked={!!row}
+                            disabled={locked}
+                            onChange={() => toggleAlloc(inv.id)}
+                            aria-label={`Credit ${inv.invoiceNo}`}
+                          />
+                          <span className="flex-1">
+                            <span className="font-medium">{inv.invoiceNo}</span>
+                            <span className="ml-2 text-gray-400">{formatDateDMY((inv.invoiceDate ?? "").slice(0, 10))}</span>
+                            <span className="ml-2 text-gray-500">Balance {formatCurrency(balance)}</span>
+                          </span>
+                          {row && multiInvoice ? (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              data-cn-alloc-amount=""
+                              className="w-28 border border-gray-300 rounded-md px-2 py-1 text-sm text-right"
+                              placeholder="0.00"
+                              value={row.amountStr}
+                              onChange={(e) => setAllocAmount(inv.id, e.target.value)}
+                            />
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {multiInvoice ? (
+                  <p className={`mt-1 text-[12px] ${allocOk ? "text-gray-500" : "text-[#B42318]"}`} data-cn-alloc-sum="">
+                    Split across {allocs.length} invoices: {formatCurrency(allocatedSen)} of {formatCurrency(postedTotal)}
+                    {allocOk ? "" : " — the amounts must add up to the credit note total."}
+                  </p>
+                ) : null}
               </div>
 
               {/* Date */}
@@ -807,7 +880,7 @@ export default function CreditNotesPage() {
               <Button variant="ghost" onClick={closeForm}>Cancel</Button>
               <Button
                 onClick={handleCreate}
-                disabled={creating || !selectedInvoiceId || !noteDate || (!!selectedInvoiceDate && noteDate < selectedInvoiceDate) || items.every((i) => !i.description)}
+                disabled={creating || !selectedInvoiceId || !allocOk || !noteDate || (!!selectedInvoiceDate && noteDate < selectedInvoiceDate) || items.every((i) => !i.description)}
               >
                 {editingNote ? (creating ? "Saving..." : "Save Changes") : creating ? "Creating..." : "Create Credit Note"}
               </Button>

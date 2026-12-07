@@ -33,6 +33,8 @@ function fakeDb(answers) {
       const st = {
         sql, args: [],
         bind(...a) { st.args = a; return st; },
+        // Self-applied DDL (credit_note_allocations, 2026-12-07) runs and is not logged.
+        async run() { return { success: true }; },
         async all() {
           calls.push({ sql, args: st.args });
           const hit = answers.find(([re]) => re.test(sql));
@@ -72,8 +74,10 @@ test("notes after the date: a credit note goes back on (+), a debit note comes o
   ]);
   const m = await notesAfter(db, "2026-09-30");
   assert.deepEqual([...m], [["i-1", 15000], ["i-2", -700]]);
-  assert.match(db.calls[0].sql, /status IN \('APPROVED','POSTED'\) AND date > \?/);
-  assert.match(db.calls[1].sql, /status = 'POSTED' AND date > \?/);
+  const notes = db.calls.filter((c) => /_notes/.test(c.sql));
+  // One row per invoice a credit note credits (CN_PER_INVOICE_SQL, 2026-12-07).
+  assert.match(notes[0].sql, /credit_note_allocations[\s\S]*status IN \('APPROVED','POSTED'\) AND date > \?/);
+  assert.match(notes[1].sql, /status = 'POSTED' AND date > \?/);
 });
 
 test("supplier payments after the date: the booked amount per bill (a credit-note knock-off books with no bank amount)", async () => {

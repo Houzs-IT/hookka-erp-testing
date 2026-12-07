@@ -45,7 +45,8 @@ test("refused: before the invoice, in the future, not a real date", () => {
 
 test("create and edit both use the rule; edit keeps the draft's date when none is sent", () => {
   const src = read("src/api/routes/credit-notes.ts");
-  assert.match(src, /resolveNoteDate\(body\.date, invoice\.invoiceDate \?\? invoice\.invoice_date, todayYmdMY\(\), "Credit note"\)/);
+  // On or after the latest of the invoices it credits (one note, several invoices — 2026-12-07).
+  assert.match(src, /resolveNoteDate\(body\.date, latestInvDate, todayYmdMY\(\), "Credit note"\)/);
   assert.match(src, /body\.date === undefined \? existing\.date : body\.date/);
   assert.match(src, /items = \?, date = \?\s+WHERE id = \? AND orgId = \? AND status = 'DRAFT'/);
   assert.doesNotMatch(src, /const date = todayYmdMY\(\);/, "the create route no longer forces today");
@@ -56,7 +57,7 @@ test("the form has the picker, sends it, and blocks a date before the invoice", 
   assert.match(page, /type="date"\s+data-cn-date=""/);
   assert.match(page, /min=\{selectedInvoiceDate \|\| undefined\}/);
   assert.match(page, /max=\{todayYmdMY\(\)\}/);
-  assert.match(page, /const body = \{ invoiceId: selectedInvoiceId, date: noteDate,/);
+  assert.match(page, /const body = \{\n\s+invoiceId: selectedInvoiceId,\n[^\n]*allocations[^\n]*\n\s+date: noteDate,/);
   assert.match(page, /noteDate < selectedInvoiceDate\) \|\| items\.every/);
   // Edit opens on the note's date; Duplicate and New start on today.
   assert.match(page, /openEdit = \(cn: CreditNote\) => \{[^}]*setNoteDate\(\(cn\.date/);
