@@ -26,6 +26,7 @@
 // ADDITIVE: imported only by files under src/pages/m/. No backend changes.
 // ===========================================================================
 import { type FormSpec, type FormValues, type SelectOption } from "./form-types";
+import { soItemsLocked } from "@/api/lib/so-production-fields";
 import { formLineFromServer, itemFromFormLine, soEditBlockers, soEditItemsBody, soExpectedUpdatedAt, type SoEditHeader } from "../lib/so-edit";
 import { mutateJson, refreshList, refreshOne, newIdOf } from "./mutate";
 import { todayYmdMY } from "@/lib/utils";
@@ -290,11 +291,13 @@ export function editSalesOrderSpec(doc: Record<string, unknown>, id: string): Fo
   // Every stored line field rides through this form (`__src`) and comes back on save: the server replaces ALL
   // of an order's lines, so a form that only knew a few of them used to erase the rest (lib/so-edit.ts).
   const items = arr(doc.items).map((it) => formLineFromServer(it));
+  // HK-0207: a confirmed order's items are locked, so the form shows and sends none.
+  const itemsLocked = soItemsLocked(doc.status, doc.isServiceOrder);
   return {
     title: "Edit Sales Order",
     submitLabel: "Save",
     fields: SO_FIELDS,
-    lineItems: SO_LINE,
+    lineItems: itemsLocked ? undefined : SO_LINE,
     initial: {
       customerId: s(doc.customerId),
       customerPOId: s(doc.customerPOId) || s(doc.customerPO),
@@ -307,6 +310,7 @@ export function editSalesOrderSpec(doc: Record<string, unknown>, id: string): Fo
       items,
     },
     validate: (v) => {
+      if (itemsLocked) return s(v.customerId) ? null : "Choose the customer.";
       const lines = arr(v.items).map((l, i) => itemFromFormLine(l, i));
       return soEditBlockers({ customerId: s(v.customerId) } as SoEditHeader, lines)[0] ?? null;
     },
@@ -320,7 +324,7 @@ export function editSalesOrderSpec(doc: Record<string, unknown>, id: string): Fo
         customerDeliveryDate: s(v.customerDeliveryDate),
         hookkaExpectedDD: s(v.hookkaExpectedDD),
         notes: s(v.notes),
-        items: soEditItemsBody(arr(v.items).map((l, i) => itemFromFormLine(l, i))),
+        ...(itemsLocked ? {} : { items: soEditItemsBody(arr(v.items).map((l, i) => itemFromFormLine(l, i))) }),
         // Refused (409) if someone else saved this order after it was opened (BUG-2026-12-01-645).
         ...(soExpectedUpdatedAt(doc) ? { expectedUpdatedAt: soExpectedUpdatedAt(doc) } : {}),
       };
