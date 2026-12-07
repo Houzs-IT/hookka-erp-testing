@@ -16,6 +16,7 @@ import { employedDuring } from "../../lib/employment";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { runSelfApply, memoizeSelfApply, selfApplyForRead } from "../lib/self-apply";
+import { countedRmMonths, rmStockKeys } from "../../lib/rm-closed-month";
 import { ensurePiReceivedDate, parsePurchaseBasis, purchaseDateFor, receivedDocDate } from "../lib/pi-received-date";
 import { roundUnitPriceSen } from "../../lib/unit-price";
 import type { Env } from "../worker";
@@ -8676,6 +8677,13 @@ function materialWindow(data: MaterialCostData, startYm: string | null, endYm: s
     if (data.seedYm && ym === data.seedYm) return data.seedByGroup.get(g) ?? 0;
     return 0;
   };
+  // A month not counted yet (owner 2026-12-07): opening and closing come from
+  // the last counted month at or before each end; a window with no counted
+  // month shows neither, so its raw materials are its purchases
+  // (src/lib/rm-closed-month.ts).
+  const rmKeys = noAuto
+    ? rmStockKeys(countedRmMonths(data.stockTakeByGroupYm, data.seedYm), prevKey, endKey)
+    : null;
   const rmGroups = data.groups.map((g) => {
     const gm = data.groupCum.get(g);
     const end = gm?.get(endKey) ?? ZERO;
@@ -8697,10 +8705,10 @@ function materialWindow(data: MaterialCostData, startYm: string | null, endYm: s
     // no stock-take keep the FIFO/BOM closing exactly as before. CONSUMED rebalances.
     const st = data.stockTakeByGroupYm.get(g);
     const openingSen = noAuto
-      ? importedVal(g, prevKey)
+      ? importedVal(g, rmKeys?.openKey ?? null)
       : (prevKey && st?.has(prevKey)) ? (st.get(prevKey) as number) : w.openingSen;
     const closingSen = noAuto
-      ? importedVal(g, endKey)
+      ? importedVal(g, rmKeys?.closeKey ?? null)
       : st?.has(endKey) ? (st.get(endKey) as number) : w.closingSen;
     const consumedSen = openingSen + purchaseSen - closingSen;
     return { itemGroup: g, openingSen, purchaseSen, closingSen, consumedSen };
