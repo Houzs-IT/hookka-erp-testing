@@ -350,6 +350,11 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 One credit note can knock off several invoices (owner 2026-12-07 「一张cn 可能knock off多张」, feat/cn-multi-invoice)
+- CN form: pick the customer, tick one or more unsettled invoices; with more than one, type the amount off each (must add up to the note total, each ≤ the invoice's uncollected balance, one customer). One note number.
+- Stored in `credit_note_allocations` (self-applied); a single-invoice note is stored exactly as before. Issue / unpost cascade each invoice. Per-invoice readers (invoice lock, linked notes, print extras, aging, aging-as-at, statement / debtor-ledger note sums, sales-line has_notes) read `CN_PER_INVOICE_SQL`; statement / ledger lines still show the note once.
+- Tests: tests/cn-multi-invoice.test.mjs.
+
 ## 🔵 Finance can change a sales invoice's date; a re-issue keeps the first date (owner 2026-12-07 「照建议做」, fix/invoice-date-edit)
 - Invoice detail: "Change" on Invoice Date for an unpaid, un-noted, not e-invoiced, not cancelled invoice (`PUT /api/invoices/:id/invoice-date`, invoices:update, both dates in an open year, due date = end of next month, audited `set-invoice-date`). Reports move with it (they date invoice legs by invoice_date).
 - Re-issue after cancel (DO auto-invoice and manual DO invoice) takes the earliest cancelled invoice's date for that DO instead of the re-dispatch day / today. Bug: docs/bugs/BUG-2026-12-07-794.md.

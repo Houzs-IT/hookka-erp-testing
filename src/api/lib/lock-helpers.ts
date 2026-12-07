@@ -1,3 +1,4 @@
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 // ---------------------------------------------------------------------------
 // Cascade lock helpers — prevent upstream document edits when a downstream
 // document already exists.
@@ -218,9 +219,11 @@ export async function issuedNotesOnInvoice(
   invoiceId: string,
 ): Promise<string[]> {
   type R = { noteNumber?: string | null; note_number?: string | null };
+  // A note may credit several invoices (credit_note_allocations, 2026-12-07).
+  await ensureCnAllocations(db);
   const [cn, dn] = await Promise.all([
     db
-      .prepare("SELECT noteNumber FROM credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')")
+      .prepare(`SELECT noteNumber FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')`)
       .bind(invoiceId)
       .all<R>(),
     db

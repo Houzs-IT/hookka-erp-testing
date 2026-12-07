@@ -120,7 +120,8 @@ test("DO detail aliases the snake_case return columns it selects", () => {
 // ---------------------------------------------------------------------------
 test("invoice detail returns linkedCreditNotes from credit_notes.invoiceId", () => {
   assert.match(INV_GET, /linkedCreditNotes:/);
-  assert.match(INV_GET, /FROM credit_notes\s+WHERE invoiceId = \?/);
+  // One row per invoice a note credits (CN_PER_INVOICE_SQL, 2026-12-07).
+  assert.match(INV_GET, /FROM (\$\{CN_PER_INVOICE_SQL\} )?credit_notes\s+WHERE invoiceId = \?/);
 });
 
 test("invoice detail returns linkedDebitNotes from debit_notes.invoiceId", () => {

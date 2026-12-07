@@ -14,6 +14,7 @@
 // allocations, and every purchase invoice's equals its supplier_payments rows.
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 
 type Db = Env["Variables"]["DB"];
 
@@ -68,8 +69,9 @@ export async function receiptsAfter(db: Db, asOf: string): Promise<Map<string, n
  *  added to it (−). The same issue rules as the note cascades. */
 export async function notesAfter(db: Db, asOf: string): Promise<Map<string, number>> {
   const out = new Map<string, number>();
+  await ensureCnAllocations(db as unknown as Parameters<typeof ensureCnAllocations>[0]);
   const [cn, dn] = await Promise.all([
-    db.prepare("SELECT invoiceId, totalAmount FROM credit_notes WHERE status IN ('APPROVED','POSTED') AND date > ?")
+    db.prepare(`SELECT invoiceId, totalAmount FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED') AND date > ?`)
       .bind(asOf).all<Record<string, unknown>>(),
     db.prepare("SELECT invoiceId, totalAmount FROM debit_notes WHERE status = 'POSTED' AND date > ?")
       .bind(asOf).all<Record<string, unknown>>(),

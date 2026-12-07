@@ -35,6 +35,8 @@ import {
 } from "../lib/note-edit";
 import { priceReturnLines, type InvoiceLineOfReturn, type InvoiceOfReturn, type ReturnLine } from "../../lib/cn-from-return";
 import { todayYmdMY } from "../../lib/utils";
+import { cnInvoiceLabel, parseCnAllocations, planCnAllocations, type CnAllocInput, type CnAllocInvoice, type CnPart } from "../../lib/cn-allocation-plan";
+import { cnAllocationStatements, ensureCnAllocations, loadCnParts, loadCnPartsByNote } from "../lib/cn-allocations";
 
 const app = new Hono<Env>();
 
@@ -98,8 +100,15 @@ function parseItems(raw: string | null): CNItem[] {
   }
 }
 
-function rowToCreditNote(row: CreditNoteRow) {
+function rowToCreditNote(row: CreditNoteRow, parts?: CnPart[]) {
   return {
+    // The invoices this note credits and how much on each (owner 2026-12-07);
+    // one entry for a single-invoice note.
+    allocations: parts && parts.length
+      ? parts
+      : row.invoiceId
+        ? [{ invoiceId: row.invoiceId, invoiceNo: row.invoiceNumber ?? "", amountSen: Number(row.totalAmount) || 0 }]
+        : [],
     id: row.id,
     noteNumber: row.noteNumber,
     invoiceId: row.invoiceId ?? "",
@@ -128,14 +137,8 @@ function isIssuedStatus(status: string | null | undefined): boolean {
   return status === "APPROVED" || status === "POSTED";
 }
 
-// A note only moves an issued invoice. On a DRAFT the cut would land twice:
-// once now, and again when the draft is posted at its already-reduced total.
-// A CANCELLED invoice has nothing left to credit. (owner 2026-10-17)
-function noteInvoiceBlock(invoiceNo: string, status: string | null | undefined): string | null {
-  if (status === "DRAFT") return `Invoice ${invoiceNo} is still a draft — post the invoice first.`;
-  if (status === "CANCELLED") return `Invoice ${invoiceNo} is cancelled.`;
-  return null;
-}
+// A note only moves an issued invoice (owner 2026-10-17): the draft /
+// cancelled check lives in planCnAllocations (checkIssued), per invoice.
 
 // Compose the statements that apply a CN's amount against the linked
 // invoice:
@@ -189,6 +192,36 @@ async function buildInvoiceCascadeForCN(
   ];
 }
 
+/** The invoices a set of allocations names, in the shape the planner checks. */
+async function loadAllocInvoices(db: D1Database, ids: readonly string[], orgId?: string): Promise<Map<string, CnAllocInvoice & Record<string, unknown>>> {
+  const out = new Map<string, CnAllocInvoice & Record<string, unknown>>();
+  const uniq = [...new Set(ids.filter(Boolean))];
+  if (!uniq.length) return out;
+  const rows =
+    (
+      await db
+        .prepare(
+          `SELECT id, invoiceNo, customerId, customerName, customerState,
+                  customerAddress, attention, customerPhone, totalSen, paidAmount, status, invoiceDate, orgId
+             FROM invoices WHERE id IN (${uniq.map(() => "?").join(",")})${orgId ? " AND orgId = ?" : ""}`,
+        )
+        .bind(...uniq, ...(orgId ? [orgId] : []))
+        .all<Record<string, unknown>>()
+    ).results ?? [];
+  for (const r of rows) {
+    out.set(String(r.id), {
+      ...r,
+      id: String(r.id),
+      invoiceNo: String(r.invoiceNo ?? r.invoice_no ?? ""),
+      customerId: String(r.customerId ?? r.customer_id ?? ""),
+      status: String(r.status ?? ""),
+      totalSen: Number(r.totalSen ?? r.total_sen) || 0,
+      paidAmount: Number(r.paidAmount ?? r.paid_amount) || 0,
+    });
+  }
+  return out;
+}
+
 async function nextCNNo(db: D1Database): Promise<string> {
   // CN-YYMM-NNN sequential. Bug fix 2026-04-28: previous Math.random()*900+100
   // collision-prone and not monotonic. Pulls max-existing-suffix+1 in the
@@ -209,7 +242,9 @@ app.get("/", async (c) => {
   )
     .bind(orgId)
     .all<CreditNoteRow>();
-  const data = (res.results ?? []).map(rowToCreditNote);
+  const rows = res.results ?? [];
+  const partsByNote = await loadCnPartsByNote(c.var.DB, rows.map((r) => r.id));
+  const data = rows.map((r) => rowToCreditNote(r, partsByNote.get(r.id)));
   return c.json({ success: true, data, total: data.length });
 });
 
@@ -321,7 +356,13 @@ app.post("/", idempotent(), async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
-    const { invoiceId, reason, reasonDetail, items } = body;
+    const { reason, reasonDetail, items } = body;
+    // One note may credit several invoices of one customer (owner
+    // 2026-12-07): `allocations` [{ invoiceId, amountSen }]. Without it the
+    // note credits `invoiceId` for its whole total, as before.
+    const allocReq = parseCnAllocations(body.allocations);
+    if (allocReq && "error" in allocReq) return c.json({ success: false, error: allocReq.error }, 400);
+    const invoiceId: string = allocReq?.length ? allocReq[0].invoiceId : String(body.invoiceId ?? "");
     // A note raised from a delivery return (2026-10-17): one note per return.
     const deliveryReturnId = typeof body.deliveryReturnId === "string" ? body.deliveryReturnId.trim() : "";
     await ensureCreditNoteReturnColumn(c.var.DB);
@@ -341,31 +382,22 @@ app.post("/", idempotent(), async (c) => {
         400,
       );
     }
-    // PR 5 (2026-05-20) — also pull the customer-block fields from the
-    // invoice so the CN can snapshot them. Migration 0119 added these
-    // columns to the invoices table; from this PR forward they're
-    // populated at invoice-create time.
-    const invoice = await c.var.DB.prepare(
-      `SELECT id, invoiceNo, customerId, customerName, customerState,
-              customerAddress, attention, customerPhone, totalSen, paidAmount, status, invoiceDate
-         FROM invoices WHERE id = ?`,
-    )
-      .bind(invoiceId)
-      .first<{
-        id: string;
-        invoiceNo: string;
-        invoiceDate?: string | null;
-        invoice_date?: string | null;
-        customerId: string;
-        customerName: string;
-        customerState: string | null;
-        customerAddress: string | null;
-        attention: string | null;
-        customerPhone: string | null;
-        totalSen: number;
-        paidAmount: number;
-        status: string;
-      }>();
+    // The customer block is snapshotted from the (first) invoice (PR 5).
+    const allocInvoices = await loadAllocInvoices(
+      c.var.DB,
+      allocReq?.length ? allocReq.map((a) => a.invoiceId) : [invoiceId],
+    );
+    const invoice = allocInvoices.get(invoiceId) as
+      | (CnAllocInvoice & {
+          invoiceDate?: string | null;
+          invoice_date?: string | null;
+          customerName: string;
+          customerState: string | null;
+          customerAddress: string | null;
+          attention: string | null;
+          customerPhone: string | null;
+        })
+      | undefined;
     if (!invoice) {
       return c.json({ success: false, error: "Invoice not found" }, 404);
     }
@@ -425,7 +457,11 @@ app.post("/", idempotent(), async (c) => {
     const id = genId();
     const noteNumber = await nextCNNo(c.var.DB);
     // The note's own date (owner 2026-11-17): blank = today.
-    const dated = resolveNoteDate(body.date, invoice.invoiceDate ?? invoice.invoice_date, todayYmdMY(), "Credit note");
+    const latestInvDate = [...allocInvoices.values()]
+      .map((v) => String(v.invoiceDate ?? v.invoice_date ?? "").slice(0, 10))
+      .sort()
+      .pop() ?? (invoice.invoiceDate ?? invoice.invoice_date);
+    const dated = resolveNoteDate(body.date, latestInvDate, todayYmdMY(), "Credit note");
     if ("error" in dated) return c.json({ success: false, error: dated.error }, 400);
     const date = dated.date;
     const now = new Date().toISOString();
@@ -442,30 +478,22 @@ app.post("/", idempotent(), async (c) => {
       isIssuedStatus(requestedStatus) && typeof body.approvedBy === "string"
         ? body.approvedBy
         : null;
-    if (isIssuedStatus(requestedStatus)) {
-      const block = noteInvoiceBlock(invoice.invoiceNo, invoice.status);
-      if (block) return c.json({ success: false, error: block }, 409);
+    // Each invoice: issued (when the note is), and its part within what is
+    // still uncollected on it — an oversized part would floor the invoice at
+    // 0 yet strip the FULL amount off customer A/R (Phase 1, 2026-06).
+    const allocs: CnAllocInput[] = allocReq?.length ? allocReq : [{ invoiceId, amountSen: totalAmount }];
+    const plan = planCnAllocations(allocs, [...allocInvoices.values()], totalAmount, {
+      checkIssued: isIssuedStatus(requestedStatus),
+    });
+    if ("error" in plan) {
+      const status = /draft|cancelled/.test(plan.error) ? 409 : 400;
+      return c.json({ success: false, error: plan.error }, status);
     }
-
-    // Phase 1 (2026-06) — a CN must not exceed what is still uncollected on
-    // the linked invoice. Without this cap, an oversized CN floors the
-    // invoice at 0 but still decrements customer A/R by the FULL amount,
-    // driving outstandingSen negative and splitting the control account
-    // from the subledger. Validated at creation for ANY status (a DRAFT CN
-    // that could never be issued is a data-entry error worth failing fast).
-    const uncollectedSen = Math.max(
-      0,
-      (Number(invoice.totalSen) || 0) - (Number(invoice.paidAmount) || 0),
-    );
-    if (totalAmount > uncollectedSen) {
-      return c.json(
-        {
-          success: false,
-          error: `Credit note amount (${totalAmount} sen) exceeds the invoice's uncollected balance (${uncollectedSen} sen) on ${invoice.invoiceNo}. Reduce the CN amount or issue a refund instead.`,
-        },
-        400,
-      );
+    const parts = plan.parts;
+    if (deliveryReturnId && parts.length > 1) {
+      return c.json({ success: false, error: "A credit note from a delivery return credits that return's one invoice." }, 400);
     }
+    if (parts.length > 1) await ensureCnAllocations(c.var.DB);
 
     const statements: D1PreparedStatement[] = [
       c.var.DB.prepare(
@@ -479,7 +507,7 @@ app.post("/", idempotent(), async (c) => {
         id,
         noteNumber,
         invoice.id,
-        invoice.invoiceNo,
+        cnInvoiceLabel(parts),
         invoice.customerId,
         invoice.customerName,
         invoice.customerState,
@@ -496,6 +524,7 @@ app.post("/", idempotent(), async (c) => {
         deliveryReturnId || null,
       ),
     ];
+    if (parts.length > 1) statements.push(...cnAllocationStatements(c.var.DB, id, parts, getOrgId(c), now));
     // The return points back at its note, so its page shows "Credit note".
     if (deliveryReturnId) {
       statements.push(
@@ -513,13 +542,9 @@ app.post("/", idempotent(), async (c) => {
           `UPDATE customers SET outstandingSen = GREATEST(0, outstandingSen - ?) WHERE id = ?`,
         ).bind(totalAmount, invoice.customerId),
       );
-      const invStmts = await buildInvoiceCascadeForCN(
-        c.var.DB,
-        invoice.id,
-        totalAmount,
-        now,
-      );
-      statements.push(...invStmts);
+      for (const p of parts) {
+        statements.push(...(await buildInvoiceCascadeForCN(c.var.DB, p.invoiceId, p.amountSen, now)));
+      }
 
       // Phase 1 (2026-06) — GL legs land in the SAME batch as the cascade:
       // DR 510/520 (+ DR 350 tax) / CR debtor control. A build failure
@@ -586,7 +611,7 @@ app.post("/", idempotent(), async (c) => {
       action: "create",
       after: rowToCreditNote(created),
     });
-    return c.json({ success: true, data: rowToCreditNote(created) }, 201);
+    return c.json({ success: true, data: rowToCreditNote(created, parts) }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
@@ -605,7 +630,7 @@ app.get("/:id", async (c) => {
   if (!row || (await noteIsDeleted(c.var.DB, getOrgId(c), "credit_note", id))) {
     return c.json({ success: false, error: "Credit note not found" }, 404);
   }
-  return c.json({ success: true, data: rowToCreditNote(row) });
+  return c.json({ success: true, data: rowToCreditNote(row, await loadCnParts(c.var.DB, row)) });
 });
 
 // PUT /api/credit-notes/:id — update status / approvedBy.
@@ -681,28 +706,20 @@ app.put("/:id", async (c) => {
       // an oversized CN floors the invoice at 0 but still strips the FULL
       // amount off customer A/R → negative outstanding + control-account
       // drift.
-      if (existing.invoiceId) {
-        const inv = await c.var.DB.prepare(
-          "SELECT invoiceNo, totalSen, paidAmount, status FROM invoices WHERE id = ?",
-        )
-          .bind(existing.invoiceId)
-          .first<{ invoiceNo: string; totalSen: number; paidAmount: number; status: string }>();
-        const block = inv ? noteInvoiceBlock(inv.invoiceNo, inv.status) : null;
-        if (block) return c.json({ success: false, error: block }, 409);
-        if (inv) {
-          const uncollectedSen = Math.max(
-            0,
-            (Number(inv.totalSen) || 0) - (Number(inv.paidAmount) || 0),
-          );
-          if (existing.totalAmount > uncollectedSen) {
-            return c.json(
-              {
-                success: false,
-                error: `Credit note amount (${existing.totalAmount} sen) exceeds the invoice's uncollected balance (${uncollectedSen} sen) on ${inv.invoiceNo}. Reduce the CN amount or issue a refund instead.`,
-              },
-              400,
-            );
-          }
+      const parts = await loadCnParts(c.var.DB, existing);
+      if (parts.length) {
+        const invs = await loadAllocInvoices(c.var.DB, parts.map((p) => p.invoiceId));
+        // A vanished invoice is skipped, as before (the cascade finds nothing).
+        const present = parts.filter((p) => invs.has(p.invoiceId));
+        const plan = planCnAllocations(
+          present.map((p) => ({ invoiceId: p.invoiceId, amountSen: p.amountSen })),
+          [...invs.values()],
+          present.reduce((n, p) => n + p.amountSen, 0),
+          { checkIssued: true },
+        );
+        if (present.length && "error" in plan) {
+          const status = /draft|cancelled/.test(plan.error) ? 409 : 400;
+          return c.json({ success: false, error: plan.error }, status);
         }
       }
 
@@ -716,15 +733,11 @@ app.put("/:id", async (c) => {
       // re-evaluate its status (PAID / PARTIAL_PAID) so aging math stays
       // correct. `buildInvoiceCascadeForCN` floors the invoice totals at 0
       // and preserves paidAmount (never over-credits).
-      if (existing.invoiceId) {
+      {
         const now = new Date().toISOString();
-        const invStmts = await buildInvoiceCascadeForCN(
-          c.var.DB,
-          existing.invoiceId,
-          existing.totalAmount,
-          now,
-        );
-        statements.push(...invStmts);
+        for (const p of parts) {
+          statements.push(...(await buildInvoiceCascadeForCN(c.var.DB, p.invoiceId, p.amountSen, now)));
+        }
       }
 
       // Phase 1 (2026-06) — GL legs in the SAME batch as the cascade.
@@ -791,7 +804,7 @@ app.put("/:id", async (c) => {
       before: rowToCreditNote(existing),
       after: rowToCreditNote(updated),
     });
-    return c.json({ success: true, data: rowToCreditNote(updated) });
+    return c.json({ success: true, data: rowToCreditNote(updated, await loadCnParts(c.var.DB, updated)) });
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
   }
@@ -834,11 +847,13 @@ app.post("/:id/unpost", async (c) => {
         "UPDATE customers SET outstandingSen = outstandingSen + ? WHERE id = ?",
       ).bind(amount, existing.customerId),
     );
-    if (existing.invoiceId) {
+    // Every invoice the note credited gets its part back (owner 2026-12-07).
+    const nowIso = new Date().toISOString();
+    for (const p of await loadCnParts(c.var.DB, existing)) {
       const inv = await c.var.DB.prepare(
         "SELECT invoiceNo, totalSen, subtotalSen, paidAmount, status FROM invoices WHERE id = ?",
       )
-        .bind(existing.invoiceId)
+        .bind(p.invoiceId)
         .first<{ invoiceNo: string; totalSen: number; subtotalSen: number; paidAmount: number; status: string }>();
       if (inv?.status === "CANCELLED") {
         return c.json(
@@ -847,13 +862,13 @@ app.post("/:id/unpost", async (c) => {
         );
       }
       if (inv) {
-        const next = invoiceAfterNoteReversal(inv, "credit_note", amount);
+        const next = invoiceAfterNoteReversal(inv, "credit_note", p.amountSen);
         statements.push(
           c.var.DB.prepare(
             `UPDATE invoices
                 SET totalSen = ?, subtotalSen = ?, status = ?, updated_at = ?
               WHERE id = ?`,
-          ).bind(next.totalSen, next.subtotalSen, next.status, new Date().toISOString(), existing.invoiceId),
+          ).bind(next.totalSen, next.subtotalSen, next.status, nowIso, p.invoiceId),
         );
       }
     }
@@ -928,7 +943,11 @@ app.put("/:id/edit", async (c) => {
   if (notDraft) return c.json({ success: false, error: notDraft }, 409);
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return c.json({ success: false, error: "Invalid request body" }, 400);
-  const invoiceId = typeof body.invoiceId === "string" ? body.invoiceId.trim() : "";
+  const allocReq = parseCnAllocations(body.allocations);
+  if (allocReq && "error" in allocReq) return c.json({ success: false, error: allocReq.error }, 400);
+  const invoiceId = allocReq?.length
+    ? allocReq[0].invoiceId
+    : typeof body.invoiceId === "string" ? body.invoiceId.trim() : "";
   const reason = typeof body.reason === "string" ? body.reason : "";
   if (!invoiceId || !reason) {
     return c.json({ success: false, error: "invoiceId, reason, and items are required" }, 400);
@@ -938,38 +957,37 @@ app.put("/:id/edit", async (c) => {
   }
   const parsed = parseNoteItems(body.items, "Credit note");
   if ("error" in parsed) return c.json({ success: false, error: parsed.error }, 400);
-  const invoice = await db
-    .prepare(
-      `SELECT id, invoiceNo, customerId, customerName, customerState,
-              customerAddress, attention, customerPhone, totalSen, paidAmount, invoiceDate
-         FROM invoices WHERE id = ? AND orgId = ?`,
-    )
-    .bind(invoiceId, orgId)
-    .first<{
-      id: string; invoiceNo: string; customerId: string; customerName: string;
-      invoiceDate?: string | null; invoice_date?: string | null;
-      customerState: string | null; customerAddress: string | null; attention: string | null; customerPhone: string | null;
-      totalSen: number; paidAmount: number;
-    }>();
+  // Scoped to the organisation (FROM invoices WHERE id IN (…) AND orgId = ?).
+  const allocInvoices = await loadAllocInvoices(db, allocReq?.length ? allocReq.map((a) => a.invoiceId) : [invoiceId], orgId);
+  const invoice = allocInvoices.get(invoiceId) as
+    | (CnAllocInvoice & {
+        invoiceDate?: string | null; invoice_date?: string | null; customerName: string;
+        customerState: string | null; customerAddress: string | null; attention: string | null; customerPhone: string | null;
+      })
+    | undefined;
   if (!invoice) return c.json({ success: false, error: "Invoice not found" }, 404);
-  // The date: sent = checked as on create; not sent = the draft keeps its own.
+  // The date: sent = checked as on create (on or after every invoice); not
+  // sent = the draft keeps its own.
+  const latestInvDate = [...allocInvoices.values()]
+    .map((v) => String(v.invoiceDate ?? v.invoice_date ?? "").slice(0, 10))
+    .sort()
+    .pop() ?? (invoice.invoiceDate ?? invoice.invoice_date);
   const dated = resolveNoteDate(
     body.date === undefined ? existing.date : body.date,
-    invoice.invoiceDate ?? invoice.invoice_date,
+    latestInvDate,
     todayYmdMY(),
     "Credit note",
   );
   if ("error" in dated) return c.json({ success: false, error: dated.error }, 400);
-  const uncollectedSen = Math.max(0, (Number(invoice.totalSen) || 0) - (Number(invoice.paidAmount) || 0));
-  if (parsed.totalSen > uncollectedSen) {
-    return c.json(
-      {
-        success: false,
-        error: `Credit note amount (${parsed.totalSen} sen) exceeds the invoice's uncollected balance (${uncollectedSen} sen) on ${invoice.invoiceNo}. Reduce the CN amount or issue a refund instead.`,
-      },
-      400,
-    );
-  }
+  const plan = planCnAllocations(
+    allocReq?.length ? allocReq : [{ invoiceId, amountSen: parsed.totalSen }],
+    [...allocInvoices.values()],
+    parsed.totalSen,
+    { checkIssued: false },
+  );
+  if ("error" in plan) return c.json({ success: false, error: plan.error }, 400);
+  await ensureCnAllocations(db);
+  await db.batch(cnAllocationStatements(db, id, plan.parts, orgId, new Date().toISOString()));
   await db
     .prepare(
       `UPDATE credit_notes
@@ -979,7 +997,7 @@ app.put("/:id/edit", async (c) => {
         WHERE id = ? AND orgId = ? AND status = 'DRAFT'`,
     )
     .bind(
-      invoice.id, invoice.invoiceNo, invoice.customerId, invoice.customerName, invoice.customerState,
+      invoice.id, cnInvoiceLabel(plan.parts), invoice.customerId, invoice.customerName, invoice.customerState,
       invoice.customerAddress, invoice.attention, invoice.customerPhone,
       reason, typeof body.reasonDetail === "string" ? body.reasonDetail : "", parsed.totalSen, JSON.stringify(parsed.items), dated.date,
       id, orgId,
@@ -995,9 +1013,9 @@ app.put("/:id/edit", async (c) => {
     resourceId: id,
     action: "update",
     before: rowToCreditNote(existing),
-    after: rowToCreditNote(updated),
+    after: rowToCreditNote(updated, plan.parts),
   });
-  return c.json({ success: true, data: rowToCreditNote(updated) });
+  return c.json({ success: true, data: rowToCreditNote(updated, plan.parts) });
 });
 
 // DELETE /api/credit-notes/:id — delete a draft (owner 2026-10-20). It is
