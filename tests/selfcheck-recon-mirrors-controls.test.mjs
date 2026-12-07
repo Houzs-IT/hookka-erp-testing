@@ -110,7 +110,7 @@ test("the reconciliations copy the control cards' advance rules", () => {
   assert.match(recon, /if \(r\.method === "TF_REPAYMENT"\) continue;/);
   assert.match(recon, /if \(all\.length > 0 && all\.every\(\(r\) => r\.method === "TF_REPAYMENT"\)\) \{/);
   // Debtor: both take amount − Σ allocations, positive only, receipts with a customer.
-  const custAdv = slice(api, "async function loadUnappliedCustomerAdvancesUntimed(", "\n}\n");
+  const custAdv = slice(readFileSync("src/api/lib/customer-advances.ts", "utf8"), "async function loadUnappliedCustomerAdvancesUntimed(", "\n}\n");
   assert.match(custAdv, /const sen = Math\.round\(Number\(r\.amount\) \|\| 0\) - allocated;\n\s+if \(sen <= 0\) continue;/);
   assert.match(custAdv, /if \(!custId\) continue;/);
   const arRecon = slice(api, 'app.get("/ar-reconciliation"', "const report = buildApReconciliation(");

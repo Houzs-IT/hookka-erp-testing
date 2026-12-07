@@ -7,6 +7,7 @@
 import { ChevronRight, Clock, CalendarClock, FileWarning, Printer, X, type LucideIcon } from "lucide-react";
 import { Sheet } from "../../components";
 import { M } from "../../theme";
+import { pendingSub } from "../../lib/planning-proposals";
 import { DL, SHADOW_MENU } from "../delivery/ui-tokens";
 
 type Item = { key: string; label: string; sub: string; tag: string; icon: LucideIcon; chevron: boolean; onClick: () => void };
@@ -35,7 +36,7 @@ export function MoreSheet({
           {
             key: "props",
             label: "Schedule Proposals",
-            sub: pendingCount > 0 ? `${pendingCount} pending · approve on desktop` : "No pending proposals",
+            sub: pendingSub(pendingCount),
             tag: "View only",
             icon: CalendarClock,
             chevron: true,

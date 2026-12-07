@@ -49,7 +49,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 - `email_threads` / `email_messages` / `email_addresses` / `email_attachments` / `email_labels` / `mail_user_scope` — Mail Center. `kv_config` — shared generic KV store. `audit_events` — action audit.
 
 ## Core flows
-1. **Create / edit customer** — `app.post("/")` `customers.ts:350` and `app.put("/:id")` `:508`. Both self-apply the company/group/OEM columns, then run `validateDebtorCode` (`:76`) before write. Reads go through `rowToCustomer` (`:271`), which dual-keys camel/snake and buckets hubs.
+1. **Create / edit customer** — `app.post("/")` `customers.ts:401` and `app.put("/:id")` `:566`. Both self-apply the company/group/OEM columns, then run `validateDebtorCode` (`:76`) before write. Reads go through `rowToCustomer` (`:271`), which dual-keys camel/snake and buckets hubs.
 2. **Per-customer pricing (shadow master)** — `CustomerProductsPanel` (`customers.tsx:205`) mirrors the Products bulk-edit dirty-edits pattern; backend `customer-products.ts` assigns SKUs (`app.post("/bulk-assign")` `:743`), seeds from master (`app.post("/copy-from-master")` `:833`), and writes effective-dated price rows (`app.post("/:customerProductId/prices")` `:434`). Price resolution: `resolveCustomerPriceAsOf` (`:1004`).
 3. **Maintenance/combo config snapshot** — `app.post("/:customerId/copy-from-master")` `customer-maintenance.ts:30` (the file's ONLY endpoint). It (a) checks the customer exists, (b) reads `kv_config['variants-config']` and refuses if it is missing (404) or malformed JSON (500, guard `:66-73`), (c) upserts it to `kv_config['variants-config:<customerId>']` (`:81-89`), then (d) mirrors every `maintenance_config_history` row with `scope='master'` into `scope='customer:<customerId>'`, skipping `(effective_from, config)` pairs that already exist and batching 50 inserts at a time (`:91-171`). Returns `mirroredHistoryRows`.
 4. **Office login/session** — `app.post("/login")` `auth.ts:149` issues a `user_sessions` row; `/me` `:491`, `/me/permissions` `:521`; password reset and invite-accept handlers live further down the same file. OAuth (`auth-oauth.ts`) / TOTP (`auth-totp.ts`) are bolt-ons.
@@ -67,8 +67,8 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `AssignSkuModal` | `src/pages/customers.tsx:3361` | SKU assignment modal |
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |
 | `validateDebtorCode` | `src/api/routes/customers.ts:93` | Debtor-code validation on create/edit |
-| `rowToCustomer` | `src/api/routes/customers.ts:294` | Dual-key row → customer, buckets hubs |
-| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:379 / 540` | Customer create / edit (+ column self-apply) |
+| `rowToCustomer` | `src/api/routes/customers.ts:296` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
+| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:401 / 566` | Customer create / edit (+ column self-apply) |
 | `resolvePrices` | `src/api/routes/customer-products.ts:99` | Merge master + per-customer prices |
 | `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1027` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
 | `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:945` | Bulk-assign SKUs to a customer |

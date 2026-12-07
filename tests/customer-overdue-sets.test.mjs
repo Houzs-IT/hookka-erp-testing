@@ -251,3 +251,38 @@ test("the feed splits counts by category in one grouped query and the cache key 
   assert.match(lib, /GROUP BY po\.sales_order_id, po\.item_category,/);
   assert.match(readFileSync("src/api/routes/dashboard-prototype.ts", "utf8"), /const protoV = "v17";/);
 });
+
+test("HK-0180 (Violet 2026-12-04): sofa / bedframe sets per date; sofa = 1 order = 1 set, bedframe = pieces", async () => {
+  const { upcomingSetsByCategory, categorySetsLabel } = await import("../src/api/lib/customer-overdue-sets.ts");
+  const cat = (orderedSets, dispatchedSets, unfinished) => ({ orderedSets, cancelledSets: 0, dispatchedSets, productionOrders: orderedSets, unfinishedProductionOrders: unfinished, stages: [] });
+  const tomorrow = "2026-11-06";
+  const up = summarizeUpcomingDue([
+    // 4 sofa module lines + 2 bedframes, sofa still in production
+    row({ soId: "mixed", customerDeliveryDate: today, orderedSets: 6, categories: { SOFA: cat(4, 0, 4), BEDFRAME: cat(2, 0, 0) } }),
+    row({ soId: "sofa-only", customerDeliveryDate: today, orderedSets: 3, categories: { SOFA: cat(3, 0, 0) } }),
+    // bedframe already dispatched: no bedframe left on this order
+    row({ soId: "bed-gone", customerDeliveryDate: tomorrow, orderedSets: 2, dispatchedSets: 1, categories: { BEDFRAME: cat(1, 1, 0), SOFA: cat(1, 0, 1) } }),
+    row({ soId: "beds", customerDeliveryDate: tomorrow, orderedSets: 5, categories: { BEDFRAME: cat(5, 0, 0) } }),
+  ], today);
+  const all = upcomingSetsByCategory(up);
+  assert.deepEqual(all.byDate.get(today), { sofaSets: 2, bedframeSets: 2 });
+  assert.deepEqual(all.byDate.get(tomorrow), { sofaSets: 1, bedframeSets: 5 });
+  assert.deepEqual(all.total, { sofaSets: 3, bedframeSets: 7 });
+  // Production chip applies per category, the same way the Sofa / Bedframe chips count.
+  const done = upcomingSetsByCategory(up, "productionComplete");
+  assert.deepEqual(done.total, { sofaSets: 1, bedframeSets: 7 });
+  assert.equal(categorySetsLabel(all.total), "Sofa 3 · Bedframe 7");
+  assert.equal(categorySetsLabel({ sofaSets: 0, bedframeSets: 4 }), "Bedframe 4");
+  assert.equal(categorySetsLabel({ sofaSets: 0, bedframeSets: 0 }), null);
+  assert.equal(categorySetsLabel(undefined), null);
+});
+
+test("Owner 2026-12-05: each week band header on Upcoming due orders shows its own totals", () => {
+  const card = readFileSync("src/pages/dashboards/UpcomingDueOrdersCard.tsx", "utf8");
+  // Band totals add up the dates in the band: orders, sets and the sofa / bedframe split.
+  assert.match(card, /const band = weekBand\(group\.date, asOf\);/);
+  assert.match(card, /t\.orders \+= group\.totalOrders;/);
+  assert.match(card, /t\.sets \+= group\.totalSets;/);
+  assert.match(card, /t\.category\.sofaSets \+= c\.sofaSets; t\.category\.bedframeSets \+= c\.bedframeSets;/);
+  assert.match(card, /<BandHeader band=\{band\} totals=\{totalsByBand\.get\(band\)\}/);
+});

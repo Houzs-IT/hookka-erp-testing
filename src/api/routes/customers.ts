@@ -18,6 +18,7 @@ import { requirePermission } from "../lib/rbac";
 import { textCapError, CUSTOMER_CAPS } from "../lib/text-caps";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { getOrgId } from "../lib/tenant";
+import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import {
   propagateCustomerName,
   backfillCustomerNames,
@@ -341,6 +342,24 @@ function genId(): string {
 }
 
 // GET /api/customers — list all customers + their hubs (org-scoped)
+// Outstanding as the Debtor Aging "By debtor" table shows it (owner 2026-12-04:
+// 「两个算法应该都要跟 by debtor 的算法」): the invoice-derived counter MINUS any
+// receipt money still held on account (unapplied advance). Without this a
+// customer with an un-allocated RM 50,000 receipt read RM 50,000 higher here
+// than on the Aging, and its Available credit RM 50,000 lower. Display only —
+// the stored customers.outstandingSen counter is untouched.
+async function withNetOutstanding<T extends { id: string; outstandingSen: number }>(
+  db: Env["Variables"]["DB"],
+  orgId: string,
+  rows: T[],
+): Promise<(T & { unappliedAdvanceSen: number })[]> {
+  const adv = rows.length ? await loadUnappliedCustomerAdvancesUntimed(db, orgId) : new Map();
+  return rows.map((r) => {
+    const a = adv.get(r.id)?.sen ?? 0;
+    return { ...r, outstandingSen: (Number(r.outstandingSen) || 0) - a, unappliedAdvanceSen: a };
+  });
+}
+
 app.get("/", async (c) => {
   const orgId = getOrgId(c);
   await ensureCustomerCompanyColumn(c.var.DB);
@@ -370,9 +389,11 @@ app.get("/", async (c) => {
     if (arr) arr.push(h);
     else hubsByCustomer.set(h.customerId, [h]);
   }
-  const data = (customers.results ?? []).map((r) =>
+  const base = (customers.results ?? []).map((r) =>
     rowToCustomer(r, hubsByCustomer.get(r.id) ?? []),
   );
+  // The Ctrl+K palette (?search=) only needs names — skip the receipts read.
+  const data = q ? base : await withNetOutstanding(c.var.DB, orgId, base);
   return c.json({ success: true, data });
 });
 
@@ -504,7 +525,8 @@ app.get("/:id", async (c) => {
   if (!cust) {
     return c.json({ success: false, error: "Customer not found" }, 404);
   }
-  return c.json({ success: true, data: rowToCustomer(cust, hubsRes.results ?? []) });
+  const [data] = await withNetOutstanding(c.var.DB, getOrgId(c), [rowToCustomer(cust, hubsRes.results ?? [])]);
+  return c.json({ success: true, data });
 });
 
 // ---------------------------------------------------------------------------

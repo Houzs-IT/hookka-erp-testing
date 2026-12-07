@@ -9,7 +9,7 @@
 //
 //   Schedule  GET /api/planning/schedule/:dept        (scheduler-assigned days)
 //   Capacity  GET /api/production-orders (lite) + public holidays   (computed)
-//   Tracker   GET /api/production-orders (lite) + /api/scheduling
+//   Tracker   GET /api/production-orders (lite); Hookka DD = the order's own hookkaExpectedDD
 //   Lead Times GET /api/production-leadtimes (+ /history)
 //   Proposals GET /api/planning/proposals?status=
 // ===========================================================================

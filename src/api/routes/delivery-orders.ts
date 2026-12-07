@@ -12,6 +12,8 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
+import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
 import { Hono } from "hono";
 import { allWordsClause } from "../lib/search-words-sql";
 import type { Context } from "hono";
@@ -1111,6 +1113,21 @@ app.post("/packing-list-first", async (c) => {
       }
     }
 
+    // ---- Step 3b: overdue lock (owner 2026-12-04, src/lib/overdue-lock.ts) --
+    // Any customer with an invoice still owed past its term + grace to the
+    // 7th blocks the whole batch, like a credit-limit failure.
+    {
+      const locks = await loadOverdueLocks(c.var.DB, customerIds);
+      for (const cid of customerIds) {
+        const locked = locks.get(cid);
+        if (!locked) continue;
+        return c.json(
+          overdueLockBody(customerById.get(cid)?.name ?? cid, locked),
+          409,
+        );
+      }
+    }
+
     // ---- Step 4: credit pre-validation per customer ACROSS groups ---------
     // The per-DO gate inside the core only sees one group at a time and
     // outstandingSen doesn't move at DO create, so N same-customer groups
@@ -1150,13 +1167,16 @@ app.post("/packing-list-first", async (c) => {
         }>();
       priceRows = priceRes.results ?? [];
     }
+    // Net of unapplied receipt advances — the Customers page / Debtor Aging
+    // figure (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」).
+    const advByCustomer = await loadUnappliedCustomerAdvancesUntimed(c.var.DB, "");
     const creditFail = projectCreditFailure(
       creditGroups,
       priceRows,
       [...customerById.values()].map((r) => ({
         id: r.id,
         creditLimitSen: Number(r.creditLimitSen) || 0,
-        outstandingSen: Number(r.outstandingSen) || 0,
+        outstandingSen: (Number(r.outstandingSen) || 0) - (advByCustomer.get(r.id)?.sen ?? 0),
       })),
     );
     if (creditFail) {

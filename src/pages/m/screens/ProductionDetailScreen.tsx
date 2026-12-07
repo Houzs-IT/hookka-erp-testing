@@ -18,6 +18,7 @@
 // the desktop Production board.
 // ===========================================================================
 import { soNumber } from "../lib/so-number";
+import { cardLine, orderInfoRows } from "../lib/production-detail";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Calendar, CalendarCheck, CalendarClock, CirclePause, History, Info, Route, ShoppingCart, ChevronRight } from "lucide-react";
@@ -28,7 +29,7 @@ import { MobileHeader, Sheet } from "../components";
 import { StageTimeline, type StageRow } from "../components/StageTimeline";
 import { DashLabel } from "../components/ProductionBits";
 import { M, titleCaseStatus } from "../theme";
-import { resolveStatus, STATUS_MAPS, str, num, dateOnly } from "../config/helpers";
+import { resolveStatus, STATUS_MAPS, str, dateOnly } from "../config/helpers";
 import {
   DEPTS,
   fullDate,
@@ -104,17 +105,8 @@ export function ProductionDetailScreen() {
     { icon: Calendar, label: "Our DD", value: shortDate(dateOnly(doc, "hookkaExpectedDD")) },
   ].filter((d) => d.value);
 
-  const info: [string, string][] = [
-    ["Product", str(doc, "productName", "productCode") || "—"],
-    ["Quantity", `×${num(doc, "quantity")}`],
-    ["Customer", str(doc, "customerName") || "—"],
-    ["Customer PO", str(doc, "customerPO", "customerPOId") || "—"],
-    ["Customer SO", str(doc, "customerSO", "customerSOId") || "—"],
-    ["Reference", str(doc, "reference", "customerReference") || "—"],
-    ["PIC", str(doc, "picName", "pic") || "—"],
-    ["QC Status", str(doc, "qcStatus", "qc") || "—"],
-    ["Expected DD", fullDate(target) || "—"],
-  ];
+  // No PIC / QC Status rows: neither is a production-order field (PIC is per job card, in the timeline).
+  const info = orderInfoRows(doc, fullDate, target);
 
   const canStage = statusKey !== "COMPLETED" && statusKey !== "CANCELLED";
 
@@ -277,6 +269,10 @@ export function ProductionDetailScreen() {
                 doneCards: cell.doneCards,
                 totalCards: cell.totalCards,
                 meta: [date, pics.join(", ")].filter(Boolean).join(" · "),
+                cards:
+                  kind === "skipped"
+                    ? []
+                    : jobCards.filter((j) => str(j, "departmentCode") === d.code).map((j) => cardLine(j, shortDate)).filter(Boolean),
                 current: d.code === str(doc, "currentDepartment"),
               };
             })}

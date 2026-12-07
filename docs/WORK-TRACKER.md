@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-04**: mobile Phase 10 Production / Planning / Outsource (Lead Times longest-lead headline and wording, Tracker Hookka DD source, Proposals 1,000-cap warning and paging, Production detail rows and job-card lines, sofa tile sets + pieces, Malaysia clock) added (branch `feat/mobile-phase10-production-planning-outsource`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-04**: mobile Phase 9 Service Cases / Service Orders (damaged-part names and quantities, department labels, live day counters, Malaysia time, official stage-target overdue, Change customer gate, sofa model, SV list filters) added (branch `fix/mobile-phase9-service-cases-orders`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-04**: mobile Phase 8 Finance (Daily Cash toggles / planned / tick warnings, P&L purchase basis + L4, "updated at" line, AP bills settled, read-only Older payments, Overview additions, dashboard row gate) added (branch `feat/mobile-phase8-finance`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-03**: mobile Phase 6 Home / Dashboard / Comms (D6-H1, D6-H2, D6-H3, D6-H4, D6-M2, D6-M4, D6-M6, D6-M11, D6-M12, E6-2, O-1, Floor Live filter and worker links) added (branch `feat/mobile-phase6-home-dashboard`, to `main`, not committed); nothing else re-checked.
@@ -349,12 +350,45 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## ✅ Upcoming due orders — week band totals (owner 2026-12-05 「in 2-3weeks titles 可以show summary就可以知道total 多少套sofa bedframe」, feat/upcoming-group-summary)
+- Each week band header (This week / Next week / In 2–3 weeks) on the Sales dashboard's Upcoming due orders card now shows the band's total orders · Sofa N · Bedframe M · sets.
+- Same counting rule as the date rows (sofa = 1 order = 1 set, bedframe = pieces); follows the production chip; the sofa / bedframe split only in All products.
+
+## 🔵 Overdue lock (owner 2026-12-04 「如果是两个月账期 过了两个月 就是10月的货 2个月就是12月要给钱，如果1月7号都没给就lock」, feat/overdue-lock)
+- Rule: invoice month M + credit term N months (NET60 = 2, NET30 = 1, CASH = 0) is due end of M+N; grace to the 7th of M+N+1; from the 8th any balance left locks the customer.
+- Owner answers 2026-12-04: lock blocks new DOs only (not SO); no manual release — paid in full unlocks; a part payment still locks; by invoice month. Credit limit and credit terms are independent — either one over blocks (「两个都over都会lock」).
+- Code: `src/lib/overdue-lock.ts` (rule), `src/api/lib/overdue-lock.ts` (loader + 409 `PAYMENT_OVERDUE` body the phone sheet already renders); single DO create + packing-list-first. Test `tests/overdue-lock.test.mjs`.
+- Live impact on 2026-12-04: RX HOMICE, SL HOME DESIGN, SOON locked now; 2990 HOME joins on 2026-12-08.
+
+## ✅ DO credit check uses the same net outstanding (owner 2026-12-04 「DO 的信用额度检查也改成一样的算法」, fix/do-credit-net)
+- Single DO create and packing-list-first both check the credit limit against outstanding minus unapplied receipt advances (the Customers page / Aging figure). Consignment notes unchanged.
+- Test: `tests/do-credit-check-net-of-advance.test.mjs`.
+
+## ✅ Customers Outstanding / Available use the Debtor Aging rule (owner 2026-12-04 「两个算法应该都要跟by debtor的算法」, fix/customer-outstanding-net)
+- Ask: Customers list showed Carress RM 194,310.18 vs Aging "By debtor" RM 144,310.18 — make the Customers Outstanding and Available use the By-debtor rule.
+- Cause: one un-allocated RM 50,000 Carress receipt. Aging nets unapplied advances off; Customers read the raw invoice counter.
+- Fix: `GET /api/customers` (list, not the ?search palette) and `GET /api/customers/:id` subtract `loadUnappliedCustomerAdvancesUntimed` (moved to `src/api/lib/customer-advances.ts`, shared with the Aging). Display only: the stored counter and the DO / consignment credit checks are unchanged (asked the owner separately).
+- Test: `tests/customer-outstanding-matches-aging.test.mjs`.
+
 ## ✅ KPI "Department efficiency" scores the department (owner 2026-12-04 「KPI 也要根据department perfomance啊 不是看人的 是看部门」, fix/kpi-dept-efficiency)
 - [x] `departmentEfficiency` (src/api/lib/kpi-metrics.ts) now calls `computeDepartmentPerformance` — the exact code behind /employees > Department Performance — per assigned department (or dept:category), earned / clocked summed across several. No more "home-department workers across every department".
 - [x] KPI page Why / What is counted / steps text says department; drill link → /employees?tab=department-performance&month={period} (new deep link, src/lib/employees-deep-link.ts).
 - [x] Regression test `tests/kpi-dept-efficiency-is-department.test.mjs` (KPI == tab figure; visitor's hours count for the host department; multi-dept sums).
 - [x] Live 2026-12-04 after #1705: Department Performance UPHOLSTERY Nov = 87.3%; KPI Chee [UPHOLSTERY] = 87.3%; Laphii [UPHOLSTERY,PACKING] = 94.1% (= summed UPH + PACKING). Subtitle text fixed in a follow-up PR.
 - Note: November payslips are APPROVED (locked), so this changes the KPI from December's draft onward; Nov KPI cards display the new figure.
+
+## 🔵 Mobile Phase 10 Production / Planning / Outsource (owner 2026-12-04 「approved, with decisions 1-7」, feat/mobile-phase10-production-planning-outsource)
+
+Ask: all approved mobile-only Phase 10 fixes in ONE branch / PR to `main`, branched from `upstream/main`; desktop is the business-logic reference; 12-working-day capacity unchanged; Production read-only; existing mobile components only; owner reviews before commit / push / PR. Owner decisions: (1) job-card info goes INTO the Stage Timeline, no duplicate block; (2) remove the `/api/scheduling` fallback once `hookkaExpectedDD` is confirmed in the existing payload; (3) keep the Paused chip while PAUSED is a valid status; (4) hide Reference only when it equals Customer SO; (5) capped proposals say '1,000 loaded' with an incomplete-data warning, paging never implies completeness; (6) the Auto-schedule line follows the real setting; (7) capacity stays 12 working days. Audit notes stay local in `docs/audits/mobile-qa/`.
+
+1. ✅ Lead Times: 'Longest lead N calendar days' instead of a sum of working days; Auto-schedule line from the real setting (BUG-2026-12-04-763). 2. ✅ Hookka Expected DD wording / row label, no raw HOOKKA_DD, no duplicate history rows (BUG-2026-12-04-764).
+3. ✅ Tracker Hookka DD = the order's own `hookkaExpectedDD`; `useHookkaDd` and the `/api/scheduling` request removed (BUG-2026-12-04-765). Confirmed in code: `rowToMinimalPO` + `attachCustomerSO` put it on every list row, and the overdue rule reads the same column. Desktop's blank column is untouched (D10-9).
+4. ✅ Proposals: '1,000 loaded' (header and chip) + incomplete warning + 100-card paging (BUG-2026-12-04-766); 'unscheduled' + decided line (BUG-2026-12-04-767). Follow-up (owner review): Capacity 'N pending' banner and the More row say 'loaded / may be incomplete' at the 1,000 limit, and 'Generated' uses Malaysia time (BUG-2026-12-04-772).
+5. ✅ Production detail: PIC / QC Status removed, Reference only when it differs, floor details added, job-card line inside the Stage Timeline (BUG-2026-12-04-768, 769).
+6. ✅ Sofa overdue tile shows sets AND pieces with a one-line explanation, calculation unchanged (BUG-2026-12-04-770). 7. ✅ Outsource 'Updated hh:mm' uses the Malaysia clock (BUG-2026-12-04-771).
+8. ✅ Paused chip KEPT: PAUSED is in the shared production-order status type and design tokens and in server live-status queries (`cs-agent`, `promise-date`); no code path that sets it on an order was found and 0 orders had it on 2026-12-04 (MEASURED by the audit). UNMEASURED today.
+9. 🟡 HELD, backend support or owner: department chip counts (S-10-4 / D10-1), server-side proposal limit / total / ordering (S-10-3), overdue accessory pieces missing from tiles and lists (S-10-12 / D10-10), Folders (D10-7), board freshness 'as of' (S-10-1), QC line (D10-8), estimated vs actual minutes (D10-3), capacity window 12 vs 7 (D10-2), Tracker filters / completed orders (D10-6), any write on the phone (D10-5).
+10. 🟡 SHARED BACKEND / SECURITY, own PR + approval, not touched: S-10-1 .. S-10-16 in `docs/audits/mobile-qa/phase-10-shared-backend-security.md` (no read gate on Planning / Lead Times reads, empty `/api/scheduling`, `currentDepartment` disagreeing with open cards, `qc_inspections` cap).
 
 ## 🔵 Mobile Phase 9 Service Cases / Service Orders (owner 2026-12-04 「approved, all 10 items + the case-list fetch error fix, one mobile PR」, fix/mobile-phase9-service-cases-orders)
 
