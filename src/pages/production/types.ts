@@ -64,6 +64,8 @@ export type ProductionOrder = {
   sizeCode: string; sizeLabel: string; fabricCode: string; quantity: number;
   gapInches: number|null; divanHeightInches: number|null; legHeightInches: number|null;
   specialOrder: string; notes: string;
+  /** Owner 2026-12-08: every module's special in this sofa set (server-attached); the merged Fab Cut row prints it. */
+  groupSpecialOrder?: string;
   status: "PENDING"|"IN_PROGRESS"|"COMPLETED"|"ON_HOLD"|"CANCELLED"|"PAUSED";
   currentDepartment: string; progress: number;
   jobCards: JobCard[];

@@ -4577,7 +4577,7 @@ export default function ProductionPage({
               gap: o.itemCategory === "BEDFRAME" && o.gapInches != null ? `${o.gapInches}"` : "",
               divan: o.itemCategory === "BEDFRAME" && o.divanHeightInches != null ? `${o.divanHeightInches}"` : "",
               leg: o.legHeightInches != null ? `${o.legHeightInches}"` : "",
-              specialOrder: o.specialOrder || "",
+              specialOrder: (jc.departmentCode === "FAB_CUT" && o.groupSpecialOrder) || o.specialOrder || "",
               pieceNo: p,
               totalPieces: rowQty,
               qrPayload: generateStickerData(
