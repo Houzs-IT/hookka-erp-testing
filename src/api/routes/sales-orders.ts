@@ -38,7 +38,7 @@ import {
 import { loadAndValidatePOAlignment } from "../lib/po-alignment-validator";
 import { runSofaComboPass } from "../lib/sofa-combo-pass";
 import { createLinePricer } from "../lib/line-pricer";
-import { carriesFabric, fabricWorkStarted, swapFabricToken, type FabricSwapJobCard } from "../lib/so-fabric-swap";
+import { carriesFabric, fabricWorkStarted, swapFabricToken, wipKeyCollision, type FabricSwapJobCard } from "../lib/so-fabric-swap";
 import {
   snapItemToCatalog,
   loadProductCatalog,
@@ -6049,8 +6049,7 @@ app.patch("/:id/fabric", async (c) => {
 
     // A sofa's FAB_CUT card is shared per (SO, model, fabric); if the new key is
     // already taken by another card, the two would need merging — not done here.
-    const otherKeys = new Set(cards.filter((jc) => !affected.includes(jc)).map((jc) => jc.wipKey).filter(Boolean));
-    if (affected.some((jc) => jc.wipKey && otherKeys.has(swapFabricToken(jc.wipKey, from, to)))) {
+    if (wipKeyCollision(affected, cards.filter((jc) => !affected.includes(jc)), from, to)) {
       return c.json(
         { success: false, error: `Another line of this order already uses ${to} for the same model, so the cutting cards would need merging. Please contact the system admin.` },
         409,

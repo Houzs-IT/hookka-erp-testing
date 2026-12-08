@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useCachedJson } from "@/lib/cached-fetch";
+import { fabricSwapOptions } from "@/api/lib/so-fabric-swap";
 
 interface FabricSwapModalProps {
   endpoint: string;
@@ -23,10 +24,7 @@ export function FabricSwapModal({ endpoint, currentFabrics, onClose, onSaved }: 
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState("");
   const { data } = useCachedJson<{ data?: { fabricCode: string; fabricDescription?: string }[] }>("/api/fabric-tracking", 300);
-  const options = (data?.data ?? []).map((f) => ({
-    value: f.fabricCode,
-    label: f.fabricDescription ? `${f.fabricCode} - ${f.fabricDescription}` : f.fabricCode,
-  }));
+  const options = fabricSwapOptions(data?.data ?? []);
 
   const handleSave = async () => {
     setSaving(true);

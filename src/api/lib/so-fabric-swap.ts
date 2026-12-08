@@ -41,3 +41,29 @@ export function fabricWorkStarted(jobCards: FabricSwapJobCard[], code: string): 
     }) ?? null
   );
 }
+
+/**
+ * The fabric card whose swapped wipKey is already taken by a card outside the
+ * swap (a sofa FAB_CUT card is shared per SO + model + fabric), or null. Only
+ * keys that carry the old fabric change; a token-free key (FAB_SEW shares
+ * "5531-1A(LHF)::0::SOFA_BASE::…" with WOOD_CUT) stays put, so it can't collide.
+ */
+export function wipKeyCollision(affected: FabricSwapJobCard[], others: FabricSwapJobCard[], from: string, to: string): FabricSwapJobCard | null {
+  const taken = new Set(others.map((jc) => jc.wipKey).filter(Boolean));
+  return affected.find((jc) => hasFabricToken(jc.wipKey, from) && taken.has(swapFabricToken(jc.wipKey, from, to))) ?? null;
+}
+
+/**
+ * "New fabric" options for the Change Fabric dialog, one per code (first row
+ * wins). /api/fabric-tracking returns one row per raw material, and a few codes
+ * have two (ALTA-02, M2402-7, PC151-02 on prod); SearchableSelect keys rows by
+ * value, so a duplicate left stale buttons on screen after filtering.
+ */
+export function fabricSwapOptions(rows: { fabricCode: string; fabricDescription?: string }[]): { value: string; label: string }[] {
+  const byCode = new Map<string, { value: string; label: string }>();
+  for (const f of rows) {
+    if (!f.fabricCode || byCode.has(f.fabricCode)) continue;
+    byCode.set(f.fabricCode, { value: f.fabricCode, label: f.fabricDescription ? `${f.fabricCode} - ${f.fabricDescription}` : f.fabricCode });
+  }
+  return [...byCode.values()];
+}

@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fabricWorkStarted, swapFabricToken, carriesFabric } from "../src/api/lib/so-fabric-swap.ts";
+import { fabricWorkStarted, swapFabricToken, carriesFabric, wipKeyCollision, fabricSwapOptions } from "../src/api/lib/so-fabric-swap.ts";
 
 const FC = {
   id: "jc-fc-so-SO-2611-416-5531-BROWNIE-02",
@@ -41,6 +41,24 @@ test("the swap rewrites the fabric token only, in every field the builder writes
   assert.equal(carriesFabric({ wipLabel: "X BROWNIE-021" }, "BROWNIE-02"), false);
 });
 
+// Prod GET 2026-12-08, SO-2611-416-01: FAB_SEW and WOOD_CUT share one
+// token-free wipKey; the fabric is only in FAB_SEW's wipCode / wipLabel.
+const BASE_KEY = "5531-1A(LHF)::0::SOFA_BASE::{PRODUCT_CODE} -Base {SEAT_SIZE}";
+const SEW_BASE = { ...SEW, id: "jc-sew-base", wipKey: BASE_KEY };
+const WOOD = { id: "jc-wood", status: "WAITING", departmentCode: "WOOD_CUT", wipKey: BASE_KEY, wipCode: "5531-1A(LHF) -Base 24", wipLabel: "5531-1A(LHF) -Base 24" };
+
+test("a token-free wipKey shared with a non-fabric card is not a collision (HK-0211 prod refusal)", () => {
+  assert.equal(carriesFabric(SEW_BASE, "BROWNIE-02"), true);
+  assert.equal(carriesFabric(WOOD, "BROWNIE-02"), false);
+  // before the fix this returned SEW_BASE, and the PATCH said 409 "would need merging"
+  assert.equal(wipKeyCollision([FC, SEW_BASE], [WOOD, FOAM_DONE], "BROWNIE-02", "BROWNIE-03"), null);
+});
+
+test("a real FAB_CUT collision still refuses", () => {
+  const otherLineFc = { ...FC, id: "jc-fc-so-SO-2611-416-5531-BROWNIE-03", wipKey: "SO-2611-416::5531::BROWNIE-03::FAB_CUT" };
+  assert.equal(wipKeyCollision([FC, SEW_BASE], [WOOD, otherLineFc], "BROWNIE-02", "BROWNIE-03"), FC);
+});
+
 test("PATCH /:id/fabric: every refusal sits before the write batch", () => {
   const src = readFileSync("src/api/routes/sales-orders.ts", "utf8");
   const h = src.slice(src.indexOf('app.patch("/:id/fabric"'), src.indexOf('app.patch("/:id/prices"'));
@@ -52,11 +70,28 @@ test("PATCH /:id/fabric: every refusal sits before the write batch", () => {
     'so.status !== "CONFIRMED" && so.status !== "IN_PRODUCTION"',
     "pricer.tierOf(from, cat)) !== (await pricer.tierOf(to, cat))",
     "fabricWorkStarted(affected, from)",
-    "otherKeys.has(swapFabricToken(jc.wipKey, from, to))",
+    "wipKeyCollision(affected,",
     "do2.status <> 'CANCELLED'",
   ]) {
     const at = h.indexOf(guard);
     assert.ok(at > 0 && at < write, guard);
   }
   assert.doesNotMatch(h, /DELETE FROM/, "in place, never a rebuild");
+});
+
+test("Change Fabric options: one per fabric code, first row wins (stale ALTA-02 rows)", () => {
+  // prod /api/fabric-tracking, 2026-12-08: ALTA-02 has two raw_materials rows
+  const rows = [
+    { fabricCode: "AH-1" },
+    { fabricCode: "ALTA-02", fabricDescription: "FABRIC" },
+    { fabricCode: "ALTA-02", fabricDescription: "BEIGE" },
+    { fabricCode: "BROWNIE-03", fabricDescription: "TAN" },
+  ];
+  assert.deepEqual(fabricSwapOptions(rows), [
+    { value: "AH-1", label: "AH-1" },
+    { value: "ALTA-02", label: "ALTA-02 - FABRIC" },
+    { value: "BROWNIE-03", label: "BROWNIE-03 - TAN" },
+  ]);
+  const modal = readFileSync("src/components/orders/FabricSwapModal.tsx", "utf8");
+  assert.match(modal, /fabricSwapOptions\(data\?\.data/, "the dialog uses the deduped list");
 });
