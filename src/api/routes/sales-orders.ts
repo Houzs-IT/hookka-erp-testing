@@ -38,6 +38,7 @@ import {
 import { loadAndValidatePOAlignment } from "../lib/po-alignment-validator";
 import { runSofaComboPass } from "../lib/sofa-combo-pass";
 import { createLinePricer } from "../lib/line-pricer";
+import { carriesFabric, fabricWorkStarted, swapFabricToken, type FabricSwapJobCard } from "../lib/so-fabric-swap";
 import {
   snapItemToCatalog,
   loadProductCatalog,
@@ -5947,6 +5948,173 @@ app.patch("/:id/dates", async (c) => {
       { success: false, error: msg || "Internal error updating dates" },
       500,
     );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PATCH /api/sales-orders/:id/fabric — HK-0211. Swap one fabric for another on
+// every line of a confirmed SO that carries it, after the full Edit has locked
+// because some non-fabric department (e.g. Foam) started. Allowed only while
+// every job card carrying the fabric is still WAITING, and only to a fabric of
+// the same price tier (so the price is unchanged). Done in place: SO lines,
+// their production orders and the fabric text on their job cards. No rebuild.
+//
+// Body: { fromFabricCode: string, toFabricCode: string }
+// ---------------------------------------------------------------------------
+app.patch("/:id/fabric", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "update");
+  if (denied) return denied;
+  if (isCustomerScoped(c)) {
+    return c.json({ success: false, error: "Forbidden" }, 403);
+  }
+  const id = c.req.param("id");
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const from = String(body.fromFabricCode ?? "").trim();
+    const to = String(body.toFabricCode ?? "").trim();
+    if (!from || !to) return c.json({ success: false, error: "Pick the current and the new fabric" }, 400);
+    if (from === to) return c.json({ success: false, error: "The new fabric is the same as the current one" }, 400);
+
+    const fabCheck = await validateFabricCodes(c.var.DB, [to]);
+    if (!fabCheck.valid) return c.json(unknownFabricCodeError(fabCheck.unknown), 400);
+
+    const db = c.var.DB;
+    const so = await db.prepare("SELECT * FROM sales_orders WHERE id = ?").bind(id).first<SalesOrderRow>();
+    if (!so) return c.json({ success: false, error: "Sales order not found" }, 404);
+    if (so.status !== "CONFIRMED" && so.status !== "IN_PRODUCTION") {
+      return c.json(
+        { success: false, error: `This order is ${so.status} — use Edit while it is a draft; the fabric can't change once it ships.` },
+        409,
+      );
+    }
+
+    const items = (
+      await db.prepare("SELECT * FROM sales_order_items WHERE salesOrderId = ?").bind(id).all<Record<string, unknown>>()
+    ).results ?? [];
+    const fabricOf = (r: Record<string, unknown>) => String(r.fabricCode ?? r.fabric_code ?? "");
+    const lines = items.filter((r) => fabricOf(r) === from);
+    if (lines.length === 0) return c.json({ success: false, error: `No line on this order uses ${from}` }, 400);
+
+    // Same tier → same price. A different tier needs a re-price, which is the Edit page's job.
+    const pricer = createLinePricer(db, so.customerId, String(so.companySODate ?? "").slice(0, 10));
+    for (const l of lines) {
+      const cat = String(l.itemCategory ?? l.item_category ?? "");
+      if ((await pricer.tierOf(from, cat)) !== (await pricer.tierOf(to, cat))) {
+        return c.json(
+          { success: false, error: `${to} is in a different price tier from ${from}, so the price would change. Only a fabric of the same tier can be swapped here.` },
+          409,
+        );
+      }
+    }
+
+    const pos = (
+      await db
+        .prepare("SELECT * FROM production_orders WHERE salesOrderId = ? AND status <> 'CANCELLED'")
+        .bind(id)
+        .all<Record<string, unknown>>()
+    ).results ?? [];
+    const poIds = pos.filter((p) => fabricOf(p) === from).map((p) => String(p.id));
+    const jcs = (
+      await db
+        .prepare(
+          `SELECT jc.* FROM job_cards jc
+             JOIN production_orders po ON po.id = jc.productionOrderId
+            WHERE po.salesOrderId = ? AND po.status <> 'CANCELLED'`,
+        )
+        .bind(id)
+        .all<Record<string, unknown>>()
+    ).results ?? [];
+    const cards: FabricSwapJobCard[] = jcs.map((j) => ({
+      id: String(j.id),
+      status: (j.status as string) ?? null,
+      departmentName: (j.departmentName ?? j.department_name) as string | null,
+      departmentCode: (j.departmentCode ?? j.department_code) as string | null,
+      wipKey: (j.wipKey ?? j.wip_key) as string | null,
+      wipCode: (j.wipCode ?? j.wip_code) as string | null,
+      wipLabel: (j.wipLabel ?? j.wip_label) as string | null,
+    }));
+    const poIdSet = new Set(poIds);
+    const affected = cards.filter(
+      (jc, i) => poIdSet.has(String(jcs[i].productionOrderId ?? jcs[i].production_order_id)) && carriesFabric(jc, from),
+    );
+
+    const started = fabricWorkStarted(affected, from);
+    if (started) {
+      const dept = started.departmentName || started.departmentCode || "A department";
+      return c.json(
+        { success: false, error: `${dept} has already started on ${from} (job card ${started.status}), so the fabric can't change.`, reason: "fabric_started" },
+        409,
+      );
+    }
+
+    // A sofa's FAB_CUT card is shared per (SO, model, fabric); if the new key is
+    // already taken by another card, the two would need merging — not done here.
+    const otherKeys = new Set(cards.filter((jc) => !affected.includes(jc)).map((jc) => jc.wipKey).filter(Boolean));
+    if (affected.some((jc) => jc.wipKey && otherKeys.has(swapFabricToken(jc.wipKey, from, to)))) {
+      return c.json(
+        { success: false, error: `Another line of this order already uses ${to} for the same model, so the cutting cards would need merging. Please contact the system admin.` },
+        409,
+      );
+    }
+
+    if (poIds.length > 0) {
+      const onDo = await db
+        .prepare(
+          `SELECT do2.doNo FROM delivery_order_items doi
+             JOIN delivery_orders do2 ON do2.id = doi.deliveryOrderId
+            WHERE doi.productionOrderId IN (${poIds.map(() => "?").join(",")})
+              AND do2.status <> 'CANCELLED'
+            LIMIT 1`,
+        )
+        .bind(...poIds)
+        .first<{ doNo: string }>();
+      if (onDo) {
+        return c.json({ success: false, error: `These items are already on delivery order ${onDo.doNo}, so the fabric can't change.` }, 409);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const stmts: D1PreparedStatement[] = [
+      db.prepare("UPDATE sales_order_items SET fabricCode = ? WHERE salesOrderId = ? AND fabricCode = ?").bind(to, id, from),
+      ...poIds.map((poId) =>
+        db.prepare("UPDATE production_orders SET fabricCode = ?, updated_at = ? WHERE id = ?").bind(to, now, poId),
+      ),
+      ...affected.map((jc) =>
+        db
+          .prepare("UPDATE job_cards SET wipKey = ?, wipCode = ?, wipLabel = ?, updated_at = ? WHERE id = ?")
+          .bind(
+            jc.wipKey == null ? null : swapFabricToken(jc.wipKey, from, to),
+            jc.wipCode == null ? null : swapFabricToken(jc.wipCode, from, to),
+            jc.wipLabel == null ? null : swapFabricToken(jc.wipLabel, from, to),
+            now,
+            jc.id,
+          ),
+      ),
+      db.prepare("UPDATE sales_orders SET updated_at = ? WHERE id = ?").bind(now, id),
+    ];
+    await db.batch(stmts);
+
+    try {
+      const orgId = getOrgId(c);
+      await invalidateHubChangeSnapshots(db, orgId, "sales");
+      await bumpPoListCacheVersion(c, orgId);
+    } catch (err) {
+      console.warn("[PATCH /api/sales-orders/:id/fabric] cache invalidation failed:", err instanceof Error ? err.message : String(err));
+    }
+
+    await emitAudit(c, {
+      resource: "sales-orders",
+      resourceId: id,
+      action: "fabric-change",
+      before: { fabricCode: from },
+      after: { fabricCode: to, lines: lines.length, productionOrders: poIds.length, jobCards: affected.length },
+    });
+
+    return c.json({ success: true, data: { lines: lines.length, productionOrders: poIds.length, jobCards: affected.length } });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[PATCH /api/sales-orders/:id/fabric] failed:", msg, err);
+    return c.json({ success: false, error: msg || "Internal error changing fabric" }, 500);
   }
 });
 
