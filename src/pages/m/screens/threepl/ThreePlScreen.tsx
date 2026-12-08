@@ -25,6 +25,7 @@ import { invalidate3pl, listOf, plural, providerUrl, PROVIDERS_URL, send, toProv
 import { useTplPerms } from "./tpl-perms";
 import { CHIP_BTN, PLUS_BTN, SH_CARD, SH_CARD_ON, SH_CONTROL, ST, X } from "./tpl-style";
 import { useTplToast } from "./tpl-toast";
+import { useBack } from "../../lib/use-back";
 
 const PAGE = 6;
 type Sort = "name" | "nameD" | "veh" | "states";
@@ -44,6 +45,7 @@ const CHIPS: { k: Chip; l: string }[] = [
 
 export function ThreePlScreen({ onDeliveries }: { onDeliveries?: () => void } = {}) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id: openId } = useParams();
   const embedded = !!onDeliveries;
   const layout = useResponsiveLayout();
@@ -140,7 +142,7 @@ export function ThreePlScreen({ onDeliveries }: { onDeliveries?: () => void } = 
       <TplStyles />
       <MobileHeader
         title="Delivery"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={perms.provCreate ? (
           <button type="button" aria-label="New provider" onClick={() => ctx.push({ kind: "prov", provider: null })} style={PLUS_BTN}>
@@ -189,7 +191,7 @@ export function ThreePlScreen({ onDeliveries }: { onDeliveries?: () => void } = 
               ) : null}
             </button>
           </div>
-          <div className="tpl-scroll" role="group" aria-label="Provider status" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 16px 4px", scrollbarWidth: "none" }}>
+          <div className="tpl-scroll m-hit-row" role="group" aria-label="Provider status" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 16px 5px", scrollbarWidth: "none" }}>
             {CHIPS.map((c) => {
               const on = chip === c.k;
               return (
@@ -338,13 +340,13 @@ function ProviderCard({ p, current, onOpen, onEdit, onDelete }: { p: Provider; c
       {onEdit || onDelete ? (
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 9, borderTop: `1px solid ${X.ln}` }}>
           {onEdit ? (
-            <button type="button" aria-label={`Edit ${p.name}`} onClick={(e) => { e.stopPropagation(); onEdit(); }} style={{ height: 36, padding: "0 13px", borderRadius: 999, border: "none", background: X.tint, color: X.br, fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+            <button type="button" className="m-hit" aria-label={`Edit ${p.name}`} onClick={(e) => { e.stopPropagation(); onEdit(); }} style={{ height: 36, padding: "0 13px", borderRadius: 999, border: "none", background: X.tint, color: X.br, fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
               <Pencil size={14} strokeWidth={2} />
               Edit
             </button>
           ) : null}
           {onDelete ? (
-            <button type="button" aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); onDelete(); }} style={{ width: 36, height: 36, borderRadius: "50%", border: "none", background: X.badb, color: X.bad, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+            <button type="button" className="m-hit" aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); onDelete(); }} style={{ width: 36, height: 36, borderRadius: "50%", border: "none", background: X.badb, color: X.bad, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
               <Trash2 size={15} strokeWidth={2} />
             </button>
           ) : null}

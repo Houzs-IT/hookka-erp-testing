@@ -84,6 +84,7 @@ import { useDebounced } from "../lib/use-debounced";
 import { AnnouncementsList, NewAnnouncementButton } from "./AnnouncementsScreen";
 import { NotificationFilterSheet } from "./NotificationFilterSheet";
 import { useNewAnnouncementSheet } from "../lib/use-new-announcement-sheet";
+import { useBack } from "../lib/use-back";
 
 type UpdatesView = "notifications" | "announcements";
 
@@ -97,7 +98,7 @@ const SHADOW_SEG = "0 1px 2px rgba(31,29,27,.08),0 6px 14px -6px rgba(31,29,27,.
 const SHADOW_HEADER_ACTION = "0 1px 2px rgba(31,29,27,.06),0 6px 16px -8px rgba(31,29,27,.22)";
 
 export function UpdatesScreen() {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const [params, setParams] = useSearchParams();
   const view: UpdatesView = params.get("view") === "announcements" ? "announcements" : "notifications";
   const feed = useNotificationFeed();
@@ -143,7 +144,7 @@ export function UpdatesScreen() {
     <>
       <MobileHeader
         title="Updates"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           view === "notifications" ? (

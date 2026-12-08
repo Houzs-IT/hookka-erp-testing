@@ -42,6 +42,7 @@ import {
 import { useRdPerms } from "./rd-perms";
 import { CARD, R, TONE } from "./rd-style";
 import { useRdToast } from "./rd-toast";
+import { useBack } from "../../lib/use-back";
 
 type Res = { data: Envelope | null; loading: boolean; error: string | null; failure: { status: number } | null; refresh: () => void };
 type SheetState = null | { t: "mile"; stage: Stage } | { t: "more" } | { t: "upload" };
@@ -92,11 +93,7 @@ export function RdDetailScreen() {
   const camInput = useRef<HTMLInputElement>(null);
   const docInput = useRef<HTMLInputElement>(null);
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate("/m/rd");
-  };
+  const back = useBack("/m/rd");
   const ctx = {
     toast: toast.show,
     pop: () => setFrames((s) => s.slice(0, -1)),
@@ -310,11 +307,19 @@ export function RdDetailScreen() {
           tiles={[
             { l: "Total Budget", v: rm(cost.budget) },
             { l: "Actual Cost", v: rm(cost.actual) },
-            { l: cost.over ? "Over Budget" : "Remaining Budget", v: rm(Math.abs(cost.remaining)), vc: cost.over ? R.bad : R.ok },
-            { l: "Budget Utilization", v: pct1(cost.pct), vc: TONE[barTone(cost.pct)][0] },
+            cost.hasBudget
+              ? { l: cost.over ? "Over Budget" : "Remaining Budget", v: rm(Math.abs(cost.remaining)), vc: cost.over ? R.bad : R.ok }
+              : { l: "Remaining Budget", v: "—" },
+            cost.hasBudget
+              ? { l: "Budget Utilization", v: pct1(cost.pct), vc: TONE[barTone(cost.pct)][0] }
+              : { l: "Budget Utilization", v: "—" },
           ]}
         />
-        <Bar l="Budget used" r={pct1(cost.pct)} pct={cost.pct} color={TONE[barTone(cost.pct)][0]} />
+        {cost.hasBudget ? (
+          <Bar l="Budget used" r={pct1(cost.pct)} pct={cost.pct} color={TONE[barTone(cost.pct)][0]} />
+        ) : (
+          <div style={{ padding: "4px 6px", fontSize: 13, color: R.sub }}>No budget set for this project.</div>
+        )}
         <Rows
           rows={[
             { k: "Material Cost", v: rm(cost.material) },

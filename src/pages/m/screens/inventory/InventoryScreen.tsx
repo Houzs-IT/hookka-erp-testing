@@ -35,6 +35,7 @@ import { useAdjList, useFabricList, useFgList, useInvPerms, useRmList, useWipLis
 import { KpiGrid, ListCard, MoreButton, Notice, Skeletons, type Amt, type BadgeSpec, type Kpi } from "./inv-kit";
 import { CHIP_BTN, LABEL, ROUND_BTN, SH_CONTROL, TONE, X } from "./inv-style";
 import { useInvToast } from "./inv-toast";
+import { useBack } from "../../lib/use-back";
 
 const PAGE = 40;
 const TAB_ICON: Record<TabKey, LucideIcon> = { fg: PackageCheck, wip: Hammer, rm: Layers, fab: Scissors, adj: SlidersHorizontal };
@@ -62,6 +63,7 @@ type Info = { kind: "fab"; row: FabricRow } | { kind: "adj"; row: AdjRow } | nul
 
 export function InventoryScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id: openRaw } = useParams();
   const openRef = openRaw ? parseDetailId(openRaw) : null;
   const layout = useResponsiveLayout();
@@ -314,7 +316,7 @@ export function InventoryScreen() {
       <MobileHeader
         title="Inventory"
         menu
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         trailing={
           !restricted && !perms.loading ? (
             <button type="button" aria-label="Options" onClick={() => setSheet("opts")} style={ROUND_BTN}>

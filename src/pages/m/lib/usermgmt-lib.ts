@@ -117,6 +117,26 @@ export const rowsOf = (v: unknown): RawRow[] => (Array.isArray(v) ? (v as RawRow
 export const nameOf = (a: { displayName: string; email: string }) => a.displayName || a.email;
 export const roleChip = (role: string) => roleShort(role) || "No role";
 
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+/**
+ * The "department · position" line of a member card (Phase 12 B12-6). A value repeated by the other one, or by the role
+ * chip beside it ("R&D · R&D" under an "R&D" chip), says nothing new, so it is shown once. The role chip itself is never
+ * dropped: it is the permission information. The detail screen lists Department and Position as labelled rows, unchanged.
+ */
+export function memberMeta(a: { department: string; position: string; role: string }): string {
+  const chip = squash(roleChip(a.role));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of [a.department, a.position]) {
+    const t = (v || "").trim();
+    const k = squash(t);
+    if (!t || !k || k === chip || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out.join(" · ");
+}
+
 export function initials(s: string): string {
   const w = s.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
   return (((w[0] || "?")[0] ?? "?") + (w[1] ? w[1][0] : "")).toUpperCase();

@@ -156,7 +156,7 @@ export function StockInOutTab({
 
   return (
     <>
-      <div role="group" aria-label="Stock direction" style={segmentTrack(2)}>
+      <div role="group" aria-label="Stock direction" className="m-hit-seg" style={segmentTrack(2)}>
         {(["in", "out"] as Mode[]).map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)} style={segmentButton(mode === m)}>
             {m === "in" ? <ArrowDownToLine size={15} strokeWidth={1.9} /> : <ArrowUpFromLine size={15} strokeWidth={1.9} />}

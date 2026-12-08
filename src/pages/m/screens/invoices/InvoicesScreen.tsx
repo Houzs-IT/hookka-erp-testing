@@ -52,6 +52,7 @@ import { CountLine, InvoiceCard, ModuleSwitch, SearchPill, StatusChips, SummaryC
 import { SalesFilterSheet } from "../SalesFilterSheet";
 import { INVOICE_COLUMNS, INVOICE_DEFAULT_SORT } from "./invoice-columns";
 import { AgingCustomerCard, AgingCustomerSheet, AgingSummaryCard } from "./aging-parts";
+import { useBack } from "../../lib/use-back";
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
 
@@ -97,6 +98,7 @@ function useVerifiedAccountRole(): string | null {
 
 export function InvoicesScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const location = useLocation();
   const { id: openId } = useParams();
   const layout = useResponsiveLayout();
@@ -210,7 +212,7 @@ export function InvoicesScreen() {
   const header = (
     <MobileHeader
       title={invoicesConfig.title}
-      onBack={() => navigate(-1)}
+      onBack={() => goBack()}
       menu
       glass
       trailing={canCreate && !noTab ? <HeaderPlus label="New Invoice" onClick={() => setCreateSpec(createSpecFor(invoicesConfig.slug))} /> : null}

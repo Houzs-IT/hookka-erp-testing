@@ -7,7 +7,6 @@
 // record pane). Every read and write goes through useOutsourceIssue.
 // ---------------------------------------------------------------------------
 import { useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
 import { ListChecks, RefreshCw, ScanQrCode } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
 import { mytWallClock } from "@/lib/utils";
@@ -21,6 +20,7 @@ import { OsHeader, RoundButton } from "./outsource/os-kit";
 import { ScannerOverlay } from "./outsource/os-scanner";
 import { KEYFRAMES, X } from "./outsource/os-style";
 import { TrackingList, type ReviewAccess, type ReviewKind } from "./outsource/os-tracking";
+import { useBack } from "../lib/use-back";
 
 type Tab = "issue" | "tracking";
 type Selection = { id: string; snap: OutsourceIssueWithDone; verified: OutsourceIssueWithDone | null };
@@ -41,7 +41,7 @@ function scrollPageTo(y: number): void {
 }
 
 export function OutsourceIssueScreen(): JSX.Element {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const drawer = useNavDrawer();
   const layout = useResponsiveLayout();
   const phone = layout.mode === "phone";
@@ -135,7 +135,7 @@ export function OutsourceIssueScreen(): JSX.Element {
       <OsHeader
         title="Outsource Work"
         left={left}
-        onLeft={left === "menu" ? drawer?.open : () => navigate(-1)}
+        onLeft={left === "menu" ? drawer?.open : () => goBack()}
         right={tab === "tracking" ? <RoundButton icon={RefreshCw} aria="Refresh" onTap={issue.refreshList} spin={issue.isListLoading} /> : null}
       />
       <div style={{ flex: "none", padding: "2px 16px 0" }}>

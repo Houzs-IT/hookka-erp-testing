@@ -42,6 +42,7 @@ import { RacksTab } from "./warehouse/RacksTab";
 import { StockInOutTab, type StockPrefill } from "./warehouse/StockInOutTab";
 import { HistoryTab } from "./warehouse/HistoryTab";
 import { MenuSheet, CreateRackSheet, ItemQrSheet } from "./warehouse/ActionSheets";
+import { useBack } from "../lib/use-back";
 
 type View = "racks" | "io" | "history";
 const VIEWS: { key: View; label: string }[] = [
@@ -66,6 +67,7 @@ function rackIdFromScan(value: string): string | null {
 
 export function WarehouseScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const [view, setView] = useState<View>("racks");
   const [prefill, setPrefill] = useState<StockPrefill | null>(null);
 
@@ -199,7 +201,7 @@ export function WarehouseScreen() {
     <>
       <MobileHeader
         title="Warehouse"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           <button

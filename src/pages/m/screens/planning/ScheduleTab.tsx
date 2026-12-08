@@ -144,13 +144,13 @@ export function ScheduleTab({ deptCode, onDeptChange }: { deptCode: string; onDe
             { label: "Previous week", to: addDays(week, -7), Icon: ChevronLeft },
             { label: "Next week", to: addDays(week, 7), Icon: ChevronRight },
           ].map(({ label, to, Icon }, i) => (
-            // 44px hit area around the 36px visual circle; the negative margins keep the row as compact as before.
+            // 44px hit area around the 36px visual circle; the negative margins (-3 + -3 against the 6px gap) leave the two 44px boxes touching, never overlapping.
             <button
               key={label}
               type="button"
               onClick={() => go(to)}
               aria-label={label}
-              style={{ width: 44, height: 44, flex: "none", margin: i ? "0 -4px 0 -4px" : "0 -4px 0 0", border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
+              style={{ width: 44, height: 44, flex: "none", margin: i ? "0 -4px 0 -3px" : "0 -3px 0 0", border: "none", background: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0 }}
             >
               <span style={{ width: 36, height: 36, borderRadius: "50%", background: M.paper, color: M.taupe, display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <Icon size={18} strokeWidth={2} />

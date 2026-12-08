@@ -39,6 +39,7 @@ import {
   activeFilterCount,
   findSourceForTab,
 } from "../config/helpers";
+import { useBack } from "../lib/use-back";
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
 
@@ -61,6 +62,7 @@ export function ModuleListScreen({
   subTabsStickyOffset?: number;
 }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { mode } = useResponsiveLayout();
 
   // Flatten every source's sub-tabs into one ordered tab row.
@@ -403,7 +405,7 @@ export function ModuleListScreen({
       {embedded ? null : (
       <MobileHeader
         title={config.title}
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={
           canCreate ? (

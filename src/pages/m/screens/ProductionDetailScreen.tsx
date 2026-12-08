@@ -40,6 +40,7 @@ import {
   statusTint,
   TINT_WARNING,
 } from "../lib/production-ui";
+import { useBack } from "../lib/use-back";
 
 type RawRow = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: RawRow };
@@ -54,6 +55,7 @@ function arr(v: unknown): RawRow[] {
 
 export function ProductionDetailScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "" } = useParams();
   const url = `/api/production-orders/${encodeURIComponent(id)}`;
   const { data, loading, error } = useCachedJson<Envelope>(url);
@@ -67,7 +69,7 @@ export function ProductionDetailScreen() {
   // does not jump once the document arrives.
   const withHeader = (node: ReactNode, title = "Production Order") => (
     <>
-      <MobileHeader title={title} onBack={() => navigate(-1)} />
+      <MobileHeader title={title} onBack={() => goBack()} />
       {node}
     </>
   );
@@ -112,7 +114,7 @@ export function ProductionDetailScreen() {
 
   return (
     <div style={{ paddingBottom: 92 }}>
-      <MobileHeader title={poNo} onBack={() => navigate(-1)} />
+      <MobileHeader title={poNo} onBack={() => goBack()} />
 
       <div style={{ padding: "2px 18px 24px", display: "grid", gridTemplateColumns: "minmax(0,1fr)" }}>
         {/* Order: status pill, product, sub line */}
@@ -400,7 +402,7 @@ export function ProductionDetailScreen() {
       >
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() => goBack()}
           style={{
             flex: 1,
             height: 48,

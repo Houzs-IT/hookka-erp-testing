@@ -47,6 +47,7 @@ test("known desktop links map to their mobile list screen", () => {
   const { toMobilePath } = links;
   assert.equal(toMobilePath("/sales"), "/m/sales");
   assert.equal(toMobilePath("/finance/invoices"), "/m/invoices");
+  assert.equal(toMobilePath("/finance"), "/m/finance", "Phase 12: Finance has a mobile screen");
   assert.equal(toMobilePath("/delivery"), "/m/delivery");
   assert.equal(toMobilePath("/inventory"), "/m/inventory");
   assert.equal(toMobilePath("/production"), "/m/production");
@@ -116,7 +117,6 @@ test("unsafe or unknown links never navigate", () => {
     "/m/sales/%2e%2e/%2e%2e/admin",
     "/m/sales/%E0%A4%A",
     "/quality",
-    "/finance",
     "/settings/users",
     "/sales\n/x",
   ]) {
@@ -223,7 +223,7 @@ test("Home bell: no hardcoded dot; real unread only; opens /m/updates", () => {
 test("SegmentedSwitch: badge only for a count > 0, bare label otherwise", () => {
   assert.match(sw, /typeof o\.badge === "number" && o\.badge > 0/);
   assert.match(sw, /\{count > 99 \? "99\+" : count\}/);
-  assert.match(sw, /\) : \(\s*o\.label\s*\)\}/);
+  assert.match(sw, /\) : \(\s*<span style=\{\{ display: "block", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" \}\}>\{o\.label\}<\/span>\s*\)\}/); // bare label (Phase 12: in a clipping span so the 44px hit area is not cut)
   // Home passes no badge, so its switch is unchanged.
   assert.doesNotMatch(home, /badge:/);
 });

@@ -22,12 +22,13 @@ export function ChipTabs({ tabs, active, onChange, counts }: Props) {
     <div
       // Still scrolls sideways; the scrollbar itself is hidden (same Tailwind
       // pattern as components/ui/tabs.tsx).
-      className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden m-hit-row"
       style={{
         display: "flex",
         gap: 7,
         overflowX: "auto",
-        padding: "10px 18px 4px",
+        // Bottom 7 (was 4): the 30px chip's 44px hit area grows 7px each side and must stay inside this padding box.
+        padding: "10px 18px 7px",
         WebkitOverflowScrolling: "touch",
       }}
     >

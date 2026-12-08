@@ -52,12 +52,13 @@ import {
   type SvTab,
 } from "./sv-list-model";
 import { LegacyOrderList } from "./LegacyOrderList";
+import { useBack } from "../../lib/use-back";
 
 type Row = Record<string, unknown>;
 const SV_URL = "/api/sales-orders?isServiceOrder=true";
 
 export function ServiceOrdersScreen() {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const [sp, setSp] = useSearchParams();
   const family = sp.get("fam") === "legacy" ? "legacy" : "sv";
   const setFamily = (f: "sv" | "legacy") => {
@@ -70,7 +71,7 @@ export function ServiceOrdersScreen() {
     <>
       {family === "sv" ? <SvList sp={sp} setSp={setSp} family={family} setFamily={setFamily} /> : (
         <>
-          <MobileHeader title="Service Orders" menu onBack={() => navigate(-1)} />
+          <MobileHeader title="Service Orders" menu onBack={() => goBack()} />
           <div style={{ maxWidth: 1100, margin: "0 auto" }}>
             <FamilySwitch family={family} setFamily={setFamily} />
             <LegacyOrderList />
@@ -113,6 +114,7 @@ const FILTER_KEYS = ["sort", "link", "from", "to", "cat", "ddf", "ddt"];
 
 function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: (p: URLSearchParams, o?: { replace?: boolean }) => void; family: "sv" | "legacy"; setFamily: (f: "sv" | "legacy") => void }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { mode } = useResponsiveLayout();
   const { hasPermission } = usePermissions();
   const canCreate = hasPermission("sales-orders", "create");
@@ -281,7 +283,7 @@ function SvList({ sp, setSp, family, setFamily }: { sp: URLSearchParams; setSp: 
       <MobileHeader
         title="Service Orders"
         menu
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         trailing={
           <div style={{ display: "flex", gap: 8 }}>
             <IconBtn label="More actions" onClick={() => setMoreOpen(true)} disabled={loading || !!error}><Ellipsis size={20} strokeWidth={2} /></IconBtn>

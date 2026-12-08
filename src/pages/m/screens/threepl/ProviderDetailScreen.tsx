@@ -30,6 +30,7 @@ import {
 import { useTplPerms } from "./tpl-perms";
 import { ROUND_BTN, SH_SECTION, X } from "./tpl-style";
 import { useTplToast } from "./tpl-toast";
+import { useBack } from "../../lib/use-back";
 
 type SecKey = "rates" | "fleet" | "drivers" | "atts";
 type Res = { data: Envelope | null; loading: boolean; error: string | null; refresh: () => void };
@@ -61,11 +62,7 @@ export function ProviderDetailScreen() {
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate("/m/logistics");
-  };
+  const back = useBack("/m/logistics");
   const ctx = {
     perms,
     toast: toast.show,

@@ -18,6 +18,7 @@ import { refreshOne } from "../../config/mutate";
 import { T } from "../delivery/ui-tokens";
 import { DetailColumn } from "../procurement/parts";
 import { CardHead, InfoRow, MoreButton, SectionCard, StatusTag } from "./detail-parts";
+import { useBack } from "../../lib/use-back";
 
 const categoryOf = (code?: string) => (!code ? "Component" : /^RM/i.test(code) ? "Raw material" : /^FG/i.test(code) ? "Finished good" : "Component");
 
@@ -39,6 +40,7 @@ const Note = ({ text }: { text: string }) => (
 
 export default function InvoiceLineItemScreen({ config }: { config: ModuleConfig }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "", itemId = "" } = useParams();
   const detail = config.detail;
   const { data, loading, failure } = useCachedJson<unknown>(id && detail ? detail.url(id) : null);
@@ -81,7 +83,7 @@ export default function InvoiceLineItemScreen({ config }: { config: ModuleConfig
 
   return (
     <>
-      <MobileHeader title="Line item" onBack={() => navigate(-1)} glass />
+      <MobileHeader title="Line item" onBack={() => goBack()} glass />
       <DetailColumn>
         {loading && !doc ? (
           <Note text="Loading…" />

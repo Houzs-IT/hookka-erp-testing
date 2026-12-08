@@ -6,7 +6,7 @@
 // (Home, supplier detail, related documents) keeps working.
 // ===========================================================================
 import type { ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { CloudOff } from "lucide-react";
 import { MobileHeader } from "../../components";
 import { M } from "../../theme";
@@ -16,6 +16,7 @@ import { DetailColumn, HeaderMore } from "./parts";
 import { PoDetail } from "./PoDetail";
 import { GrnDetail } from "./GrnDetail";
 import { PiDetail } from "./PiDetail";
+import { useBack } from "../../lib/use-back";
 
 export function ProcurementDetailScreen() {
   const { id = "" } = useParams();
@@ -48,9 +49,9 @@ export function DetailFrame({
   onMore?: () => void;
   children: ReactNode;
 }) {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const header = (title: string, more: boolean) => (
-    <MobileHeader title={title} onBack={() => navigate(-1)} trailing={more && onMore ? <HeaderMore label="More actions" onClick={onMore} /> : null} />
+    <MobileHeader title={title} onBack={() => goBack()} trailing={more && onMore ? <HeaderMore label="More actions" onClick={onMore} /> : null} />
   );
   if (loading && !hasDoc) {
     return (

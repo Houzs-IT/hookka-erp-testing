@@ -41,6 +41,7 @@ import { Chips, DocCard, ErrorCard, HeaderPlus, SearchRow, SectionSwitch, Skelet
 import { PoForm, type PoFormMode } from "./PoForm";
 import { ReceiveForm } from "./ReceiveForm";
 import { PiForm } from "./PiForm";
+import { useBack } from "../../lib/use-back";
 
 type Envelope = { success?: boolean; data?: RawRow[] };
 
@@ -54,6 +55,7 @@ const SEARCH_PH: Record<Section, string> = {
 
 export function ProcurementScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const location = useLocation();
   const { id: openId } = useParams();
   const layout = useResponsiveLayout();
@@ -313,7 +315,7 @@ export function ProcurementScreen() {
     <>
       <MobileHeader
         title={title}
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={create && create.allowed ? <HeaderPlus label={create.label} onClick={create.open} /> : null}
       />

@@ -44,7 +44,7 @@ export function SectionSwitch<K extends string>({
   onChange: (k: K) => void;
 }) {
   return (
-    <div role="group" aria-label="Section" style={segmentTrack(options.length)}>
+    <div role="group" aria-label="Section" className="m-hit-seg" style={segmentTrack(options.length)}>
       {options.map((o) => {
         const on = o.key === value;
         return (

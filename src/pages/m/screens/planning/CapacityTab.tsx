@@ -116,7 +116,7 @@ export function CapacityTab({
       ) : null}
 
       <div style={{ padding: "12px 18px 0" }}>
-        <div role="group" aria-label="Capacity scope" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
+        <div role="group" aria-label="Capacity scope" className="m-hit-seg" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
           {SCOPES.map((s) => (
             <button key={s.key} type="button" aria-pressed={scope === s.key} onClick={() => setScope(s.key)} style={{ ...segmentButton(scope === s.key), borderRadius: 9 }}>
               {s.label}

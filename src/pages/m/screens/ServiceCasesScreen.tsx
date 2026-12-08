@@ -42,9 +42,11 @@ import { EMPTY_FILTERS, SORT_LABEL, filterCount, matchesCase, sortCases, type Ca
 import { useCaseRows } from "./cases/use-case-rows";
 import { useCasePerms, useCaseToast } from "./cases/case-hooks";
 import { QuickReport } from "./cases/QuickReport";
+import { useBack } from "../lib/use-back";
 
 export function ServiceCasesScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { mode } = useResponsiveLayout();
   const perms = useCasePerms();
   const toast = useCaseToast();
@@ -104,7 +106,7 @@ export function ServiceCasesScreen() {
       <MobileHeader
         title="Service Cases"
         menu
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         trailing={
           <div style={{ display: "flex", gap: 8 }}>
             <IconBtn label="More actions" onClick={() => setMoreOpen(true)} disabled={loading || !!error}><Ellipsis size={20} strokeWidth={2} /></IconBtn>
