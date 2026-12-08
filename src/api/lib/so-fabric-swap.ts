@@ -41,3 +41,14 @@ export function fabricWorkStarted(jobCards: FabricSwapJobCard[], code: string): 
     }) ?? null
   );
 }
+
+/**
+ * The fabric card whose swapped wipKey is already taken by a card outside the
+ * swap (a sofa FAB_CUT card is shared per SO + model + fabric), or null. Only
+ * keys that carry the old fabric change; a token-free key (FAB_SEW shares
+ * "5531-1A(LHF)::0::SOFA_BASE::…" with WOOD_CUT) stays put, so it can't collide.
+ */
+export function wipKeyCollision(affected: FabricSwapJobCard[], others: FabricSwapJobCard[], from: string, to: string): FabricSwapJobCard | null {
+  const taken = new Set(others.map((jc) => jc.wipKey).filter(Boolean));
+  return affected.find((jc) => hasFabricToken(jc.wipKey, from) && taken.has(swapFabricToken(jc.wipKey, from, to))) ?? null;
+}
