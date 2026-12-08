@@ -58,11 +58,12 @@ export const CHIP_ROW: CSSProperties = {
   display: "flex",
   gap: 8,
   overflowX: "auto",
-  padding: "12px 18px 4px",
+  // Bottom 5 (was 4): the 34px chip's 44px hit area grows 5px each side and must stay inside this padding box.
+  padding: "12px 18px 5px",
   scrollbarWidth: "none",
   WebkitOverflowScrolling: "touch",
 };
-export const CHIP_ROW_CLASS = "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
+export const CHIP_ROW_CLASS = "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden m-hit-row";
 
 export function chip(on: boolean): CSSProperties {
   return {

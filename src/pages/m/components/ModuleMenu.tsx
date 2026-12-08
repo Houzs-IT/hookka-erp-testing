@@ -15,7 +15,8 @@ import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { SignedInDevicesDialog } from "@/components/layout/signed-in-devices-dialog";
-import { handleSignOut, initialsOf, prettyRole } from "./module-menu-data";
+import { initialsOf, prettyRole } from "./module-menu-data";
+import { useSignOut } from "./SignOutSheet";
 
 /** Profile header card — avatar + name + role·company + sign-out. */
 export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
@@ -27,8 +28,10 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
   // here if a multi-org session field becomes available on the office session.
   const company = "HOOKKA INDUSTRIES";
   const initials = initialsOf(user?.displayName || "", user?.email || "");
+  const signOut = useSignOut();
 
   return (
+    <>
     <MobileCard
       radius={18}
       style={{
@@ -83,7 +86,7 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
         </div>
       </div>
       <button
-        onClick={handleSignOut}
+        onClick={signOut.request}
         aria-label="Sign out"
         style={{
           background: "none",
@@ -102,6 +105,8 @@ export function ProfileCard({ marginBottom = 18 }: { marginBottom?: number }) {
         <LogOut size={20} strokeWidth={1.9} color="#C0463A" />
       </button>
     </MobileCard>
+    {signOut.sheet}
+    </>
   );
 }
 

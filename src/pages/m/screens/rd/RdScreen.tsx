@@ -32,6 +32,7 @@ import {
 import { useRdPerms } from "./rd-perms";
 import { CARD, R, SH_CARD, SH_CARD_ON, SH_CONTROL, TAB_BTN, TONE } from "./rd-style";
 import { useRdToast } from "./rd-toast";
+import { useBack } from "../../lib/use-back";
 
 const TAB_ICON: Record<Tab, LucideIcon> = {
   summary: LayoutDashboard, drafts: FilePen, projects: FolderKanban, completed: CircleCheck, pipeline: Columns3, reports: ChartColumn,
@@ -46,6 +47,7 @@ const memo: { q: string; cat: CatFilter; sort: Sort; type: TypeFilter } = { q: "
 
 export function RdScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id: openId } = useParams();
   const [sp] = useSearchParams();
   const tabParam = sp.get("tab");
@@ -147,7 +149,7 @@ export function RdScreen() {
     body = <ReportsTab all={all} open={open} current={inPane ? openId : undefined} />;
   } else {
     const chips = (
-      <div className="tpl-scroll" role="group" aria-label="Category" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 16px 4px", scrollbarWidth: "none" }}>
+      <div className="tpl-scroll m-hit-row" role="group" aria-label="Category" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 16px 4px", scrollbarWidth: "none" }}>
         {CHIPS.map((c) => {
           const on = cat === c.k;
           return (
@@ -219,7 +221,7 @@ export function RdScreen() {
       <MobileHeader
         title="R&D Projects"
         menu
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         trailing={perms.create && !denied ? (
           <button type="button" aria-label="New project" onClick={newProject} style={PLUS_BTN}>
             <Plus size={20} strokeWidth={2.2} />
@@ -359,16 +361,30 @@ function ProjectCard({ p, today, current, onOpen, onStart }: { p: Project; today
         </div>
       ) : null}
       <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 12, background: R.tint }}>
-        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: R.sub }}>
-          <span>Budget used</span>
-          <span style={{ fontWeight: 700, color: bar, fontVariantNumeric: "tabular-nums" }}>{pct1(pct)}</span>
-        </div>
-        <div style={{ marginTop: 6, height: 6, borderRadius: 999, background: R.chip, overflow: "hidden" }}>
-          <div style={{ width: `${Math.min(100, pct)}%`, height: "100%", borderRadius: 999, background: bar }} />
-        </div>
-        <div style={{ marginTop: 7, fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}>
-          {rm(p.actualCost)} of {rm(p.totalBudget)}
-        </div>
+        {p.totalBudget > 0 ? (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: R.sub }}>
+              <span>Budget used</span>
+              <span style={{ fontWeight: 700, color: bar, fontVariantNumeric: "tabular-nums" }}>{pct1(pct)}</span>
+            </div>
+            <div style={{ marginTop: 6, height: 6, borderRadius: 999, background: R.chip, overflow: "hidden" }}>
+              <div style={{ width: `${Math.min(100, pct)}%`, height: "100%", borderRadius: 999, background: bar }} />
+            </div>
+            <div style={{ marginTop: 7, fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}>
+              {rm(p.actualCost)} of {rm(p.totalBudget)}
+            </div>
+          </>
+        ) : (
+          <>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: R.sub }}>
+              <span>Budget</span>
+              <span style={{ fontWeight: 700 }}>No budget set</span>
+            </div>
+            {p.actualCost > 0 ? (
+              <div style={{ marginTop: 7, fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}>{rm(p.actualCost)} spent</div>
+            ) : null}
+          </>
+        )}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
         <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: p.assignedTeam.length ? R.sub : R.mut }}>
@@ -449,7 +465,7 @@ function SummaryTab({ all, today, open }: { all: Project[]; today: string; open:
           { l: "Overdue", v: String(s.overdue), icon: CalendarX, tone: "bad" },
           { l: "At Risk", v: String(s.atRisk), icon: TriangleAlert, tone: "warn" },
           { l: "Over Budget", v: String(s.overBudget), icon: Wallet, tone: "bad" },
-          { l: "Budget Utilization", v: pct1(s.utilization), icon: Gauge, tone: "info", vc: TONE[barTone(s.utilization)][0] },
+          { l: "Budget Utilization", v: s.hasBudget ? pct1(s.utilization) : "—", icon: Gauge, tone: "info", vc: s.hasBudget ? TONE[barTone(s.utilization)][0] : undefined },
         ]}
       />
       <Label t="NEEDS ATTENTION" r={String(s.attention.length)} />

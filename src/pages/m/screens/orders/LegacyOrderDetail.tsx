@@ -31,6 +31,7 @@ import {
   type ConfirmCopy, type LegacyOrder, type LegacyReturn, type PrimaryAction, type ReturnForm,
 } from "./legacy-logic";
 import { LegacyConfirm, LegacyInfoSheet, LegacyMenuSheet, LegacyModeSheet, LegacyReturnSheet, type InfoState, type MenuItem } from "./legacy-sheets";
+import { useBack } from "../../lib/use-back";
 
 type Tab = "overview" | "items" | "returns";
 type Confirm =
@@ -86,10 +87,7 @@ function DetailInner({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [retErr, setRetErr] = useState("");
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx;
-    if (typeof idx === "number" && idx > 0) navigate(-1); else navigate(LEGACY_LIST_PATH);
-  };
+  const back = useBack(LEGACY_LIST_PATH);
 
   if (!id) return <Msg icon={Unlink} text="No repair order selected" />;
   if (!order && failure?.status === 403) {

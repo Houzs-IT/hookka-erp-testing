@@ -52,6 +52,7 @@ const MOBILE_SEGMENTS = new Set([
   "inventory",
   "production",
   "announcements",
+  "finance", // Phase 12 B12-12: /m/finance is a real screen (each report is gated by RouteGuard)
   "updates",
   "it-support",
 ]);
@@ -107,6 +108,10 @@ export function toMobilePath(link: unknown): string | null {
     const rest = path.slice(from.length + 1);
     if (rest && !rest.includes("/") && !skip.includes(rest.toLowerCase())) return `${to}/${rest}`;
   }
+
+  // Phase 12 B12-12: the Finance hub itself (exactly "/finance"). Other /finance/* pages have no phone screen
+  // of their own, so they are not guessed at here ("/finance/invoices" is the rule in DESKTOP_TO_MOBILE).
+  if (path === "/finance") return "/m/finance";
 
   for (const { from, to } of DESKTOP_TO_MOBILE) {
     if (underPrefix(path, from)) return to;

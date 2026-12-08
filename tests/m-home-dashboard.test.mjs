@@ -50,7 +50,7 @@ test("legacy /m/dashboard links keep the view and every period parameter", () =>
 
 test("routes: / is the dashboard, /dashboard[/:tab] redirect, the old Home is no longer routed", () => {
   const layout = read("MobileLayout.tsx");
-  assert.match(layout, /<Route path="\/" element=\{<DashboardRoute \/>\} \/>/);
+  assert.match(layout, /<Route path="\/" element=\{<><DashboardRoute \/><MissedTargetAlert \/><\/>\} \/>/);
   assert.match(layout, /<Route path="dashboard" element=\{<DashboardRoute legacy \/>\} \/>/);
   assert.match(layout, /<Route path="dashboard\/:tab" element=\{<DashboardRoute legacy \/>\} \/>/);
   assert.doesNotMatch(layout, /screens\/Home"/);

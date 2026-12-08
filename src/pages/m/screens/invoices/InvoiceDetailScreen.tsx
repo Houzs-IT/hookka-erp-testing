@@ -48,6 +48,7 @@ import {
   CardHead, Collapsible, FlowNote, IconFact, InfoRow, InvoicePdfCard, LifecycleSteps, LineItemCard, MoneyTile, MoreButton,
   NoticeBanner, PaymentRow, SectionCard, StatusTag,
 } from "./detail-parts";
+import { useBack } from "../../lib/use-back";
 
 // Customer statement body: loaded only when the section is first opened.
 const StatementBody = lazy(() => import("./StatementBody"));
@@ -76,6 +77,7 @@ export function InvoiceDetailScreen() {
 
 function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const location = useLocation();
   const layout = useResponsiveLayout();
   const { hasPermission } = usePermissions();
@@ -105,7 +107,7 @@ function InvoiceDetail({ id, inLinePane }: { id: string; inLinePane: boolean }) 
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  const back = () => navigate(-1);
+  const back = () => goBack();
   const header = (title: string, more: boolean) => (
     <MobileHeader
       title={title}

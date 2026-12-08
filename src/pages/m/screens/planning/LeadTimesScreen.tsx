@@ -38,7 +38,7 @@ export function LeadTimesScreen() {
       ) : (
         <>
           <div style={{ marginTop: 12 }}>
-            <div role="group" aria-label="Category" style={{ ...segmentTrack(2), height: 44, borderRadius: 12 }}>
+            <div role="group" aria-label="Category" className="m-hit-seg" style={{ ...segmentTrack(2), height: 44, borderRadius: 12 }}>
               {(["BEDFRAME", "SOFA"] as const).map((c) => (
                 <button key={c} type="button" aria-pressed={cat === c} onClick={() => setCat(c)} style={{ ...segmentButton(cat === c), borderRadius: 9 }}>
                   {c === "SOFA" ? "Sofa" : "Bedframe"}

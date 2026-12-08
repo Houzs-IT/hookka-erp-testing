@@ -50,6 +50,7 @@ import type { FormSpec } from "../../config/form-types";
 import { FlagPill, Notice, RadioRow, SheetFooter, SheetSub, Surface, TilePill } from "./ui";
 import { DL, SHADOW_BLOCK, SHADOW_MENU, SHADOW_ROUND, SHADOW_SECTION, T, pill, sem, toneOf } from "./ui-tokens";
 import { useConfirmSheet, useCreditOverride, useMobileToast } from "./ui-hooks";
+import { useBack } from "../../lib/use-back";
 
 type Envelope = { success?: boolean; data?: RawRow; lockReason?: string | null; linkedReturns?: RawRow[] } & RawRow;
 
@@ -81,6 +82,7 @@ const CONFIRM_LABEL: Record<DoActionKey, string> = {
 
 export function DeliveryDetailPhone() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "" } = useParams();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
@@ -113,7 +115,7 @@ export function DeliveryDetailPhone() {
   const header = (title: string, withMore: boolean) => (
     <MobileHeader
       title={title}
-      onBack={() => navigate(-1)}
+      onBack={() => goBack()}
       trailing={
         withMore ? (
           <button

@@ -43,6 +43,7 @@ import { useDebounced } from "../lib/use-debounced";
 import { useNewAnnouncementSheet } from "../lib/use-new-announcement-sheet";
 import { useResponsiveLayout } from "../lib/responsive-layout";
 import { isLiveAnnouncement } from "../lib/announcement-live";
+import { useBack } from "../lib/use-back";
 
 // Phone shadows — the same values as the phone Sales Orders / Products screens.
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -57,14 +58,14 @@ const CHIPS: { key: string; label: string }[] = [
 ];
 
 export function AnnouncementsScreen() {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const create = useNewAnnouncementSheet();
 
   return (
     <>
       <MobileHeader
         title="Announcements"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={<NewAnnouncementButton onClick={create.open} />}
       />

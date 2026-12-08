@@ -58,6 +58,7 @@ import type { ProofOfDelivery } from "@/types";
 import { mutateJson, refreshOne, refreshList } from "../config/mutate";
 import { useIdempotencyKey } from "@/lib/idempotency-key";
 import { str } from "../config/helpers";
+import { useBack } from "../lib/use-back";
 
 /** Leading-glyph map for the "Convert document" action buttons. */
 const EXTRA_ACTION_ICONS: Record<string, LucideIcon> = {
@@ -68,7 +69,7 @@ const EXTRA_ACTION_ICONS: Record<string, LucideIcon> = {
 };
 
 export function DocumentDetailScreen({ config }: { config: ModuleConfig }) {
-  const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "" } = useParams();
   const detail = config.detail;
 
@@ -77,7 +78,7 @@ export function DocumentDetailScreen({ config }: { config: ModuleConfig }) {
   if (!detail) {
     return (
       <>
-        <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+        <MobileHeader title={config.title} onBack={() => goBack()} />
         <Msg text="No detail configured for this document type." />
       </>
     );
@@ -95,6 +96,7 @@ function Inner({
   id: string;
 }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const url = id ? detail.url(id) : null;
   const { data, loading, error } = useCachedJson<unknown>(url);
   // Optional extra fetches (dc12: employee detail joins attendance + payslip
@@ -288,7 +290,7 @@ function Inner({
   if (loading && !doc) {
     return (
       <>
-        <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+        <MobileHeader title={config.title} onBack={() => goBack()} />
         <Msg text="Loading…" />
       </>
     );
@@ -296,7 +298,7 @@ function Inner({
   if (!doc) {
     return (
       <>
-        <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+        <MobileHeader title={config.title} onBack={() => goBack()} />
         <Msg
           text={
             error
@@ -462,7 +464,7 @@ function Inner({
 
   return (
     <>
-      <MobileHeader title={config.title} onBack={() => navigate(-1)} />
+      <MobileHeader title={config.title} onBack={() => goBack()} />
 
       {/* Breadcrumb */}
       <div

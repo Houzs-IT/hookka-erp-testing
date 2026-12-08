@@ -111,6 +111,7 @@ import {
   doneStageLabel,
   type SpecChip,
 } from "../lib/so-detail";
+import { useBack } from "../lib/use-back";
 
 type RawRow = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: RawRow } & Record<string, unknown>;
@@ -241,6 +242,7 @@ const SO_TWO_COLUMN_MIN_WIDTH = 760;
 
 export function SalesOrderDetail() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "" } = useParams();
   const url = `/api/sales-orders/${encodeURIComponent(id)}`;
   const { data, loading, error, refresh } = useCachedJson<Envelope>(url);
@@ -308,7 +310,7 @@ export function SalesOrderDetail() {
     afterDelete: () => navigate("/m/sales", { replace: true }),
   });
 
-  const header = (title: string) => <MobileHeader title={title} onBack={() => navigate(-1)} />;
+  const header = (title: string) => <MobileHeader title={title} onBack={() => goBack()} />;
 
   if (loading && !doc) {
     // Claude Design v4 loading skeleton: status pill, customer line, then the overview and progress cards.
@@ -1330,7 +1332,7 @@ export function SalesOrderDetail() {
     <>
       <MobileHeader
         title={companySOId || "Sales Order"}
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         trailing={<HeaderMore label="More actions" onClick={() => setMoreOpen(true)} />}
       />
       <div style={{ padding: wide ? "14px 16px 108px" : "14px 16px 28px" }}>

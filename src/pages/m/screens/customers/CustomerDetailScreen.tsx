@@ -28,6 +28,7 @@ import { DetailColumn, HeaderMore, MenuGroup, MenuRow } from "../procurement/par
 import {
   TONE_COLOR, priceRows, creditOf, hubsOf, invTone, isActive, soTone, stageOf, stateText, termsLabel, titleCase, stripRM, type DocTone,
 } from "./customer-lib";
+import { useBack } from "../../lib/use-back";
 
 const SHADOW = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.22)";
 const ICON_COLOR = "var(--m-taupe-icon, #8B7A4E)";
@@ -56,6 +57,7 @@ type Doc = { id: string; code: string; status: string; tone: DocTone; sub: strin
 
 function CustomerDetail({ id }: { id: string }) {
   const navigate = useNavigate();
+  const goBack = useBack();
   const resp = useCachedJson<unknown>(id ? `/api/customers/${encodeURIComponent(id)}` : null);
   const doc = resp.data ? selectDocData(resp.data, id) : null;
   const so = useCachedJson<{ data?: RawRow[] }>(doc ? "/api/sales-orders?fields=customer-mini" : null);
@@ -78,7 +80,7 @@ function CustomerDetail({ id }: { id: string }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const { hasPermission, loading: permLoading } = usePermissions();
 
-  const back = () => navigate(-1);
+  const back = () => goBack();
   const header = (title: string, more = false) => (
     <MobileHeader title={title} onBack={back} glass trailing={more ? <HeaderMore label="More actions" onClick={() => setMoreOpen(true)} /> : null} />
   );
@@ -308,7 +310,7 @@ function CustomerDetail({ id }: { id: string }) {
 
           <section aria-label="Documents" style={{ marginTop: 26, background: M.card, borderRadius: 18, boxShadow: SHADOW, overflow: "hidden" }}>
             <div style={{ padding: "12px 12px 4px" }}>
-              <div role="group" aria-label="Documents" style={segmentTrack(2)}>
+              <div role="group" aria-label="Documents" className="m-hit-seg" style={segmentTrack(2)}>
                 {([["orders", "Recent orders", orders.length], ["invoices", "Invoices", invoices.length]] as const).map(([k, label, n]) => (
                   <button key={k} type="button" aria-pressed={docTab === k} onClick={() => setDocTab(k)} style={segmentButton(docTab === k)}>
                     {label}

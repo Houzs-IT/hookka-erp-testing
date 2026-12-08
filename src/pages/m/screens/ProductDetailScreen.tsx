@@ -76,6 +76,7 @@ import {
 } from "../lib/products-hub";
 import { PHOTOS_URL, PRODUCTS_URL, toneOf, usePressed, useSofaTier } from "../lib/products-ui";
 import { CatIcon, FamilySheet, PhotoPill, PriceSheet, SizeChip } from "./ProductsScreen";
+import { useBack } from "../lib/use-back";
 
 // Handoff card shadow (same as the Products list v2 cards).
 const SHADOW_V2 = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.28)";
@@ -105,6 +106,7 @@ type FileRow = { id: string; filename: string; contentType?: string; sizeBytes?:
 export function ProductDetailScreen() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  const goBack = useBack();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
   const bottomPad = layout.hasBottomNavigation ? 120 : 32;
@@ -160,7 +162,7 @@ export function ProductDetailScreen() {
     const notFound = failure?.kind === "notFound";
     return (
       <>
-        <MobileHeader title="Product" onBack={() => navigate(-1)} />
+        <MobileHeader title="Product" onBack={() => goBack()} />
         {notFound ? (
           <Msg text="Product not found." />
         ) : error ? (
@@ -205,7 +207,7 @@ export function ProductDetailScreen() {
 
   return (
     <>
-      <MobileHeader title={p.code || "Product"} onBack={() => navigate(-1)} />
+      <MobileHeader title={p.code || "Product"} onBack={() => goBack()} />
       <div
         style={{
           display: "grid",

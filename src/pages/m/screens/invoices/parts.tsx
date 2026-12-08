@@ -60,7 +60,7 @@ export function ModuleSwitch({
   const top = useStickyBelowHeader();
   return (
     <div style={{ position: "sticky", top, zIndex: 30, padding: "2px 18px 10px", background: "var(--m-header-glass)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}>
-      <div role="tablist" aria-label="Invoices module" style={segmentTrack(tabs.length)}>
+      <div role="tablist" aria-label="Invoices module" className="m-hit-seg" style={segmentTrack(tabs.length)}>
         {tabs.map((t) => {
           const on = t.key === active;
           return (

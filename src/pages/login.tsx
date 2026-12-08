@@ -20,6 +20,7 @@ import { setAuth, isAuthenticated, type AuthUser } from "@/lib/auth";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import LoginSnow from "@/components/login-snow";
+import { explicitLoginTarget, needsFullLoad } from "@/lib/safe-next";
 
 // ============================================================
 // MOBILE login design — ported 1:1 from the owner's design source
@@ -272,14 +273,11 @@ export default function LoginPage() {
 
   function getRedirectTarget(): string {
     // 1. location.state.from (populated by <RequireAuth>)
-    const state = location.state as { from?: string } | null;
-    if (state?.from && typeof state.from === "string") return state.from;
     // 2. ?next=... query param (populated by api-client 401 handler)
-    const params = new URLSearchParams(location.search);
-    const next = params.get("next");
-    if (next) return next;
+    //    Both go through safeNextPath (Phase 12 B12-8): an in-app absolute path, or the OAuth authorize step.
     // 3. default — resolved from the server, see landingPage()
-    return "";
+    const state = location.state as { from?: string } | null;
+    return explicitLoginTarget(state?.from, location.search);
   }
 
   /**
@@ -296,7 +294,7 @@ export default function LoginPage() {
   // here with ?next=/api/mcp/oauth/authorize?… — a SERVER page, not an app
   // route, so it needs a full page load. Only that exact same-origin path.
   function goTo(to: string): void {
-    if (to.startsWith("/api/mcp/oauth/authorize?")) {
+    if (needsFullLoad(to)) {
       window.location.assign(to);
       return;
     }

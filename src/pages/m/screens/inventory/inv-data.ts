@@ -5,7 +5,6 @@
 // as "no access" for that section only.
 // ===========================================================================
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { cachedAt, peekCache, useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
 import type { StockBreakdown } from "@/lib/stock-breakdown";
 import { usePermissions } from "@/lib/use-permission";
@@ -13,6 +12,7 @@ import {
   dataRows, mergeFg, toAdj, toDeltas, toFabric, toRm, URLS, wipList,
   type AdjRow, type FabricRow, type FgRow, type RmRow, type WipRow,
 } from "../../lib/inventory-lib";
+import { useBack as useSharedBack } from "../../lib/use-back";
 
 export type ListState<T> = {
   rows: T[];
@@ -137,12 +137,7 @@ export function useInvPerms(): InvPerms {
 
 // ---- detail helpers -----------------------------------------------------------------
 export function useBack(): () => void {
-  const navigate = useNavigate();
-  return () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate("/m/inventory");
-  };
+  return useSharedBack("/m/inventory");
 }
 
 export type Breakdown = {

@@ -97,7 +97,7 @@ test("drawer: 318px, slides from left, pinned profile + search + footer, accessi
   assert.match(drawer, /<DrawerThemeToggle \/>/);
   assert.match(drawer, /<DrawerModuleList groups=\{groups\}/);
   assert.doesNotMatch(drawer, /InstallAppCard/, "install card lives on Home, not in the drawer");
-  assert.match(drawer, /onClick=\{handleSignOut\}/, "footer sign-out reuses the shared flow");
+  assert.match(drawer, /onClick=\{signOut\.request\}/, "footer sign-out opens the shared confirm sheet (Phase 12 B12-7)");
   assert.match(drawer, /href="\/dashboard"\s*onClick=\{\(\) => setPreferDesktop\(true\)\}/);
   assert.match(drawer, /aria-current=\{current \? "page" : undefined\}/);
   // /m/more keeps its own (unchanged) building blocks.
@@ -160,8 +160,8 @@ test("phone header geometry is shared: one 44px leading slot, fixed 52px row, of
   // Custom detail screens use the shared header (back arrow) on phones.
   for (const f of ["SalesDetailScreen", "MailCenterScreen"]) {
     const src = read(`screens/${f}.tsx`);
-    assert.match(src, /phone \? \(?\s*<MobileHeader[\s\S]*?onBack=\{\(\) => navigate\(-1\)\}/, f);
+    assert.match(src, /phone \? \(?\s*<MobileHeader[\s\S]*?onBack=\{\(\) => goBack\(\)\}/, f);
   }
   // Production Orders v3 renders the shared header (PO number + back) at every width.
-  assert.match(read("screens/ProductionDetailScreen.tsx"), /<MobileHeader title=\{poNo\} onBack=\{\(\) => navigate\(-1\)\} \/>/);
+  assert.match(read("screens/ProductionDetailScreen.tsx"), /<MobileHeader title=\{poNo\} onBack=\{\(\) => goBack\(\)\} \/>/);
 });

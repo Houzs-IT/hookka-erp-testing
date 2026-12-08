@@ -35,6 +35,7 @@ import { send, useInvites, useUserMgmtAccess } from "./um-api";
 import { Badge, InfoRows, InviteCard, ListLabel, MemberCard, Skeleton } from "./um-kit";
 import { U } from "./um-style";
 import { useUmToast } from "./um-toast";
+import { useBack } from "../../lib/use-back";
 
 const PAGE = 8;
 type Tab = "members" | "invites";
@@ -90,11 +91,7 @@ export function UserMgmtScreen() {
   const invLoading = !invites.loaded && !invites.error;
   const invFailed = !!invites.error && !invites.loaded;
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate("/m/more");
-  };
+  const back = useBack("/m/more");
   const switchTab = (t: Tab) => {
     setTab(t);
     setQ("");
@@ -336,7 +333,7 @@ export function UserMgmtScreen() {
             <StateCard icon={Users} title="No users yet" sub="Invite people to give them an ERP login." btn="Invite user" onTap={() => setFormOpen(true)} />
           ) : (
             <>
-              <div className="tpl-scroll" role="group" aria-label="Account status" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 16px 2px", scrollbarWidth: "none" }}>
+              <div className="tpl-scroll m-hit-row" role="group" aria-label="Account status" style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 16px 5px", scrollbarWidth: "none" }}>
                 {CHIPS.map((c) => {
                   const on = chip === c.k;
                   return (

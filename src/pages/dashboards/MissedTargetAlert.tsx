@@ -1,12 +1,15 @@
 // Missed daily production target (owner 2026-11-30): a modal on the next visit
 // after a working day ended under the Daily production revenue card's average
 // line. The server decides who sees it (same gate as the card) and records
-// "seen" per user when it is closed. Mounted in both shells (desktop
-// DashboardLayout, phone MobileLayout), so inline styles with the phone theme's
-// variables (dark mode) falling back to the desktop's light colours.
+// "seen" per user when it is closed. Mounted on the desktop layout and on the phone
+// Home screen only (Phase 12 D12-1: a shared deep link must open the page it names,
+// not this dialog), so inline styles use the phone theme's variables (dark mode)
+// falling back to the desktop's light colours.
 import { useEffect, useRef, useState } from "react";
 import { formatCurrency } from "@/lib/utils";
 import { pushEscape } from "@/lib/escape-stack";
+import { getCurrentUser } from "@/lib/auth";
+import { isAcked, markAcked } from "./missed-target-ack";
 import { dayLabel } from "./dashboard-shared-lib";
 
 type Missed = { day: string; totalSen: number; avgSen: number; bedframeSen: number; sofaSen: number; otherSen: number };
@@ -23,7 +26,7 @@ export function MissedTargetAlert() {
     let live = true;
     fetch("/api/dashboard/overview/missed-target")
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: unknown) => { const a = (j as { alert?: Missed | null } | null)?.alert; if (live && a) setAlert(a); })
+      .then((j: unknown) => { const a = (j as { alert?: Missed | null } | null)?.alert; if (live && a && !isAcked(getCurrentUser()?.id, a.day)) setAlert(a); })
       .catch(() => {});
     return () => { live = false; };
   }, []);
@@ -34,6 +37,7 @@ export function MissedTargetAlert() {
     const back = document.activeElement as HTMLElement | null;
     btn.current?.focus();
     closeRef.current = () => {
+      markAcked(getCurrentUser()?.id, alert.day);
       void fetch("/api/dashboard/overview/missed-target/seen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

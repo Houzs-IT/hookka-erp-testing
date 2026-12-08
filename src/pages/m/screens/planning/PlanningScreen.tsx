@@ -142,7 +142,7 @@ export function PlanningScreen() {
       <MobileHeader title="Planning" menu trailing={<MoreButton onClick={() => setMoreOpen(true)} />} />
       <div>
         <div style={SEGMENT_WRAP}>
-          <div role="group" aria-label="Planning view" style={segmentTrack(TABS.length)}>
+          <div role="group" aria-label="Planning view" className="m-hit-seg" style={segmentTrack(TABS.length)}>
             {TABS.map((t) => (
               <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setUrl({ tab: t.key === "schedule" ? null : t.key })} style={segmentButton(tab === t.key)}>
                 <t.icon {...SEGMENT_ICON} aria-hidden />

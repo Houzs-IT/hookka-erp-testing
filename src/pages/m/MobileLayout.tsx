@@ -18,16 +18,16 @@
 // Phase 1: Home + More + placeholders. Phase 2 (this): every module's L1 list
 // is wired to <ModuleListScreen> driven by its ModuleConfig (config-driven —
 // see src/pages/m/config/modules.ts). L2 detail routes (/m/<slug>/:id) land on
-// a ComingSoon detail until Phase 3 supplies the real detail screen.
+// a Not Found screen (with a way back to the list) unless the module has a detail.
 // ===========================================================================
 import { MissedTargetAlert } from "../dashboards/MissedTargetAlert";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { BottomTabBar, LeftRail, NavDrawer } from "./components";
 import { NavDrawerProvider } from "./lib/nav-drawer";
 import { M, M_FONT, M_MAX_WIDTH, aboveTabBar } from "./theme";
 import MobileMore from "./screens/More";
-import { ComingSoon } from "./screens/ComingSoon";
+import { NotFoundScreen } from "./screens/NotFoundScreen";
 import { ModuleListScreen } from "./screens/ModuleListScreen";
 import { DocumentDetailScreen } from "./screens/DocumentDetailScreen";
 import { LineItemDetailScreen } from "./screens/LineItemDetailScreen";
@@ -72,6 +72,7 @@ import {
   writeRailExpandedPreference,
 } from "./lib/responsive-layout";
 import "./theme-vars.css";
+import "./touch-targets.css";
 import { HighlightFromUrl } from "@/components/HighlightFromUrl";
 import { RouteGuard } from "./components/RouteGuard";
 
@@ -508,7 +509,6 @@ export default function MobileLayout() {
   return (
     <ResponsiveLayoutProvider value={layout}>
       <NavDrawerProvider value={drawer}>
-      <MissedTargetAlert />
       {/* Safe-area left/right (landscape notch / home indicator). The padding sits
           on this outer box so the measured shell below sees only the usable width,
           which keeps the layout mode and canSplitDetail honest. Zero on iPad/SE.
@@ -560,7 +560,8 @@ export default function MobileLayout() {
           <HighlightFromUrl />
           <RouteGuard>
           <Routes>
-          <Route path="/" element={<DashboardRoute />} />
+          {/* The daily-target dialog belongs to Home only (Phase 12 D12-1): a shared deep link opens the page it names. */}
+          <Route path="/" element={<><DashboardRoute /><MissedTargetAlert /></>} />
           <Route path="/more" element={<MobileMore />} />
 
           {/* Old dashboard links: the view moves into ?view=, everything else is kept. */}
@@ -600,7 +601,7 @@ export default function MobileLayout() {
             const L1 = CustomL1 ? <CustomL1 /> : <ModuleListScreen config={cfg} />;
             const CustomL2 = CUSTOM_L2[cfg.slug];
             // The L2 detail: a bespoke screen (CUSTOM_L2) wins; else the generic
-            // config-driven detail; else a ComingSoon placeholder.
+            // config-driven detail; else Not Found with a way back to the module list.
             const L2 = CustomL2 ? (
               <CustomL2 />
             ) : cfg.detail ? (
@@ -608,7 +609,9 @@ export default function MobileLayout() {
             ) : null;
             return (
             <Route key={cfg.slug}>
-              <Route path={cfg.slug} element={L1} />
+              {/* /m/payslips was a stub list (no menu row). Payroll lives in Employees; the target route keeps its own RouteGuard rule.
+                  /m/payslips/:id (the payslip detail) is unchanged. */}
+              <Route path={cfg.slug} element={cfg.slug === "payslips" ? <Navigate to="/m/employees?section=payroll" replace /> : L1} />
               <Route
                 path={`${cfg.slug}/:id`}
                 element={
@@ -619,7 +622,7 @@ export default function MobileLayout() {
                       L2
                     )
                   ) : (
-                    <ComingSoon title={`${cfg.title} detail`} />
+                    <NotFoundScreen returnTo={`/m/${cfg.slug}`} returnLabel={`Back to ${cfg.title}`} />
                   )
                 }
               />
@@ -645,8 +648,8 @@ export default function MobileLayout() {
             );
           })}
 
-          {/* Unknown /m/* → Home. */}
-          <Route path="*" element={<DashboardRoute />} />
+          {/* Unknown /m/* → Not Found (was: Home under the wrong URL, B12-2). */}
+          <Route path="*" element={<NotFoundScreen />} />
           </Routes>
           </RouteGuard>
         </div>

@@ -92,6 +92,7 @@ import {
   type HubProduct,
   type SofaTier,
 } from "../lib/products-hub";
+import { useBack } from "../lib/use-back";
 
 // Prototype shadows (same values as the phone Sales Orders screen).
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -138,6 +139,7 @@ const money = (sen: number) => formatCurrency(sen);
 /** One Products Hub for phone and tablet (owner 2026-10-21). */
 export function ProductsScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
   // In the tablet split view this list renders beside /m/products/:id.
@@ -255,7 +257,7 @@ export function ProductsScreen() {
 
   return (
     <>
-      <MobileHeader title="Products" onBack={() => navigate(-1)} menu />
+      <MobileHeader title="Products" onBack={() => goBack()} menu />
 
       <ViewSwitch view={view} onChange={(v) => setParam("view", v === "sku" ? null : v)} />
       <SearchField q={q} setQ={setQ} />
@@ -380,7 +382,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (v: View) => voi
   // Handoff segmented switch (lib/control-styles.ts, owner 2026-10-21).
   return (
     <div style={SEGMENT_WRAP}>
-      <div role="group" aria-label="Products view" style={segmentTrack(opts.length)}>
+      <div role="group" aria-label="Products view" className="m-hit-seg" style={segmentTrack(opts.length)}>
         {opts.map(({ key, label, icon: Icon }) => {
           const on = view === key;
           return (

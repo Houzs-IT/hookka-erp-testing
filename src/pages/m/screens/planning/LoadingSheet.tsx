@@ -95,7 +95,7 @@ export function LoadingSheet({
       </div>
 
       <div style={{ padding: "4px 16px 28px" }}>
-        <div role="group" aria-label="Category" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
+        <div role="group" aria-label="Category" className="m-hit-seg" style={{ ...segmentTrack(3), height: 44, borderRadius: 12 }}>
           {CATS.map((c) => (
             <button key={c.key} type="button" aria-pressed={cat === c.key} onClick={() => setCat(c.key)} style={{ ...segmentButton(cat === c.key), borderRadius: 9, fontSize: 12.5 }}>
               {c.label}

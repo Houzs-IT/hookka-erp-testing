@@ -261,7 +261,7 @@ export type SegItem<K extends string> = { key: K; label: ReactNode; count?: numb
 /** Segmented control on a track (44px default, 46px for the IT tabs). */
 export function Segmented<K extends string>({ items, value, onChange, height = 44, radius = 12, label, role = "group" }: { items: SegItem<K>[]; value: K; onChange: (k: K) => void; height?: number; radius?: number; label: string; role?: "group" | "radiogroup" }) {
   return (
-    <div role={role} aria-label={label} style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`, gap: 4, height, boxSizing: "border-box", padding: 4, borderRadius: radius, background: C.track }}>
+    <div role={role} aria-label={label} className="m-hit-seg" style={{ display: "grid", gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`, gap: 4, height, boxSizing: "border-box", padding: 4, borderRadius: radius, background: C.track }}>
       {items.map((it) => {
         const on = it.key === value;
         return (

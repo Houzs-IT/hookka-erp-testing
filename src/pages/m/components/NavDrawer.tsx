@@ -28,7 +28,8 @@ import { useMobileThemeMode } from "../lib/theme-mode";
 import { usePermissions } from "@/lib/use-permission";
 import { getCurrentUser } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
-import { handleSignOut, initialsOf, prettyRole } from "./module-menu-data";
+import { initialsOf, prettyRole } from "./module-menu-data";
+import { useSignOut } from "./SignOutSheet";
 
 export const NAV_DRAWER_WIDTH = 318;
 const SLIDE_MS = 260;
@@ -62,6 +63,7 @@ type Props = {
 
 export function NavDrawer({ open, onClose }: Props) {
   const navigate = useNavigate();
+  const signOut = useSignOut();
   const { pathname } = useLocation();
   const { isNavAllowed, role } = usePermissions();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -332,7 +334,7 @@ export function NavDrawer({ open, onClose }: Props) {
         >
           <button
             type="button"
-            onClick={handleSignOut}
+            onClick={signOut.request}
             style={{
               flex: 1,
               display: "flex",
@@ -373,6 +375,7 @@ export function NavDrawer({ open, onClose }: Props) {
           </a>
         </div>
       </div>
+      {signOut.sheet}
     </div>
   );
 }

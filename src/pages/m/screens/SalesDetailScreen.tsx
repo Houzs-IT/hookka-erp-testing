@@ -41,6 +41,7 @@ import {
 import { todayYmdMY } from "@/lib/utils";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { PRODUCTION_DEPTS } from "../config/departments";
+import { useBack } from "../lib/use-back";
 
 type RawRow = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: RawRow } & Record<string, unknown>;
@@ -65,6 +66,7 @@ export function SalesDetailScreen() {
 
 export function SalesDetailTablet() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const { confirm } = useConfirm();
   const phone = useResponsiveLayout().mode === "phone";
   const { id = "" } = useParams();
@@ -135,7 +137,7 @@ export function SalesDetailTablet() {
   const withHeader = (node: ReactNode) =>
     phone ? (
       <>
-        <MobileHeader title="Sales Order" onBack={() => navigate(-1)} />
+        <MobileHeader title="Sales Order" onBack={() => goBack()} />
         {node}
       </>
     ) : (
@@ -182,7 +184,7 @@ export function SalesDetailTablet() {
       {phone ? (
         <MobileHeader
           title="Sales Order"
-          onBack={() => navigate(-1)}
+          onBack={() => goBack()}
           trailing={<StatusPill style={pill.style} label={pill.label} size="sm" />}
         />
       ) : null}
@@ -197,7 +199,7 @@ export function SalesDetailTablet() {
         {phone ? null : (
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <button
-              onClick={() => navigate(-1)}
+              onClick={() => goBack()}
               style={{ background: "none", border: "none", color: M.taupe, fontWeight: 600, fontSize: 12.5, cursor: "pointer" }}
             >
               ‹ Sales Orders
@@ -484,7 +486,7 @@ export function SalesDetailTablet() {
           </div>
         ) : (
           <div style={{ display: "flex", gap: 8, width: "100%" }}>
-            <Btn ghost flex={1} onClick={() => navigate(-1)}>Back</Btn>
+            <Btn ghost flex={1} onClick={() => goBack()}>Back</Btn>
             <Btn danger flex={1} busy={busy} onClick={onCancel}>Cancel Order</Btn>
           </div>
         )}

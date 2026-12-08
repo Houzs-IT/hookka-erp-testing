@@ -43,6 +43,7 @@ export function SegmentedSwitch<K extends string>({ options, value, onChange, ar
     <div
       role="group"
       aria-label={ariaLabel}
+      className="m-hit-seg"
       style={prominent ? segmentTrack(options.length) : {
         display: "grid",
         gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
@@ -78,8 +79,8 @@ export function SegmentedSwitch<K extends string>({ options, value, onChange, ar
               fontSize: 13,
               fontWeight: on ? 700 : 600,
               whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
+              // No overflow clip on the button itself (Phase 12 B12-13): its 44px hit area is a ::after that a clip would cut off.
+              // The ellipsis lives on the label span below.
               cursor: "pointer",
               WebkitTapHighlightColor: "transparent",
             }}
@@ -109,7 +110,7 @@ export function SegmentedSwitch<K extends string>({ options, value, onChange, ar
                 </span>
               </span>
             ) : (
-              o.label
+              <span style={{ display: "block", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{o.label}</span>
             )}
           </button>
         );

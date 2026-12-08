@@ -367,6 +367,22 @@ Ask: one mobile-only PR from `upstream/main` for B11-1..8 plus the product-name 
 8c. ✅ Bundle check (`scripts/check-bundle-size.mjs`, baseline `.bundle-baseline.json` NOT changed). `inv-toast` was +7.0% with the tappable card; moving the source-order lookup hook from `inv-data.ts` into `WipDetail.tsx` (lazy detail chunk) brings it to 29.13 KB (+4.8%, under 5%). PRE-EXISTING failures, measured 2026-12-08 on a clean `upstream/main` build: it FAILS there too (`detail` 379.89 -> 443.50 KB, +16.7%, plus 14 stems in the baseline but absent from the build). On this branch the only remaining failure is `login` 21.22 -> 36.97 KB: two chunks, `login-*.js` 21.7 KB + 16.1 KB, that the stem naming merges; both exist at identical sizes on clean main, and this PR does not touch login. Cause: hash-derived stem collisions in the check, not growth. Fixing the check or regenerating the baseline is a separate decision.
 9. 🟡 Held: WIP per-id / paged endpoint, `used-in` fix, read gates (S-11-1), movement caps, product data cleanup, stock breakdown string totals, "Daily production target" dialog (Phase 12).
 
+## 🔵 Mobile Phase 12 Remaining modules + shell (owner 2026-12-08 「Approved, one PR, all nine items」, feat/mobile-phase12-shell-navigation)
+
+Ask: one PR from `upstream/main`; desktop behaviour unchanged; production read-only (writes tested in a local mock). Audit notes stay local in `docs/audits/mobile-qa/`.
+1. ✅ Shared Back (`useBack`, `nav-trail.ts`, `back-target.ts`): history only when the previous entry is a `/m` page, else the module/parent fallback (cold start, notification, desktop redirect). BUG-2026-12-08-802.
+2. ✅ Mobile Not Found + Planning detail return action; `ComingSoon` removed. 803.
+3. ✅ R&D zero budget shows 'No budget set' / '—'. 807.
+4. ✅ User Management card text de-duplicated (role + permission kept). 807.
+5. ✅ Sign-out confirm sheet; failure keeps the session with Try again / device-only (explained). 804.
+6. ✅ Login `next` / `state.from` validated (`safe-next.ts`), desktop regression tests. 805. **Shared auth change** (desktop + phone login page).
+7. ✅ Daily target dialog on mobile Home only; acknowledgement scoped to user + day. 806.
+8. ✅ `/finance` notifications open `/m/finance`. 807.
+9. ✅ 44 px hit areas (`touch-targets.css`), no layout / overlap / scroll change. 807.
+10. ✅ Checks: tsc 0 errors; full suite 10,225 tests (0 fail), 8 pins updated for intended changes; build ok; bundle gate FAILS identically on clean `upstream/main` (`detail` 379.89 -> 443.50 KB, pre-existing); this branch adds +7.4 KB over clean main in total, `detail` unchanged; baseline NOT changed.
+11. 🟡 Deferred: 3PL provider-level rates, R&D payload size, shared backend/security items, permission policy, non-admin testing; Meetings 'Book at' 28 px slot rows, tablet-only 34-36 px header buttons (Back, Mark all read, Scan PO), sheet chip grids, (planning Previous/Next week overlap fixed in this PR: margins -3/-3, boxes now touch, 0 overlap measured). `/m/payslips` (list route, `payslipsConfig`, not in the menu or nav) is only a stub: the real entry is Employees > Payroll, and `/m/payslips/:id` is the payslip detail linked from employee and payroll rows; the bare list now redirects (replace) to `/m/employees?section=payroll` (owner 2026-12-08); the target keeps Employees' own RouteGuard rule, and `/m/payslips/:id` is unchanged.
+
+
 ## 🔵 CN knock-off like a supplier payment; details optional (owner 2026-12-07 「照这样改」, feat/cn-knockoff-table)
 - CN form: a table of the customer's unsettled invoices (Amount / Paid / Balance / CN Amount / Full), total = what is knocked off. Details lines optional: blank = one line per invoice ("Return — INV-…", qty 1, its amount); filled = must add up to the knock-off. Edit shows auto lines as blank details again.
 - Tests: tests/cn-multi-invoice.test.mjs.

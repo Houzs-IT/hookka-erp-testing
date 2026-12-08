@@ -27,6 +27,6 @@ export {
   DesktopAppLink,
   SignedInDevicesCard,
 } from "./ModuleMenu";
-export { handleSignOut } from "./module-menu-data";
+export { useSignOut } from "./SignOutSheet";
 export { MenuButton } from "./MenuButton";
 export { NavDrawer } from "./NavDrawer";

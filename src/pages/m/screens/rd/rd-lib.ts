@@ -360,7 +360,8 @@ export function summary(all: Project[], today: string) {
     }
   }
   ms.sort((a, b) => b.days - a.days);
-  return { overdue, atRisk, overBudget, utilization, attention, overdueMilestones: ms };
+  // B12-4: with no budget on any live project the percentage means nothing; the screen shows a dash.
+  return { overdue, atRisk, overBudget, utilization, hasBudget: tb > 0, attention, overdueMilestones: ms };
 }
 
 // ---- Reports (non-draft scope, desktop) --------------------------------------------------------
@@ -391,6 +392,7 @@ export function costBreakdown(p: Project, issuances: Issuance[] | null) {
     actual: p.actualCost,
     remaining: p.totalBudget - p.actualCost,
     over: p.actualCost > p.totalBudget,
+    hasBudget: p.totalBudget > 0, // B12-4: a 0 budget is "not set", not "0.0% of RM 0.00"
     pct,
     material,
     labour,

@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { CircleDashed, Clock, LogIn, MailCheck, MailX, type LucideIcon } from "lucide-react";
 import { ResponsiveActionDock } from "../../components/ResponsiveActionDock";
 import {
-  avatarTone, expiryText, fmtDateTime, initials, nameOf, roleChip, ROLE_CODES, type Account, type Invite,
+  avatarTone, expiryText, fmtDateTime, initials, memberMeta, nameOf, roleChip, ROLE_CODES, type Account, type Invite,
 } from "../../lib/usermgmt-lib";
 import { AVATAR, SECTION, TONE, U, type Tone } from "./um-style";
 import { CHIP_BTN, SH_CARD, SH_CARD_ON } from "../threepl/tpl-style";
@@ -102,7 +102,7 @@ export function MemberCard({ a, me, current, onOpen }: { a: Account; me: boolean
         name={name}
         email={a.displayName ? a.email : ""}
         badges={<AccountBadges a={a} me={me} />}
-        meta={[a.department, a.position].filter(Boolean).join(" · ")}
+        meta={memberMeta(a)}
         lines={a.lastLoginAt ? <Line icon={LogIn} t={`Last login ${fmtDateTime(a.lastLoginAt)}`} /> : <Line icon={CircleDashed} t="Never signed in" warn />}
       />
     </CardShell>

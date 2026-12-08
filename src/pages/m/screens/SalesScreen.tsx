@@ -90,6 +90,7 @@ import { OPEN_CHIP, OPEN_STATUSES, chipMatches, emptyLast, localToday } from "..
 import { ListCardShell } from "../components/ListCardShell";
 import { CARD_LABEL } from "../lib/list-card-styles";
 import { SalesFilterSheet } from "./SalesFilterSheet";
+import { useBack } from "../lib/use-back";
 
 // Sales Orders v3 shadows (Sales Orders v3.dc.html).
 const SHADOW_CONTROL = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
@@ -137,6 +138,7 @@ const CHIPS: { key: string; label: string }[] = [
 
 export function SalesScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   // One list UI at every width (owner 2026-10-23): the approved phone design. Wider screens
   // arrange the SAME cards in columns (one column in the split view's list pane) and keep
   // the Sort the tablet list always had, inside the same filter sheet.
@@ -234,7 +236,7 @@ export function SalesScreen() {
     <>
       <MobileHeader
         title="Sales Orders"
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         trailing={<PhoneNewButton onClick={openCreate} />}
       />

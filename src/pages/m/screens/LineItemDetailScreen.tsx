@@ -25,10 +25,12 @@ import { M, SEMANTIC } from "../theme";
 import { useResponsiveLayout } from "../lib/responsive-layout";
 import { type ModuleConfig, type LineItemVM } from "../config/types";
 import { refreshOne } from "../config/mutate";
+import { useBack } from "../lib/use-back";
 
 export function LineItemDetailScreen({ config }: { config: ModuleConfig }) {
   const { mode } = useResponsiveLayout();
   const navigate = useNavigate();
+  const goBack = useBack();
   const { id = "", itemId = "" } = useParams();
   const detail = config.detail;
   const url = id && detail ? detail.url(id) : null;
@@ -79,7 +81,7 @@ export function LineItemDetailScreen({ config }: { config: ModuleConfig }) {
 
   return (
     <>
-      <MobileHeader title="Line item" onBack={() => navigate(-1)} />
+      <MobileHeader title="Line item" onBack={() => goBack()} />
 
       {/* Breadcrumb (code › Line item) */}
       <div
@@ -94,7 +96,7 @@ export function LineItemDetailScreen({ config }: { config: ModuleConfig }) {
         }}
       >
         <span
-          onClick={() => navigate(-1)}
+          onClick={() => goBack()}
           style={{ color: M.taupe, fontWeight: 600, cursor: "pointer" }}
         >
           {code || "Document"}

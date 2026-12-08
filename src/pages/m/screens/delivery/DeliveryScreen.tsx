@@ -50,6 +50,7 @@ import { BottomDock, Notice, PrimaryButton, SecondaryButton, SectionSwitch } fro
 import { SHADOW_CARD, SHADOW_CONTROL, sem, type Tone } from "./ui-tokens";
 import { SEGMENT_WRAP, CHIP_ROW, CHIP_ROW_CLASS, CHIP_COUNT, chip as chipStyle, chipDot } from "../../lib/control-styles";
 import { useConfirmSheet, useCreditOverride, useMobileToast } from "./ui-hooks";
+import { useBack } from "../../lib/use-back";
 
 const DEFAULT_TAB: DeliveryTab = "pending_dispatch";
 const PO_KEYS = [...PO_SEARCH_KEYS, "productCode", "productName"];
@@ -65,6 +66,7 @@ type Envelope = { success?: boolean; data?: RawRow[]; total?: number };
 
 export function DeliveryScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const location = useLocation();
   const { id: openId } = useParams();
   const layout = useResponsiveLayout();
@@ -330,7 +332,7 @@ export function DeliveryScreen() {
 
   return (
     <>
-      <MobileHeader title="Delivery" onBack={() => navigate(-1)} menu />
+      <MobileHeader title="Delivery" onBack={() => goBack()} menu />
 
       <div style={SEGMENT_WRAP}>
         <SectionSwitch value={isDel ? "deliveries" : "3pl"} onChange={goSection} />

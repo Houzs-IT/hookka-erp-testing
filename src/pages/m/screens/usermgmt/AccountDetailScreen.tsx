@@ -26,6 +26,7 @@ import { invalidateAccounts, send, useUserMgmtAccess } from "./um-api";
 import { AccountBadges, ActionDock, Avatar, InfoRows, Note, SectionTitle, Skeleton } from "./um-kit";
 import { SECTION, U } from "./um-style";
 import { useUmToast } from "./um-toast";
+import { useBack } from "../../lib/use-back";
 
 type Dlg = { spec: DialogSpec; busy: boolean; err: string };
 type One = { success?: boolean; data?: RawRow };
@@ -49,11 +50,7 @@ export function AccountDetailScreen() {
   // The toast rises above the Disable / Enable bar whenever that bar shows.
   const toast = useUmToast(!!a && a.id !== access.myId);
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (idx > 0) navigate(-1);
-    else navigate("/m/usermgmt");
-  };
+  const back = useBack("/m/usermgmt");
   const header = (title: string) => <MobileHeader title={title} onBack={inPane ? undefined : back} />;
 
   if (access.loading) {

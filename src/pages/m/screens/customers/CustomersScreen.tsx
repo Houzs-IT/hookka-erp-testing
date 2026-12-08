@@ -30,6 +30,7 @@ import {
   CUSTOMER_COLUMNS, DEFAULT_SORT, STAGE_TABS, TONE_COLOR, stateText, creditOf, hubsOf, initials, isActive, limitKpi, stageOf, stripRM, termsLabel,
   type Stage,
 } from "./customer-lib";
+import { useBack } from "../../lib/use-back";
 
 const SHADOW_CARD = "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.22)";
 const SHADOW_SELECTED = "0 0 0 2px var(--m-taupe), 0 12px 28px -16px rgba(31,29,27,.22)";
@@ -42,6 +43,7 @@ type UsersResp = { data?: Array<{ id?: string; displayName?: string; email?: str
 
 export function CustomersScreen() {
   const navigate = useNavigate();
+  const goBack = useBack();
   const layout = useResponsiveLayout();
   const tablet = layout.mode !== "phone";
   const { id: openId } = useParams();
@@ -123,7 +125,7 @@ export function CustomersScreen() {
     <>
       <MobileHeader
         title={customersConfig.title}
-        onBack={() => navigate(-1)}
+        onBack={() => goBack()}
         menu
         glass
         trailing={canCreate ? <HeaderPlus label="New Customer" onClick={() => setCreateSpec(createSpecFor(customersConfig.slug))} /> : null}
@@ -131,7 +133,7 @@ export function CustomersScreen() {
 
       {/* Stage switch — not sticky; same switch as Delivery / Invoices. */}
       <div style={SEGMENT_WRAP}>
-        <div role="group" aria-label="Customer stage" style={segmentTrack(3)}>
+        <div role="group" aria-label="Customer stage" className="m-hit-seg" style={segmentTrack(3)}>
           {STAGE_TABS.map((t) => (
             <button key={t.key} type="button" aria-pressed={stage === t.key} onClick={() => setStage(t.key)} style={segmentButton(stage === t.key)}>
               {t.label}

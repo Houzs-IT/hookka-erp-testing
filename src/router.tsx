@@ -6,6 +6,7 @@ import { ErrorBoundary, ErrorFallback } from './components/ui/error-boundary'
 import RequireAuth from './components/RequireAuth'
 import { PageSkeleton } from './components/ui/skeleton'
 import { closePdfPreview } from './lib/pdf-preview'
+import { historyIdx, recordEntry } from './lib/nav-trail'
 
 // ── Standalone / non-dashboard lazy pages ─────────────────────────────────
 
@@ -209,4 +210,11 @@ router.subscribe((state) => {
   if (path === lastPreviewPath) return
   lastPreviewPath = path
   closePdfPreview('route')
+})
+
+// Remember which path each history entry showed, so a phone "Back" button can tell a real in-app previous page
+// from a cold start, a shared link or a desktop path that bounced here (Phase 12 B12-10, src/lib/nav-trail.ts).
+recordEntry(historyIdx(window.history.state), router.state.location.pathname)
+router.subscribe((state) => {
+  recordEntry(historyIdx(window.history.state), state.location.pathname)
 })

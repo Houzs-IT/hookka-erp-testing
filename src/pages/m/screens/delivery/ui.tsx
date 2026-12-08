@@ -140,7 +140,7 @@ export function SectionSwitch({ value, onChange }: { value: "deliveries" | "3pl"
     { key: "3pl", label: "3PL Providers", icon: Users },
   ];
   return (
-    <div role="group" aria-label="Delivery section" style={segmentTrack(opts.length)}>
+    <div role="group" aria-label="Delivery section" className="m-hit-seg" style={segmentTrack(opts.length)}>
       {opts.map((o) => {
         const on = o.key === value;
         return (

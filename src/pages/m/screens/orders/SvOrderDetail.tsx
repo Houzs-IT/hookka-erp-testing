@@ -35,6 +35,7 @@ import type { ServiceCaseApi } from "../cases/case-model";
 import { ORDERS_LIST, SV_NEW_PATH, SV_STATUS_LABEL, casePath, fmtDMY, svEditPath, svTone } from "./order-model";
 import { SV_CANCEL_COPY, isCustomerScopedRole, svActionPlan, svRestoreTarget, svTapOutcome, type SvAction, type SvEligibility } from "./sv-actions";
 import { SV_PATH, svChain, svCurrentDept, svProduction, svStageInfo } from "./sv-detail-model";
+import { useBack } from "../../lib/use-back";
 
 type Row = Record<string, unknown>;
 type Envelope = { success?: boolean; data?: Row; lockReason?: string | null } & Record<string, unknown>;
@@ -118,11 +119,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
     afterDelete: () => navigate(ORDERS_LIST, { replace: true }),
   });
 
-  const back = () => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx;
-    if (typeof idx === "number" && idx > 0) navigate(-1);
-    else navigate(ORDERS_LIST);
-  };
+  const back = useBack(ORDERS_LIST);
   const topBar = (title: string) => (
     <div style={{ position: "sticky", top: 0, zIndex: 40, background: "rgba(250,248,244,.95)", backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)", paddingTop: "env(safe-area-inset-top, 0px)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, height: HEADER_H, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
