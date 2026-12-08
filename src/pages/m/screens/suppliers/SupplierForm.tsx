@@ -64,7 +64,7 @@ export function SupplierForm({ editing, orgs, onClose, onSaved }: {
       const res = await fetch(editing ? `/api/suppliers/${encodeURIComponent(editing.id)}` : "/api/suppliers", {
         method: editing ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payloadOf(v)),
+        body: JSON.stringify(payloadOf(v, editing)),
       });
       status = res.status;
       body = await res.json().catch(() => null);

@@ -313,8 +313,9 @@ test("detail: POD optional, Convert to Invoice opens the form, no Edit / Cancel"
   assert.doesNotMatch(PHONE_DETAIL, /key === "DELIVER" && !pod/);
   assert.match(PHONE_DETAIL, /actionConfirmLines\(key\)/);
   assert.match(PHONE_DETAIL, /hasPermission\("delivery-orders", "update"\)/);
-  // Creating a return = POST /api/delivery-returns, gated delivery-returns:update.
-  assert.match(PHONE_DETAIL, /hasPermission\("delivery-returns", "update"\)/);
+  // Creating a return = POST /api/delivery-returns, gated delivery-returns:update (server rule, unchanged). The phone has
+  // no return screen, so "Convert to Delivery Return" is hidden there (follow-up batch M17, owner 2026-12-08).
+  assert.doesNotMatch(PHONE_DETAIL, /Convert to Delivery Return/);
   assert.match(read("src/api/routes/delivery-returns.ts"), /app\.post\("\/", (?:idempotent\(\), )?async \(c\) => \{\s*const denied = await requirePermission\(c, "delivery-returns", "update"\)/);
   assert.ok(!/"CANCELLED" \}|status: "CANCELLED"/.test(PHONE_DETAIL + ACTIONS), "no cancel action on the phone");
   // The Delivery screens' POD sheet carries desktop's rules. (components/PodSheet.tsx is main's own

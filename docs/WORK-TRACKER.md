@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-08**: mobile follow-up batch (M6 notification links, M7 meeting upload retry, M8 Employees Back-to-close, M9 Service Order loading, M11 supplier address, M13 hit areas, M16 comments, M17 Delivery Return / Copy hidden) added (branch `fix/mobile-followup-batch`, from `upstream/main` c35f9c99e, uncommitted, owner reviews first); nothing else re-checked.
 > **Last verified: 2026-12-07**: mobile Phase 11 Products / Inventory / Warehouse (clean product titles + size chips, RM inactive/merged badge (counts follow desktop), WIP source order cards open the production order, WIP KPIs, BOM wording, rack paging, Stock In/Out lazy read, Used-in unavailable state) added (branch `feat/mobile-phase11-products-inventory-warehouse`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-04**: mobile Phase 10 Production / Planning / Outsource (Lead Times longest-lead headline and wording, Tracker Hookka DD source, Proposals 1,000-cap warning and paging, Production detail rows and job-card lines, sofa tile sets + pieces, Malaysia clock) added (branch `feat/mobile-phase10-production-planning-outsource`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-04**: mobile Phase 9 Service Cases / Service Orders (damaged-part names and quantities, department labels, live day counters, Malaysia time, official stage-target overdue, Change customer gate, sofa model, SV list filters) added (branch `fix/mobile-phase9-service-cases-orders`, to `main`, not committed); nothing else re-checked.
@@ -355,6 +356,18 @@ Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod �
 - Cause: a sofa set's fabric is cut on ONE merged Fab Cut job card that lives on the first module's PO (SO-2611-442-01, "Nylon Fabric"). The schedule row / print / Fab Cut sticker read only that PO's special, so the console line's "Rubber Wood Top" (-02, no Fab Cut card of its own) never showed. The Fab Cut page also only loads POs that have a Fab Cut card, so the client can't see the sibling.
 - Fix: the production-orders read attaches `groupSpecialOrder` (every module's special in the same SO/CO + model + fabric, de-duplicated, tagged with the module when not shared by all) and the Fab Cut row + overview Fab Cut sticker use it.
 - Sweep: every other dept row / sticker is one PO = one special (already correct). SO "custom specials" already reach production as "OTHER: …" (checked SO-2612-033, SO-2611-423 live).
+
+## 🔵 Mobile follow-up batch (owner 2026-12-08 「Approved. Proceed with all seven items in one consolidated mobile follow-up PR」, fix/mobile-followup-batch)
+
+Ask: one mobile-only PR from `upstream/main` for M6, M8, M9, M13, M16, M17 and the safe subsets of M7 / M11. Desktop, shared backend, business rules, permissions and every earlier deferral unchanged; production read-only. Plan: `docs/audits/mobile-qa/FOLLOWUP-BATCH-PLAN.md` (local).
+1. ✅ M16 stale ComingSoon comments fixed; `Home.tsx` / `HomePhone.tsx` marked NOT MOUNTED but KEPT (8 tests read their source; deleting them is a separate owner call). BUG-2026-12-08-813..819 hold the rest.
+2. ✅ M17 linked Delivery Return read-only; Convert to Delivery Return and Copy SO hidden on the phone (BUG-817).
+3. ✅ M6 customers / employees / delivery-returns notices open the existing screen (BUG-813).
+4. ✅ M8 Employees sheets close on Back via the existing `backToClose` (BUG-814). Shell-wide bell deferred to the UI design review.
+5. ✅ M9 Edit held while eligibility loads; SalesDetailGate skeleton (BUG-815). Case link beyond 500 rows NOT done (needs a shared endpoint).
+6. ✅ M13 `m-hit` on lone small controls (BUG-816). Adjacent-gap controls need a spacing design.
+7. ✅ M7 retry only the failed upload (BUG-818); M11 address sent only when edited (BUG-819).
+Not touched: everything in the consolidated review sections 5 and 6.
 
 ## 🔵 Mobile Phase 11 Products / Inventory / Warehouse (owner 2026-12-07 「Approved, one mobile-only Phase 11 PR」, feat/mobile-phase11-products-inventory-warehouse)
 

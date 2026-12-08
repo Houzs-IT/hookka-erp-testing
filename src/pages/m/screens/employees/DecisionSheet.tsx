@@ -18,7 +18,7 @@ type Props = {
 
 export default function DecisionSheet({ open, onClose, title, children, confirmLabel, tone = "primary", busy = false, onConfirm }: Props) {
   return (
-    <Sheet open={open} onClose={busy ? () => undefined : onClose} title={title} bare>
+    <Sheet backToClose open={open} onClose={busy ? () => undefined : onClose} title={title} bare>
       <div style={{ display: "flex", justifyContent: "center", paddingTop: 8 }}>
         <div style={{ width: 40, height: 4, borderRadius: 999, background: M.border }} />
       </div>

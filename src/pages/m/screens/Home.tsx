@@ -1,5 +1,5 @@
 // ===========================================================================
-// Mobile Home / Dashboard
+// Mobile Home / Dashboard — NOT MOUNTED (the live Home is dashboard/HomeDashboard; kept only because source-reading tests use it)
 //
 // Owner 2026-06-28 ("把我们的 Home 换成 Dashboard 里的资料"): the /m Home KPI cards
 // now mirror the DESKTOP Command Center (src/pages/dashboard-b/index.tsx) so a

@@ -143,6 +143,7 @@ export function ScanSheet({ open, onClose, onResult, title = "Scan QR code" }: P
           {title}
         </span>
         <button
+          className="m-hit"
           onClick={onClose}
           aria-label="Close scanner"
           style={{

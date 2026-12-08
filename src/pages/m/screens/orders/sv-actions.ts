@@ -45,6 +45,8 @@ export type SvActionCtx = {
   status: string;
   perms: SvPerms;
   eligibility?: SvEligibility;
+  /** The edit-eligibility read is still in flight (CONFIRMED / IN_PRODUCTION): Edit is held disabled instead of showing unlocked. */
+  eligibilityLoading?: boolean;
   /** The order's `lockReason` (a downstream PO already COMPLETED): item / header edits blocked. */
   lockReason?: string | null;
   /** From soEditLocks(): "" = open. */
@@ -106,7 +108,10 @@ export function svActionPlan(ctx: SvActionCtx): SvActionPlan {
   const lockMsg = SV_EDITABLE_STATUSES.includes(s) ? svEditLockMessage(s === "DRAFT" ? null : ctx.eligibility ?? null, ctx.lockReason) : "";
 
   const menu: SvAction[] = [];
-  if (SV_EDITABLE_STATUSES.includes(s) && p.update) menu.push(A("edit", "Edit order", lockMsg ? { lockedReason: lockMsg, reason: "Locked" } : undefined));
+  const checkingEdit = !lockMsg && !!ctx.eligibilityLoading && s !== "DRAFT";
+  if (SV_EDITABLE_STATUSES.includes(s) && p.update) {
+    menu.push(A("edit", "Edit order", lockMsg ? { lockedReason: lockMsg, reason: "Locked" } : checkingEdit ? { disabled: true, reason: "Checking whether this order can still be edited…" } : undefined));
+  }
   if (SV_HOLD_STATUSES.includes(s) && p.update) menu.push(A("hold", "Put on hold"));
   if (s === "ON_HOLD" && p.update) menu.push(A("resume", "Resume order"));
   if (SV_CANCEL_STATUSES.includes(s) && p.update) menu.push(A("cancel", "Cancel order", { danger: true }));

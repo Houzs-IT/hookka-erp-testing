@@ -205,7 +205,7 @@ export function MeetingEditor({ st, set, setOnline, tick, me, rooms, people, mee
             ) : null}
             {d.videoType === "meet" && meetConnected ? (
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-                <button type="button" disabled={meetBusy} onClick={() => void newMeet()} style={{ ...BTN, height: 32, padding: "0 12px", borderRadius: 999, ...chipCss(false), fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                <button type="button" className="m-hit" disabled={meetBusy} onClick={() => void newMeet()} style={{ ...BTN, height: 32, padding: "0 12px", borderRadius: 999, ...chipCss(false), fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
                   {meetBusy ? <Spinner size={11} /> : <Video size={13} strokeWidth={2} />}{meetBusy ? "Creating…" : d.videoUrl ? "New Meet link" : "Create Meet link"}
                 </button>
                 <span style={{ flex: 1, minWidth: 160, fontSize: 11.5, color: C.muted, lineHeight: 1.4 }}>Anyone with the link can join, outside guests too.</span>
