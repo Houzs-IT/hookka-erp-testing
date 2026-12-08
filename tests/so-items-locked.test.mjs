@@ -18,7 +18,8 @@ test("items are open on DRAFT / PENDING and locked from confirm on", () => {
   }
   assert.equal(soItemsLocked("IN_PRODUCTION", true), false, "service orders are not covered");
   assert.equal(soItemsLocked("IN_PRODUCTION", false), true);
-  assert.match(SO_ITEMS_LOCKED_ERROR, /delivery date can still be changed/);
+  // HK-0210: the note must name the customer PO number as still editable.
+  assert.match(SO_ITEMS_LOCKED_ERROR, /customer PO number, delivery dates, reference and notes can still be changed/);
 });
 
 test("PUT: a line change on a locked order is refused before any write; price-only changes are not lines", () => {
@@ -49,6 +50,7 @@ test("desktop and mobile edit screens lock the lines and send no items on a lock
   const desk = read("src/pages/sales/edit.tsx");
   assert.match(desk, /\.\.\.\(soItemsLocked\(order\?\.status, isServiceOrderMode\) \? \{\} : \{ items: itemsForServer \}\)/);
   assert.match(desk, /<fieldset disabled=\{itemsLocked\}/);
+  assert.match(desk, /\{itemsLocked && \(\s*<p className="text-sm text-\[#6B7280\]">\s*\{SO_ITEMS_LOCKED_ERROR\}/, "desktop shows the shared note");
   assert.match(desk, /\{!itemsLocked && \(\s*<Button variant="outline" size="sm" onClick=\{addItem\}>/);
 
   const sheet = read("src/pages/m/screens/so/SoEditSheet.tsx");

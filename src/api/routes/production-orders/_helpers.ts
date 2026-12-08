@@ -4,6 +4,7 @@
 // declarations (types, mappers, cascades, cache + id helpers). All route
 // handlers remain in production-orders.ts, which imports/re-exports from here.
 // ---------------------------------------------------------------------------
+import { combineSofaGroupSpecials, sofaGroupKey } from "../../../lib/sofa-group-specials";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
@@ -1515,6 +1516,68 @@ export async function attachCustomerSO(
     p.holdReason = hold?.holdReason || "";
     p.heldBy = hold?.heldBy || "";
     p.heldAt = hold?.heldAt || "";
+  }
+  await attachSofaGroupSpecials(db, pos as unknown as SofaGroupPo[]);
+}
+
+type SofaGroupPo = {
+  salesOrderId: string;
+  consignmentOrderId: string;
+  itemCategory?: string;
+  productCode?: string;
+  fabricCode?: string;
+  specialOrder?: string | null;
+  groupSpecialOrder?: string;
+};
+
+/**
+ * Owner 2026-12-08 (SO-2611-442): a sofa set's fabric is cut on ONE merged Fab
+ * Cut job card on the first module's PO, so the Fab Cut row / print / sticker
+ * read only that PO's special. Attach `groupSpecialOrder` = every module's
+ * special in the same SO/CO + model + fabric. Siblings are read from the DB, not
+ * from `pos`: the Fab Cut list only carries POs that own a Fab Cut card.
+ */
+export async function attachSofaGroupSpecials(db: D1Database, pos: SofaGroupPo[]): Promise<void> {
+  const sofa = pos.filter((p) => (p.itemCategory || "").toUpperCase() === "SOFA" && (p.salesOrderId || p.consignmentOrderId));
+  if (sofa.length === 0) return;
+  const soIds = Array.from(new Set(sofa.map((p) => p.salesOrderId).filter(Boolean)));
+  const coIds = Array.from(new Set(sofa.filter((p) => !p.salesOrderId).map((p) => p.consignmentOrderId).filter(Boolean)));
+  const CHUNK = 200;
+  const queries: Promise<{ results?: Array<{ salesOrderId: string | null; consignmentOrderId: string | null; productCode: string | null; fabricCode: string | null; specialOrder: string | null; lineNo: number | null }> }>[] = [];
+  const read = (col: "salesOrderId" | "consignmentOrderId", ids: string[]) => {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK);
+      queries.push(
+        db
+          .prepare(
+            `SELECT salesOrderId, consignmentOrderId, productCode, fabricCode, specialOrder, lineNo FROM production_orders WHERE itemCategory = 'SOFA' AND status <> 'CANCELLED' AND ${col} IN (${slice.map(() => "?").join(",")})`,
+          )
+          .bind(...slice)
+          .all(),
+      );
+    }
+  };
+  read("salesOrderId", soIds);
+  read("consignmentOrderId", coIds);
+  const groups = new Map<string, Array<{ productCode: string; specialOrder: string; lineNo: number }>>();
+  for (const res of await Promise.all(queries)) {
+    for (const r of res.results ?? []) {
+      const key = sofaGroupKey(r.salesOrderId || r.consignmentOrderId, r.productCode, r.fabricCode);
+      if (!key) continue;
+      const list = groups.get(key) ?? [];
+      list.push({ productCode: r.productCode || "", specialOrder: r.specialOrder || "", lineNo: Number(r.lineNo) || 0 });
+      groups.set(key, list);
+    }
+  }
+  const combined = new Map<string, string>();
+  for (const [key, list] of groups) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.lineNo - b.lineNo);
+    combined.set(key, combineSofaGroupSpecials(list));
+  }
+  for (const p of sofa) {
+    const g = combined.get(sofaGroupKey(p.salesOrderId || p.consignmentOrderId, p.productCode, p.fabricCode));
+    if (g !== undefined) p.groupSpecialOrder = g;
   }
 }
 
