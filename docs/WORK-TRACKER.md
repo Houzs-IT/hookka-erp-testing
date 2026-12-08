@@ -352,11 +352,12 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
-## 🔵 Department efficiency + Lim's KPI use Overall (owner 2026-12-09 「department 用overall的 然后lim的KPI 也是用overall的」, fix/dept-efficiency-overall)
+## ✅ Department efficiency + Lim's KPI use Overall (owner 2026-12-09 「department 用overall的 然后lim的KPI 也是用overall的」, fix/dept-efficiency-overall)
 - Department Performance (desktop card + day rows, mobile cards) now headlines Overall (helpers / 杂工 included); the production-only figure moves to the small line underneath.
 - KPI `department_efficiency` (Chee, Laphii) = the tab's Overall figure. KPI `production_efficiency` (Lim, Laphii) = Overall too (helpers stay in the pool). Each worker's own efficiency allowance is untouched.
 - Follow-up same day 「全场都show overall helper 也要有output的」: EVERY efficiency figure is now Overall — Department Performance route + leader Team app + Floor Live + Dashboard Experimental (Employees / Departments / daily chart / insights) + Reports + A4 daily report + mobile. The separate "Overall … (incl. helpers)" line is gone (it would repeat the main number). Helpers show their own efficiency (earned ÷ every clocked hour) and are ranked / flagged like everyone.
 - Not changed (money): the per-worker efficiency allowance (payslip) keeps the helper scan-day rule; the worker's own phone (My Pay / history / scan) still shows "—" for a helper's allowance figure.
+- Shipped #1727; live check found the Department Performance snapshot cache still served the old helpers-out figure (102.4% vs 101.4%) — cache key bumped v2→v3 (fix/dept-perf-cache-v3).
 
 ## 🔵 Fab Cut schedule shows every module's special (owner 2026-12-08 「SO-2611-442 有rubber wood 在sticker为什么production schedulelistingprint出来没有？确保我们全部special是有在各自情况」, fix/fabcut-merged-specials)
 - Cause: a sofa set's fabric is cut on ONE merged Fab Cut job card that lives on the first module's PO (SO-2611-442-01, "Nylon Fabric"). The schedule row / print / Fab Cut sticker read only that PO's special, so the console line's "Rubber Wood Top" (-02, no Fab Cut card of its own) never showed. The Fab Cut page also only loads POs that have a Fab Cut card, so the client can't see the sibling.
