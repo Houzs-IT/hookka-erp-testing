@@ -205,13 +205,23 @@ export function Rows({ rows }: { rows: KV[] }) {
 }
 
 /** A movement / lot / source row (prototype `isDoc`). */
-export function DocCard({ code, st, tone = "neu", date, title, sub, amts, rail }: {
+export function DocCard({ code, st, tone = "neu", date, title, sub, amts, rail, onClick, busy }: {
   code: string; st?: string; tone?: Tone; date?: string; title: string; sub?: string; amts?: Amt[]; rail?: string;
+  /** Makes the card a button with a trailing chevron (opens the linked document). */
+  onClick?: () => void; busy?: boolean;
 }) {
   const t = TONE[tone];
   return (
-    <div style={{ position: "relative", overflow: "hidden", background: X.card, color: X.ink, borderRadius: 16, padding: "11px 14px 11px 17px", boxShadow: `0 0 0 1px ${X.ring},0 10px 24px -16px ${X.shd}`, minWidth: 0 }}>
+    <div
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-busy={busy || undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); } } : undefined}
+      style={{ position: "relative", overflow: "hidden", background: X.card, color: X.ink, borderRadius: 16, padding: `11px ${onClick ? 34 : 14}px 11px 17px`, boxShadow: `0 0 0 1px ${X.ring},0 10px 24px -16px ${X.shd}`, minWidth: 0, cursor: onClick ? "pointer" : undefined, opacity: busy ? 0.6 : 1, WebkitTapHighlightColor: "transparent" }}
+    >
       <span aria-hidden style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 4, background: rail ?? X.chev }} />
+      {onClick ? <ChevronRight aria-hidden size={17} strokeWidth={1.9} color={X.gold} style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)" }} /> : null}
       <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
         <span style={{ fontSize: 13, fontWeight: 700, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{code || "—"}</span>
         {st ? (

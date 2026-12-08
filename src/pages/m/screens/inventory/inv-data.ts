@@ -4,9 +4,9 @@
 // so a load failure is never shown as "empty" (class C15), and a 403 is shown
 // as "no access" for that section only.
 // ===========================================================================
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
+import { cachedAt, peekCache, useCachedJson, type CachedFetchFailure } from "@/lib/cached-fetch";
 import type { StockBreakdown } from "@/lib/stock-breakdown";
 import { usePermissions } from "@/lib/use-permission";
 import {
@@ -63,6 +63,26 @@ export function useWipList(on: boolean): ListState<WipRow> {
   const r = useCachedJson<unknown>(on ? URLS.wip : null);
   const rows = useMemo(() => wipList(r.data), [r.data]);
   return combine([r], rows);
+}
+
+/** How long a saved WIP list is trusted by the detail (the same 5 min the cache calls its TTL). */
+const WIP_REUSE_MS = 5 * 60 * 1000;
+
+/**
+ * The WIP detail needs one row of /api/inventory/wip, which has no per-id read (the list is
+ * ~8 MB). useCachedJson always refetches on mount, so opening an item from the list would
+ * download the whole list a second time. When a copy received in the last 5 minutes already
+ * holds this row, use it and make no request; otherwise read the list (cold deep link).
+ */
+export function useWipForDetail(id: string): ListState<WipRow> {
+  const [saved] = useState<WipRow[] | null>(() => {
+    const at = cachedAt(URLS.wip);
+    return at != null && Date.now() - at < WIP_REUSE_MS ? wipList(peekCache<unknown>(URLS.wip)) : null;
+  });
+  const hit = saved?.some((w) => w.id === id) ?? false;
+  const live = useWipList(!hit);
+  if (hit && saved) return { rows: saved, loading: false, failed: false, denied: false, error: "", stale: false, refresh: live.refresh, stamp: saved };
+  return live;
 }
 
 export function useRmList(on: boolean): ListState<RmRow> {

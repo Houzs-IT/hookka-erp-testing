@@ -24,9 +24,9 @@ import {
 import { MobileHeader, ResponsiveGrid } from "../../components";
 import { PaneProvider, resolveContainerLayout, useContainerLayout, useResponsiveLayout } from "../../lib/responsive-layout";
 import {
-  ADJ_TYPES, ageLabel, ageTone, chipsFromData, dateLabel, DEFAULT_SORT, detailPath, fabricKpis, fabricTone, fgActive, fgKpis, fgSub,
+  ADJ_TYPES, ageLabel, ageTone, chipsFromData, dateLabel, DEFAULT_SORT, detailPath, fabricKpis, fabricTone, fgActive, fgHasStock, FG_IN_STOCK, fgKpis,
   fgTone, matches, minStockLabel, parseDetailId, plainQty, PRODUCT_CATEGORIES, q2, reasonLabel, rmKpis, rmTone, searchAdj, searchFabric,
-  searchFg, searchRm, searchWip, signed, sortAdj, sortFabric, sortFg, sortRm, sortWip, SORTS, TAB_OF_KIND, TABS, titleCase, wipAge,
+  fgDisplay, searchFg, searchRm, searchWip, signed, sortAdj, sortFabric, sortFg, sortRm, sortWip, SORTS, TAB_OF_KIND, TABS, titleCase, wipAge,
   wipKpis, WIP_NEGATIVE_HINT, wipSub, wipTitle, withUom, type AdjRow, type FabricRow, type FgRow, type RmRow, type TabKey, type WipRow,
 } from "../../lib/inventory-lib";
 import { StateCard, TplSheet, TplStyles } from "../threepl/tpl-kit";
@@ -134,7 +134,11 @@ export function InventoryScreen() {
   const s = sort[active];
   const view = useMemo((): unknown[] => {
     const pick = <T,>(L: T[], catOf: (x: T) => string, hay: (x: T) => string) => L.filter((x) => (c === "all" || catOf(x) === c) && matches(hay(x), q));
-    if (active === "fg") return sortFg(pick(fg.rows, (x) => x.category, searchFg), s);
+    if (active === "fg") {
+      const inStock = c === FG_IN_STOCK;
+      const L = inStock ? fg.rows.filter(fgHasStock) : fg.rows;
+      return sortFg(inStock ? L.filter((x) => matches(searchFg(x), q)) : pick(L, (x) => x.category, searchFg), s);
+    }
     if (active === "wip") return sortWip(pick(wip.rows, (x) => x.category, searchWip), s);
     if (active === "rm") return sortRm(pick(rm.rows, (x) => x.itemGroup, searchRm), s);
     if (active === "fab") return sortFabric(pick(fab.rows, (x) => x.fabricCategory, searchFabric), s);
@@ -147,7 +151,10 @@ export function InventoryScreen() {
       { k: "all", l: "All", n: L.length },
       ...keys.map((k) => ({ k, l: label(k), n: L.filter((x) => f(x) === k).length })),
     ];
-    if (active === "fg") return count(fg.rows, (x) => x.category, PRODUCT_CATEGORIES, titleCase);
+    if (active === "fg") {
+      const base = count(fg.rows, (x) => x.category, PRODUCT_CATEGORIES, titleCase);
+      return [base[0], { k: FG_IN_STOCK, l: "In stock", n: fg.rows.filter(fgHasStock).length }, ...base.slice(1)];
+    }
     if (active === "wip") return count(wip.rows, (x) => x.category, PRODUCT_CATEGORIES, titleCase);
     if (active === "rm") return count(rm.rows, (x) => x.itemGroup, chipsFromData(rm.rows.map((x) => x.itemGroup)), (k) => k);
     if (active === "fab") return count(fab.rows, (x) => x.fabricCategory, chipsFromData(fab.rows.map((x) => x.fabricCategory)), (k) => k);
@@ -169,8 +176,8 @@ export function InventoryScreen() {
       const k = wipKpis(wip.rows);
       return [
         { l: "Total WIP Items", v: String(k.total), icon: Hammer, c: T.br.c, b: T.br.b },
-        { l: "Total Qty", v: `${plainQty(k.qty)} pcs`, icon: Layers, c: T.info.c, b: T.info.b },
-        { l: "Oldest (days)", v: String(k.oldest), icon: Clock, c: T.warn.c, b: T.warn.b },
+        { l: "Pieces in stock", v: `${plainQty(k.posQty)} pcs`, icon: Layers, c: T.info.c, b: T.info.b },
+        { l: "Negative rows", v: String(k.negRows), icon: Clock, c: T.warn.c, b: T.warn.b },
         { l: "More than 7 Days", v: String(k.over7), icon: TriangleAlert, c: T.bad.c, b: T.bad.b },
       ];
     }
@@ -205,16 +212,18 @@ export function InventoryScreen() {
   // ---- cards ----
   const openDetail = (kind: "fg" | "wip" | "rm", id: string) => navigate(detailPath({ kind, id }));
   const isCurrent = (kind: "fg" | "wip" | "rm", id: string) => !!openRef && openRef.kind === kind && openRef.id === id;
+  const fgAllActive = useMemo(() => fg.rows.length > 0 && fg.rows.every(fgActive), [fg.rows]);
   const card = (x: unknown): ReactNode => {
     if (active === "fg") {
       const f = x as FgRow;
       const [l, t] = fgTone(f);
-      const badges: BadgeSpec[] = [{ l, tone: t }, { l: fgActive(f) ? "Active" : titleCase(f.status), tone: fgActive(f) ? "br" : "neu" }];
+      // "Active" on every card says nothing when all rows are active (all 606 are today): show the status only when it differs.
+      const badges: BadgeSpec[] = fgAllActive ? [{ l, tone: t }] : [{ l, tone: t }, { l: fgActive(f) ? "Active" : titleCase(f.status), tone: fgActive(f) ? "br" : "neu" }];
       const amts: Amt[] = [
         { k: "Available", v: `${q2(f.stockQty)} pcs`, c: f.stockQty <= 0 ? X.bad : undefined },
         { k: "On draft DO", v: `${q2(f.reservedQty)} pcs`, c: f.reservedQty > 0 ? X.warn : X.mut },
       ];
-      return <ListCard key={f.id} code={f.code} badges={badges} title={f.name} sub={fgSub(f)} amts={amts} rail={TONE[t].c} faded={!fgActive(f)} current={isCurrent("fg", f.id)} onTap={() => openDetail("fg", f.id)} aria={`${f.code}, ${f.name}`} />;
+      return <ListCard key={f.id} code={f.code} badges={badges} title={fgDisplay(f).title} sub={fgDisplay(f).sub} amts={amts} rail={TONE[t].c} faded={!fgActive(f)} current={isCurrent("fg", f.id)} onTap={() => openDetail("fg", f.id)} aria={`${f.code}, ${f.name}`} />;
     }
     if (active === "wip") {
       const w = x as WipRow;

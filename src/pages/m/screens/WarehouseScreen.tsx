@@ -7,8 +7,8 @@
 //                    finds racks by name; the piece search through GET /api/warehouse/locate
 //                    is not in this change, that route is not on main yet.)
 //   • Stock In/Out — desktop fields behind picker sheets + a sticky confirm bar.
-//                    UI ONLY: Stock In/Out saving is NOT enabled, see
-//                    docs/WAREHOUSE-STOCK-LIMITATIONS.md.
+//                    UI ONLY: Stock In/Out saving is NOT enabled (owner 2026-10-26);
+//                    see the header of warehouse/StockInOutTab.tsx.
 //   • History      — type chips + From/To date filter over /api/warehouse/movements.
 // The ⋯ menu carries the desktop header actions: Create Rack, Create Item QR,
 // Download all rack QRs, Refresh.

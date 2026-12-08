@@ -22,6 +22,7 @@ import {
   STATUS_LABEL,
   rackLabel,
   rackItemDescription,
+  rackItemDisplay,
   rackItemRefs,
   rackItemSO,
   itemsOf,
@@ -36,6 +37,7 @@ import { Pill, SectionLabel } from "./atoms";
 
 type Filter = "ALL" | RackStatus;
 const PAGE = 40;
+const CONTENT_PAGE = 50;
 
 export function RacksTab({
   racks,
@@ -371,7 +373,10 @@ function RackSheet({
   const [histOpen, setHistOpen] = useState(false);
   const { data, loading } = useCachedJson<RackDetailsResp>(rack ? `/api/warehouse/${encodeURIComponent(rack.id)}/details` : null, 10);
   const nameById = useMemo(() => new Map(racks.map((r) => [r.id, rackLabel(r)])), [racks]);
+  // Contents page (the "Floor" location holds ~1,000 pieces): reset per rack.
+  const [contentLimit, setContentLimit] = useState<{ id: string; n: number }>({ id: "", n: CONTENT_PAGE });
   if (!rack) return null;
+  const shownContents = contentLimit.id === rack.id ? contentLimit.n : CONTENT_PAGE;
 
   const status = rackStatusOf(rack);
   // The grid already carries the items; the details fetch only adds history.
@@ -421,12 +426,13 @@ function RackSheet({
         <>
           <SectionLabel>Contents</SectionLabel>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {contents.map((it, i) => {
+            {contents.slice(0, shownContents).map((it, i) => {
               const refs = rackItemRefs(it);
               const note = (it.notes || "").trim();
               return (
                 <MobileCard key={i} radius={14} style={{ padding: "11px 13px" }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin, overflowWrap: "anywhere" }}>{rackItemDescription(it)}</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: M.raisin, overflowWrap: "anywhere" }}>{rackItemDisplay(it).title}</div>
+                  {rackItemDisplay(it).identity ? <div style={{ fontSize: 12, color: M.ink, marginTop: 2, overflowWrap: "anywhere" }}>{rackItemDisplay(it).identity}</div> : null}
                   {it.customerName ? <div style={{ fontSize: 12, color: M.ink, marginTop: 2 }}>{it.customerName}</div> : null}
                   {refs ? <div style={{ fontSize: 11.5, color: M.muted, marginTop: 1 }}>{refs}</div> : null}
                   <div style={{ fontSize: 11, color: M.muted, marginTop: 5, display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
@@ -438,6 +444,15 @@ function RackSheet({
               );
             })}
           </div>
+          {contents.length > shownContents ? (
+            <button
+              type="button"
+              onClick={() => setContentLimit({ id: rack.id, n: shownContents + CONTENT_PAGE })}
+              style={{ width: "100%", height: 46, marginTop: 10, border: `1px solid ${M.hairline}`, borderRadius: 12, background: M.card, color: M.taupe, fontSize: 13.5, fontWeight: 700, fontFamily: "inherit", cursor: "pointer" }}
+            >
+              Show more · {contents.length - shownContents} left
+            </button>
+          ) : null}
         </>
       ) : null}
 

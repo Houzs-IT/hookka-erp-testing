@@ -21,6 +21,7 @@
 // ===========================================================================
 import { mergeFgDeltas, type FgDeltas } from "../../../lib/fg-stock";
 import type { Product } from "../../../types";
+import { productDisplay } from "./products-hub";
 
 export type Raw = Record<string, unknown>;
 
@@ -181,6 +182,9 @@ export function fgTone(f: Pick<FgRow, "stockQty" | "reservedQty">): [string, Ton
   if (f.stockQty < LOW_STOCK) return ["Low stock", "warn"];
   return ["In stock", "ok"];
 }
+/** Chip key and rule for the FG "In stock" filter: any pieces on hand (free or on a draft DO). */
+export const FG_IN_STOCK = "instock";
+export const fgHasStock = (f: Pick<FgRow, "stockQty" | "reservedQty">) => fgOnHand(f) > 0;
 export const fgActive = (f: Pick<FgRow, "status">) => f.status.toUpperCase() === "ACTIVE";
 /** BEDFRAME → size label; SOFA → base model; otherwise whichever exists. */
 export function fgSizeOf(f: Pick<FgRow, "category" | "sizeLabel" | "baseModel">): string {
@@ -190,6 +194,18 @@ export function fgSizeOf(f: Pick<FgRow, "category" | "sizeLabel" | "baseModel">)
 }
 export function fgSub(f: FgRow): string {
   return [f.category ? titleCase(f.category) : "", fgSizeOf(f)].filter(Boolean).join(" · ");
+}
+
+/**
+ * FG card / hero text: the title drops trailing size groups (same rule as the Products
+ * screens) and the sub line carries every dropped group, so nothing is lost.
+ */
+export function fgDisplay(f: FgRow): { title: string; sub: string } {
+  const d = productDisplay({ code: f.code, name: f.name, category: f.category, baseModel: f.baseModel, sizeLabel: f.sizeLabel });
+  let sub = fgSub(f);
+  const flat = (t: string) => t.toLowerCase().replace(/\s+/g, "");
+  for (const c of d.chips) if (!flat(sub).includes(flat(c))) sub = sub ? `${sub} · ${c}` : c;
+  return { title: d.title, sub };
 }
 
 // ---- WIP ---------------------------------------------------------------------------------
@@ -262,6 +278,10 @@ export type RmRow = {
   baseUOM: string;
   balanceQty: number;
   minStock: number;
+  /** false when the server marks the material inactive (isActive false or status INACTIVE). */
+  active: boolean;
+  /** A duplicate retired by a merge: its code ends `~MERGED~…`. */
+  merged: boolean;
 };
 export function toRm(r: Raw): RmRow {
   return {
@@ -272,9 +292,18 @@ export function toRm(r: Raw): RmRow {
     baseUOM: str(r, "baseUOM", "base_uom", "baseUom"),
     balanceQty: num(r, "balanceQty", "balance_qty"),
     minStock: num(r, "minStock", "min_stock"),
+    active: rmIsActive(r),
+    merged: /~MERGED~/i.test(str(r, "itemCode", "item_code")),
   };
 }
-export function rmTone(r: Pick<RmRow, "balanceQty">): [string, Tone] {
+/** Missing flags mean active (older rows); only an explicit inactive marker turns it off. */
+function rmIsActive(r: Raw): boolean {
+  const flag = r.isActive ?? r.is_active;
+  if (flag === false || flag === 0 || flag === "false") return false;
+  return str(r, "status").toUpperCase() !== "INACTIVE";
+}
+export function rmTone(r: Pick<RmRow, "balanceQty"> & { active?: boolean; merged?: boolean }): [string, Tone] {
+  if (r.active === false) return [r.merged ? "Merged" : "Inactive", "neu"];
   if (r.balanceQty < 0) return ["Negative stock", "bad"];
   if (r.balanceQty === 0) return ["Zero stock", "bad"];
   if (r.balanceQty < LOW_STOCK) return ["Low stock", "warn"];
@@ -398,10 +427,14 @@ export function wipKpis(L: WipRow[]) {
   return {
     total: L.length,
     qty: L.reduce((a, x) => a + x.totalQty, 0),
+    /** Pieces on rows that hold stock (the net `qty` hides a negative half, 39% of rows in prod). */
+    posQty: L.reduce((a, x) => a + (x.totalQty > 0 ? x.totalQty : 0), 0),
+    negRows: L.filter((x) => x.totalQty < 0).length,
     oldest: ages.length ? Math.max(...ages) : 0,
     over7: ages.filter((d) => d > AGE_WARN).length,
   };
 }
+/** Desktop rule (inventory/index.tsx): every row is listed and counted; Inactive / Merged are badges only. */
 export function rmKpis(L: RmRow[]) {
   return {
     total: L.length,

@@ -12,7 +12,7 @@
 import { useState } from "react";
 import { ListTree } from "lucide-react";
 import type { FgLot, StockMovement } from "@/lib/stock-breakdown";
-import { ageLabel, ageTone, dateLabel, fgActive, fgOnHand, fgSub, fgTone, q2, titleCase } from "../../lib/inventory-lib";
+import { ageLabel, ageTone, dateLabel, fgActive, fgDisplay, fgOnHand, fgTone, q2, titleCase } from "../../lib/inventory-lib";
 import { useFgList, useBreakdown } from "./inv-data";
 import { BreakdownGate, DetailFrame, ServerNotices } from "./inv-detail";
 import { DocCard, Expander, Hero, Label, Notice, StateLine, Tiles, type BadgeSpec } from "./inv-kit";
@@ -54,7 +54,7 @@ export function FgDetail({ id }: { id: string }) {
 
   return (
     <DetailFrame head="Stock breakdown">
-      <Hero code={code || "—"} badges={badges} title={name || "—"} sub={row ? fgSub(row) : undefined} />
+      <Hero code={code || "—"} badges={badges} title={row ? fgDisplay(row).title : name || "—"} sub={row ? fgDisplay(row).sub : undefined} />
       {fg.failed && !row ? (
         <StateLine tone={fg.denied ? "lock" : "bad"} retry={fg.denied ? undefined : fg.refresh}>
           {fg.denied ? "Your role can't read finished-goods stock." : `Couldn't load the stock figures. ${fg.error}`}
