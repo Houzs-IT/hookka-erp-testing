@@ -352,6 +352,11 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Department efficiency + Lim's KPI use Overall (owner 2026-12-09 「department 用overall的 然后lim的KPI 也是用overall的」, fix/dept-efficiency-overall)
+- Department Performance (desktop card + day rows, mobile cards) now headlines Overall (helpers / 杂工 included); the production-only figure moves to the small line underneath.
+- KPI `department_efficiency` (Chee, Laphii) = the tab's Overall figure. KPI `production_efficiency` (Lim, Laphii) = Overall too (helpers stay in the pool). Each worker's own efficiency allowance is untouched.
+- Not changed: Dashboard Experimental / Floor Live / Reports / the A4 print still headline production efficiency with the Overall line — say if those should flip too.
+
 ## 🔵 Fab Cut schedule shows every module's special (owner 2026-12-08 「SO-2611-442 有rubber wood 在sticker为什么production schedulelistingprint出来没有？确保我们全部special是有在各自情况」, fix/fabcut-merged-specials)
 - Cause: a sofa set's fabric is cut on ONE merged Fab Cut job card that lives on the first module's PO (SO-2611-442-01, "Nylon Fabric"). The schedule row / print / Fab Cut sticker read only that PO's special, so the console line's "Rubber Wood Top" (-02, no Fab Cut card of its own) never showed. The Fab Cut page also only loads POs that have a Fab Cut card, so the client can't see the sibling.
 - Fix: the production-orders read attaches `groupSpecialOrder` (every module's special in the same SO/CO + model + fabric, de-duplicated, tagged with the module when not shared by all) and the Fab Cut row + overview Fab Cut sticker use it.

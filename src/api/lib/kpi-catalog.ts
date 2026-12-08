@@ -479,10 +479,10 @@ export const KPI_CATALOG: KpiDef[] = [
     purpose:
       "Every hour a production worker is paid for is an hour we quoted against a standard time. When the floor runs below its standard, the difference is not a number in a report — it is work we sold at one price and paid for at another.",
     definition:
-      "The standard minutes earned by completed job cards, divided by the hours actually worked in production departments, as a percentage. 100% means the floor produced exactly what the BOM said the work should take. This is the SAME figure the efficiency allowance and the daily report already use, so a worker's payslip and this KPI can never disagree.",
+      "The standard minutes earned by completed job cards, divided by the hours actually worked in production departments, as a percentage. 100% means the floor produced exactly what the BOM said the work should take. It is the Overall figure — helpers (杂工) included on both sides, as the Department Performance tab headlines it (owner 2026-12-09); a worker's own efficiency allowance is computed the same way per worker.",
     measurement: [
       "Earned minutes: every job card completed or transferred in the month, valued at its BOM standard time. A card with two people on it splits the credit.",
-      "Worked hours: hours logged against production departments only. Office and admin hours are not in the denominator.",
+      "Worked hours: hours logged against production departments only. Office and admin hours are not in the denominator. Helpers count on both sides — the Overall figure (owner 2026-12-09).",
       "Efficiency % = earned minutes ÷ (worked hours × 60) × 100.",
       "100% or better scores the full 100 points. There is no bonus above 100 — beating the standard usually means the standard is wrong, not that the month was twice as good.",
       "80% is the FLOOR and scores 60. Between 80% and 100% the score rises 2 points for every 1% of efficiency: 85% → 70, 90% → 80, 95% → 90.",
@@ -527,7 +527,7 @@ export const KPI_CATALOG: KpiDef[] = [
     measurement: [
       "Department: the hours and job cards recorded IN the assigned department, by anyone who worked there. With several departments assigned, earned and clocked time are added up across them. With no department assigned, all production departments.",
       "Earned time: each job card completed or transferred in the department during the month, valued at its standard time, plus approved extra production time. Only people who clocked hours that day earn time.",
-      "Clocked time: hours logged against the department during the month. Helpers are kept out of both sides, as on the Department Performance tab.",
+      "Clocked time: hours logged against the department during the month. Helpers count on both sides — the Overall figure on the Department Performance tab (owner 2026-12-09).",
       "Efficiency % = earned time ÷ clocked time × 100, over the whole month.",
       "The score is the efficiency itself: 1% is 1 point, so 50% scores 50 and 79% scores 79. 100% or better scores the full 100.",
     ],

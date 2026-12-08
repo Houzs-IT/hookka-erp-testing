@@ -60,9 +60,10 @@ test("before is_helper exists nobody is a helper — figures unchanged", async (
   assert.equal(m.get("H1").isHelper, false);
 });
 
-test("KPI production efficiency leaves helpers out of the pool", () => {
+// Owner 2026-12-09 「lim的KPI 也是用overall的」: the KPI pool now keeps helpers in (Overall).
+test("KPI production efficiency is the Overall figure — helpers stay in the pool", () => {
   const src = read("src/api/lib/kpi-metrics.ts");
-  assert.match(src, /if \(w\.isHelper\) continue;/);
+  assert.doesNotMatch(src, /if \(w\.isHelper\) continue;/);
 });
 
 test("column self-applies, is rename-mapped, and the workers API reads + writes it as a real boolean", () => {

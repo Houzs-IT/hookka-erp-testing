@@ -43,7 +43,7 @@ import { normalizePaymentMethod, paymentDestinationLabel } from "@/lib/payment-m
 import { EmployeeDrawer, type EmployeeDraft } from "@/components/employee-drawer";
 import { HelperTag } from "@/components/helper-tag";
 import { readDeptPerfDeepLink } from "@/lib/employees-deep-link";
-import { HelperOverallLine } from "@/pages/dashboards/HelperOverallLine";
+import { HelperOverallLine, HelperProductionLine } from "@/pages/dashboards/HelperOverallLine";
 import { useLabourCost } from "@/pages/dashboards/use-labour-cost";
 import { employedDuring } from "@/lib/employment";
 import { roundWithinGroups } from "@/lib/labour-to-payroll";
@@ -6309,8 +6309,10 @@ function DepartmentPerformanceTab({
   const totals = payload?.totals;
   const daily: DeptPerfDailyRow[] = useMemo(() => payload?.daily ?? [], [payload]);
 
+  // Owner 2026-12-09 「department 用overall的」: the headline is Overall
+  // (helpers in); older snapshots without overallPct fall back.
   const avgEff = totals && totals.workingMinutes > 0
-    ? totals.efficiencyPct.toFixed(1)
+    ? (totals.overallPct ?? totals.efficiencyPct).toFixed(1)
     : null;
 
   // Expanded-row state per date. Set<string> so flipping one row doesn't
@@ -6570,8 +6572,8 @@ function DepartmentPerformanceTab({
               </p>
             )}
             <p className="text-xs text-[#6B7280]">Avg Efficiency</p>
-            <HelperOverallLine
-              overallPct={totals?.overallPct ?? null}
+            <HelperProductionLine
+              productionPct={totals?.overallPct != null ? totals.efficiencyPct : null}
               helperMinutes={totals?.helperWorkingMinutes ?? 0}
               className="mt-0.5"
             />
@@ -6645,7 +6647,7 @@ function DepartmentPerformanceTab({
                 <tbody>
                   {daily.map((row) => {
                     const isOpen = expandedDates.has(row.date);
-                    const pct = row.efficiencyPct;
+                    const pct = row.overallPct ?? row.efficiencyPct;
                     const effColor =
                       row.workingMinutes <= 0
                         ? "text-[#9CA3AF]"
@@ -6678,8 +6680,8 @@ function DepartmentPerformanceTab({
                           </td>
                           <td className={`h-10 px-3 text-right tabular-nums font-semibold ${effColor}`}>
                             {row.workingMinutes <= 0 ? "—" : `${pct.toFixed(1)}%`}
-                            <HelperOverallLine
-                              overallPct={row.overallPct ?? null}
+                            <HelperProductionLine
+                              productionPct={row.overallPct != null ? row.efficiencyPct : null}
                               helperMinutes={row.helperWorkingMinutes ?? 0}
                               className="font-normal"
                             />
