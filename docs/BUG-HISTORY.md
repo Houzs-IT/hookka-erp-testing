@@ -178,6 +178,13 @@ Entries themselves stay newest-first.
 
 ---
 
+## BUG-2026-12-08-001 — Fab Cut schedule / print / sticker showed only the first sofa module's special `production` `print` 🟡
+
+- **Symptom:** SO-2611-442's console (-02) is "Rubber Wood Top", and its own stickers showed it, but the Fab Cut Production Schedule print showed only "Nylon Fabric" (the -01 module's special).
+- **Cause:** a sofa set's fabric is cut on ONE merged Fab Cut job card on the first module's PO; the row, print and Fab Cut sticker read that PO's `specialOrder` only. The Fab Cut list also loads only POs that own a Fab Cut card, so the sibling was not even on the page.
+- **Fix:** `attachSofaGroupSpecials` (`production-orders/_helpers.ts`, run inside `attachCustomerSO`) attaches `groupSpecialOrder` from every module in the same SO/CO + model + fabric (`src/lib/sofa-group-specials.ts`); the Fab Cut row (`baserows-core.ts`) and overview Fab Cut sticker use it. List snapshot key v2 → v3.
+- **Regression test:** `tests/sofa-group-specials.test.mjs`.
+
 ## BUG-2026-11-21-003 — Attendance log counted days before joining / after leaving as "not in" `hr` `dashboard` 🟡
 
 - **Symptom:** Dashboard → Employees → Attendance log → This month showed SAN WIN (joined and left 2026-11-10, worked that day) with "10 days not in"; the phone month log said the same.

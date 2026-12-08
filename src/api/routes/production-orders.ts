@@ -940,7 +940,7 @@ app.get("/", async (c) => {
     // Bump this on ANY payload shape change; `overdueCountsCacheKey` carries
     // its own vN for exactly this reason.
     const snapshotCacheKey =
-      "v2&" +
+      "v3&" +
       new URL(c.req.url).searchParams.toString().split("&").sort().join("&");
     return withSnapshot<{
       success: true;
