@@ -7,7 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fabricWorkStarted, swapFabricToken, carriesFabric, wipKeyCollision } from "../src/api/lib/so-fabric-swap.ts";
+import { fabricWorkStarted, swapFabricToken, carriesFabric, wipKeyCollision, fabricSwapOptions } from "../src/api/lib/so-fabric-swap.ts";
 
 const FC = {
   id: "jc-fc-so-SO-2611-416-5531-BROWNIE-02",
@@ -77,4 +77,21 @@ test("PATCH /:id/fabric: every refusal sits before the write batch", () => {
     assert.ok(at > 0 && at < write, guard);
   }
   assert.doesNotMatch(h, /DELETE FROM/, "in place, never a rebuild");
+});
+
+test("Change Fabric options: one per fabric code, first row wins (stale ALTA-02 rows)", () => {
+  // prod /api/fabric-tracking, 2026-12-08: ALTA-02 has two raw_materials rows
+  const rows = [
+    { fabricCode: "AH-1" },
+    { fabricCode: "ALTA-02", fabricDescription: "FABRIC" },
+    { fabricCode: "ALTA-02", fabricDescription: "BEIGE" },
+    { fabricCode: "BROWNIE-03", fabricDescription: "TAN" },
+  ];
+  assert.deepEqual(fabricSwapOptions(rows), [
+    { value: "AH-1", label: "AH-1" },
+    { value: "ALTA-02", label: "ALTA-02 - FABRIC" },
+    { value: "BROWNIE-03", label: "BROWNIE-03 - TAN" },
+  ]);
+  const modal = readFileSync("src/components/orders/FabricSwapModal.tsx", "utf8");
+  assert.match(modal, /fabricSwapOptions\(data\?\.data/, "the dialog uses the deduped list");
 });

@@ -52,3 +52,18 @@ export function wipKeyCollision(affected: FabricSwapJobCard[], others: FabricSwa
   const taken = new Set(others.map((jc) => jc.wipKey).filter(Boolean));
   return affected.find((jc) => hasFabricToken(jc.wipKey, from) && taken.has(swapFabricToken(jc.wipKey, from, to))) ?? null;
 }
+
+/**
+ * "New fabric" options for the Change Fabric dialog, one per code (first row
+ * wins). /api/fabric-tracking returns one row per raw material, and a few codes
+ * have two (ALTA-02, M2402-7, PC151-02 on prod); SearchableSelect keys rows by
+ * value, so a duplicate left stale buttons on screen after filtering.
+ */
+export function fabricSwapOptions(rows: { fabricCode: string; fabricDescription?: string }[]): { value: string; label: string }[] {
+  const byCode = new Map<string, { value: string; label: string }>();
+  for (const f of rows) {
+    if (!f.fabricCode || byCode.has(f.fabricCode)) continue;
+    byCode.set(f.fabricCode, { value: f.fabricCode, label: f.fabricDescription ? `${f.fabricCode} - ${f.fabricDescription}` : f.fabricCode });
+  }
+  return [...byCode.values()];
+}
