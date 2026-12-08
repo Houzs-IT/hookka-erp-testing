@@ -39,7 +39,7 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
-import { soItemsLocked } from "@/api/lib/so-production-fields";
+import { SO_ITEMS_LOCKED_ERROR, soItemsLocked } from "@/api/lib/so-production-fields";
 
 // Free-text custom special order on a SO line (migration 0074). Operator-typed
 // description + surcharge for edge cases not in the master Specials config.
@@ -1191,7 +1191,7 @@ export default function EditSalesOrderPage() {
           </div>
           {itemsLocked && (
             <p className="text-sm text-[#6B7280]">
-              This order is in production, so its items can't be added, removed or changed. The delivery date can still be changed.
+              {SO_ITEMS_LOCKED_ERROR}
             </p>
           )}
         </CardHeader>
