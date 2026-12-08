@@ -274,7 +274,8 @@ app.get("/", async (c) => {
     sourceTables: ["job_cards", "working_hour_entries", "worker_nonprod_requests", "production_orders", "workers"],
   };
   // v2 (2026-11-21): workerCount = employed people present (one employment rule).
-  const cacheKey = `v2&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
+  // v3 (2026-12-09): efficiencyPct became Overall — old v2 rows carry the helpers-out figure.
+  const cacheKey = `v3&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
   const _snap_check = await Promise.all([
     readSnapshot(c.var.DB, snapConfig, orgId, cacheKey),
     getSourceSignature(c.var.DB, snapConfig.sourceTables),
