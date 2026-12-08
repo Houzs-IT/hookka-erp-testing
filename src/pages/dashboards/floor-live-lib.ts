@@ -56,13 +56,14 @@ export type FloorLiveCard = {
 
 /** Production efficiency (helpers out), Overall (helpers in), helper minutes. */
 function poolOf(rows: readonly FloorLiveRow[]) {
-  let e = 0, w = 0, he = 0, hw = 0;
+  let e = 0, w = 0, hw = 0;
   for (const r of rows) {
     e += r.earnedMinutes;
     w += r.workingMinutes;
-    if (r.isHelper) { he += r.earnedMinutes; hw += r.workingMinutes; }
+    if (r.isHelper) hw += r.workingMinutes;
   }
-  return { effPct: pct(e - he, w - hw), overallPct: pct(e, w), helperMinutes: hw };
+  // Overall (owner 2026-12-09) — helpers in.
+  return { effPct: pct(e, w), overallPct: pct(e, w), helperMinutes: hw };
 }
 
 const pct = (earned: number, worked: number) => (worked > 0 ? Math.round((earned / worked) * 100) : null);
@@ -70,14 +71,14 @@ const pct = (earned: number, worked: number) => (worked > 0 ? Math.round((earned
 /** Problem rows first: red, then lowest efficiency, then by name. */
 function rank(r: FloorLiveRow): number {
   if (r.overHourNonProd) return -1;
-  if (r.isHelper) return 10000; // after everyone measured
   return r.effPct == null ? 9999 : r.effPct;
 }
 
 export function isIssue(r: FloorLiveRow): boolean {
   // Owner 2026-11-10: only the non-production hour and low efficiency are issues.
   // A helper has no personal efficiency, so a "—" is not a problem for them.
-  return r.overHourNonProd || (!r.isHelper && (r.effPct == null || r.effPct < 80));
+  // Owner 2026-12-09: helpers are held to output too.
+  return r.overHourNonProd || r.effPct == null || r.effPct < 80;
 }
 
 export function floorLiveLayout(

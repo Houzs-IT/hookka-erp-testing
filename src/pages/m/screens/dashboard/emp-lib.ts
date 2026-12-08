@@ -32,11 +32,11 @@ export const pct = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`
 export const eff = (prod: number, work: number) => (work > 0 ? (prod / work) * 100 : null);
 // Helpers / 杂工 (owner 2026-11-11) — same rule as the desktop dashboard:
 // production efficiency leaves helper minutes out; a helper row shows "—".
-export const poolEff = (t: { prod: number; work: number; hp?: number; hw?: number }) => eff(t.prod - (t.hp ?? 0), t.work - (t.hw ?? 0));
-export const rowEff = (r: { prod: number; work: number; isHelper?: boolean }) => (r.isHelper ? null : eff(r.prod, r.work));
-/** "Overall xx% (incl. helpers X h)" text, or "" when no helper clocked time. */
-export const overallText = (t: { prod: number; work: number; hw?: number }) =>
-  (t.hw ?? 0) > 0 ? `Overall ${pct(eff(t.prod, t.work))} (incl. helpers ${hrs(t.hw ?? 0)})` : "";
+// Overall everywhere (owner 2026-12-09 「全场都show overall helper 也要有output的」): helpers count on both sides and have their own figure.
+export const poolEff = (t: { prod: number; work: number; hp?: number; hw?: number }) => eff(t.prod, t.work);
+export const rowEff = (r: { prod: number; work: number; isHelper?: boolean }) => eff(r.prod, r.work);
+/** The main figure is Overall now, so no separate Overall line (kept for callers). */
+export const overallText = (_t: { prod: number; work: number; hw?: number }) => "";
 export const ratio = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : null);
 /** Desktop effColor: green at target, amber from 85% of the configured target, red below. */
 export const effColor = (v: number | null, target: number) => (v == null ? MUTED : v >= target ? GREEN : v >= target * 0.85 ? AMBER : RED);
@@ -190,7 +190,7 @@ export function workerRows(days: EmpDay[], winDates: Set<string>, workerById: Ma
   return [...m.values()].filter((r) => r.work > 0).sort((a, b) => (rowEff(b) ?? -1) - (rowEff(a) ?? -1));
 }
 export function rankSplit(rows: Row[], outsourced: Set<string>) {
-  const ranked = rows.filter((r) => r.work >= MIN_RANK_MIN && !outsourced.has(r.id) && !r.isHelper);
+  const ranked = rows.filter((r) => r.work >= MIN_RANK_MIN && !outsourced.has(r.id));
   const half = Math.ceil(ranked.length / 2);
   return {
     ranked, half, upper: ranked.slice(0, half), lower: ranked.slice(half),
@@ -528,7 +528,8 @@ export type LowEffRow = { id: string; name: string; dept: string | null; work: n
  */
 export function lowEffOn(slice: EmpSlice, date: string): { rows: LowEffRow[]; considered: number; overall: number | null } {
   const day = slice.performance.byDay.find((d) => d.date === date);
-  const ws = (day?.workers ?? []).filter((w) => !w.isHelper);
+  // Helpers count too (owner 2026-12-09).
+  const ws = day?.workers ?? [];
   const byId = new Map(slice.workers.map((w) => [w.id, w]));
   const work = ws.reduce((a, w) => a + w.workingMinutes, 0);
   const prod = ws.reduce((a, w) => a + w.productionMinutes, 0);

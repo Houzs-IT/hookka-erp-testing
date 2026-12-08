@@ -43,7 +43,7 @@ import { normalizePaymentMethod, paymentDestinationLabel } from "@/lib/payment-m
 import { EmployeeDrawer, type EmployeeDraft } from "@/components/employee-drawer";
 import { HelperTag } from "@/components/helper-tag";
 import { readDeptPerfDeepLink } from "@/lib/employees-deep-link";
-import { HelperOverallLine, HelperProductionLine } from "@/pages/dashboards/HelperOverallLine";
+import { HelperOverallLine } from "@/pages/dashboards/HelperOverallLine";
 import { useLabourCost } from "@/pages/dashboards/use-labour-cost";
 import { employedDuring } from "@/lib/employment";
 import { roundWithinGroups } from "@/lib/labour-to-payroll";
@@ -4066,10 +4066,12 @@ function EfficiencyOverviewTab({
     [perfSummaryResp],
   );
   const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number; jcCount: number }[] }>(jcSummaryUrl);
+  // Owner 2026-12-09 「helper 也要有output的」: a helper's efficiency is over
+  // every day they clocked (the server's efficiencyPct), not only scan days.
   const helperScanEff = useMemo(
     () => new Map((perfSummaryResp?.data?.workers ?? [])
-      .filter((w) => (w.workerDayWorkingMinutes ?? 0) > 0)
-      .map((w) => [w.workerId, { pct: w.efficiencyPct ?? 0, working: w.workerDayWorkingMinutes ?? 0, earned: w.workerDayProductionMinutes ?? 0 }])),
+      .filter((w) => (w.workerDayWorkingMinutes ?? 0) > 0 || w.isHelper)
+      .map((w) => [w.workerId, { pct: w.efficiencyPct ?? 0, working: (w as { workingMinutes?: number }).workingMinutes ?? w.workerDayWorkingMinutes ?? 0, earned: w.workedDayProductionMinutes ?? w.workerDayProductionMinutes ?? 0 }])),
     [perfSummaryResp],
   );
   const prodMinsByWorker = useMemo(() => {
@@ -6424,7 +6426,8 @@ function DepartmentPerformanceTab({
         value: (r) => {
           const row = r as DeptPerfPrintRow;
           const bold = !row.isWorker;
-          if (row.workingMinutes <= 0 || row.isHelper) return { text: "—", bold };
+          // Helpers have their own efficiency too (owner 2026-12-09).
+          if (row.workingMinutes <= 0) return { text: "—", bold };
           const pct = row.efficiencyPct;
           const color = pct >= 80 ? "#4F7C3A" : pct >= 60 ? "#9C6F1E" : "#9A3A2D";
           return { text: `${pct.toFixed(1)}%`, color, align: "right", bold };
@@ -6572,8 +6575,8 @@ function DepartmentPerformanceTab({
               </p>
             )}
             <p className="text-xs text-[#6B7280]">Avg Efficiency</p>
-            <HelperProductionLine
-              productionPct={totals?.overallPct != null ? totals.efficiencyPct : null}
+            <HelperOverallLine
+              overallPct={totals?.overallPct ?? null}
               helperMinutes={totals?.helperWorkingMinutes ?? 0}
               className="mt-0.5"
             />
@@ -6680,8 +6683,8 @@ function DepartmentPerformanceTab({
                           </td>
                           <td className={`h-10 px-3 text-right tabular-nums font-semibold ${effColor}`}>
                             {row.workingMinutes <= 0 ? "—" : `${pct.toFixed(1)}%`}
-                            <HelperProductionLine
-                              productionPct={row.overallPct != null ? row.efficiencyPct : null}
+                            <HelperOverallLine
+                              overallPct={row.overallPct ?? null}
                               helperMinutes={row.helperWorkingMinutes ?? 0}
                               className="font-normal"
                             />
@@ -6773,7 +6776,7 @@ function DailyDrillDown({
           const isOpen = expandedKeys.has(key);
           const pct = w.efficiencyPct;
           const effColor =
-            w.workingMinutes <= 0 || w.isHelper
+            w.workingMinutes <= 0
               ? "text-[#9CA3AF]"
               : pct >= 80
                 ? "text-[#4F7C3A]"
@@ -6814,7 +6817,7 @@ function DailyDrillDown({
                 <span
                   className={`tabular-nums font-semibold whitespace-nowrap w-14 text-right ${effColor}`}
                 >
-                  {w.workingMinutes <= 0 || w.isHelper ? "—" : `${pct.toFixed(0)}%`}
+                  {w.workingMinutes <= 0 ? "—" : `${pct.toFixed(0)}%`}
                 </span>
               </button>
               {isOpen && (

@@ -50,8 +50,8 @@ const fmtPcs = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const lastIn = (p: FloorLiveRow) => p.scannedAt ?? p.clockIn ?? "—";
 const hrs = (m: number) => (m / 60).toFixed(1);
 const effText = (e: number | null) => (e == null ? "—" : `${e}%`);
-const overallText = (overallPct: number | null, helperMinutes: number) =>
-  helperMinutes > 0 && overallPct != null ? `Overall ${overallPct}% · helpers ${hrs(helperMinutes)} h` : "";
+// The main figure is Overall now (owner 2026-12-09) — no separate line.
+const overallText = (_overallPct: number | null, _helperMinutes: number) => "";
 
 const CSS = `
 .fl-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -67,7 +67,7 @@ const panel: CSSProperties = { backgroundColor: M.card, borderRadius: 16, boxSha
 function HelperPill() {
   return (
     <span
-      title="Helper — assists others; no personal efficiency, no efficiency allowance"
+      title="Helper — assists others; no efficiency allowance"
       style={{ flex: "none", height: 18, display: "inline-flex", alignItems: "center", padding: "0 6px", borderRadius: 999, backgroundColor: `color-mix(in srgb, ${M.divider} 80%, ${M.card})`, color: M.ink, fontSize: 10, fontWeight: 700 }}
     >
       Helper

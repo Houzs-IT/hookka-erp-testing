@@ -76,7 +76,7 @@ test("day cards: newest first (the HTML; the API sends oldest first), one decima
   assert.deepEqual([cards[0].hours, cards[0].earned], ["—", "—"]);
 });
 
-test("day detail workers: most hours first; a helper keeps the Helper flag and shows '—'; a worker's % has no decimals (desktop)", () => {
+test("day detail workers: most hours first; a helper keeps the Helper flag and shows their own %; a worker's % has no decimals (desktop)", () => {
   const w = dayWorkers({
     date: "2026-11-04",
     workingMinutes: 1500,
@@ -92,7 +92,8 @@ test("day detail workers: most hours first; a helper keeps the Helper flag and s
   assert.deepEqual(w.map((x) => x.name), ["Ann", "Hal", "Bob", "Zed"]);
   const by = Object.fromEntries(w.map((x) => [x.name, x]));
   assert.deepEqual([by.Ann.eff, by.Ann.fg], ["89%", "#4F7C3A"]);
-  assert.deepEqual([by.Hal.isHelper, by.Hal.eff, by.Hal.fg], [true, "—", "#9A9082"]);
+  // Owner 2026-12-09 「helper 也要有output的」.
+  assert.deepEqual([by.Hal.isHelper, by.Hal.eff, by.Hal.fg], [true, "111%", "#4F7C3A"]);
   assert.equal(by.Hal.earned, "10h", "a helper's hours and earned time are still shown");
   assert.deepEqual([by.Zed.hours, by.Zed.eff], ["—", "—"]);
   assert.deepEqual(by.Bob.jobs.map((j) => [j.title, j.code, j.po, j.earned]), [["Seat cushion", "SF-2", "", "3h"], ["Bedframe", "HB-1", "PO-9", "30m"]], "jobs: most earned time first; label, else product name");

@@ -53,12 +53,13 @@ const pct = (v: number | null) => (v == null ? "—" : `${v.toFixed(1)}%`);
 const eff = (prod: number, work: number) => (work > 0 ? (prod / work) * 100 : null);
 // Helpers / 杂工 (owner 2026-11-11): production efficiency leaves their minutes
 // out; a helper's own row shows "—" (no personal efficiency).
-const peff = (prod: number, work: number, hp = 0, hw = 0) => eff(prod - hp, work - hw);
+// Overall everywhere (owner 2026-12-09 「全场都show overall helper 也要有output的」): helpers count on both sides.
+const peff = (prod: number, work: number, _hp = 0, _hw = 0) => eff(prod, work);
 // A helper's efficiency comes from the days he scanned (owner 2026-11-18 「当他们
 // scan了 就代表那天不是helper了」): `ew` / `ep` are the minutes of the days he
 // was a worker; a row that has them uses them.
-const weff = (r: { prod: number; work: number; isHelper?: boolean; ew?: number; ep?: number }) =>
-  r.isHelper ? null : r.ew !== undefined ? eff(r.ep ?? 0, r.ew) : eff(r.prod, r.work);
+// Owner 2026-12-09: a helper's efficiency is over every day he clocked.
+const weff = (r: { prod: number; work: number; isHelper?: boolean; ew?: number; ep?: number }) => eff(r.prod, r.work);
 const ratio = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : null);
 const effColor = (v: number | null, target: number) => (v == null ? MUTED : v >= target ? GREEN : v >= target * 0.85 ? "#9C6F1E" : RED);
 // Non-production cost centres in the hour log, shown in words.
@@ -271,7 +272,8 @@ export function EmployeesDashboard({ period }: { period: Period }) {
   }, [days, winDates, workerById, dept, costByWorkerDay]);
   // One ranking, split in halves (owner 2026-10-17: top 10 / bottom 10 /
   // every worker were the same people three times — "从上面 list 下来分一半").
-  const ranked = rows.filter((r) => r.work >= MIN_RANK_MIN && !outsourced.has(r.id) && !r.isHelper);
+  // Helpers are ranked too (owner 2026-12-09 「helper 也要有output的」).
+  const ranked = rows.filter((r) => r.work >= MIN_RANK_MIN && !outsourced.has(r.id));
   const outsourcedRows = rows.filter((r) => outsourced.has(r.id));
   const half = Math.ceil(ranked.length / 2);
   const upper = ranked.slice(0, half);
@@ -452,7 +454,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
           sub={`Upholstery output ÷ ${fteTxt} full-time people · ${revPerDay == null ? "…" : formatCurrency(Math.round(revPerDay))} per worker-day${prevRevPerDay ? ` (last month ${formatCurrency(Math.round(prevRevPerDay))})` : ""}`}
           color={GREEN}
         />
-        <Tile label="Production efficiency" value={pct(peff(totals.prod, totals.work, totals.hp, totals.hw))} sub={`${hrs(totals.prod)} earned / ${hrs(totals.work)} worked${totals.hw > 0 ? ` · Overall ${pct(eff(totals.prod, totals.work))} (incl. helpers ${hrs(totals.hw)})` : ""} · click for each worker`} color={effColor(peff(totals.prod, totals.work, totals.hp, totals.hw), target)} onClick={() => setTileDrill("eff")} />
+        <Tile label="Efficiency" value={pct(peff(totals.prod, totals.work, totals.hp, totals.hw))} sub={`${hrs(totals.prod)} earned / ${hrs(totals.work)} worked${totals.hw > 0 ? ` · incl. helpers ${hrs(totals.hw)}` : ""} · click for each worker`} color={effColor(peff(totals.prod, totals.work, totals.hp, totals.hw), target)} onClick={() => setTileDrill("eff")} />
       </div>
       {canSalary && <LabourSplitCard months={periodLabourMonths} label={periodLabel(period)} people={workers} revenueSen={prodRev ? periodTotals.revenue : null} fullTimePeople={periodTotals.fte} />}
       <p className="-mt-1 text-[11px] text-[#9CA3AF]">
@@ -649,7 +651,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
         <DashModal
           wide
           title={tileDrill === "salary" ? `Labour by worker · ${winLabel}` : `Efficiency by worker · ${winLabel}`}
-          subtitle={tileDrill === "salary" ? `Total ${money(winSalary)} · from payroll` : `Production ${pct(peff(totals.prod, totals.work, totals.hp, totals.hw))} · earned time Ã· hours worked${totals.hw > 0 ? ` · Overall ${pct(eff(totals.prod, totals.work))} incl. helpers` : ""}`}
+          subtitle={tileDrill === "salary" ? `Total ${money(winSalary)} · from payroll` : `Efficiency ${pct(peff(totals.prod, totals.work, totals.hp, totals.hw))} · earned time Ã· hours worked${totals.hw > 0 ? ` · incl. helpers` : ""}`}
           onClose={() => setTileDrill(null)}
         >
           <div className="max-h-[60vh] overflow-y-auto">

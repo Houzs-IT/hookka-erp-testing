@@ -191,32 +191,28 @@ export function poolEfficiencyPct(
   let w = 0;
   let prod = 0;
   let hw = 0;
-  let hp = 0;
   let days = 0;
   for (const d of perfDays) {
     if (!inPeriod(d.date)) continue;
     let dw = d.workingMinutes;
     let dp = d.productionMinutes;
     let dhw = d.helperWorkingMinutes ?? 0;
-    let dhp = d.helperProductionMinutes ?? 0;
     if (workerIds) {
       const ws = d.workers.filter((x) => workerIds.has(x.workerId));
       if (!ws.length) continue;
       dw = ws.reduce((a, x) => a + x.workingMinutes, 0);
       dp = ws.reduce((a, x) => a + x.productionMinutes, 0);
       dhw = ws.reduce((a, x) => a + (x.isHelper ? x.workingMinutes : 0), 0);
-      dhp = ws.reduce((a, x) => a + (x.isHelper ? x.productionMinutes : 0), 0);
     }
     if (dw <= 0) continue;
     w += dw;
     prod += dp;
     hw += dhw;
-    hp += dhp;
     days += 1;
   }
-  const pw = w - hw;
   return {
-    pct: pw > 0 ? ((prod - hp) / pw) * 100 : null,
+    // Overall (owner 2026-12-09) — helpers in.
+    pct: w > 0 ? (prod / w) * 100 : null,
     overallPct: w > 0 ? (prod / w) * 100 : null,
     workingMinutes: w,
     productionMinutes: prod,
@@ -261,8 +257,7 @@ export function workerEfficiencyPcts(
   for (const d of perfDays) {
     if (!inPeriod(d.date)) continue;
     for (const x of d.workers) {
-      // A helper has no personal efficiency (owner 2026-11-11).
-      if (x.isHelper) continue;
+      // Helpers have their own efficiency too (owner 2026-12-09).
       const cur = m.get(x.workerId) ?? { w: 0, p: 0 };
       cur.w += x.workingMinutes;
       cur.p += x.productionMinutes;

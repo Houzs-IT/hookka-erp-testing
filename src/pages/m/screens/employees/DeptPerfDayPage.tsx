@@ -102,7 +102,7 @@ export default function DeptPerfDayPage({
                         <span style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}>
                           <span style={{ minWidth: 0, fontSize: 13.5, fontWeight: 700, color: M.raisin, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{w.name}</span>
                           {w.isHelper ? (
-                            <span title="Helper — assists others; no personal efficiency, no efficiency allowance" style={{ flex: "none", display: "inline-flex", alignItems: "center", height: 18, padding: "0 7px", borderRadius: 999, background: "#F1ECE4", color: "#6B5C32", fontSize: 10, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}>Helper</span>
+                            <span title="Helper — assists others; no efficiency allowance" style={{ flex: "none", display: "inline-flex", alignItems: "center", height: 18, padding: "0 7px", borderRadius: 999, background: "#F1ECE4", color: "#6B5C32", fontSize: 10, fontWeight: 700, letterSpacing: 0.4, textTransform: "uppercase" }}>Helper</span>
                           ) : null}
                         </span>
                         <span style={{ display: "flex", transform: on ? "rotate(180deg)" : "none", transition: "transform .18s ease", color: "#8B7A4E" }}>

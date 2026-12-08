@@ -111,7 +111,8 @@ export function dayWorkers(day: DpDaily | null): WorkerView[] {
   return [...(day?.workers ?? [])]
     .sort((a, b) => b.workingMinutes - a.workingMinutes)
     .map((w) => {
-      const none = w.workingMinutes <= 0 || !!w.isHelper;
+      // Helpers have their own efficiency too (owner 2026-12-09).
+      const none = w.workingMinutes <= 0;
       return {
         id: w.workerId,
         name: w.workerName || w.workerId,

@@ -200,7 +200,7 @@ export function EmployeesView({
           hint="ACTIVE workers, excluding TEST accounts"
         />
         <Kpi
-          label="Production Efficiency"
+          label="Efficiency"
           value={efficiencyPct == null ? "—" : `${efficiencyPct.toFixed(1)}%`}
           sub={[noHoursNote, target != null ? `Target: ${target}%` : null].filter(Boolean).join(" · ") || undefined}
           hint="Production ÷ working hours, production staff (helpers left out — see Overall)"

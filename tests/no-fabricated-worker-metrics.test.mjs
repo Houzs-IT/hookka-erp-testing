@@ -114,8 +114,8 @@ test("every Employee figure comes from a named real source", () => {
   // rather than to 0% when the worker clocked nothing.
   assert.match(
     body,
-    // A helper (杂工, owner 2026-11-11) has no personal efficiency: "—" too.
-    /w\.workingMinutes > 0 && !w\.isHelper \? `\$\{w\.efficiencyPct\}%` : "—"/,
+    // A helper (杂工) shows their own efficiency too (owner 2026-12-09).
+    /w\.workingMinutes > 0 \? `\$\{w\.efficiencyPct\}%` : "—"/,
     `${REPORTS} › EmployeeReportTab: a worker with no clocked time must read ` +
       '"—", not 0% — the row exists, the measurement does not',
   );
@@ -175,7 +175,8 @@ test("view=summary projects the trusted engine, it does not recompute it", () =>
   // Same expression as the daily rows, applied to the range sums.
   assert.match(
     body,
-    /w\.workerDayWorking > 0\s*\?\s*Math\.round\(\(w\.workerDayProduction \/ w\.workerDayWorking\) \* 1000\) \/ 10/,
+    // Owner 2026-12-09: every day counts (helpers too) — earned on days with hours ÷ clocked.
+    /w\.workingMinutes > 0\s*\?\s*Math\.round\(\(w\.workedDayProductionMinutes \/ w\.workingMinutes\) \* 1000\) \/ 10/,
     "department-performance.ts: the range efficiency must be the same " +
       "productionMinutes ÷ workingMinutes the daily rows use",
   );

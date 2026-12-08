@@ -4013,9 +4013,10 @@ app.get("/team-stats", async (c) => {
     workingMinutes: cell.workingMinutes,
     productionMinutes: cell.productionMinutes,
     // Production efficiency — helpers left out; Overall = everyone (owner 2026-11-11).
+    // Overall (owner 2026-12-09) — helpers in.
     efficiencyPct:
-      cell.workingMinutes - cell.helperWorkingMinutes > 0
-        ? Math.round(((cell.productionMinutes - cell.helperProductionMinutes) / (cell.workingMinutes - cell.helperWorkingMinutes)) * 100)
+      cell.workingMinutes > 0
+        ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
         : 0,
     overallPct:
       cell.workingMinutes > 0
@@ -4459,8 +4460,9 @@ app.get("/department-performance", async (c) => {
           workerName: workerNameById.get(w.workerId) ?? "",
           workingMinutes: w.workingMinutes,
           productionMinutes: w.productionMinutes,
+          // Owner 2026-12-09: helpers have their own efficiency too.
           efficiencyPct:
-            !(leaderHelpers.has(w.workerId) && w.productionMinutes <= 0) && w.workingMinutes > 0
+            w.workingMinutes > 0
               ? Math.round((w.productionMinutes / w.workingMinutes) * 100)
               : 0,
           // A helper who scanned that day is a worker that day (owner 2026-11-18).
@@ -4495,9 +4497,10 @@ app.get("/department-performance", async (c) => {
         date,
         workingMinutes: cell.workingMinutes,
         productionMinutes: cell.productionMinutes,
+        // Overall (owner 2026-12-09) — helpers in.
         efficiencyPct:
-          cell.workingMinutes - hw > 0
-            ? Math.round(((cell.productionMinutes - hp) / (cell.workingMinutes - hw)) * 100)
+          cell.workingMinutes > 0
+            ? Math.round((cell.productionMinutes / cell.workingMinutes) * 100)
             : 0,
         overallPct:
           cell.workingMinutes > 0
@@ -4513,7 +4516,6 @@ app.get("/department-performance", async (c) => {
   const totalWorking = daily.reduce((s, r) => s + r.workingMinutes, 0);
   const totalProduction = daily.reduce((s, r) => s + r.productionMinutes, 0);
   const totalHw = daily.reduce((s, r) => s + r.helperWorkingMinutes, 0);
-  const totalHp = daily.reduce((s, r) => s + r.helperProductionMinutes, 0);
 
   return c.json({
     success: true,
@@ -4536,9 +4538,10 @@ app.get("/department-performance", async (c) => {
         productionWorkingMinutes: totalProductionWorkingMinutes,
         nonProductionWorkingMinutes: totalNonProductionWorkingMinutes,
         // Production efficiency — helpers left out; Overall = everyone.
+        // Overall (owner 2026-12-09) — helpers in.
         efficiencyPct:
-          totalWorking - totalHw > 0
-            ? Math.round(((totalProduction - totalHp) / (totalWorking - totalHw)) * 100)
+          totalWorking > 0
+            ? Math.round((totalProduction / totalWorking) * 100)
             : 0,
         overallPct:
           totalWorking > 0
