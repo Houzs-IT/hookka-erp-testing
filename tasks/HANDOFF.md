@@ -24,6 +24,7 @@ PR → CI green → squash-merge → delete branch → verify on prod.
 
 ## Open PRs / work in flight (at time of writing)
 
+- **`fix/mobile-followup-batch` (2026-12-08), from `upstream/main` c35f9c99e, uncommitted; the owner reviews before commit / push / PR to `main`.** Mobile-only follow-up: notification links (customers / employees / returns), Employees sheets close on Back, SV Edit held while eligibility loads + SalesDetailGate skeleton, 44 px hit on lone small controls, Delivery Return read-only and Convert / Copy SO hidden, meeting upload retry, supplier address kept (BUG-2026-12-08-813..819, WORK-TRACKER 'Mobile follow-up batch'). **Open:** deleting dead `Home.tsx` / `HomePhone.tsx` (8 tests read them), shell-wide bell (design), case link beyond 500 rows (shared endpoint). Phase 12 itself is merged (#1721), so its entry below is stale.
 - **`feat/mobile-phase12-shell-navigation` (2026-12-08), uncommitted; the owner reviews before commit / push / PR to `main`.** Mobile QA Phase 12, from `upstream/main`: shared Back helper, Not Found, R&D zero budget, User Management text, sign-out confirm, login redirect validation (shared with desktop), daily target on Home only, Finance notification link, 44 px hit areas (WORK-TRACKER 'Mobile Phase 12'). **Bundle gate:** fails on clean `upstream/main` too (`detail` +16.7%), so the baseline needs a separate owner-approved refresh. **Backend follow-ups:** none new.
 
 

@@ -12,7 +12,7 @@
 // Inventory, Employees, Mail) declare multiple DataSources.
 //
 // L2 detail routes resolve to /m/<slug>/:id — Phase 3 supplies the detail
-// screen; today they land on a ComingSoon detail (see MobileLayout).
+// screen; a module without `detail` has no tappable detail (see MobileLayout).
 // ===========================================================================
 import { soNumber } from "../lib/so-number";
 import {
@@ -452,44 +452,9 @@ const salesDetail: DetailConfig = {
   attachmentsResource: (id) => ({ type: "SO", id }),
   auditResource: () => "sales-orders",
   lineAttachmentsResource: (_parent, lineId) => ({ type: "SO_LINE", id: lineId }),
-  // dc13 v13 sync (owner 2026-06-29): "Copy SO" — matches the desktop's
-  // existing clone flow (src/pages/sales/detail.tsx → "Copy" button which
-  // writes localStorage.so-clone-data + navigates to /sales/create?clone=1).
-  // Mobile re-uses that pipeline: fetch the SO doc fresh, write the exact
-  // payload shape desktop reads, then deep-link to desktop /sales/create.
-  // The user lands on the desktop create form fully prefilled — owner can
-  // tweak + save there. No new backend needed.
-  extraActions: (_d, id) => [
-    {
-      label: "Copy SO",
-      icon: "copy",
-      primary: true,
-      onClick: async (navigate) => {
-        try {
-          const res = await fetch(
-            `/api/sales-orders/${encodeURIComponent(id)}`,
-          );
-          const j = (await res.json().catch(() => null)) as
-            | { success?: boolean; data?: Record<string, unknown> }
-            | null;
-          if (!res.ok || !j?.success || !j.data) {
-            window.alert("Could not load SO to copy.");
-            return;
-          }
-          // Match desktop's so-clone-data shape: the entire SO record,
-          // including header + items, becomes the prefill payload. Desktop
-          // /sales/create on mount reads this and hydrates the form.
-          window.localStorage.setItem(
-            "so-clone-data",
-            JSON.stringify(j.data),
-          );
-          navigate("/sales/create?clone=1");
-        } catch {
-          window.alert("Copy failed — please try again.");
-        }
-      },
-    },
-  ],
+  // "Copy SO" is hidden on the phone (owner 2026-12-08): it handed the order to the DESKTOP create form,
+  // which a phone cannot open (DashboardLayout sends it to Home). Back when a mobile copy workflow exists.
+  extraActions: () => [],
 };
 
 export const salesConfig: ModuleConfig = {

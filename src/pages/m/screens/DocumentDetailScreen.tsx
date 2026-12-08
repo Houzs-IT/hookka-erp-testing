@@ -11,7 +11,7 @@
 //     repo's status enum order for that doc type).
 //   • Field grid: the document's real fields/columns (dual-key reads inside
 //     the config's value() extractors).
-//   • Line-items list: tappable rows → an L3 ComingSoon (next phase).
+//   • Line-items list: tappable rows → the L3 <LineItemDetailScreen>.
 //   • Related documents: cross-links (SO↔DO↔Invoice↔Customer) the payload
 //     already exposes.
 //   • Bottom action bar: Print · Edit · primary CTA — placeholder Sheets

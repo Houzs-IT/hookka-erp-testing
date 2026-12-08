@@ -26,6 +26,12 @@ const DESKTOP_TO_MOBILE: { from: string; to: string }[] = [
   { from: "/inventory", to: "/m/inventory" },
   { from: "/production", to: "/m/production" },
   { from: "/announcements", to: "/m/announcements" },
+  // Follow-up batch M6 (2026-12-08): modules whose notices had no mapping. /m route guards still apply on arrival
+  // (RouteGuard), so a role without the module sees "no access", never the data.
+  { from: "/customers", to: "/m/customers" },
+  { from: "/employees", to: "/m/employees" },
+  // Delivery Returns have no phone screen; their notices land on the Delivery list (the DO carries the linked return).
+  { from: "/delivery-returns", to: "/m/delivery" },
 ];
 
 /**
@@ -38,6 +44,7 @@ const DETAIL_LINKS: { from: string; to: string; skip: readonly string[] }[] = [
   { from: "/sales", to: "/m/sales", skip: ["new", "create"] },
   { from: "/delivery", to: "/m/delivery", skip: ["new", "create"] },
   { from: "/invoices", to: "/m/invoices", skip: ["new", "create"] },
+  { from: "/customers", to: "/m/customers", skip: ["new", "create"] },
   { from: "/suppliers", to: "/m/suppliers", skip: ["new", "create"] },
   { from: "/service-cases", to: "/m/servicecases", skip: ["new", "create"] },
   { from: "/mail-center", to: "/m/mail-center", skip: ["new", "create", "settings", "admin"] },
@@ -102,6 +109,10 @@ export function toMobilePath(link: unknown): string | null {
   // order's stage screen, not the whole list.
   const po = underPrefix(path, "/production") ? query.get("po") : null;
   if (po) return `/m/production/${encodeURIComponent(po)}`;
+
+  // Desktop opens a customer as `/customers?edit=<id>` (there is no /customers/:id route there).
+  const editId = path === "/customers" ? query.get("edit") : null;
+  if (editId) return `/m/customers/${encodeURIComponent(editId)}`;
 
   for (const { from, to, skip } of DETAIL_LINKS) {
     if (!path.startsWith(`${from}/`)) continue;

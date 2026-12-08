@@ -49,7 +49,7 @@ export default function DeptLaborFilterSheet({
   onClose: () => void;
 }) {
   return (
-    <Sheet open={open} onClose={onClose} title="Filter">
+    <Sheet backToClose open={open} onClose={onClose} title="Filter">
       {/* Mounted only while open, so the draft restarts from the applied filters each time. */}
       <Body value={value} depts={depts} onApply={onApply} onClose={onClose} />
     </Sheet>

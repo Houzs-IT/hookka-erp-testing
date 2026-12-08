@@ -175,7 +175,7 @@ function SvOrderDetailInner({ id }: { id: string }) {
     caseCreate: hasPermission("service-cases", "create"),
     customerScoped: isCustomerScopedRole(getCurrentUser()?.role),
   };
-  const plan = svActionPlan({ status, perms, eligibility: eligibility.data ?? null, lockReason: env.lockReason ?? null, locks });
+  const plan = svActionPlan({ status, perms, eligibility: eligibility.data ?? null, eligibilityLoading: eligibility.loading && !eligibility.data, lockReason: env.lockReason ?? null, locks });
   const jcByPo: Record<string, Row[]> = {};
   for (const p of jcRes.data?.data ?? []) jcByPo[str(p, "id")] = rows(p.jobCards);
   const prod = svProduction(pos, jcByPo);

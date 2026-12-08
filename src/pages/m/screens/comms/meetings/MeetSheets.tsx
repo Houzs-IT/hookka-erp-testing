@@ -105,7 +105,7 @@ export function OptionsSheet({ open, onClose, colorBy, onColorBy, legend, onlyMi
         <div>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
             <span style={{ fontSize: 12, fontWeight: 700 }}>Rooms</span>
-            <button type="button" onClick={() => onRoomFilter({})} disabled={!anyHidden} style={{ ...BTN, height: 28, padding: "0 4px", background: "none", color: C.gold, fontSize: 12, fontWeight: 700, opacity: anyHidden ? 1 : 0.7 }}>{anyHidden ? "Show all rooms" : "All rooms shown"}</button>
+            <button type="button" className="m-hit" onClick={() => onRoomFilter({})} disabled={!anyHidden} style={{ ...BTN, height: 28, padding: "0 4px", background: "none", color: C.gold, fontSize: 12, fontWeight: 700, opacity: anyHidden ? 1 : 0.7 }}>{anyHidden ? "Show all rooms" : "All rooms shown"}</button>
           </div>
           <div style={RINGCARD}>
             {active.length === 0 ? <div style={{ padding: 14, fontSize: 12.5, color: C.muted }}>No rooms yet.</div> : null}
@@ -331,7 +331,7 @@ export function ConflictSheet({ reply, draft, rooms, people, saving, onClose, on
           {t !== null && Number.isFinite(t) ? (
             <div>
               <div style={{ ...SMALL_LABEL, letterSpacing: 0.6, marginBottom: 6 }}>{reply.conflict.people.length ? "EVERYONE IS FREE FROM" : `OTHER TIME${r ? ` IN ${r.name.toUpperCase()}` : ""}`}</div>
-              <button type="button" disabled={saving} onClick={() => onMove(t)} style={{ ...BTN, height: 36, padding: "0 12px", borderRadius: 999, background: C.card, boxShadow: "inset 0 0 0 1.5px var(--c-gold)", color: C.ink, fontSize: 12.5, fontWeight: 700, ...NUM }}>
+              <button type="button" className="m-hit" disabled={saving} onClick={() => onMove(t)} style={{ ...BTN, height: 36, padding: "0 12px", borderRadius: 999, background: C.card, boxShadow: "inset 0 0 0 1.5px var(--c-gold)", color: C.ink, fontSize: 12.5, fontWeight: 700, ...NUM }}>
                 Move to {dLab(t)} · {hm(t)} – {hm(t + len)}
               </button>
             </div>

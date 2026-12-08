@@ -25,7 +25,7 @@ type Props = {
 
 export default function DetailSheet({ open, onClose, title, sub, pill, fields = [], children, acts = [], note }: Props) {
   return (
-    <Sheet open={open} onClose={onClose} title={title} bare>
+    <Sheet backToClose open={open} onClose={onClose} title={title} bare>
       <div style={{ display: "flex", justifyContent: "center", paddingTop: 8 }}>
         <div style={{ width: 40, height: 4, borderRadius: 999, background: M.border }} />
       </div>
