@@ -90,6 +90,7 @@ import { mytYymm } from "../../../lib/doc-number";
 import { podAfterUndo, podEarlierForNewWrite, splitStoredPod } from "../../../lib/pod-history";
 import { loadPodPhotosByIds, MAX_POD_PHOTOS } from "../../lib/pod-photos";
 import { actorName } from "../../lib/actor-name";
+import { reissueInvoiceDate } from "../../../lib/invoice-date-edit";
 
 // HK-0118: creating a single-SO DO stamps its number on the SO
 // (hookkaDeliveryOrder). Deleting that DRAFT DO hands the stamp back to the
@@ -1892,6 +1893,26 @@ export async function computeDoInvoiceLines(
 // same sequence, so later numbering is unaffected. Only when the DO has no
 // live invoice, the void was for the same customer (a customer move, as in
 // HK-0117, must get a fresh number) and that number never went to LHDN.
+/** The first issue's date when this DO's earlier invoice(s) were cancelled
+ *  (re-issue keeps it), else null. Owner 2026-12-07. */
+export async function cancelledInvoiceDateForDo(
+  db: D1Database,
+  doId: string,
+): Promise<string | null> {
+  try {
+    const rows =
+      (
+        await db
+          .prepare("SELECT invoiceDate FROM invoices WHERE deliveryOrderId = ? AND status = 'CANCELLED'")
+          .bind(doId)
+          .all<{ invoiceDate: string | null; invoice_date?: string | null }>()
+      ).results ?? [];
+    return reissueInvoiceDate(rows.map((r) => r.invoiceDate ?? r.invoice_date ?? null));
+  } catch {
+    return null;
+  }
+}
+
 export async function reclaimVoidedInvoiceNo(
   db: D1Database,
   doRow: { id: string; customerId: string },
@@ -2089,7 +2110,12 @@ export async function buildDoDeliveredSoAndInvoice(
     // often back-filled late at sign-off and would bunch revenue into the
     // wrong month; dispatch is the reliable ship date. Fall back to delivered,
     // then the planned delivery date, then now.
+    // A RE-issue (an earlier invoice of this DO was cancelled) keeps the first
+    // issue's date: re-dispatching to re-issue stamps a new dispatch date,
+    // which moved the sale into the correction's month (owner 2026-12-07).
+    const reissueDate = await cancelledInvoiceDateForDo(db, doRow.id);
     const shipDate =
+      reissueDate ||
       (doRow.dispatchedAt && doRow.dispatchedAt.split("T")[0]) ||
       (doRow.deliveredAt && doRow.deliveredAt.split("T")[0]) ||
       (doRow.deliveryDate && doRow.deliveryDate.split("T")[0]) ||

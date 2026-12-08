@@ -89,6 +89,14 @@ function makeDb({ notes = [], invoices = [], deleted = [] } = {}) {
         return null;
       },
       async all() {
+        // The credit note reads its invoices as a set (one note, several invoices — 2026-12-07).
+        const inSet = s.match(/FROM invoices WHERE id IN \(([?, ]+)\)( AND orgId = \?)?$/);
+        if (inSet) {
+          const n = inSet[1].split(",").length;
+          const ids = b.slice(0, n);
+          const org = inSet[2] ? b[n] : null;
+          return { results: ids.map((id) => store.invoices.get(id)).filter((i) => i && (!org || i.orgId === org)).map((i) => ({ ...i })) };
+        }
         const m = s.match(/^SELECT \* FROM (credit|debit)_notes WHERE orgId = \? AND NOT EXISTS \(SELECT 1 FROM document_lifecycle dl WHERE dl\.sourceType = '(credit_note|debit_note)' AND dl\.sourceId = (credit|debit)_notes\.id AND dl\.state = 'DELETED'\) ORDER BY date DESC$/);
         if (m) return { results: [...store.notes.values()].filter((n) => n.orgId === b[0] && n.id.startsWith(m[1] === "credit" ? "cn-" : "dn-") && live(m[2], n.id)) };
         return { results: [] };
@@ -247,14 +255,14 @@ test("a deleted note is not under its invoice, does not hold its delivery return
   assert.match(fr, /db\.prepare\(`SELECT \* FROM credit_notes WHERE \$\{notDeletedSql\("credit_note", "credit_notes"\)\}`\)/);
   assert.match(cn, /SELECT noteNumber FROM credit_notes WHERE delivery_return_id = \? AND \$\{notDeletedSql\("credit_note", "credit_notes"\)\}/);
   const inv = read("src/api/routes/invoices.ts");
-  assert.match(inv, /FROM credit_notes\n\s+WHERE invoiceId = \? AND \$\{notDeletedSql\("credit_note", "credit_notes"\)\}/);
+  assert.match(inv, /FROM (\$\{CN_PER_INVOICE_SQL\} )?credit_notes\n\s+WHERE invoiceId = \? AND \$\{notDeletedSql\("credit_note", "credit_notes"\)\}/);
   assert.match(inv, /FROM debit_notes\n\s+WHERE invoiceId = \? AND \$\{notDeletedSql\("debit_note", "debit_notes"\)\}/);
   // The edit and delete routes are scoped to the organisation.
   for (const f of ["src/api/routes/credit-notes.ts", "src/api/routes/debit-notes.ts"]) {
     const src = read(f);
     const edit = src.slice(src.indexOf('app.put("/:id/edit"'), src.indexOf('app.delete("/:id"'));
     assert.match(edit, /_notes WHERE id = \? AND orgId = \?"\)/);
-    assert.match(edit, /FROM invoices WHERE id = \? AND orgId = \?/);
+    assert.match(edit, /FROM invoices WHERE id = \? AND orgId = \?|FROM invoices WHERE id IN \(…\) AND orgId = \?/);
     assert.match(edit, /WHERE id = \? AND orgId = \? AND status = 'DRAFT'/, "never over a note posted meanwhile");
   }
 });
@@ -282,7 +290,7 @@ for (const [file, kind, Type] of [["src/pages/invoices/credit-notes.tsx", "credi
     // A failed save says why (it used to be swallowed).
     assert.match(src, new RegExp(`toast\\.error\\(e instanceof Error && e\\.message \\? e\\.message : "Could not save the ${kind} note"\\)`));
     // On Edit the draft's own invoice stays in the pick.
-    assert.match(src, /\|\| inv\.id === keepInvoiceId\)\),/);
+    assert.match(src, /\|\| (inv\.id === keepInvoiceId|keepInvoiceIds\.has\(inv\.id\))\)\),/);
   });
 }
 

@@ -29,6 +29,7 @@ import { useToast } from "@/components/ui/toast";
 import { getCurrentUser } from "@/lib/auth";
 import { returnCandidateBlock, type ReturnCreditCandidate } from "@/lib/cn-from-return";
 import { NotePopup } from "@/components/finance/note-popup";
+import { autoCnLines, isAutoCnLines } from "@/lib/cn-allocation-plan";
 import { useFormDirty, useNavGuard } from "@/lib/use-nav-guard";
 import { useDiscardGuard } from "@/lib/use-discard-guard";
 
@@ -99,7 +100,19 @@ export default function CreditNotesPage() {
     () => (invResp?.success ? invResp.data ?? [] : Array.isArray(invResp) ? invResp : []),
     [invResp]
   );
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState("");
+  // Knock-off like a supplier payment (owner 2026-12-07 「一张cn 可能knock
+  // off多张」 → 「照PI payment那样」): every unsettled invoice of the customer
+  // is a row; type the CN amount on each (or tick Full for its balance). The
+  // note's total is what is knocked off; its lines are optional.
+  type AllocRow = { invoiceId: string; amountStr: string; full: boolean };
+  const [allocs, setAllocs] = useState<AllocRow[]>([]);
+  const setSelectedInvoiceId = (id: string) => setAllocs(id ? [{ invoiceId: id, amountStr: "", full: false }] : []);
+  const setAllocRow = (id: string, patch: Partial<AllocRow>) =>
+    setAllocs((prev) =>
+      prev.some((a) => a.invoiceId === id)
+        ? prev.map((a) => (a.invoiceId === id ? { ...a, ...patch } : a))
+        : [...prev, { invoiceId: id, amountStr: "", full: false, ...patch }],
+    );
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   // Edit / Duplicate (owner 2026-10-20 「edit, duplicate, delete 可以做， approve
   // 不需要」): the same form, filled from a note. Edit saves over the draft
@@ -117,17 +130,20 @@ export default function CreditNotesPage() {
     for (const inv of invoices) if (inv.customerId) m.set(inv.customerId, inv.customerName);
     return [...m].map(([id, name]) => ({ value: id, label: name })).sort((a, b) => a.label.localeCompare(b.label));
   }, [invoices]);
-  const keepInvoiceId = editingNote?.invoiceId ?? "";
+  const keepInvoiceIds = useMemo(
+    () => new Set(editingNote ? (editingNote.allocations?.map((a) => a.invoiceId) ?? [editingNote.invoiceId]) : []),
+    [editingNote],
+  );
   const cnInvoices = useMemo(
-    () => invoices.filter((inv) => inv.customerId === selectedCustomerId && ((inv.status !== "PAID" && inv.status !== "CANCELLED") || inv.id === keepInvoiceId)),
-    [invoices, selectedCustomerId, keepInvoiceId],
+    () => invoices.filter((inv) => inv.customerId === selectedCustomerId && ((inv.status !== "PAID" && inv.status !== "CANCELLED") || keepInvoiceIds.has(inv.id))),
+    [invoices, selectedCustomerId, keepInvoiceIds],
   );
   const [reason, setReason] = useState<CreditNote["reason"]>("RETURN");
   const [reasonDetail, setReasonDetail] = useState("");
   // The note's own date (owner 2026-11-17 「开cn 日期放5月31」): today unless
   // picked; never after today, never before the invoice (the server checks).
   const [noteDate, setNoteDate] = useState(todayYmdMY);
-  const selectedInvoiceDate = (invoices.find((inv) => inv.id === selectedInvoiceId)?.invoiceDate ?? "").slice(0, 10);
+  const balanceOf = (inv: Invoice | undefined) => (inv ? Math.max(0, (Number(inv.totalSen) || 0) - (Number(inv.paidAmount) || 0)) : 0);
   // Editor rows carry a client-only `_uid` so React keys stay stable across
   // add / remove / reorder. The uid is stripped before POST in handleCreate().
   // PR 0 (2026-05-20) — field renamed from `unitPrice` to `unitPriceSen` so
@@ -232,11 +248,16 @@ export default function CreditNotesPage() {
   const fillFromNote = (cn: CreditNote) => {
     setFromReturnDraft(null);
     setSelectedCustomerId(cn.customerId);
-    pendingInvoiceId.current = cn.invoiceId;
-    setSelectedInvoiceId(cn.invoiceId);
+    const parts = cn.allocations?.length
+      ? cn.allocations
+      : cn.invoiceId ? [{ invoiceId: cn.invoiceId, invoiceNo: cn.invoiceNumber, amountSen: cn.totalAmount }] : [];
+    pendingInvoiceId.current = "";
+    setAllocs(parts.map((a) => ({ invoiceId: a.invoiceId, amountStr: (a.amountSen / 100).toFixed(2), full: false })));
     setReason(cn.reason);
     setReasonDetail(cn.reasonDetail);
-    setItems(cn.items.length
+    // Lines the system made from the knock-off show as blank details again.
+    const autoLines = isAutoCnLines(cn.reason, parts, cn.items);
+    setItems(cn.items.length && !autoLines
       ? cn.items.map((it) => {
           const sen = it.unitPriceSen ?? it.unitPrice ?? 0;
           return { _uid: crypto.randomUUID(), description: it.description, quantity: it.quantity, unitPriceSen: sen, priceStr: (sen / 100).toFixed(2) };
@@ -267,7 +288,7 @@ export default function CreditNotesPage() {
   // anything in the form changed since it opened — a dropdown pick counts
   // (review pass 2 C2-1). Cancel and ✕ still close at once.
   const [formDirty] = useFormDirty(
-    { selectedCustomerId, selectedInvoiceId, noteDate, reason, reasonDetail, items: items.map((it) => [it.description, it.quantity, it.priceStr, it.unitPriceSen]) },
+    { selectedCustomerId, allocs: allocs.map((a) => [a.invoiceId, a.amountStr, a.full]), noteDate, reason, reasonDetail, items: items.map((it) => [it.description, it.quantity, it.priceStr, it.unitPriceSen]) },
     showCreateModal,
   );
   const formGuard = useDiscardGuard({ open: showCreateModal, dirty: formDirty, onClose: closeForm, busy: creating });
@@ -289,18 +310,52 @@ export default function CreditNotesPage() {
     setItems(updated);
   };
 
-  const totalAmount = items.reduce((sum, item) => sum + item.quantity * item.unitPriceSen, 0);
+  // What the server will total: only lines with a description and a price.
+  const postedTotal = items
+    .filter((i) => i.description && i.unitPriceSen > 0)
+    .reduce((sum, i) => sum + i.quantity * i.unitPriceSen, 0);
+  // A note from a delivery return credits its one invoice by the return's lines.
+  const returnInvoiceId = fromReturnDraft?.invoice?.id ?? "";
+  const allocSen = (a: AllocRow) => {
+    if (returnInvoiceId && a.invoiceId === returnInvoiceId) return postedTotal;
+    if (a.full) return balanceOf(invoices.find((inv) => inv.id === a.invoiceId));
+    const rm = parseMoneyInput(a.amountStr);
+    return rm !== null && rm > 0 ? Math.round(rm * 100) : 0;
+  };
+  const activeAllocs = allocs.filter((a) => allocSen(a) > 0);
+  const selectedInvoiceId = activeAllocs[0]?.invoiceId ?? "";
+  const knockOffSen = activeAllocs.reduce((n, a) => n + allocSen(a), 0);
+  const overBalance = activeAllocs.filter((a) => allocSen(a) > balanceOf(invoices.find((inv) => inv.id === a.invoiceId)));
+  // Details are optional: blank = one line per invoice; filled = must add up.
+  const itemsBlank = items.every((i) => !i.description.trim() && !i.unitPriceSen);
+  const allocOk = activeAllocs.length > 0 && overBalance.length === 0 && (itemsBlank || postedTotal === knockOffSen);
+  const noteTotalSen = itemsBlank ? knockOffSen : postedTotal;
+  // The latest of the credited invoices' dates — the note may not be dated before any of them.
+  const selectedInvoiceDate = activeAllocs
+    .map((a) => (invoices.find((inv) => inv.id === a.invoiceId)?.invoiceDate ?? "").slice(0, 10))
+    .sort()
+    .pop() ?? "";
 
   const handleCreate = async () => {
-    if (!selectedInvoiceId || items.length === 0) return;
+    if (!selectedInvoiceId || !allocOk) return;
     setCreating(true);
     try {
       // Strip the client-only `_uid` before POST.
       // PR 0 (2026-05-20) — send `unitPriceSen` (matches backend rename).
-      const payloadItems = items
-        .filter((i) => i.description && i.unitPriceSen > 0)
-        .map((i) => ({ description: i.description, quantity: i.quantity, unitPriceSen: i.unitPriceSen }));
-      const body = { invoiceId: selectedInvoiceId, date: noteDate, reason, reasonDetail, items: payloadItems };
+      const allocations = activeAllocs.map((a) => ({ invoiceId: a.invoiceId, amountSen: allocSen(a) }));
+      const payloadItems = itemsBlank
+        ? autoCnLines(reason, allocations.map((a) => ({ invoiceNo: invoices.find((inv) => inv.id === a.invoiceId)?.invoiceNo ?? "", amountSen: a.amountSen })))
+        : items
+            .filter((i) => i.description && i.unitPriceSen > 0)
+            .map((i) => ({ description: i.description, quantity: i.quantity, unitPriceSen: i.unitPriceSen }));
+      const body = {
+        invoiceId: selectedInvoiceId,
+        allocations,
+        date: noteDate,
+        reason,
+        reasonDetail,
+        items: payloadItems,
+      };
       const data = editingNote
         ? await fetchJson(`/api/credit-notes/${encodeURIComponent(editingNote.id)}/edit`, CNMutationSchema, { method: "PUT", body })
         : await createIdem.withKey((key) =>
@@ -645,7 +700,7 @@ export default function CreditNotesPage() {
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onMouseDown={formGuard.onBackdrop}>
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl mx-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between p-6 border-b">
               <h2 className="text-lg font-semibold">
                 {editingNote ? `Edit Credit Note ${editingNote.noteNumber}` : "Create Credit Note"}
@@ -674,24 +729,87 @@ export default function CreditNotesPage() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Invoice <span className="font-normal text-gray-400">(unsettled only)</span>
-                </label>
-                <select
-                  className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm disabled:bg-gray-100"
-                  value={selectedInvoiceId}
-                  onChange={(e) => setSelectedInvoiceId(e.target.value)}
-                  disabled={!selectedCustomerId}
-                >
-                  <option value="">
-                    {selectedCustomerId ? (cnInvoices.length ? "Select invoice..." : "No unsettled invoices") : "Select a customer first"}
-                  </option>
-                  {cnInvoices.map((inv) => (
-                    <option key={inv.id} value={inv.id}>
-                      {inv.invoiceNo} ({formatCurrency(inv.totalSen)})
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-baseline justify-between mb-1">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Knock off <span className="font-normal text-gray-400">(unsettled invoices — type the CN amount, or tick Full)</span>
+                  </label>
+                  <span className="text-sm" data-cn-knockoff-total="">
+                    Total: <strong className="text-[#9A3A2D]">{formatCurrency(knockOffSen)}</strong>
+                  </span>
+                </div>
+                {!selectedCustomerId ? (
+                  <p className="text-sm text-gray-400">Select a customer first</p>
+                ) : cnInvoices.length === 0 ? (
+                  <p className="text-sm text-gray-400">No unsettled invoices</p>
+                ) : (
+                  <div className="max-h-72 overflow-auto rounded-md border border-gray-300" data-cn-invoice-picker="">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50 sticky top-0">
+                        <tr>
+                          <th className="text-left px-3 py-2 font-medium text-gray-600">Invoice No.</th>
+                          <th className="text-left px-3 py-2 font-medium text-gray-600">Date</th>
+                          <th className="text-right px-3 py-2 font-medium text-gray-600">Amount (RM)</th>
+                          <th className="text-right px-3 py-2 font-medium text-gray-600">Paid (RM)</th>
+                          <th className="text-right px-3 py-2 font-medium text-gray-600">Balance (RM)</th>
+                          <th className="text-left px-3 py-2 font-medium text-gray-600">CN Amount</th>
+                          <th className="text-center px-3 py-2 font-medium text-gray-600">Full</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {cnInvoices.map((inv) => {
+                          const row = allocs.find((a) => a.invoiceId === inv.id);
+                          const balance = balanceOf(inv);
+                          const isReturnRow = !!returnInvoiceId && inv.id === returnInvoiceId;
+                          // A note from a delivery return credits that return's one invoice, by its lines.
+                          const locked = !!returnInvoiceId;
+                          const sen = row ? allocSen(row) : 0;
+                          const over = sen > balance;
+                          return (
+                            <tr key={inv.id} className={sen > 0 ? "bg-[#FBF7F2]" : undefined}>
+                              <td className="px-3 py-2 font-medium">{inv.invoiceNo}</td>
+                              <td className="px-3 py-2 text-gray-500">{formatDateDMY((inv.invoiceDate ?? "").slice(0, 10))}</td>
+                              <td className="px-3 py-2 text-right">{formatCurrency(Number(inv.totalSen) || 0)}</td>
+                              <td className="px-3 py-2 text-right">{formatCurrency(Number(inv.paidAmount) || 0)}</td>
+                              <td className="px-3 py-2 text-right font-medium">{formatCurrency(balance)}</td>
+                              <td className="px-3 py-2">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  data-cn-alloc-amount=""
+                                  aria-label={`CN amount for ${inv.invoiceNo}`}
+                                  className={`w-28 border rounded-md px-2 py-1 text-sm text-right disabled:bg-gray-100 ${over ? "border-[#B42318]" : "border-gray-300"}`}
+                                  placeholder="0.00"
+                                  disabled={locked}
+                                  value={isReturnRow ? (sen / 100).toFixed(2) : row?.full ? (balance / 100).toFixed(2) : row?.amountStr ?? ""}
+                                  onChange={(e) => setAllocRow(inv.id, { amountStr: e.target.value, full: false })}
+                                />
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  className="h-4 w-4"
+                                  aria-label={`Knock off the full balance of ${inv.invoiceNo}`}
+                                  disabled={locked || balance <= 0}
+                                  checked={!!row?.full}
+                                  onChange={(e) => setAllocRow(inv.id, e.target.checked ? { full: true } : { full: false, amountStr: "" })}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {overBalance.length ? (
+                  <p className="mt-1 text-[12px] text-[#B42318]" data-cn-alloc-sum="">
+                    More than the balance on {overBalance.map((a) => invoices.find((inv) => inv.id === a.invoiceId)?.invoiceNo).join(", ")}.
+                  </p>
+                ) : !itemsBlank && activeAllocs.length > 0 && postedTotal !== knockOffSen ? (
+                  <p className="mt-1 text-[12px] text-[#B42318]" data-cn-alloc-sum="">
+                    The details add up to {formatCurrency(postedTotal)}, but {formatCurrency(knockOffSen)} is knocked off — they must match.
+                  </p>
+                ) : null}
               </div>
 
               {/* Date */}
@@ -743,7 +861,9 @@ export default function CreditNotesPage() {
               {/* Items */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="block text-sm font-medium text-gray-700">Items</label>
+                  <label className="block text-sm font-medium text-gray-700">
+                    Details <span className="font-normal text-gray-400">(optional — leave blank for one line per invoice)</span>
+                  </label>
                   <Button variant="ghost" size="sm" onClick={addItem}>
                     <Plus className="h-4 w-4 mr-1" /> Add Item
                   </Button>
@@ -799,7 +919,7 @@ export default function CreditNotesPage() {
                   ))}
                 </div>
                 <div className="mt-3 text-right font-medium text-sm">
-                  Total: <span className="text-[#9A3A2D]">-{formatCurrency(totalAmount)}</span>
+                  Total: <span className="text-[#9A3A2D]">-{formatCurrency(noteTotalSen)}</span>
                 </div>
               </div>
             </div>
@@ -807,7 +927,7 @@ export default function CreditNotesPage() {
               <Button variant="ghost" onClick={closeForm}>Cancel</Button>
               <Button
                 onClick={handleCreate}
-                disabled={creating || !selectedInvoiceId || !noteDate || (!!selectedInvoiceDate && noteDate < selectedInvoiceDate) || items.every((i) => !i.description)}
+                disabled={creating || !selectedInvoiceId || !allocOk || !noteDate || (!!selectedInvoiceDate && noteDate < selectedInvoiceDate)}
               >
                 {editingNote ? (creating ? "Saving..." : "Save Changes") : creating ? "Creating..." : "Create Credit Note"}
               </Button>

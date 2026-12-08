@@ -21,6 +21,7 @@
 // sales order's own unit, and every line carries the reconciliation verdict so no
 // consumer has to re-derive it.
 import { readInvoiceItemPoLink } from "./invoice-po-link";
+import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 import { invoiceBuildUpReconciles, invoiceLineUnitSen } from "../../lib/invoice-line-price";
 import {
   invoicePaymentLines,
@@ -470,10 +471,11 @@ export async function computeInvoicePrintExtras(
 
   let noteAdjustSen = 0;
   try {
+    await ensureCnAllocations(db as unknown as Parameters<typeof ensureCnAllocations>[0]);
     const n = await db
       .prepare(
         `SELECT
-           (SELECT COALESCE(SUM(totalAmount), 0) FROM credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')) AS cn_sen,
+           (SELECT COALESCE(SUM(totalAmount), 0) FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE invoiceId = ? AND status IN ('APPROVED','POSTED')) AS cn_sen,
            (SELECT COALESCE(SUM(totalAmount), 0) FROM debit_notes WHERE invoiceId = ? AND status = 'POSTED') AS dn_sen`,
       )
       .bind(invoiceId, invoiceId)

@@ -1758,6 +1758,9 @@ export type CreditNote = {
   noteNumber: string;
   invoiceId: string;
   invoiceNumber: string;
+  /** Present when the note credits several invoices (2026-12-07); a
+      single-invoice note carries one part built from invoiceId. */
+  allocations?: { invoiceId: string; invoiceNo: string; amountSen: number }[];
   customerId: string;
   customerName: string;
   date: string;

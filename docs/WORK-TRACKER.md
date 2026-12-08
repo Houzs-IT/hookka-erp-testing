@@ -367,6 +367,21 @@ Ask: one mobile-only PR from `upstream/main` for B11-1..8 plus the product-name 
 8c. ✅ Bundle check (`scripts/check-bundle-size.mjs`, baseline `.bundle-baseline.json` NOT changed). `inv-toast` was +7.0% with the tappable card; moving the source-order lookup hook from `inv-data.ts` into `WipDetail.tsx` (lazy detail chunk) brings it to 29.13 KB (+4.8%, under 5%). PRE-EXISTING failures, measured 2026-12-08 on a clean `upstream/main` build: it FAILS there too (`detail` 379.89 -> 443.50 KB, +16.7%, plus 14 stems in the baseline but absent from the build). On this branch the only remaining failure is `login` 21.22 -> 36.97 KB: two chunks, `login-*.js` 21.7 KB + 16.1 KB, that the stem naming merges; both exist at identical sizes on clean main, and this PR does not touch login. Cause: hash-derived stem collisions in the check, not growth. Fixing the check or regenerating the baseline is a separate decision.
 9. 🟡 Held: WIP per-id / paged endpoint, `used-in` fix, read gates (S-11-1), movement caps, product data cleanup, stock breakdown string totals, "Daily production target" dialog (Phase 12).
 
+## 🔵 CN knock-off like a supplier payment; details optional (owner 2026-12-07 「照这样改」, feat/cn-knockoff-table)
+- CN form: a table of the customer's unsettled invoices (Amount / Paid / Balance / CN Amount / Full), total = what is knocked off. Details lines optional: blank = one line per invoice ("Return — INV-…", qty 1, its amount); filled = must add up to the knock-off. Edit shows auto lines as blank details again.
+- Tests: tests/cn-multi-invoice.test.mjs.
+
+## 🔵 One credit note can knock off several invoices (owner 2026-12-07 「一张cn 可能knock off多张」, feat/cn-multi-invoice)
+- CN form: pick the customer, tick one or more unsettled invoices; with more than one, type the amount off each (must add up to the note total, each ≤ the invoice's uncollected balance, one customer). One note number.
+- Stored in `credit_note_allocations` (self-applied); a single-invoice note is stored exactly as before. Issue / unpost cascade each invoice. Per-invoice readers (invoice lock, linked notes, print extras, aging, aging-as-at, statement / debtor-ledger note sums, sales-line has_notes) read `CN_PER_INVOICE_SQL`; statement / ledger lines still show the note once.
+- Tests: tests/cn-multi-invoice.test.mjs.
+
+## 🔵 Finance can change a sales invoice's date; a re-issue keeps the first date (owner 2026-12-07 「照建议做」, fix/invoice-date-edit)
+- Invoice detail: "Change" on Invoice Date for an unpaid, un-noted, not e-invoiced, not cancelled invoice (`PUT /api/invoices/:id/invoice-date`, invoices:update, both dates in an open year, due date = end of next month, audited `set-invoice-date`). Reports move with it (they date invoice legs by invoice_date).
+- Re-issue after cancel (DO auto-invoice and manual DO invoice) takes the earliest cancelled invoice's date for that DO instead of the re-dispatch day / today. Bug: docs/bugs/BUG-2026-12-07-794.md.
+- Not opened (owner agreed): customer, lines / quantities on a sent invoice, paid invoices (credit note).
+- Then: re-date INV-2611-100 → 2026-11-24 and INV-2611-092 → 2026-11-21 with the new control.
+
 ## ✅ Upcoming due orders — week band totals (owner 2026-12-05 「in 2-3weeks titles 可以show summary就可以知道total 多少套sofa bedframe」, feat/upcoming-group-summary)
 - Each week band header (This week / Next week / In 2–3 weeks) on the Sales dashboard's Upcoming due orders card now shows the band's total orders · Sofa N · Bedframe M · sets.
 - Same counting rule as the date rows (sofa = 1 order = 1 set, bedframe = pieces); follows the production chip; the sofa / bedframe split only in All products.

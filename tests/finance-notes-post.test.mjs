@@ -154,14 +154,16 @@ test("the routes: Post keeps the issue rules, Back to Draft reverses in one batc
   // A DN the customer already paid can't go back to draft.
   assert.match(dn, /\(Number\(inv\.paidAmount\) \|\| 0\) > \(Number\(inv\.totalSen\) \|\| 0\) - amount/);
   // Notes only move an issued invoice.
-  assert.match(cn, /function noteInvoiceBlock\(invoiceNo: string, status: string \| null \| undefined\)/);
+  // (per invoice since one note may credit several — cn-allocation-plan.ts)
+  assert.match(cn, /checkIssued: isIssuedStatus\(requestedStatus\)/);
+  assert.match(cn, /\{ checkIssued: true \}/);
   assert.match(dn, /inv && \(inv\.status === "DRAFT" \|\| inv\.status === "CANCELLED"\)/);
 });
 
 test("an invoice with an issued note is locked: no edit, no cancel, no price import", () => {
   const lock = read("src/api/lib/lock-helpers.ts");
   assert.match(lock, /const notes = await issuedNotesOnInvoice\(db, invoiceId\);\n\s*if \(notes\.length\) return issuedNotesLockMessage\("edit"/);
-  assert.match(lock, /FROM credit_notes WHERE invoiceId = \? AND status IN \('APPROVED','POSTED'\)/);
+  assert.match(lock, /FROM \$\{CN_PER_INVOICE_SQL\} credit_notes WHERE invoiceId = \? AND status IN \('APPROVED','POSTED'\)/);
   assert.match(lock, /FROM debit_notes WHERE invoiceId = \? AND status = 'POSTED'/);
   const inv = read("src/api/routes/invoices.ts");
   assert.match(inv, /issuedNotesLockMessage\("cancel", existing\.invoiceNo, notes\)/);
