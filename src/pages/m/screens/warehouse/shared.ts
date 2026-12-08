@@ -8,6 +8,7 @@
 // ===========================================================================
 import { M } from "../../theme";
 import { str } from "../../config/helpers";
+import { itemIdentityDisplay } from "../../lib/products-hub";
 
 // ---- API shapes (subset of routes/warehouse.ts output) ----
 export type RackItem = {
@@ -83,6 +84,8 @@ export function rackItemDescription(it: RackItem): string {
   const desc = size && !name.includes(size) ? `${name} ${size}`.trim() : name;
   return desc || "Item";
 }
+/** Roomy rack-item rows (rack sheet, stock-out picker); the small tile and confirm summary keep `rackItemDescription`. */
+export const rackItemDisplay = (it: RackItem) => itemIdentityDisplay(it);
 /** "customer PO · SO" line, either half optional. */
 export function rackItemRefs(it: RackItem): string {
   return [it.customerPOId || "", rackItemSO(it)].filter(Boolean).join(" · ");

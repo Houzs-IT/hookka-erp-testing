@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
-  mergeFg, toDeltas, fgTone, fgSub, fgKpis, rmTone, rmKpis, toRm, minStockLabel, ageTone, ageLabel, wipAge, wipKpis, wipList, wipTitle,
+  mergeFg, toDeltas, fgTone, fgSub, fgKpis, rmTone, rmKpis, fgDisplay, fgHasStock, FG_IN_STOCK, toRm, minStockLabel, ageTone, ageLabel, wipAge, wipKpis, wipList, wipTitle,
   deptLabel, reasonLabel, tierLabel, fabricKpis, fabricTone, toFabric, toAdj, detailId, detailPath, parseDetailId, validateReduceQty,
   reduceBody, keyForIntent, classifyOutcome, URLS, SORTS, DEFAULT_SORT, sortFg, sortWip, sortRm, sortAdj, rmMoveLabel, ymdMY, dateLabel,
   signed, q2, chipsFromData, PRODUCT_CATEGORIES,
@@ -90,7 +90,7 @@ const WIP_ENV = {
 test("WIP: SET rows dropped, KPIs exclude null ages, negative rows have no age, SOFA title rule, dept labels", () => {
   const L = wipList(WIP_ENV);
   assert.deepEqual(L.map((w) => w.id), ["w1", "w2", "w3"]);
-  assert.deepEqual(wipKpis(L), { total: 3, qty: 15, oldest: 16, over7: 2 });
+  assert.deepEqual(wipKpis(L), { total: 3, qty: 15, posQty: 17, negRows: 1, oldest: 16, over7: 2 });
   assert.equal(wipAge(L[1]), null);
   assert.equal(wipAge({ totalQty: -1, oldestAgeDays: 4 }), null);
   assert.equal(wipTitle(L[1]), "5530");
@@ -282,4 +282,41 @@ test("loading / failure / empty are separate states on every list (C15)", () => 
   assert.ok(order.every((i) => i > -1), String(order));
   assert.match(s, /title="Couldn't load inventory"/);
   assert.match(s, /title="You can't see inventory"/);
+});
+
+test("RM: inactive / merged rows are badged and still counted like desktop (identification badges only)", () => {
+  const L = [
+    toRm({ id: "a", itemCode: "A", itemGroup: "F", balanceQty: 0, isActive: true }),
+    toRm({ id: "b", itemCode: "B~MERGED~rm-9", itemGroup: "F", balanceQty: 0, isActive: false, status: "INACTIVE" }),
+    toRm({ id: "c", itemCode: "C", itemGroup: "T", balanceQty: 2, status: "INACTIVE" }),
+    toRm({ id: "d", itemCode: "D", itemGroup: "T", balanceQty: 3 }),
+  ];
+  assert.deepEqual(L.map((r) => r.active), [true, false, false, true]);
+  assert.equal(L[1].merged, true);
+  assert.deepEqual(rmTone(L[1]), ["Merged", "neu"]);
+  assert.deepEqual(rmTone(L[2]), ["Inactive", "neu"]);
+  assert.deepEqual(rmKpis(L), { total: 4, groups: 2, low: 2, zero: 2 });
+  assert.equal(L.length, 4);
+});
+
+test("FG card: title drops trailing size groups, the sub line keeps every dropped group", () => {
+  const f = { id: "a", code: "1003(A)-(K)", name: "HILTON(A) BEDFRAME (HF)(W) (6FT) (183X190CM)", category: "BEDFRAME", sizeLabel: "6FT", baseModel: "1003(A)" };
+  const d = fgDisplay(f);
+  assert.equal(d.title, "HILTON(A) BEDFRAME (HF)(W)");
+  assert.equal(d.sub, "Bedframe · 6FT · 183×190 cm");
+  assert.equal(fgDisplay({ ...f, name: "Leg set", category: "ACCESSORY", sizeLabel: "" }).title, "Leg set");
+});
+
+test("FG In stock chip: any pieces on hand (free or on a draft DO)", () => {
+  assert.equal(FG_IN_STOCK, "instock");
+  assert.equal(fgHasStock({ stockQty: 3, reservedQty: 0 }), true);
+  assert.equal(fgHasStock({ stockQty: 0, reservedQty: 2 }), true);
+  assert.equal(fgHasStock({ stockQty: 0, reservedQty: 0 }), false);
+});
+
+test("WIP detail: source PO cards open the production order through the scan-lookup endpoint", () => {
+  const s = readFileSync("src/pages/m/screens/inventory/WipDetail.tsx", "utf8");
+  assert.match(s, /useOpenSourceOrder\(\)/);
+  assert.match(s, /open\.can && s\.poCode/);
+  assert.match(s, /onClick=\{open\.can/);
 });

@@ -1,28 +1,64 @@
 // ===========================================================================
 // WIP detail — /m/inventory/wip.<id> ("Work in progress").
 //
-//   the row        GET /api/inventory/wip (there is no per-id WIP endpoint)
+//   the row        GET /api/inventory/wip (no per-id endpoint; a copy saved in the last 5 min is reused, no request)
 //   breakdown      GET /api/stock/breakdown?type=WIP&itemId=<wipCode>
 //
 // Job cards are the breakdown's lots (no worker is recorded on them). The
 // movement history is the labour-minute ledger — minutes, never pieces. A
 // negative row has no age (desktop shows "—").
 // ===========================================================================
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { cachedFetchJsonResult } from "@/lib/cached-fetch";
+import { usePermissions } from "@/lib/use-permission";
 import { CloudOff, Lock, PackageOpen } from "lucide-react";
 import type { StockMovement, WipLot } from "@/lib/stock-breakdown";
 import {
   ageLabel, ageTone, dateLabel, deptLabel, plainQty, q2, titleCase, wipAge, wipTitle,
 } from "../../lib/inventory-lib";
 import { StateCard } from "../threepl/tpl-kit";
-import { useWipList, useBreakdown } from "./inv-data";
+import { useWipForDetail, useBreakdown } from "./inv-data";
 import { BreakdownGate, DetailFrame, ServerNotices } from "./inv-detail";
 import { DocCard, Hero, Label, Notice, Skeletons, StateLine, Tiles, type BadgeSpec } from "./inv-kit";
 import { TONE, X } from "./inv-style";
 
 const newestFirst = (a: { date: string }, b: { date: string }) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
 
+/**
+ * Open the production order behind a WIP source row. The WIP payload carries the PO number and job-card id but not the PO id
+ * (and the production board only lists ~1,000 open orders, 4% of the sources), so the exact-key endpoint the scan page already
+ * uses resolves it on tap: GET /api/production-orders/scan-lookup?code=<job card id | PO no> (production-orders:read gate).
+ * Nothing is fetched until a tap and the full WIP list is never re-read.
+ */
+function useOpenSourceOrder() {
+  const navigate = useNavigate();
+  const { hasPermission } = usePermissions();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const can = hasPermission("production-orders", "read");
+  const open = async (poCode: string, jobCardId: string) => {
+    if (busy) return;
+    setErr(null);
+    setBusy(poCode);
+    let id: string | null = null;
+    let failed = false;
+    for (const code of [jobCardId, poCode].filter(Boolean)) {
+      const r = await cachedFetchJsonResult<{ data?: { id?: string; poNo?: string }[] }>(`/api/production-orders/scan-lookup?code=${encodeURIComponent(code)}`);
+      if (!r.ok) { failed = true; break; }
+      const hit = (r.data?.data ?? []).find((o) => o.poNo === poCode) ?? null;
+      if (hit?.id) { id = hit.id; break; }
+    }
+    setBusy(null);
+    if (id) { navigate(`/m/production/${encodeURIComponent(id)}`); return; }
+    setErr(failed ? `Couldn’t open ${poCode}: the lookup failed. Try again.` : `Couldn’t find production order ${poCode}.`);
+  };
+  return { can, busy, err, open };
+}
+
 export function WipDetail({ id }: { id: string }) {
-  const wip = useWipList(true);
+  const open = useOpenSourceOrder();
+  const wip = useWipForDetail(id);
   const row = wip.rows.find((w) => w.id === id) ?? null;
   const b = useBreakdown("WIP", row ? row.wipCode : null);
 
@@ -30,7 +66,10 @@ export function WipDetail({ id }: { id: string }) {
     return (
       <DetailFrame head="Work in progress">
         {wip.loading ? (
-          <Skeletons n={3} h={96} pad="0" />
+          <>
+            <Skeletons n={3} h={96} pad="0" />
+            <StateLine>Loading the full work-in-progress list. This can take a while on a direct link.</StateLine>
+          </>
         ) : wip.denied ? (
           <StateCard icon={Lock} title="No access" sub="Your role can't read work in progress. Ask an admin." />
         ) : wip.failed ? (
@@ -80,12 +119,15 @@ export function WipDetail({ id }: { id: string }) {
               title={`${plainQty(s.quantity)} pcs`}
               sub={[s.completedDate ? `Completed ${dateLabel(s.completedDate)}` : "", s.jobCardId ? `Job card ${s.jobCardId.slice(0, 8)}` : ""].filter(Boolean).join(" · ") || undefined}
               rail={s.quantity < 0 ? X.bad : st === "neu" ? X.chev : TONE[st].c}
+              onClick={open.can && s.poCode ? () => void open.open(s.poCode, s.jobCardId) : undefined}
+              busy={open.busy === s.poCode}
             />
           );
         })
       ) : (
         <StateLine>No source production orders.</StateLine>
       )}
+      {open.err ? <StateLine tone="bad">{open.err}</StateLine> : null}
 
       <ServerNotices b={b} />
       {gate ?? (

@@ -8,6 +8,7 @@ import {
   readSofaTier, searchHub, passesFilters, familyPasses, sizeOptions, sortProducts, coverByFamily,
   fmtMinutes, fmtM3, categoryTone, familyKeyOf, familyOfProduct, materialTone, deptLabel, deptRows,
   pickActiveTemplate, templateDeptRows, templateMaterials, materialLabel, legacyMaterials, bomSource,
+  productDisplay, itemIdentityDisplay, descriptionAddsInfo, showModelLine, plainComponentLabel,
 } from "../src/pages/m/lib/products-hub.ts";
 
 const rows = [
@@ -213,9 +214,9 @@ test("BOM template: materials from the WIP components, as stored (not multiplied
     ], children: [{ wipCode: "CUSHION", materials: [{ name: "HD Foam 32kg", qty: 3, unit: "sht" }] }] }],
   })]), "1003-(3S)");
   assert.deepEqual(templateMaterials(t).map((m) => [m.title, m.sub, m.qty, m.tone]), [
-    ["Velvet Charcoal", "BASE", "4.5 m", "fabric"],
-    ["Plywood 18mm", "BASE", "2 sht", "wood"],
-    ["Bolt set", "BASE", null, "hardware"],
+    ["Velvet Charcoal", "BASE · ×2", "4.5 m", "fabric"],
+    ["Plywood 18mm", "BASE · ×2", "2 sht", "wood"],
+    ["Bolt set", "BASE · ×2", null, "hardware"],
     ["HD Foam 32kg", "CUSHION", "3 sht", "foam"],
   ]);
 });
@@ -243,4 +244,105 @@ test("BOM source: template / none / forbidden (403) / error / loading — never 
   assert.equal(bomSource(undefined, "1003-(3S)", { error: true, status: 403 }).kind, "forbidden");
   assert.equal(bomSource(undefined, "1003-(3S)", { error: true, status: 500 }).kind, "error");
   assert.equal(bomSource({ success: false, error: "x" }, "1003-(3S)", { error: false, status: null }).kind, "error");
+});
+
+// ---- Phase 11: display title, size chips, descriptions, BOM wording ------------
+const P = (code, name, category = "BEDFRAME", baseModel = code.split("-")[0], sizeLabel = "") =>
+  toHubProduct({ id: code, code, name, category, baseModel, sizeLabel });
+
+test("productDisplay: trailing size groups leave the title and reappear as chips, variants stay", () => {
+  const d = productDisplay(P("1003(A)(HF)(W)-(K)", "HILTON(A) BEDFRAME (HF)(W) (6FT) (183X190CM)", "BEDFRAME", "1003(A)", "6FT"));
+  assert.equal(d.title, "HILTON(A) BEDFRAME (HF)(W)");
+  assert.deepEqual(d.chips, ["6FT", "183×190 cm"]);
+  assert.equal(d.fullName, "HILTON(A) BEDFRAME (HF)(W) (6FT) (183X190CM)");
+  assert.equal(d.trimmed, true);
+});
+
+test("productDisplay: nothing removed is ever lost (every stripped group is in the chips)", () => {
+  const d = productDisplay(P("X-1", "MODEL BEDFRAME (SK) (200CMX200CM) (6FT)", "BEDFRAME", "X", "SuperKing"));
+  assert.equal(d.title, "MODEL BEDFRAME (SK)");
+  assert.deepEqual(d.chips, ["SuperKing", "200×200 cm", "6FT"]);
+});
+
+test("productDisplay: a size-only name falls back to model + category and keeps its size chips", () => {
+  const d = productDisplay(P("1057-(3.5FT)", "(3.5FT) (107X190CM)", "BEDFRAME", "1057", "3.5FT"));
+  assert.equal(d.title, "1057 Bedframe");
+  assert.equal(d.fallback, true);
+  assert.deepEqual(d.chips, ["3.5FT", "107×190 cm"]);
+});
+
+test("productDisplay: same-name CELENE specials stay distinguishable by chips and unstripped variant words", () => {
+  const n = "CELENE(A) BEDFRAME (SUPERKING) (183X200CM) (SPECIALSIZE) (CUSTOMS)";
+  const a = productDisplay(P("2038(A)-(SP)", n, "BEDFRAME", "2038(A)-(SK)", "SpecialSize"));
+  const b = productDisplay(P("2038(A)-(120X190CM)", n, "BEDFRAME", "2038(A)", "120X190"));
+  assert.equal(a.title, n);
+  assert.equal(a.trimmed, false);
+  assert.notDeepEqual(a.chips, b.chips);
+  assert.deepEqual(b.chips, ["120X190"]);
+});
+
+test("productDisplay: ordinary and sofa names are untouched", () => {
+  assert.equal(productDisplay(P("5530-1A(LHF)", "SOFA 5530 1A(LHF)", "SOFA", "5530")).title, "SOFA 5530 1A(LHF)");
+  assert.equal(productDisplay(P("ACC-1", "Leg set", "ACCESSORY")).trimmed, false);
+});
+
+test("full-name search still finds a SKU and its family by the stripped size text", () => {
+  const ps = [P("1003(A)-(K)", "HILTON(A) BEDFRAME (6FT) (183X190CM)", "BEDFRAME", "1003(A)", "6FT")];
+  const fams = buildFamilies(ps);
+  assert.equal(fams[0].name, "HILTON(A) BEDFRAME");
+  assert.equal(searchHub(ps, fams, "183x190cm", "all").skus.length, 1);
+  assert.equal(searchHub(ps, fams, "183x190cm", "all").families.length, 1);
+});
+
+test("family title is the model, not a bare size; sort puts size-only names by their model", () => {
+  const ps = [P("1057-(A)", "(3.5FT) (107X190CM)", "BEDFRAME", "1057", "3.5FT"), P("1057-(B)", "(6FT) (183X190CM)", "BEDFRAME", "1057", "6FT")];
+  assert.equal(buildFamilies(ps)[0].name, "1057 Bedframe");
+  const all = [ps[0], P("1052-(Q)", "AAA BEDFRAME (Q)", "BEDFRAME", "1052", "Queen")];
+  assert.deepEqual(sortProducts(all, "name").map((p) => p.code), ["1052-(Q)", "1057-(A)"]);
+});
+
+test("descriptionAddsInfo: hidden only when it repeats the name (plus size words)", () => {
+  assert.equal(descriptionAddsInfo("hilton bedframe king 6ft (183x190cm)", "HILTON BEDFRAME (6FT) (183X190CM)"), false);
+  assert.equal(descriptionAddsInfo("HILTON BEDFRAME", "HILTON BEDFRAME"), false);
+  assert.equal(descriptionAddsInfo("", "X"), false);
+  assert.equal(descriptionAddsInfo("with 4 drawer storage", "HILTON BEDFRAME"), true);
+});
+
+test("showModelLine only when the model differs from the code stem", () => {
+  assert.equal(showModelLine({ code: "1057-(K)", baseModel: "1057" }), false);
+  assert.equal(showModelLine({ code: "5530-1A(LHF)", baseModel: "5530" }), false);
+  assert.equal(showModelLine({ code: "5530-1A", baseModel: "5530-LUNA" }), false);
+  assert.equal(showModelLine({ code: "1003(A)(HF)(W)-(K)", baseModel: "1003(A)" }), false);
+  assert.equal(showModelLine({ code: "ABC-1", baseModel: "XYZ" }), true);
+});
+
+test("BOM labels: template tokens are removed, tokenless labels are untouched, component count is shown", () => {
+  assert.equal(plainComponentLabel("{DIVAN_HEIGHT} Divan- {SIZE} {FABRIC} (FC)"), "Divan (FC)");
+  assert.equal(plainComponentLabel("{PRODUCT_CODE} -HB {TOTAL_HEIGHT} {FABRIC} (FC)"), "HB (FC)");
+  assert.equal(plainComponentLabel("Divan (FC)"), "Divan (FC)");
+  assert.equal(plainComponentLabel("{SIZE}"), "{SIZE}");
+  const rows = templateMaterials({ wipComponents: [{ wipCode: "{SIZE} Divan- {FABRIC} (FC)", quantity: 2, materials: [{ name: "Fabric (from order)", qty: 3.25, unit: "MTR", autoDetect: "FABRIC" }] }] });
+  assert.equal(rows[0].sub, "Divan (FC) · ×2");
+  assert.equal(rows[0].qty, "3.25 MTR");
+});
+
+test("rack item display keeps SKU, variant, size and dimensions", async () => {
+  const rackItemDisplay = itemIdentityDisplay;
+  const rackItemDescription = (x) => x.productName;
+  const it = { productCode: "1003(A)(HF)(W)-(K)", productName: "HILTON(A) BEDFRAME (HF)(W) (6FT) (183X190CM)", sizeLabel: "6FT" };
+  const d = rackItemDisplay(it);
+  assert.equal(d.title, "HILTON(A) BEDFRAME (HF)(W)");
+  assert.equal(d.identity, "1003(A)(HF)(W)-(K) · 6FT · 183×190 cm");
+  assert.equal(rackItemDescription(it), it.productName);
+  const only = rackItemDisplay({ productCode: "1057-(3.5FT)", productName: "(3.5FT) (107X190CM)", sizeLabel: "3.5FT" });
+  assert.equal(only.title, "1057-(3.5FT)");
+  assert.equal(only.identity, "3.5FT · 107×190 cm");
+  assert.equal(rackItemDisplay({ productName: "Leg set" }).title, "Leg set");
+});
+
+test("productDisplay: variant-only names keep their variant words behind the model", () => {
+  const d = productDisplay(P("1057-(SP)", "(SPECIALSIZE) (CUSTOMS)", "BEDFRAME", "1057", "SpecialSize"));
+  assert.equal(d.title, "1057 Bedframe (SPECIALSIZE) (CUSTOMS)");
+  assert.equal(d.fallback, true);
+  assert.equal(itemIdentityDisplay({ productCode: "1057-(SP)", productName: "(SPECIALSIZE) (CUSTOMS)", sizeLabel: "SpecialSize" }).title, "1057-(SP) (SPECIALSIZE) (CUSTOMS)");
 });

@@ -138,13 +138,143 @@ export function categoryKeys(products: HubProduct[]): string[] {
 
 export type HubVariant = { baseModel: string; products: HubProduct[] };
 
+// ---- Display title / size chips (Phase 11, display only) ----------------------
+//
+// Stored names read `MODEL BEDFRAME (variant) (6FT) (183X190CM)`. The phone
+// shows the TITLE without the trailing size / dimension groups and puts those
+// groups in chips, so nothing is lost: every group removed from the title is
+// returned in `chips`. Nothing is written back; `fullName` is the stored name.
+
+const FT_TOKEN = /^\d+(?:\.\d+)?\s*FT$/i;
+const DIM_TOKEN = /^\d+(?:\.\d+)?\s*(?:CM)?\s*[X×]\s*\d+(?:\.\d+)?\s*(?:CM)?$/i;
+
+function isSizeToken(t: string): boolean {
+  const s = t.trim();
+  return FT_TOKEN.test(s) || DIM_TOKEN.test(s);
+}
+
+/** Compare size text across spellings: `183X190CM`, `183x190 cm`, `183×190`. */
+function sizeKey(t: string): string {
+  return t.toUpperCase().replace(/×/g, "X").replace(/CM/g, "").replace(/\s+/g, "");
+}
+
+function chipText(token: string): string {
+  const t = token.trim();
+  if (DIM_TOKEN.test(t)) {
+    const nums = t.match(/\d+(?:\.\d+)?/g) ?? [];
+    return nums.length === 2 ? `${nums[0]}×${nums[1]} cm` : t;
+  }
+  return t.toUpperCase();
+}
+
+export type ProductDisplay = {
+  /** Card / hero title: stored name minus trailing size groups (never empty). */
+  title: string;
+  /** Size chips: the stored size label plus every group removed from the title. */
+  chips: string[];
+  /** The stored name, unchanged. */
+  fullName: string;
+  /** True when the title is built from the model (stored name was only a size). */
+  fallback: boolean;
+  /** The stored name left after the trailing size groups were removed (may be empty). */
+  remainder: string;
+  /** True when `title` differs from the stored name. */
+  trimmed: boolean;
+};
+
+export function productDisplay(p: Pick<HubProduct, "code" | "name" | "category" | "baseModel" | "sizeLabel">): ProductDisplay {
+  const fullName = (p.name ?? "").trim();
+  let rest = fullName;
+  const tokens: string[] = [];
+  for (;;) {
+    const m = rest.match(/\s*\(([^()]*)\)\s*$/);
+    if (!m || !isSizeToken(m[1])) break;
+    tokens.unshift(m[1].trim());
+    rest = rest.slice(0, m.index).trimEnd();
+  }
+  // No model word left (only a size, or only variant words such as "(SPECIALSIZE) (CUSTOMS)"):
+  // lead with the model + category and keep the variant words.
+  const fallback = rest === "" || rest.startsWith("(");
+  const lead = `${p.baseModel || p.code} ${categoryLabel(p.category)}`.trim();
+  const title = rest === "" ? lead || "—" : fallback ? `${lead} ${rest}` : rest;
+  const chips: string[] = [];
+  const seen = new Set<string>();
+  const add = (text: string) => {
+    const k = sizeKey(text);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    chips.push(text);
+  };
+  if (p.sizeLabel) add(p.sizeLabel);
+  for (const t of tokens) add(chipText(t));
+  return { title, chips, fullName, fallback, remainder: rest, trimmed: title !== fullName };
+}
+
+/**
+ * An item row that only has code / name / size (a rack item): the product title without its trailing
+ * size groups, and an identity line with the SKU code plus every size / dimension dropped from the
+ * title, so nothing that identifies the piece is lost.
+ */
+export function itemIdentityDisplay(it: { productCode?: string; productName?: string; sizeLabel?: string }): { title: string; identity: string } {
+  const code = (it.productCode || "").trim();
+  const d = productDisplay({ code, name: it.productName || "", category: "", baseModel: "", sizeLabel: it.sizeLabel || "" });
+  const title = d.fallback ? [code, d.remainder].filter(Boolean).join(" ") || (it.productName || "").trim() || "Item" : d.title;
+  const identity = [d.fallback || (code && title.includes(code)) ? "" : code, ...d.chips].filter(Boolean).join(" · ");
+  return { title, identity };
+}
+
+const SIZE_WORDS = new Set([
+  "king", "queen", "single", "super", "superking", "supersingle", "special", "specialsize",
+  "size", "cm", "ft", "sk", "ss", "k", "q", "s",
+]);
+
+function descTokens(s: string): string[] {
+  return s.toLowerCase().replace(/[()]/g, " ").split(/[^a-z0-9.]+/).filter(Boolean);
+}
+
+/**
+ * Show the description only when it adds something: hide it when every word is
+ * already in the name or is a size word / size number (the import writes the
+ * description as a lowercase copy of the name plus a size word).
+ */
+export function descriptionAddsInfo(desc: string | null | undefined, name: string): boolean {
+  const d = (desc ?? "").trim();
+  if (!d) return false;
+  const inName = new Set(descTokens(name));
+  return descTokens(d).some((t) => {
+    if (inName.has(t) || SIZE_WORDS.has(t)) return false;
+    if (/^\d+(?:\.\d+)?(?:ft|cm)?$/.test(t) || /^\d+x\d+(?:cm)?$/.test(t)) return false;
+    return true;
+  });
+}
+
+/** Sofa pieces only: the model line is shown when it is not already the code's stem. */
+export function showModelLine(p: Pick<HubProduct, "code" | "baseModel">): boolean {
+  if (!p.baseModel) return false;
+  const stem = (x: string) => x.split("-")[0].replace(/\s+/g, "").toUpperCase();
+  if (p.code.toUpperCase().startsWith(p.baseModel.toUpperCase())) return false;
+  return stem(p.baseModel) !== stem(p.code);
+}
+
 export type HubFamily = {
   familyKey: string;
   category: string;
+  /** Display name (size groups removed, never a bare size). */
   name: string;
+  /** The first SKU's stored name: kept so full-name search still matches families. */
+  searchName: string;
   products: HubProduct[];
   variants: HubVariant[];
 };
+
+/** Shortest real model title among the SKUs; the model key when every name is only a size. */
+function familyTitle(familyKey: string, ps: HubProduct[]): string {
+  const real = ps
+    .map((p) => ({ code: p.code, d: productDisplay(p) }))
+    .filter((x) => !x.d.fallback)
+    .sort((a, b) => a.d.title.length - b.d.title.length || a.code.localeCompare(b.code));
+  return real[0]?.d.title ?? `${familyKey} ${categoryLabel(ps[0].category)}`;
+}
 
 export function buildFamilies(products: HubProduct[]): HubFamily[] {
   const map = new Map<string, HubProduct[]>();
@@ -172,7 +302,8 @@ export function buildFamilies(products: HubProduct[]): HubFamily[] {
     out.push({
       familyKey,
       category: ps[0].category,
-      name: ps[0].name,
+      name: familyTitle(familyKey, ps),
+      searchName: ps[0].name,
       products: ps.slice().sort((a, b) => a.code.localeCompare(b.code)),
       variants,
     });
@@ -213,15 +344,29 @@ export function sortProducts(list: HubProduct[], sort: HubSort): HubProduct[] {
   return list.slice().sort((a, b) =>
     sort === "code"
       ? a.code.localeCompare(b.code)
-      : a.name.localeCompare(b.name) || a.code.localeCompare(b.code),
+      : nameOrder(a, b) || a.code.localeCompare(b.code),
   );
+}
+
+/** A-Z by display title; SKUs whose stored name is only a size (model-built title) go last. */
+function nameOrder(a: HubProduct, b: HubProduct): number {
+  const da = productDisplay(a);
+  const db = productDisplay(b);
+  return Number(da.fallback) - Number(db.fallback) || da.title.localeCompare(db.title);
+}
+
+/** True when the family's name was built from the model key (every stored name was only a size). */
+function isModelTitle(f: HubFamily): boolean {
+  return f.name === `${f.familyKey} ${categoryLabel(f.category)}`;
 }
 
 export function sortFamilies(list: HubFamily[], sort: HubSort): HubFamily[] {
   return list.slice().sort((a, b) =>
     sort === "code"
       ? a.familyKey.localeCompare(b.familyKey)
-      : a.name.localeCompare(b.name) || a.familyKey.localeCompare(b.familyKey),
+      : Number(isModelTitle(a)) - Number(isModelTitle(b)) ||
+        a.name.localeCompare(b.name) ||
+        a.familyKey.localeCompare(b.familyKey),
   );
 }
 
@@ -262,7 +407,7 @@ export function searchHub(
   const fams = families.filter(
     (f) =>
       inCategory(f.category, chip) &&
-      (matchesAll(`${f.familyKey} ${f.name}`, ws) ||
+      (matchesAll(`${f.familyKey} ${f.name} ${f.searchName}`, ws) ||
         f.variants.some((v) => matchesAll(v.baseModel, ws))),
   );
   return { skus, exactId: exact?.id ?? null, families: sortFamilies(fams, "code") };
@@ -504,11 +649,31 @@ function qtyText(qty: number | null, unit: string): string | null {
  * not return product-level l1Materials). Quantities are shown as stored, per
  * component — not multiplied out. Sub-line = the component they belong to.
  */
+/**
+ * A component label with the BOM template's `{TOKEN}` placeholders removed
+ * (`{DIVAN_HEIGHT} Divan- {SIZE} {FABRIC} (FC)` -> `Divan (FC)`). Display only;
+ * a label with no tokens is returned as stored.
+ */
+export function plainComponentLabel(label: string): string {
+  if (!/\{[^{}]*\}/.test(label)) return label;
+  const t = label
+    .replace(/\{[^{}]*\}/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\s*-\s*(?=\(|$)/g, " ")
+    .replace(/^[\s-]+|[\s-]+$/g, "")
+    .replace(/-\s+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t || label;
+}
+
 export function templateMaterials(t: BomTemplate): BomRow[] {
   const out: BomRow[] = [];
   const walk = (wips: WipRaw[]) => {
     for (const w of wips) {
-      const comp = rawStr(w, "wipCode", "wip_code") || deptLabel(rawStr(w, "wipType", "wip_type"));
+      const comp = plainComponentLabel(rawStr(w, "wipCode", "wip_code")) || deptLabel(rawStr(w, "wipType", "wip_type"));
+      const cq = rawNum(w, "quantity");
+      const compSub = cq != null && cq > 1 ? `${comp} · ×${cq}` : comp;
       const mats = Array.isArray(w.materials) ? (w.materials as unknown[]) : [];
       mats.forEach((m, i) => {
         if (!m || typeof m !== "object") return;
@@ -519,7 +684,7 @@ export function templateMaterials(t: BomTemplate): BomRow[] {
         out.push({
           id: `${comp}-${code || name || "m"}-${i}-${out.length}`,
           title: name || code || "Material",
-          sub: comp,
+          sub: compSub,
           qty: qtyText(rawNum(r, "qty"), rawStr(r, "unit")),
           tone: auto === "FABRIC" ? "fabric" : materialTone(`${code} ${name}`),
         });
