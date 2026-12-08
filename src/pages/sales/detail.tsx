@@ -24,6 +24,7 @@ import { HubEditModal } from "@/components/orders/HubEditModal";
 import { CustomerEditModal } from "@/components/orders/CustomerEditModal";
 import { DatesEditModal } from "@/components/orders/DatesEditModal";
 import { PricesEditModal } from "@/components/orders/PricesEditModal";
+import { FabricSwapModal } from "@/components/orders/FabricSwapModal";
 // generateSOPdf is dynamic-imported at the click handler so the 1MB jspdf
 // vendor chunk only ships when the user actually prints.
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
@@ -826,6 +827,8 @@ export default function SalesOrderDetailPage() {
 
   // Price-only edit (HK-0156) — must match soPriceEditBlock in lib/so-price-edit.ts.
   const [pricesModalOpen, setPricesModalOpen] = useState(false);
+  // Fabric swap (HK-0211) — must match PATCH /:id/fabric; the server checks the rest.
+  const [fabricModalOpen, setFabricModalOpen] = useState(false);
   const hasLiveInvoice = (orderResp?.success ? orderResp.linkedInvoices ?? [] : []).some(
     (i) => (i.status || "").toUpperCase() !== "CANCELLED",
   );
@@ -1463,6 +1466,11 @@ export default function SalesOrderDetailPage() {
                 <Edit className="h-4 w-4" /> Edit Prices
               </Button>
             )}
+            {order && (order.status === "CONFIRMED" || order.status === "IN_PRODUCTION") && (
+              <Button variant="outline" size="sm" onClick={() => setFabricModalOpen(true)} title="Change a fabric before it is cut">
+                <Edit className="h-4 w-4" /> Change Fabric
+              </Button>
+            )}
             {!canEdit && productionWindowLocked && (
               <>
                 <Button
@@ -1758,6 +1766,21 @@ export default function SalesOrderDetailPage() {
             setPricesModalOpen(false);
             toast.success(`Updated ${changed} price${changed === 1 ? "" : "s"}.`);
             invalidateCachePrefix("/api/sales-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
+      {fabricModalOpen && (
+        <FabricSwapModal
+          endpoint={`/api/sales-orders/${order.id}/fabric`}
+          currentFabrics={[...new Set(order.items.map((i) => i.fabricCode).filter(Boolean))]}
+          onClose={() => setFabricModalOpen(false)}
+          onSaved={(lines) => {
+            setFabricModalOpen(false);
+            toast.success(`Fabric changed on ${lines} line${lines === 1 ? "" : "s"}.`);
+            invalidateCachePrefix("/api/sales-orders");
+            invalidateCachePrefix("/api/production-orders");
             fetchOrder();
           }}
         />
