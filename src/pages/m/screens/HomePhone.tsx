@@ -1,5 +1,5 @@
 // ===========================================================================
-// HomePhone — the PHONE presentation of the /m Home (owner 2026-10-15).
+// HomePhone — NOT MOUNTED (imported only by the unmounted screens/Home.tsx); phone Home presentation (owner 2026-10-15).
 //
 // Visual source: Claude Design `Home.dc.html` + design_handoff_home_mobile
 // README (borderless cards with the prototype's shadows, gradient KPI hero,

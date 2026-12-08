@@ -36,7 +36,7 @@ type Props = {
 
 export default function DeptPerfFilterSheet({ open, onClose, ...rest }: Props) {
   return (
-    <Sheet open={open} onClose={onClose} title="Filter">
+    <Sheet backToClose open={open} onClose={onClose} title="Filter">
       {/* Mounted only while open, so the draft restarts from the applied filters each time. */}
       <Body {...rest} onClose={onClose} />
     </Sheet>

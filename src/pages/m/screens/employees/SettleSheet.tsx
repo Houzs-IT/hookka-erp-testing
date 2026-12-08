@@ -38,7 +38,7 @@ export default function SettleSheet({ open, period, monthLabel, onClose }: { ope
 
   if (outcome) {
     return (
-      <Sheet open={open} onClose={close} title="Settle month">
+      <Sheet backToClose open={open} onClose={close} title="Settle month">
         <div style={{ display: "grid", gap: 10 }}>
           {(
             [

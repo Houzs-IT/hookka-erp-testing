@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Bell, CalendarDays, CalendarX, CloudOff, DoorClosed, DoorOpen, Ellipsis, Loader, Repeat, Search, Square, User, X, type LucideIcon } from "lucide-react";
+import { Bell, CalendarDays, CalendarX, CloudOff, DoorClosed, DoorOpen, Ellipsis, Loader, Paperclip, Repeat, Search, Square, User, X, type LucideIcon } from "lucide-react";
 import { refreshMeetingsUnread, useMeetingsUnread } from "@/lib/meetings-unread";
 import {
   addDays, bestRoom, draftBody, draftFrom, emptyDraft, fromIsoDay, isoDay, ms, nextStart, readConflict, startOfDay,
@@ -154,11 +154,39 @@ export default function MeetingsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the address asks for an editor
   }, [edit, editor, boot]);
 
-  const uploadFiles = async (id: number) => {
-    if (!files.length) return;
+  const uploadFiles = async (id: number, list: File[] = files) => {
+    if (!list.length) return;
     const form = new FormData();
-    for (const f of files) form.append("files", f, f.name);
+    for (const f of list) form.append("files", f, f.name);
     await api.postForm(`/api/meetings/meetings/${id}/files`, form);
+  };
+
+  /** Follow-up batch M7: the meeting is already saved, so a failed upload is retried on its own (same meeting id, only the
+   *  files that were picked) - never by saving the meeting again, which would book a duplicate. */
+  const offerUploadRetry = (id: number, list: File[], lead: string, why: string) => {
+    setDialog({
+      title: "Files did not upload", icon: Paperclip, tone: "warn",
+      body: `${lead ? `${lead}\n\n` : ""}The meeting is saved. ${why}`,
+      buttons: [
+        {
+          label: "Retry upload", kind: "primary",
+          onTap: async () => {
+            setDialogBusy(true);
+            try {
+              await uploadFiles(id, list);
+              setDialog(null);
+              toast(list.length === 1 ? "File attached" : "Files attached");
+              reload();
+            } catch (e) {
+              offerUploadRetry(id, list, lead, errText(e));
+            } finally {
+              setDialogBusy(false);
+            }
+          },
+        },
+        { label: "Not now", kind: "ghost", onTap: closeDialog },
+      ],
+    });
   };
 
   /** Save a new or changed meeting (desktop save); a 409 opens Can't book. */
@@ -170,17 +198,23 @@ export default function MeetingsScreen() {
     try {
       if (st.isNew) {
         const r = await api.post<{ ids: number[]; created: number; skipped: number }>("/api/meetings/meetings", draftBody(st.d));
-        let note = "";
-        if (r.ids?.[0]) await uploadFiles(r.ids[0]).catch((e) => { note = `Booked, but the files did not upload: ${errText(e)}`; });
-        if (r.skipped) {
-          setDialog({ title: `${r.created} of ${r.created + r.skipped} meetings booked`, icon: Repeat, tone: "warn", body: `${r.skipped} ${r.skipped === 1 ? "date was" : "dates were"} skipped because a room or person was busy. Book them separately in another room or time.${note ? `\n\n${note}` : ""}`, buttons: [{ label: "OK", kind: "primary", onTap: closeDialog }] });
-        } else toast(note || (r.created > 1 ? `Booked ${r.created} meetings` : `Booked ${st.d.title.trim() || "(No title)"}`));
+        let failedUpload: string | null = null;
+        const sent = files;
+        if (r.ids?.[0]) { try { await uploadFiles(r.ids[0], sent); } catch (e) { failedUpload = errText(e); } }
+        const skippedNote = r.skipped ? `${r.skipped} ${r.skipped === 1 ? "date was" : "dates were"} skipped because a room or person was busy. Book them separately in another room or time.` : "";
+        if (failedUpload !== null && r.ids?.[0]) {
+          offerUploadRetry(r.ids[0], sent, r.skipped ? `${r.created} of ${r.created + r.skipped} meetings booked. ${skippedNote}` : "", failedUpload);
+        } else if (r.skipped) {
+          setDialog({ title: `${r.created} of ${r.created + r.skipped} meetings booked`, icon: Repeat, tone: "warn", body: skippedNote, buttons: [{ label: "OK", kind: "primary", onTap: closeDialog }] });
+        } else toast(r.created > 1 ? `Booked ${r.created} meetings` : `Booked ${st.d.title.trim() || "(No title)"}`);
         go({ edit: null, sub: null, m: null, tab: null, date: isoDay(st.d.start) });
       } else {
         const r = await api.patch<{ changed: number; skipped: number }>(`/api/meetings/meetings/${st.d.id}`, { ...draftBody(st.d), scope: st.scope });
-        let note = "";
-        if (st.d.id) await uploadFiles(st.d.id).catch((e) => { note = `Saved, but the files did not upload: ${errText(e)}`; });
-        toast(note || (r.skipped ? `Saved ${r.changed}; ${r.skipped} later meetings kept their time because someone was busy` : `Saved ${st.d.title.trim() || "(No title)"}`));
+        let failedUpload: string | null = null;
+        const sent = files;
+        if (st.d.id) { try { await uploadFiles(st.d.id, sent); } catch (e) { failedUpload = errText(e); } }
+        if (failedUpload !== null && st.d.id) offerUploadRetry(st.d.id, sent, "", failedUpload);
+        else toast((r.skipped ? `Saved ${r.changed}; ${r.skipped} later meetings kept their time because someone was busy` : `Saved ${st.d.title.trim() || "(No title)"}`));
         go({ edit: null, sub: null, m: String(st.d.id) });
       }
       setEditor(null);

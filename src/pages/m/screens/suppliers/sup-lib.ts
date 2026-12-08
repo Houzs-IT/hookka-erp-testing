@@ -210,13 +210,17 @@ export function formErrors(v: FormV): FormErrors {
   if (v.email3.trim() && !isOneEmailAddress(v.email3)) e.email3 = "One valid email address.";
   return e;
 }
-/** Only the fields this form edits — a PUT keeps everything else (incl. SKU bindings: no `materials`). */
-export function payloadOf(v: FormV): Record<string, string> {
-  return {
+/** Only the fields this form edits — a PUT keeps everything else (incl. SKU bindings: no `materials`).
+ *  Follow-up batch M11: when editing, `address` is sent only if the user changed it. The form shows the address built from
+ *  addressLine1-4 when the single `address` column is empty (toSupplier); sending that back would silently write it. */
+export function payloadOf(v: FormV, original?: Pick<Supplier, "address"> | null): Record<string, string> {
+  const out: Record<string, string> = {
     code: v.code.trim(), name: v.name.trim(), registrationNo: v.ssm.trim(), contactPerson: v.contact.trim(), phone: v.phone.trim(),
     email: v.email.trim(), email2: v.email2.trim(), email3: v.email3.trim(), address: v.address.trim(),
     paymentTerms: v.terms, purchaseOrgCode: v.org, status: v.status,
   };
+  if (original && v.address.trim() === original.address.trim()) delete out.address;
+  return out;
 }
 /** A failed save's text: the server's own message, a 403's missing permission, else the prototype's line. */
 export function saveErrorText(status: number, body: unknown): string {

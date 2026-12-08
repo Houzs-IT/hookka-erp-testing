@@ -28,7 +28,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   Box, Building2, CalendarCheck, CalendarClock, Check, ChevronRight, CircleCheck, ClipboardList, CloudOff, Download, Ellipsis,
   FileSignature, Files, Image, Lock, MapPin, MapPinned, Package, PackageCheck, PenLine, Phone, QrCode, ReceiptText, Send, Truck,
-  TriangleAlert, Undo2, User,
+  TriangleAlert, User,
 } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { parseRepairScope, repairPartsLabel } from "@/lib/repair-scope";
@@ -93,8 +93,6 @@ export function DeliveryDetailPhone() {
 
   const { hasPermission } = usePermissions();
   const canUpdate = hasPermission("delivery-orders", "update");
-  // POST /api/delivery-returns is gated on delivery-returns:update.
-  const canReturn = hasPermission("delivery-returns", "update");
 
   const toast = useMobileToast();
   const confirmSheet = useConfirmSheet();
@@ -355,7 +353,7 @@ export function DeliveryDetailPhone() {
       doc: s(r, "returnNo") || "Return",
       sub: [s(r, "status"), fmtDate(s(r, "returnedAt", "createdAt"))].filter(Boolean).join(" · ") || "Linked return",
       state: "linked",
-      onClick: () => navigate(`/delivery-returns/${encodeURIComponent(s(r, "id"))}`),
+      // Read-only: delivery returns have no phone screen (the desktop route sends a phone to Home).
     })),
   ];
 
@@ -622,16 +620,6 @@ export function DeliveryDetailPhone() {
           <MenuRow icon={QrCode} label="QR code" onClick={() => void openQr()} first />
           <MenuRow icon={Download} label="Download DO PDF" onClick={() => void downloadDo()} />
           <MenuRow icon={ClipboardList} label="Print packing list" onClick={() => void printPacking()} />
-          {acts.canConvertToReturn && canReturn ? (
-            <MenuRow
-              icon={Undo2}
-              label="Convert to Delivery Return"
-              onClick={() => {
-                setMoreOpen(false);
-                navigate(`/delivery-returns?createFrom=${encodeURIComponent(docId)}`);
-              }}
-            />
-          ) : null}
         </div>
       </Sheet>
 

@@ -130,7 +130,7 @@ export type DataSource = {
 //
 // A module supplies a `detail: DetailConfig` to make its rows open a real L2
 // screen. The generic <DocumentDetailScreen> consumes it. Modules whose
-// rows have no per-id endpoint omit `detail` (rows fall back to ComingSoon).
+// rows have no per-id endpoint omit `detail` (their rows are not opened).
 // ===========================================================================
 
 /** One label/value cell in the detail field grid. */
@@ -406,13 +406,13 @@ export type ModuleConfig = {
   /**
    * L2 detail route builder. Returns the route a list row navigates to, or
    * null to make rows non-tappable. When `detail` is also supplied, this route
-   * resolves to <DocumentDetailScreen>; otherwise to a ComingSoon placeholder.
+   * resolves to <DocumentDetailScreen>; otherwise the route is not mounted (NotFound).
    */
   detailPath?: (vm: RowVM, row: RawRow) => string | null;
   /**
    * L2 detail spec. When present, /m/<slug>/:id renders the generic
    * <DocumentDetailScreen> driven by this config. When absent, /m/<slug>/:id
-   * falls back to a ComingSoon detail (list types with no per-id endpoint).
+   * is not a mounted route (list types with no per-id endpoint).
    */
   detail?: DetailConfig;
   /** One or more data sources (see DataSource). */
