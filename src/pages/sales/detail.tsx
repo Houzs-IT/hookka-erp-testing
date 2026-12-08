@@ -23,6 +23,7 @@ import { CreateServiceCaseModal } from "@/pages/service-cases";
 import { HubEditModal } from "@/components/orders/HubEditModal";
 import { CustomerEditModal } from "@/components/orders/CustomerEditModal";
 import { DatesEditModal } from "@/components/orders/DatesEditModal";
+import { PoNumberEditModal } from "@/components/orders/PoNumberEditModal";
 import { PricesEditModal } from "@/components/orders/PricesEditModal";
 // generateSOPdf is dynamic-imported at the click handler so the 1MB jspdf
 // vendor chunk only ships when the user actually prints.
@@ -823,6 +824,10 @@ export default function SalesOrderDetailPage() {
     order && ["DELIVERED", "INVOICED", "CLOSED", "CANCELLED"].includes(order.status)
       ? `Dates locked: order already ${order.status}.`
       : "";
+
+  // Customer PO pencil (HK-0210) — header-only PUT, so the HK-0207 item lock
+  // does not apply; the PUT still refuses once production has started.
+  const [poModalOpen, setPoModalOpen] = useState(false);
 
   // Price-only edit (HK-0156) — must match soPriceEditBlock in lib/so-price-edit.ts.
   const [pricesModalOpen, setPricesModalOpen] = useState(false);
@@ -1763,6 +1768,21 @@ export default function SalesOrderDetailPage() {
         />
       )}
 
+      {poModalOpen && (
+        <PoNumberEditModal
+          open={poModalOpen}
+          endpoint={`/api/sales-orders/${order.id}`}
+          currentPoNumber={order.customerPOId}
+          onClose={() => setPoModalOpen(false)}
+          onSaved={() => {
+            setPoModalOpen(false);
+            toast.success("Customer PO number updated.");
+            invalidateCachePrefix("/api/sales-orders");
+            fetchOrder();
+          }}
+        />
+      )}
+
       {datesModalOpen && (
         <DatesEditModal
           open={datesModalOpen}
@@ -1892,6 +1912,7 @@ export default function SalesOrderDetailPage() {
               </div>
               <div>
                 <p className="text-xs text-[#9CA3AF]">Customer PO</p>
+                <div className="flex items-center gap-2">
                 <p className="font-medium doc-number">
                   {order.customerPOImageB64 || poOriginalUrl ? (
                     <button
@@ -1920,6 +1941,16 @@ export default function SalesOrderDetailPage() {
                     order.customerPOId || "-"
                   )}
                 </p>
+                  <button
+                    type="button"
+                    onClick={() => setPoModalOpen(true)}
+                    disabled={isLocked || productionStartedLocked}
+                    title={lockReason || productionStartedReason || "Change customer PO number"}
+                    className="text-[#9CA3AF] hover:text-[#6B5C32] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div><p className="text-xs text-[#9CA3AF]">Customer SO</p><p className="font-medium doc-number">{order.customerSOId || "-"}</p></div>
               <div><p className="text-xs text-[#9CA3AF]">Reference</p><p className="font-medium">{order.reference || "-"}</p></div>

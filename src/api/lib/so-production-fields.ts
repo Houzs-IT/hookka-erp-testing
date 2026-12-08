@@ -81,8 +81,10 @@ export function soProductionHeaderChanged(before: SoProductionHeader, after: SoP
 // any field above. Delivery dates (PATCH /:id/dates) and prices (PATCH
 // /:id/prices, and price-only PUTs) stay editable. Service orders (SV) are
 // not covered: the ticket is about sales orders only.
+// HK-0210: name the header fields that still save; "only the delivery date"
+// read as the customer PO number being locked too.
 export const SO_ITEMS_LOCKED_ERROR =
-  "This order is already in production, so its items can't be added, removed or changed. The delivery date can still be changed.";
+  "This order is already in production, so its items can't be added, removed or changed. The customer PO number, delivery dates, reference and notes can still be changed.";
 
 export function soItemsLocked(status: unknown, isServiceOrder?: unknown): boolean {
   if (isServiceOrder === true || isServiceOrder === 1 || isServiceOrder === "true") return false;
