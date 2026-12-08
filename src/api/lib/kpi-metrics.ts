@@ -749,9 +749,9 @@ export async function productionEfficiency(
   let counted = 0;
   for (const w of byWorker.values()) {
     if (!(w.prodHours > 0)) continue;
-    // Production efficiency leaves helpers (杂工) out — owner 2026-11-11: the KPI
-    // follows production efficiency, the same figure the allowance uses.
-    if (w.isHelper) continue;
+    // Owner 2026-12-09 「lim的KPI 也是用overall的」: the KPI is the Overall
+    // figure — helpers (杂工) count on both sides, as in "Overall xx% (incl.
+    // helpers)". Each worker's own allowance figure is unchanged.
     minutes += w.prodMinutes;
     hours += w.prodHours;
     counted += 1;
@@ -846,8 +846,9 @@ export async function departmentEfficiency(
     parts.map((p) => computeDepartmentPerformance(c, start, end, p.dept, p.category)),
   );
 
-  // Sum per day, then over the month — the same (earned − helpers) ÷
-  // (clocked − helpers) the tab computes, across every part.
+  // Sum per day, then over the month — the tab's Overall figure (earned ÷
+  // clocked, helpers included; owner 2026-12-09 「department 用overall的」),
+  // across every part.
   type Acc = { work: number; prod: number; hw: number; hp: number };
   const byDay = new Map<string, Acc>();
   for (const r of results) {
@@ -870,23 +871,25 @@ export async function departmentEfficiency(
   const pct1 = (num: number, den: number) => Math.round((num / den) * 1000) / 10;
 
   const where = scope?.length ? ` in ${formatEfficiencyScope(scope)}` : "";
-  if (tot.work - tot.hw <= 0) {
+  if (tot.work <= 0) {
     return { actual: null, sampleSize: 0, detail: `No production hours clocked${where} this month` };
   }
   const daily = [...byDay.entries()]
-    .filter(([, a]) => a.work - a.hw > 0)
+    .filter(([, a]) => a.work > 0)
     .sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))
-    .map(([date, a]) => ({ date, pct: pct1(a.prod - a.hp, a.work - a.hw) }));
+    .map(([date, a]) => ({ date, pct: pct1(a.prod, a.work) }));
   const hm = (min: number) => `${Math.floor(min / 60).toLocaleString()}h${String(Math.round(min % 60)).padStart(2, "0")}m`;
   return {
-    actual: pct1(tot.prod - tot.hp, tot.work - tot.hw),
+    actual: pct1(tot.prod, tot.work),
     sampleSize: daily.length,
     daily,
-    // Production efficiency (helpers left out); the overall figure is named
-    // beside it when the department has helpers (owner 2026-11-11).
+    // Overall (helpers in); the production-only figure is named beside it
+    // when the department has helpers.
     detail:
-      `${hm(tot.prod - tot.hp)} earned on ${hm(tot.work - tot.hw)} worked over ${daily.length} days${where}` +
-      (tot.hw > 0 ? ` · Overall ${pct1(tot.prod, tot.work)}% (incl. helpers ${hm(tot.hw)})` : ""),
+      `${hm(tot.prod)} earned on ${hm(tot.work)} worked over ${daily.length} days${where} (incl. helpers)` +
+      (tot.hw > 0 && tot.work - tot.hw > 0
+        ? ` · Production ${pct1(tot.prod - tot.hp, tot.work - tot.hw)}% (excl. helpers ${hm(tot.hw)})`
+        : ""),
   };
 }
 

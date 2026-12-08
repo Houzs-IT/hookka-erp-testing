@@ -144,11 +144,11 @@ export function EmpSheets({ m }: { m: EmpModel }) {
     const rv = rowEff(r);
     const kpis: SheetKpi[] = [{ k: "Days", v: String(r.daysWorked) }, { k: "Working", v: hrs(r.work) }, { k: "Production", v: hrs(r.prod) }, { k: "Efficiency", v: pct(rv), c: effColor(rv, m.target) }, ...(m.canSalary ? [{ k: "Labour", v: m.salaryText(r.cost) }] : [])];
     const rows: CtRow[] = days.map((d) => {
-      const v = r.isHelper ? null : eff(d.prod, d.work);
+      const v = eff(d.prod, d.work);
       const ec = effColor(v, m.target);
       return { key: d.date, rank: String(Number(d.date.slice(8, 10))), n: dLab(d.date), s: m.canSalary ? `Labour ${m.salaryText(d.cost)}` : undefined, bw: effW(v), bc: ec, a: hrs(d.work), b: hrs(d.prod), c: pct(v), cc: ec };
     });
-    return frame(`${r.name} · ${deptName(r.dept)}`, `${W.label}${r.isHelper ? " · helper: left out of production efficiency" : ""}`,
+    return frame(`${r.name} · ${deptName(r.dept)}`, `${W.label}${r.isHelper ? " · helper" : ""}`,
       <>
         <SheetKpis items={kpis} />
         {rows.length ? <CtTable grid="minmax(0,1fr) 52px 48px 70px" head={["Day", "Working", "Prod.", "Eff."]} rows={rows} tot={[hrs(r.work), hrs(r.prod), pct(rv)]} /> : <SheetEmpty>No days in this window.</SheetEmpty>}

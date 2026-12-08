@@ -31,10 +31,11 @@ test("perf engine: hours keep the helper, production efficiency leaves them out,
   assert.equal(d.helperWorkingMinutes, 480);
   assert.equal(d.workers.find((w) => w.workerId === "H1").isHelper, true);
   const r = perf.poolEfficiencyPct(perfDays, null, () => true);
-  assert.equal(Math.round(r.pct * 10) / 10, 93.8, "production efficiency = 450 / 480");
+  // Owner 2026-12-09: the figure is Overall and helpers are ranked too.
+  assert.equal(Math.round(r.pct * 10) / 10, 46.9, "efficiency = Overall = 450 / 960");
   assert.equal(Math.round(r.overallPct * 10) / 10, 46.9, "overall = 450 / 960");
   assert.equal(r.helperWorkingMinutes, 480);
-  assert.deepEqual(perf.workerEfficiencyPcts(perfDays, () => true, () => true, 0).map((x) => x.workerId), ["P1"], "helpers are not ranked");
+  assert.deepEqual(perf.workerEfficiencyPcts(perfDays, () => true, () => true, 0).map((x) => x.workerId), ["P1", "H1"], "helpers are ranked");
 });
 
 test("perf engine: no helpers → identical to before", () => {
@@ -46,13 +47,13 @@ test("perf engine: no helpers → identical to before", () => {
 
 test("dashboard lib: efficiencyPair / prodEffOfDay", () => {
   const day = { date: "2026-11-02", workingMinutes: 960, productionMinutes: 450, helperWorkingMinutes: 480, helperProductionMinutes: 0 };
-  assert.equal(Math.round(shared.prodEffOfDay(day) * 10) / 10, 93.8);
+  assert.equal(Math.round(shared.prodEffOfDay(day) * 10) / 10, 46.9, "Overall (owner 2026-12-09)");
   const p = shared.efficiencyPair([day]);
   assert.equal(Math.round(p.overallPct * 10) / 10, 46.9);
   assert.equal(p.helperMinutes, 480);
 });
 
-test("Floor Live: helper row has no efficiency, is never an issue; card shows production eff + Overall", () => {
+test("Floor Live: helper row has its own efficiency and can be an issue; card shows Overall", () => {
   const out = floorSrv.buildFloorLive({
     nowMin: 600,
     departments: [{ code: "UPHOLSTERY", name: "Upholstery", isProduction: true, sequence: 8 }],
@@ -63,15 +64,15 @@ test("Floor Live: helper row has no efficiency, is never an issue; card shows pr
     done: new Map(),
   });
   const h = out.workers.find((w) => w.id === "H1");
-  assert.equal(h.effPct, null);
+  assert.equal(h.effPct, 0);
   assert.equal(h.isHelper, true);
-  assert.equal(floor.isIssue(h), false);
+  assert.equal(floor.isIssue(h), true);
   const lay = floor.floorLiveLayout(out);
   const card = lay.production.find((c) => c.code === "UPHOLSTERY");
-  assert.equal(card.effPct, 100, "production efficiency leaves the helper out");
+  assert.equal(card.effPct, 50, "Overall — the helper counts");
   assert.equal(card.overallPct, 50);
   assert.equal(card.helperMinutes, 120);
-  assert.equal(lay.totals.effPct, 100);
+  assert.equal(lay.totals.effPct, 50);
 });
 
 test("every caller hands the helper ids to the perf engine", () => {
@@ -82,13 +83,13 @@ test("every caller hands the helper ids to the perf engine", () => {
 });
 
 test("screens: Overall line + Helper tag wired where efficiency is shown", () => {
-  assert.match(read("src/pages/dashboards/EmployeesView.tsx"), /label="Production Efficiency"/);
+  assert.match(read("src/pages/dashboards/EmployeesView.tsx"), /label="Efficiency"/);
   assert.match(read("src/pages/dashboards/EmployeesView.tsx"), /<HelperOverallLine overallPct=\{effPair\.overallPct\}/);
-  assert.match(read("src/pages/dashboards/EmployeesInsights.tsx"), /Helpers · not ranked/);
+  assert.match(read("src/pages/dashboards/EmployeesInsights.tsx"), /Helpers not in the ranking above/);
   assert.match(read("src/pages/dashboards/DepartmentsView.tsx"), /<HelperOverallLine/);
   assert.match(read("src/pages/dashboards/ProductionDailyPanels.tsx"), /<HelperOverallLine/);
-  assert.match(read("src/pages/dashboards/EmployeesDashboard.tsx"), /const ranked = rows\.filter\(\(r\) => r\.work >= MIN_RANK_MIN && !outsourced\.has\(r\.id\) && !r\.isHelper\);/);
-  assert.match(read("src/pages/dashboards/use-problem-tiles.ts"), /filter\(\(w\) => !w\.isHelper\)/);
-  assert.match(read("src/pages/m/screens/dashboard/emp-lib.ts"), /!outsourced\.has\(r\.id\) && !r\.isHelper\);/);
+  assert.match(read("src/pages/dashboards/EmployeesDashboard.tsx"), /const ranked = rows\.filter\(\(r\) => r\.work >= MIN_RANK_MIN && !outsourced\.has\(r\.id\)\);/);
+  assert.doesNotMatch(read("src/pages/dashboards/use-problem-tiles.ts"), /filter\(\(w\) => !w\.isHelper\)/);
+  assert.match(read("src/pages/m/screens/dashboard/emp-lib.ts"), /!outsourced\.has\(r\.id\)\);/);
   assert.match(read("src/pages/dashboards/FloorLiveView.tsx"), /\{p\.isHelper && <HelperTag/);
 });

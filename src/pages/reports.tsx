@@ -1866,7 +1866,7 @@ function EmployeeReportTab() {
     deptByWorkerId.get(w.workerId) ?? "—",
     w.workingMinutes > 0 ? (w.workingMinutes / 60).toFixed(1) : "—",
     w.jobCards,
-    w.workingMinutes > 0 && !w.isHelper ? `${w.efficiencyPct}%` : "—",
+    w.workingMinutes > 0 ? `${w.efficiencyPct}%` : "—",
   ]);
 
   return (
@@ -2031,7 +2031,7 @@ function EmployeeReportTab() {
             {perf.totals.workingMinutes > 0
               ? `${perf.totals.efficiencyPct}% across ${perf.totals.workerCount} workers` +
                 ((perf.totals.helperWorkingMinutes ?? 0) > 0 && perf.totals.overallPct != null
-                  ? ` (helpers left out; Overall ${perf.totals.overallPct}% incl. helpers ${((perf.totals.helperWorkingMinutes ?? 0) / 60).toFixed(1)} h)`
+                  ? ` (incl. helpers ${((perf.totals.helperWorkingMinutes ?? 0) / 60).toFixed(1)} h)`
                   : "")
               : "no clocked time recorded"}
             .

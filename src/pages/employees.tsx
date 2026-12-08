@@ -4066,10 +4066,12 @@ function EfficiencyOverviewTab({
     [perfSummaryResp],
   );
   const { data: jcSummaryResp } = useCachedJson<{ data?: { workerId: string; productionMinutes: number; jcCount: number }[] }>(jcSummaryUrl);
+  // Owner 2026-12-09 「helper 也要有output的」: a helper's efficiency is over
+  // every day they clocked (the server's efficiencyPct), not only scan days.
   const helperScanEff = useMemo(
     () => new Map((perfSummaryResp?.data?.workers ?? [])
-      .filter((w) => (w.workerDayWorkingMinutes ?? 0) > 0)
-      .map((w) => [w.workerId, { pct: w.efficiencyPct ?? 0, working: w.workerDayWorkingMinutes ?? 0, earned: w.workerDayProductionMinutes ?? 0 }])),
+      .filter((w) => (w.workerDayWorkingMinutes ?? 0) > 0 || w.isHelper)
+      .map((w) => [w.workerId, { pct: w.efficiencyPct ?? 0, working: (w as { workingMinutes?: number }).workingMinutes ?? w.workerDayWorkingMinutes ?? 0, earned: w.workedDayProductionMinutes ?? w.workerDayProductionMinutes ?? 0 }])),
     [perfSummaryResp],
   );
   const prodMinsByWorker = useMemo(() => {
@@ -6309,8 +6311,10 @@ function DepartmentPerformanceTab({
   const totals = payload?.totals;
   const daily: DeptPerfDailyRow[] = useMemo(() => payload?.daily ?? [], [payload]);
 
+  // Owner 2026-12-09 「department 用overall的」: the headline is Overall
+  // (helpers in); older snapshots without overallPct fall back.
   const avgEff = totals && totals.workingMinutes > 0
-    ? totals.efficiencyPct.toFixed(1)
+    ? (totals.overallPct ?? totals.efficiencyPct).toFixed(1)
     : null;
 
   // Expanded-row state per date. Set<string> so flipping one row doesn't
@@ -6422,7 +6426,8 @@ function DepartmentPerformanceTab({
         value: (r) => {
           const row = r as DeptPerfPrintRow;
           const bold = !row.isWorker;
-          if (row.workingMinutes <= 0 || row.isHelper) return { text: "—", bold };
+          // Helpers have their own efficiency too (owner 2026-12-09).
+          if (row.workingMinutes <= 0) return { text: "—", bold };
           const pct = row.efficiencyPct;
           const color = pct >= 80 ? "#4F7C3A" : pct >= 60 ? "#9C6F1E" : "#9A3A2D";
           return { text: `${pct.toFixed(1)}%`, color, align: "right", bold };
@@ -6645,7 +6650,7 @@ function DepartmentPerformanceTab({
                 <tbody>
                   {daily.map((row) => {
                     const isOpen = expandedDates.has(row.date);
-                    const pct = row.efficiencyPct;
+                    const pct = row.overallPct ?? row.efficiencyPct;
                     const effColor =
                       row.workingMinutes <= 0
                         ? "text-[#9CA3AF]"
@@ -6771,7 +6776,7 @@ function DailyDrillDown({
           const isOpen = expandedKeys.has(key);
           const pct = w.efficiencyPct;
           const effColor =
-            w.workingMinutes <= 0 || w.isHelper
+            w.workingMinutes <= 0
               ? "text-[#9CA3AF]"
               : pct >= 80
                 ? "text-[#4F7C3A]"
@@ -6812,7 +6817,7 @@ function DailyDrillDown({
                 <span
                   className={`tabular-nums font-semibold whitespace-nowrap w-14 text-right ${effColor}`}
                 >
-                  {w.workingMinutes <= 0 || w.isHelper ? "—" : `${pct.toFixed(0)}%`}
+                  {w.workingMinutes <= 0 ? "—" : `${pct.toFixed(0)}%`}
                 </span>
               </button>
               {isOpen && (

@@ -175,7 +175,8 @@ export function DailyEfficiencyCard({ employee, period, target, onPeriodChange, 
         iso: d.date, date: d.date.slice(5),
         // A helper has no efficiency on a day he scanned nothing; a day he
         // scanned, he is a worker (owner 2026-11-11 → 2026-11-18).
-        Efficiency: d.eff == null || (worker?.isHelper && d.productionMinutes <= 0) ? null : r1(d.eff),
+        // Helpers have their own efficiency too (owner 2026-12-09).
+        Efficiency: d.eff == null ? null : r1(d.eff),
         "Working hours": r1(d.workingMinutes / 60),
         "Production hours": r1(d.productionMinutes / 60),
       }));
@@ -319,7 +320,7 @@ function useRankedPeople(employee: EmployeeSlice, period: Period) {
       for (const x of d.workers ?? []) {
         // A helper's day with no scan is not ranked (owner 2026-11-11); a day
         // he scanned counts like anyone's (owner 2026-11-18).
-        if (x.isHelper) continue;
+        // Owner 2026-12-09: helpers are ranked too.
         const cur = m.get(x.workerId) ?? { w: 0, p: 0, days: [] };
         cur.w += x.workingMinutes;
         cur.p += x.productionMinutes;
@@ -368,7 +369,7 @@ export function EfficiencyPanels({ employee, period, target, onPeriodChange, onP
       {helpers.length > 0 && (
         <Card>
           <CardContent className="py-3">
-            <p className="mb-2 text-xs text-[#6B7280]">Helpers · not ranked — they assist others, so they have no personal efficiency</p>
+            <p className="mb-2 text-xs text-[#6B7280]">Helpers not in the ranking above (too few hours in this period)</p>
             <div className="flex flex-wrap gap-x-5 gap-y-2">
               {helpers.map((h) => (
                 <span key={h.id} className="flex items-center gap-2 text-sm text-[#1F1D1B]">
@@ -487,7 +488,7 @@ export function DailyWarningAudit({ employee, period, target, onPickEmployee, se
       if (!inFocus(period, d.date)) continue;
       for (const x of d.workers ?? []) {
         const wk = byId.get(x.workerId);
-        if (!wk?.countsToHeadcount || x.isHelper || x.workingMinutes <= 0) continue;
+        if (!wk?.countsToHeadcount || x.workingMinutes <= 0) continue;
         const eff = (x.productionMinutes / x.workingMinutes) * 100;
         const tier = auditTier(eff, WARN_LOW);
         if (!tier) continue;

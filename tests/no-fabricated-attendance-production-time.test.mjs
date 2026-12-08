@@ -249,7 +249,8 @@ test("the surviving efficiency metric keeps its clocked denominator", () => {
       src.match(
         // The summary takes the helper rule (owner 2026-11-18): earned ÷ clocked
         // over the days the person counted as a worker — still real clocked minutes.
-        /w\.(?:workingMinutes|workerDayWorking) > 0\s*\n?\s*\?\s*Math\.round\(\(w\.(?:productionMinutes|workerDayProduction) \/ w\.(?:workingMinutes|workerDayWorking)\) \* 1000\) \/ 10/g,
+        // Owner 2026-12-09: helpers count every day — earned (days with hours) ÷ clocked.
+        /w\.(?:workingMinutes|workerDayWorking) > 0\s*\n?\s*\?\s*Math\.round\(\(w\.(?:productionMinutes|workerDayProduction|workedDayProductionMinutes) \/ w\.(?:workingMinutes|workerDayWorking)\) \* 1000\) \/ 10/g,
       ) ?? []
     ).length,
     2,
@@ -267,7 +268,8 @@ test("the surviving efficiency metric keeps its clocked denominator", () => {
   );
   assert.match(
     src,
-    /efficiencyPct: work - hw > 0 \? Math\.round\(\(\(prod - hp\) \/ \(work - hw\)\) \* 1000\) \/ 10 : 0,/,
+    // Overall (owner 2026-12-09): earned ÷ every clocked minute, helpers included.
+    /efficiencyPct: work > 0 \? Math\.round\(\(prod \/ work\) \* 1000\) \/ 10 : 0,/,
     "department-performance.ts: effPair must divide earned by CLOCKED minutes",
   );
 });

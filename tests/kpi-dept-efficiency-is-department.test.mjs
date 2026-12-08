@@ -37,6 +37,7 @@ const workers = [
   { id: "W-SEW", name: "S", department_code: "FAB_SEW", departmentCode: "FAB_SEW", status: "ACTIVE", joinDate: "2024-01-01", resignedAt: null },
 ];
 
+let helperIds = [];
 function makeDb() {
   const prepare = (sql) => {
     const s = sql.replace(/\s+/g, " ").trim();
@@ -61,6 +62,7 @@ function makeDb() {
           return { results: rows };
         }
         if (/FROM production_orders/.test(s)) return { results: [{ id: "PO1", itemCategory: "SOFA" }] };
+        if (/is_helper = TRUE/.test(s)) return { results: helperIds.map((id) => ({ helper_id: id })) };
         if (/FROM workers/.test(s)) return { results: workers };
         return { results: [] };
       },
@@ -86,7 +88,8 @@ test("the KPI equals the Department Performance tab's figure for the same depart
   for (const dept of ["UPH", "FAB_SEW"]) {
     const kpi = await departmentEfficiency(ctx(), "2026-11", [{ dept }]);
     const tab = await computeDepartmentPerformance(ctx(), "2026-11-01", "2026-11-30", dept, null);
-    assert.equal(kpi.actual, tab._snap_payload.data.totals.efficiencyPct, dept);
+    const t = tab._snap_payload.data.totals;
+    assert.equal(kpi.actual, t.overallPct ?? t.efficiencyPct, dept);
   }
 });
 
@@ -124,4 +127,26 @@ test("the KPI's one-line subtitle names Department Performance too", () => {
   const i = src.indexOf('key: "department_efficiency"');
   const entry = src.slice(i, src.indexOf("purpose:", i));
   assert.doesNotMatch(entry, /Dashboard Experimental/);
+});
+
+test("owner 2026-12-09: the KPI is the Overall figure — helpers count on both sides", async () => {
+  helperIds = ["W-SEW"];
+  try {
+    const r = await departmentEfficiency(ctx(), "2026-11", [{ dept: "UPH" }]);
+    // W-SEW is a helper but scanned J2 that day, so the day still counts for him;
+    // Overall = 12 h earned ÷ 16 h clocked, helper in.
+    assert.equal(r.actual, 75);
+    const tab = await computeDepartmentPerformance(ctx(), "2026-11-01", "2026-11-30", "UPH", null);
+    const t = tab._snap_payload.data.totals;
+    assert.equal(r.actual, t.overallPct ?? t.efficiencyPct);
+  } finally {
+    helperIds = [];
+  }
+});
+
+test("source: department + production efficiency KPIs no longer drop helpers", () => {
+  const src = readFileSync(new URL("../src/api/lib/kpi-metrics.ts", import.meta.url), "utf8");
+  assert.match(src, /actual: pct1\(tot\.prod, tot\.work\),/);
+  const pe = src.slice(src.indexOf("export async function productionEfficiency"), src.indexOf("export async function loadMonthPerfDays"));
+  assert.doesNotMatch(pe, /if \(w\.isHelper\) continue;/);
 });

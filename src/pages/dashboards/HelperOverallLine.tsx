@@ -7,11 +7,9 @@ export function HelperOverallLine({ overallPct, helperMinutes, className = "" }:
   helperMinutes: number;
   className?: string;
 }) {
-  if (!(helperMinutes > 0) || overallPct == null) return null;
-  const h = Math.round((helperMinutes / 60) * 10) / 10;
-  return (
-    <p className={`text-[11px] leading-tight text-[#6B7280] ${className}`}>
-      Overall {overallPct.toFixed(1)}% (incl. helpers {h} h)
-    </p>
-  );
+  // Owner 2026-12-09 「全场都show overall」: every main figure IS Overall now,
+  // so this line would repeat it. Kept as a no-op so call sites stay simple.
+  void overallPct; void helperMinutes; void className;
+  return null;
 }
+

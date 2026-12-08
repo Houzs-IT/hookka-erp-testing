@@ -313,8 +313,9 @@ export async function collectEfficiencyData(
         );
     // A helper who scanned today is a worker today (owner 2026-11-18).
     const isHelper = helpers.has(w.id) && productionMinutes <= 0;
+    // Owner 2026-12-09: helpers have their own efficiency too.
     const efficiencyPct =
-      !isHelper && productionWorkingMinutes > 0
+      productionWorkingMinutes > 0
         ? Math.round((productionMinutes / productionWorkingMinutes) * 100)
         : 0;
     workerRows.push({
@@ -389,9 +390,9 @@ export async function collectEfficiencyData(
   for (const d of departments) {
     const r = deptRollup.get(d.code);
     if (!r || r.workerCount === 0) continue; // skip empty depts
-    // Production efficiency — helpers left out (owner 2026-11-11).
-    const pw = r.productionWorkingMinutes - r.helperProductionWorkingMinutes;
-    const eff = pw > 0 ? Math.round(((r.productionMinutes - r.helperProductionMinutes) / pw) * 100) : 0;
+    // Overall — helpers in (owner 2026-12-09 「全场都show overall」).
+    const pw = r.productionWorkingMinutes;
+    const eff = pw > 0 ? Math.round((r.productionMinutes / pw) * 100) : 0;
     departmentSummaries.push({
       code: d.code,
       name: d.name,
@@ -416,7 +417,8 @@ export async function collectEfficiencyData(
   const totalProductionWork = workerRows.reduce((s, w) => s + w.productionWorkingMinutes, 0);
   const totalProd = workerRows.reduce((s, w) => s + w.productionMinutes, 0);
   const totalJobs = workerRows.reduce((s, w) => s + w.jobsCompleted, 0);
-  const producers = workerRows.filter((w) => !w.isHelper);
+  // Overall — helpers in (owner 2026-12-09).
+  const producers = workerRows;
   const producerWork = producers.reduce((s, w) => s + w.productionWorkingMinutes, 0);
   const producerProd = producers.reduce((s, w) => s + w.productionMinutes, 0);
   const presentCount = workerRows.filter((w) => w.workingMinutes > 0).length;
@@ -430,7 +432,7 @@ export async function collectEfficiencyData(
       workingMinutes: totalWork,
       productionWorkingMinutes: totalProductionWork,
       productionMinutes: totalProd,
-      // Production efficiency — helpers left out (owner 2026-11-11).
+      // Overall — helpers in (owner 2026-12-09).
       efficiencyPct:
         producerWork > 0 ? Math.round((producerProd / producerWork) * 100) : 0,
       jobsCompleted: totalJobs,
@@ -524,8 +526,8 @@ export function renderEfficiencyHtml(
       curDept = w.departmentName;
     }
     const present = w.workingMinutes > 0;
-    // A helper has no personal efficiency: "—", never coloured.
-    const hasProductionHours = w.productionWorkingMinutes > 0 && !w.isHelper;
+    // Helpers have their own efficiency too (owner 2026-12-09).
+    const hasProductionHours = w.productionWorkingMinutes > 0;
     const statusColor = present ? "#15803D" : "#9CA3AF";
     const effC = hasProductionHours ? effColor(w.efficiencyPct) : "#9CA3AF";
     const clockStr =

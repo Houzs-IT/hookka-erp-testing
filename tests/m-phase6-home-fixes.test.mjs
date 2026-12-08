@@ -22,7 +22,8 @@ test("E6-2: a person is a helper only when they never scanned in the window (des
   assert.ok(!by.b.isHelper);
   assert.equal(by.c.isHelper, true, "helper on every day, even if they were flagged first on the worker master");
   const { ranked } = rankSplit(rows, new Set());
-  assert.deepEqual(ranked.map((r) => r.id).sort(), ["a", "b"]);
+  // Owner 2026-12-09: helpers are ranked too.
+  assert.deepEqual(ranked.map((r) => r.id).sort(), ["a", "b", "c"]);
 });
 
 test("D6 Floor Live: department chips filter the cards, rows open the employee page only with workers:read", () => {

@@ -24,7 +24,8 @@ test("a helper is a helper only on a day he earned nothing", () => {
   assert.equal(day("2026-11-18").helperWorkingMinutes, 0, "his hours count in production efficiency that day");
 });
 
-test("Floor Live period: efficiency from his scan days; never scanned → '—'", () => {
+// Owner 2026-12-09 「helper 也要有output的」: every day counts, helper days too.
+test("Floor Live period: efficiency over every day; a helper who never scanned reads 0%", () => {
   const w = (id, isHelper, workingMinutes, earnedMinutes) => ({ id, name: id, homeDept: "PACKING", dept: "PACKING", isProduction: true, clockIn: null, clockOut: null, scannedAt: null, done: 0, workingMinutes, earnedMinutes, effPct: null, nonProdMinutes: 0, overHourNonProd: false, ...(isHelper ? { isHelper: true } : {}) });
   const rows = summarizeFloorLive([
     { date: "2026-11-17", workers: [w("H", true, 480, 0), w("N", true, 480, 0)] },
@@ -32,9 +33,9 @@ test("Floor Live period: efficiency from his scan days; never scanned → '—'"
   ]);
   const H = rows.find((r) => r.id === "H");
   const N = rows.find((r) => r.id === "N");
-  assert.equal(H.effPct, 50, "240 earned on the 480 minutes of his scan day");
+  assert.equal(H.effPct, 25, "240 earned on the 960 minutes of both days");
   assert.equal(H.isHelper, undefined);
-  assert.equal(N.effPct, null);
+  assert.equal(N.effPct, 0);
   assert.equal(N.isHelper, true);
 });
 
@@ -70,7 +71,7 @@ test("the day rule is used by every per-day view", () => {
 
 // Old Employees page (owner 2026-11-19 checklist item 8): the performance
 // summary it reads still marked a flagged helper "—" for the whole range.
-test("performance summary: a helper's efficiency is over the days they scanned; '—' only without one", async () => {
+test("performance summary: a helper's efficiency is over every day they clocked (owner 2026-12-09)", async () => {
   const { projectPerformanceSummary } = await import("../src/api/routes/department-performance.ts");
   const day = (date, w) => ({ date, workingMinutes: 0, productionMinutes: 0, efficiencyPct: 0, workers: [w] });
   const scanned = projectPerformanceSummary({ daily: [
@@ -78,7 +79,7 @@ test("performance summary: a helper's efficiency is over the days they scanned; 
     day("2026-11-18", { workerId: "h1", workerName: "H", workingMinutes: 600, productionMinutes: 0, isHelper: true, jobs: [] }),
   ] });
   const h = scanned.workers[0];
-  assert.equal(h.efficiencyPct, 57, "342 earned on the 600 clocked on the scan day");
+  assert.equal(h.efficiencyPct, 28.5, "342 earned on the 1200 clocked over both days");
   assert.equal(h.isHelper, undefined);
   assert.equal(h.workerDayWorkingMinutes, 600);
   const none = projectPerformanceSummary({ daily: [day("2026-11-18", { workerId: "h2", workerName: "N", workingMinutes: 600, productionMinutes: 0, isHelper: true, jobs: [] })] });

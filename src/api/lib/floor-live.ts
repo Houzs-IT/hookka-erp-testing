@@ -170,7 +170,8 @@ export function buildFloorLive(input: {
       done: input.done.get(id) ?? 0,
       workingMinutes,
       earnedMinutes,
-      effPct: !p?.isHelper && workingMinutes > 0 ? Math.round((earnedMinutes / workingMinutes) * 100) : null,
+      // Owner 2026-12-09: helpers have their own efficiency too.
+      effPct: workingMinutes > 0 ? Math.round((earnedMinutes / workingMinutes) * 100) : null,
       ...(p?.isHelper ? { isHelper: true } : {}),
       nonProdMinutes,
       overHourNonProd,
@@ -213,7 +214,9 @@ export function summarizeFloorLive(
       r.workingMinutes += w.workingMinutes || 0;
       r.earnedMinutes += w.earnedMinutes || 0;
       // Efficiency from the days he was a worker (a helper's day with a scan counts).
-      if (!w.isHelper) { r.effW += w.workingMinutes || 0; r.effE += w.earnedMinutes || 0; r.workerDays += 1; }
+      // Every day counts, helper days too (owner 2026-12-09).
+      r.effW += w.workingMinutes || 0; r.effE += w.earnedMinutes || 0;
+      if (!w.isHelper) r.workerDays += 1;
       r.nonProdMinutes += w.nonProdMinutes || 0;
       if (w.overHourNonProd) r.overHourDays += 1;
       r.name = w.name;

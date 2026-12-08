@@ -473,8 +473,9 @@ export type HelperAwareDay = {
 
 /** Production efficiency of one day (helpers left out); null with no producer time. */
 export function prodEffOfDay(d: Omit<HelperAwareDay, "date">): number | null {
-  const w = d.workingMinutes - (d.helperWorkingMinutes ?? 0);
-  return w > 0 ? ((d.productionMinutes - (d.helperProductionMinutes ?? 0)) / w) * 100 : null;
+  // Overall (owner 2026-12-09) — helpers in.
+  const w = d.workingMinutes;
+  return w > 0 ? (d.productionMinutes / w) * 100 : null;
 }
 
 /**
@@ -486,16 +487,16 @@ export function efficiencyPair(days: readonly Omit<HelperAwareDay, "date">[]): {
   overallPct: number | null;
   helperMinutes: number;
 } {
-  let w = 0, p = 0, hw = 0, hp = 0;
+  let w = 0, p = 0, hw = 0;
   for (const d of days) {
     if (!hasKeyedHours(d)) continue;
     w += d.workingMinutes;
     p += d.productionMinutes;
     hw += d.helperWorkingMinutes ?? 0;
-    hp += d.helperProductionMinutes ?? 0;
   }
   return {
-    pct: w - hw > 0 ? ((p - hp) / (w - hw)) * 100 : null,
+    // Overall (owner 2026-12-09) — helpers in.
+    pct: w > 0 ? (p / w) * 100 : null,
     overallPct: w > 0 ? (p / w) * 100 : null,
     helperMinutes: hw,
   };

@@ -221,9 +221,10 @@ export function projectPerformanceSummary(data: FullPerfPayload) {
         // a day without a scan. Efficiency is earned ÷ clocked over the days
         // the person counted as a worker; isHelper (render "—") only when
         // there was no such day in the range.
+        // Owner 2026-12-09: helpers have their own efficiency too — every day counts.
         efficiencyPct:
-          w.workerDayWorking > 0
-            ? Math.round((w.workerDayProduction / w.workerDayWorking) * 1000) / 10
+          w.workingMinutes > 0
+            ? Math.round((w.workedDayProductionMinutes / w.workingMinutes) * 1000) / 10
             : 0,
         workerDayWorkingMinutes: w.workerDayWorking,
         workerDayProductionMinutes: w.workerDayProduction,
@@ -784,8 +785,10 @@ export async function computeDepartmentPerformance(
   // efficiency, no personal efficiency. Before is_helper exists: nobody.
   const helperIds = await helperWorkerIds(c.var.DB);
   // Production efficiency (helpers out) and Overall (everyone), % to one decimal.
-  const effPair = (work: number, prod: number, hw: number, hp: number) => ({
-    efficiencyPct: work - hw > 0 ? Math.round(((prod - hp) / (work - hw)) * 1000) / 10 : 0,
+// Owner 2026-12-09 「全场都show overall helper 也要有output的」: Overall everywhere — helpers count on both sides and have their own efficiency.
+  // efficiencyPct is therefore the Overall figure; the helper minutes stay as data.
+  const effPair = (work: number, prod: number, hw: number, _hp: number) => ({
+    efficiencyPct: work > 0 ? Math.round((prod / work) * 1000) / 10 : 0,
     overallPct: work > 0 ? Math.round((prod / work) * 1000) / 10 : 0,
     helperWorkingMinutes: hw,
   });
@@ -801,7 +804,7 @@ export async function computeDepartmentPerformance(
           workingMinutes: w.workingMinutes,
           productionMinutes: w.productionMinutes,
           efficiencyPct:
-            !(helperIds.has(w.workerId) && w.productionMinutes <= 0) && w.workingMinutes > 0
+            w.workingMinutes > 0
               ? Math.round((w.productionMinutes / w.workingMinutes) * 1000) / 10
               : 0,
           // A helper who scanned that day is a worker that day (owner 2026-11-18).

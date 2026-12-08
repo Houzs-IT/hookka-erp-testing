@@ -197,9 +197,9 @@ export default function WorkerTeamPage() {
   const avgEffSubtitle =
     avgEff !== null
       ? `${fmtHoursOrZero(totalProdMins)} ÷ ${fmtHoursOrZero(prodMins)}` +
-        // Helpers left out of the figure; name the Overall (owner 2026-11-11).
-        ((totals?.helperWorkingMinutes ?? 0) > 0 && totals?.overallPct != null
-          ? ` · Overall ${totals.overallPct}% (incl. helpers ${fmtHoursOrZero(totals.helperWorkingMinutes ?? 0)})`
+        // The figure is Overall — helpers in (owner 2026-12-09).
+        ((totals?.helperWorkingMinutes ?? 0) > 0
+          ? ` · incl. helpers ${fmtHoursOrZero(totals?.helperWorkingMinutes ?? 0)}`
           : "")
       : null;
 
@@ -495,7 +495,8 @@ function DailyDrillDown({
           const key = `${date}::${w.workerId}`;
           const isOpen = openKeys.has(key);
           // A helper has no personal efficiency: shown like "no hours" ("—").
-          const hasHours = w.workingMinutes > 0 && !w.isHelper;
+          // Helpers have their own efficiency too (owner 2026-12-09).
+          const hasHours = w.workingMinutes > 0;
           const tone = effTone(w.efficiencyPct, hasHours);
           return (
             <li

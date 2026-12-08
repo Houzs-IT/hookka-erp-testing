@@ -98,7 +98,8 @@ export function useProblemTiles(visibleTabs: readonly string[]): Tile[] {
       if (latest) {
         // Helpers / 杂工 (owner 2026-11-11): left out of production efficiency
         // and never counted as "under" — they have no personal efficiency.
-        const ws = (latest.workers ?? []).filter((w) => !w.isHelper);
+        // Owner 2026-12-09 「helper 也要有output的」: helpers count too (Overall).
+        const ws = latest.workers ?? [];
         const work = ws.reduce((a, w) => a + w.workingMinutes, 0);
         const prodMin = ws.reduce((a, w) => a + w.productionMinutes, 0);
         const eff = work > 0 ? (prodMin / work) * 100 : null;
