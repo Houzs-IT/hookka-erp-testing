@@ -95,8 +95,10 @@ export function matchHubByName<H extends { shortName: string }>(
   if (!target) return null;
   const exact = hubs.filter((h) => normalizeHubName(h.shortName) === target);
   if (exact.length > 0) return exact.length === 1 ? exact[0] : null;
-  const words = hubWords(printed).filter((w) => !HUB_FILLER_WORDS.has(w));
-  if (words.length === 0) return null;
+  const all = hubWords(printed);
+  const core = all.filter((w) => !HUB_FILLER_WORDS.has(w));
+  // Only filler printed ("WAREHOUSE"): match it as a word, for a hub named "X WAREHOUSE".
+  const words = core.length > 0 ? core : all;
   const hits = hubs.filter((h) => {
     const own = new Set(hubWords(h.shortName));
     return words.every((w) => own.has(w));

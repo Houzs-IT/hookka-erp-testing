@@ -224,3 +224,11 @@ test("HK-0214: an exact hub name still wins over the word match", () => {
   assert.equal(matchHubByName(hubs, "KL Warehouse")?.id, "a");
   assert.equal(matchHubByName(hubs, "kl")?.id, "b");
 });
+
+test("HK-0214: a hub named after a filler word still matches it", () => {
+  const hubs = [
+    { id: "w", shortName: "2990 WAREHOUSE" },
+    { id: "k", shortName: "2990 KL" },
+  ];
+  assert.equal(matchHubByName(hubs, "WAREHOUSE")?.id, "w");
+});
