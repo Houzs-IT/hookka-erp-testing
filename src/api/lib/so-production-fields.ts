@@ -76,18 +76,13 @@ export function soProductionHeaderChanged(before: SoProductionHeader, after: SoP
   );
 }
 
-// HK-0207 — confirming an SO moves it into production (status IN_PRODUCTION),
-// and from then on its items are fixed: no line added, removed or changed in
-// any field above. Delivery dates (PATCH /:id/dates) and prices (PATCH
-// /:id/prices, and price-only PUTs) stay editable. Service orders (SV) are
-// not covered: the ticket is about sales orders only.
-// HK-0210: name the header fields that still save; "only the delivery date"
-// read as the customer PO number being locked too.
-export const SO_ITEMS_LOCKED_ERROR =
-  "This order is already in production, so its items can't be added, removed or changed. The customer PO number, delivery dates, reference and notes can still be changed.";
+// HK-0213: lines stay editable through CONFIRMED / IN_PRODUCTION (the PUT's
+// production_started check locks them once a job card leaves WAITING). Any
+// later status (ON_HOLD, SHIPPED, ...) skips that check, so lines lock there.
+// Service orders are not covered (unchanged since HK-0207).
+const LINE_EDIT_STATUSES = new Set(["DRAFT", "PENDING", "CONFIRMED", "IN_PRODUCTION"]);
 
-export function soItemsLocked(status: unknown, isServiceOrder?: unknown): boolean {
+export function soLinesLocked(status: unknown, isServiceOrder?: unknown): boolean {
   if (isServiceOrder === true || isServiceOrder === 1 || isServiceOrder === "true") return false;
-  const s = String(status ?? "").toUpperCase();
-  return s !== "DRAFT" && s !== "PENDING";
+  return !LINE_EDIT_STATUSES.has(String(status ?? "").toUpperCase());
 }
