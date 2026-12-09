@@ -600,6 +600,7 @@ export default function SalesOrderDetailPage() {
     success?: boolean;
     data?: SalesOrder;
     lockReason?: string | null;
+    datesLockReason?: string;
     linkedPOs?: LinkedPO[];
     statusHistory?: StatusChange[];
     priceOverrides?: PriceOverrideRecord[];
@@ -819,12 +820,9 @@ export default function SalesOrderDetailPage() {
       ),
     [orderResp],
   );
-  // Delivery-date pencil (HK-0121) — must match PATCH /:id/dates.
+  // Delivery-date pencil (HK-0121): the server decides (HK-0215, same check as PATCH /:id/dates).
   const [datesModalOpen, setDatesModalOpen] = useState(false);
-  const datesLockReason =
-    order && ["DELIVERED", "INVOICED", "CLOSED", "CANCELLED"].includes(order.status)
-      ? `Dates locked: order already ${order.status}.`
-      : "";
+  const datesLockReason = orderResp?.success ? orderResp.datesLockReason ?? "" : "";
 
   // Customer PO pencil (HK-0210) — header-only PUT, so the HK-0207 item lock
   // does not apply; the PUT still refuses once production has started.

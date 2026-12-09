@@ -3093,6 +3093,7 @@ app.get("/:id", async (c) => {
   // COMPLETED — cancel that PO to unlock"). Same query the PUT guard
   // runs; cheap (single index lookup on production_orders).
   const lockReason = await checkSalesOrderLocked(c.var.DB, id);
+  const datesLockReason = await soDatesLockReason(c.var.DB, id, so.status);
 
   // ---- Document-chain linkage (real records, not fabricated) -------------
   // The Document Relationship diagram needs the ACTUAL downstream documents
@@ -3274,6 +3275,7 @@ app.get("/:id", async (c) => {
     success: true,
     data: rowToSO(so, itemsRes.results ?? []),
     lockReason,
+    datesLockReason,
     linkedPOs: (posRes.results ?? []).map((p) => ({
       // HK-0125 additions (read-only): grouping fields for `cellFor`'s SOFA
       // Fabric Cut sibling lookup, the scheduled production target, and the
@@ -5731,7 +5733,9 @@ async function redateProductionFromSODates(
       await Promise.all([
         db
           .prepare(
-            `SELECT id, itemCategory FROM production_orders WHERE salesOrderId = ?`,
+            // HK-0215: finished or cancelled lines keep their dates; only open ones move.
+            `SELECT id, itemCategory FROM production_orders
+              WHERE salesOrderId = ? AND status NOT IN ('COMPLETED', 'CANCELLED')`,
           )
           .bind(soId)
           .all<PoLite>(),
@@ -5833,7 +5837,27 @@ async function redateProductionFromSODates(
 //
 // Body: { customerDeliveryDate?: string, hookkaExpectedDD?: string }
 // ---------------------------------------------------------------------------
-const SO_DATES_FROZEN_STATUSES = new Set(["DELIVERED", "INVOICED", "CLOSED", "CANCELLED"]);
+// HK-0215: one part delivery rolls the whole SO to DELIVERED / INVOICED, so
+// those two freeze only once no production order is still owed (not cancelled
+// and on no live DO). On-time delivery scores an SO on its last leg, so the
+// date of a part-delivered order is not scored yet. "" = editable.
+async function soDatesLockReason(db: D1Database, soId: string, status: string): Promise<string> {
+  const frozen = `This order is ${status} — delivery dates can no longer be changed.`;
+  if (status === "CLOSED" || status === "CANCELLED") return frozen;
+  if (status !== "DELIVERED" && status !== "INVOICED") return "";
+  const owed = await db
+    .prepare(
+      `SELECT po.id FROM production_orders po
+        WHERE po.salesOrderId = ? AND po.status <> 'CANCELLED'
+          AND NOT EXISTS (SELECT 1 FROM delivery_order_items di
+                            JOIN delivery_orders d ON d.id = di.deliveryOrderId
+                           WHERE di.productionOrderId = po.id AND d.status <> 'CANCELLED')
+        LIMIT 1`,
+    )
+    .bind(soId)
+    .first<{ id: string }>();
+  return owed ? "" : frozen;
+}
 
 app.patch("/:id/dates", async (c) => {
   const denied = await requirePermission(c, "sales-orders", "update");
@@ -5869,14 +5893,9 @@ app.patch("/:id/dates", async (c) => {
     if (!so) {
       return c.json({ success: false, error: "Sales order not found" }, 404);
     }
-    if (SO_DATES_FROZEN_STATUSES.has(so.status)) {
-      return c.json(
-        {
-          success: false,
-          error: `This order is ${so.status} — delivery dates can no longer be changed.`,
-        },
-        409,
-      );
+    const datesLocked = await soDatesLockReason(c.var.DB, so.id, so.status);
+    if (datesLocked) {
+      return c.json({ success: false, error: datesLocked }, 409);
     }
 
     const customerDDBefore = (so.customerDeliveryDate ?? "").slice(0, 10);
