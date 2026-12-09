@@ -84,6 +84,10 @@ test("part-invoiced SO (sofas still owed): the delivery date saves and only the 
   const poIds = db.writes.filter((w) => /^UPDATE production_orders SET targetEndDate/i.test(w.sql)).map((w) => w.args.at(-1));
   assert.deepEqual(poIds, ["pord-so-1-01"], "the delivered pillow PO keeps its date");
   assert.ok(!db.writes.some((w) => /sales_order_items/i.test(w.sql)), "no line touched");
+  // The owed check itself: cancelled POs and lines on cancelled DOs do not count.
+  const owedSql = db.reads.find((r) => /NOT EXISTS \(SELECT 1 FROM delivery_order_items/i.test(r));
+  assert.match(owedSql, /po\.salesOrderId = \? AND po\.status <> 'CANCELLED'/);
+  assert.match(owedSql, /di\.productionOrderId = po\.id AND d\.status <> 'CANCELLED'/);
 });
 
 test("fully delivered and invoiced SO: dates stay locked, nothing written", async () => {
