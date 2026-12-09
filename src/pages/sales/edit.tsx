@@ -39,7 +39,6 @@ import { usePresence } from "@/lib/use-presence";
 import { PresenceBanner } from "@/components/presence-banner";
 import { useNavGuard } from "@/lib/use-nav-guard";
 import { LINE_GRID_PROPS } from "@/lib/line-grid-nav";
-import { SO_ITEMS_LOCKED_ERROR, soItemsLocked } from "@/api/lib/so-production-fields";
 
 // Free-text custom special order on a SO line (migration 0074). Operator-typed
 // description + surcharge for edge cases not in the master Specials config.
@@ -915,8 +914,7 @@ export default function EditSalesOrderPage() {
       const requestBody = {
         customerId, customerPOId, customerSOId, reference,
         companySODate, customerDeliveryDate, hookkaExpectedDD, notes,
-        // HK-0207: a confirmed order's items are locked; send none so only the header saves.
-        ...(soItemsLocked(order?.status, isServiceOrderMode) ? {} : { items: itemsForServer }),
+        items: itemsForServer,
         ...(overrideTokenFromState ? { overrideToken: overrideTokenFromState } : {}),
         // Refused (409) if someone else saved this SO after it was opened.
         ...(order?.updatedAt ? { expectedUpdatedAt: order.updatedAt } : {}),
@@ -1072,7 +1070,6 @@ export default function EditSalesOrderPage() {
   // setting the disabled flag; the backend re-validates regardless.
   const lockReason = orderResp?.lockReason ?? null;
   const isLocked = !!lockReason;
-  const itemsLocked = soItemsLocked(order.status, isServiceOrderMode);
 
   return (
     <div className="space-y-6 max-md:space-y-4">
@@ -1183,20 +1180,12 @@ export default function EditSalesOrderPage() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle>Line Items ({items.length})</CardTitle>
-            {!itemsLocked && (
-              <Button variant="outline" size="sm" onClick={addItem}>
-                <Plus className="h-4 w-4" /> Add Item
-              </Button>
-            )}
+            <Button variant="outline" size="sm" onClick={addItem}>
+              <Plus className="h-4 w-4" /> Add Item
+            </Button>
           </div>
-          {itemsLocked && (
-            <p className="text-sm text-[#6B7280]">
-              {SO_ITEMS_LOCKED_ERROR}
-            </p>
-          )}
         </CardHeader>
-        <CardContent {...LINE_GRID_PROPS}>
-          <fieldset disabled={itemsLocked} className="space-y-4">
+        <CardContent className="space-y-4" {...LINE_GRID_PROPS}>
           {items.map((item, idx) => {
             return (
               <div
@@ -1685,7 +1674,6 @@ export default function EditSalesOrderPage() {
               </div>
             );
           })}
-          </fieldset>
         </CardContent>
       </Card>
     </div>
