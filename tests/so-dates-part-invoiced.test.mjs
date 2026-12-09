@@ -3,8 +3,9 @@
 // one DO and were invoiced; that rolled the whole SO to INVOICED while its
 // sofas were still in production, and the delivery-date pencil locked on the
 // status alone. Dates now stay editable while a production order is still owed
-// (not cancelled, on no live DO); the re-date moves only open production
-// orders; the invoiced lines stay locked. Runs the real PATCH / GET / PUT.
+// (not cancelled, on no live DO). The new date does not move the production
+// dates (YH 2026-12-09: the open lines are already in production), and the
+// invoiced lines stay locked. Runs the real PATCH / GET / PUT.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -44,11 +45,7 @@ function stubDb({ status = "INVOICED", owed = { id: "pord-so-1-01" } } = {}) {
       },
       all: async () => {
         reads.push(s);
-        // Only the open sofa PO comes back once COMPLETED/CANCELLED are filtered out.
-        if (/^SELECT id, itemCategory FROM production_orders/i.test(s)) {
-          const pos = [{ id: "pord-so-1-01", itemCategory: "SOFA" }, { id: "pord-so-1-08", itemCategory: "ACCESSORY" }];
-          return { results: /NOT IN \('COMPLETED', 'CANCELLED'\)/.test(s) ? pos.slice(0, 1) : pos };
-        }
+        if (/^SELECT id, itemCategory FROM production_orders/i.test(s)) return { results: [{ id: "pord-so-1-01", itemCategory: "SOFA" }] };
         return { results: [] };
       },
       run: async () => { if (/^(UPDATE|INSERT|DELETE)\b/i.test(s)) writes.push({ sql: s, args }); return { success: true, meta: { changes: 1 } }; },
@@ -73,7 +70,7 @@ function req(db, path, init) {
 const patchDates = (db, body) =>
   req(db, "/so-1/dates", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-test("part-invoiced SO (sofas still owed): the delivery date saves and only the open PO is re-dated", async () => {
+test("part-invoiced SO (sofas still owed): the delivery date saves and no production date moves", async () => {
   const db = stubDb();
   const res = await patchDates(db, { customerDeliveryDate: "2026-12-30" });
   const body = await res.json();
@@ -81,9 +78,8 @@ test("part-invoiced SO (sofas still owed): the delivery date saves and only the 
   const so = db.writes.find((w) => /^UPDATE sales_orders SET customerDeliveryDate/i.test(w.sql));
   assert.ok(so, "the SO date was written");
   assert.equal(so.args[0], "2026-12-30");
-  const poIds = db.writes.filter((w) => /^UPDATE production_orders SET targetEndDate/i.test(w.sql)).map((w) => w.args.at(-1));
-  assert.deepEqual(poIds, ["pord-so-1-01"], "the delivered pillow PO keeps its date");
-  assert.ok(!db.writes.some((w) => /sales_order_items/i.test(w.sql)), "no line touched");
+  assert.equal(body.cascade, null);
+  assert.deepEqual(db.writes.filter((w) => /^(UPDATE|INSERT INTO|DELETE FROM) (production_orders|job_cards|sales_order_items)\b/i.test(w.sql)), [], "no production order, job card or line written");
   // The owed check itself: cancelled POs and lines on cancelled DOs do not count.
   const owedSql = db.reads.find((r) => /NOT EXISTS \(SELECT 1 FROM delivery_order_items/i.test(r));
   assert.match(owedSql, /po\.salesOrderId = \? AND po\.status <> 'CANCELLED'/);
@@ -128,4 +124,11 @@ test("part-invoiced SO: the invoiced lines stay locked in the full edit", async 
   assert.equal(res.status, 403, JSON.stringify(out));
   assert.match(out.error, /SO-2610-368-08 is already COMPLETED/);
   assert.ok(!db.writes.some((w) => /sales_order_items/i.test(w.sql)), "no line written");
+});
+
+test("an IN_PRODUCTION SO's new date still moves its production dates (unchanged)", async () => {
+  const db = stubDb({ status: "IN_PRODUCTION" });
+  const res = await patchDates(db, { customerDeliveryDate: "2026-12-30" });
+  assert.equal(res.status, 200);
+  assert.ok(db.writes.some((w) => /^UPDATE production_orders SET targetEndDate/i.test(w.sql)), "PO re-dated");
 });

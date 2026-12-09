@@ -5732,9 +5732,7 @@ async function redateProductionFromSODates(
       await Promise.all([
         db
           .prepare(
-            // HK-0215: finished or cancelled lines keep their dates; only open ones move.
-            `SELECT id, itemCategory FROM production_orders
-              WHERE salesOrderId = ? AND status NOT IN ('COMPLETED', 'CANCELLED')`,
+            `SELECT id, itemCategory FROM production_orders WHERE salesOrderId = ?`,
           )
           .bind(soId)
           .all<PoLite>(),
@@ -5919,8 +5917,10 @@ app.patch("/:id/dates", async (c) => {
       .bind(customerDDAfter, hookkaDDAfter, now, so.id)
       .run();
 
+    // HK-0215 (YH 2026-12-09): a part-delivered order's open lines are already
+    // in production, so its new date does not move their production dates.
     const cascade =
-      so.status === "DRAFT" || so.status === "PENDING"
+      so.status === "DRAFT" || so.status === "PENDING" || so.status === "DELIVERED" || so.status === "INVOICED"
         ? null
         : await redateProductionFromSODates(
             c.var.DB,
