@@ -27,6 +27,7 @@ import { distillCustomerRules } from "../lib/ocr-distill";
 import { learnFromConfirm } from "../lib/scan-corrections";
 import { matchByCompanyName } from "../../lib/company-name-match";
 import { cleanCustomerHint } from "../../lib/customer-hint";
+import { matchHubByName } from "../../lib/scan-party-resolve";
 import {
   runExtract,
   loadCatalog,
@@ -381,11 +382,7 @@ function validateAndEnrichPO(po: ExtractedPO, catalog: Catalog): Warning[] {
   if (po.deliveryHub) po.deliveryHub = po.deliveryHub.toUpperCase();
 
   if (po.deliveryHub && matchedCustomer) {
-    const ph = po.deliveryHub.toUpperCase();
-    const candidate = matchedCustomer.hubs.find((h) => {
-      const u = h.shortName.toUpperCase();
-      return u === ph || u.endsWith(` ${ph}`) || u.endsWith(`-${ph}`);
-    });
+    const candidate = matchHubByName(matchedCustomer.hubs, po.deliveryHub);
     if (candidate) {
       po.deliveryHub = candidate.shortName;
       po.deliveryHubId = candidate.id;

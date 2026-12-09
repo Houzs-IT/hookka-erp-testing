@@ -75,6 +75,35 @@ export function normalizeHubName(s: string | null | undefined): string {
   return (s ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
 }
 
+// Words printed around a hub name that are not part of it (HK-0214: 2990 Home
+// prints "PG WAREHOUSE" for its hub "2990 PG").
+const HUB_FILLER_WORDS = new Set(["WAREHOUSE", "WH", "HUB", "STORE", "BRANCH"]);
+const hubWords = (s: string | null | undefined): string[] =>
+  (s ?? "").toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+
+/**
+ * The one hub of `hubs` that the hub name printed on a PO names, or null.
+ * An exact name (ignoring case, spaces, punctuation) wins. Otherwise every
+ * printed word, filler words left out, must be a word of exactly one hub:
+ * "PG WAREHOUSE" → "2990 PG", "PG" → "Houzs PG". Two hits → null.
+ */
+export function matchHubByName<H extends { shortName: string }>(
+  hubs: readonly H[],
+  printed: string | null | undefined,
+): H | null {
+  const target = normalizeHubName(printed);
+  if (!target) return null;
+  const exact = hubs.filter((h) => normalizeHubName(h.shortName) === target);
+  if (exact.length > 0) return exact.length === 1 ? exact[0] : null;
+  const words = hubWords(printed).filter((w) => !HUB_FILLER_WORDS.has(w));
+  if (words.length === 0) return null;
+  const hits = hubs.filter((h) => {
+    const own = new Set(hubWords(h.shortName));
+    return words.every((w) => own.has(w));
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /**
  * Resolve the catalog customer and delivery hub for one scanned PO.
  *
@@ -122,12 +151,7 @@ export function resolveScanParty(
     : [];
 
   let hubId = po.deliveryHubId ?? null;
-  if (!hubId && po.deliveryHub && hubs.length > 0) {
-    const target = normalizeHubName(po.deliveryHub);
-    if (target) {
-      hubId = hubs.find((h) => normalizeHubName(h.shortName) === target)?.id ?? null;
-    }
-  }
+  if (!hubId) hubId = matchHubByName(hubs, po.deliveryHub)?.id ?? null;
 
   return { customerId, hubs, hubId };
 }
