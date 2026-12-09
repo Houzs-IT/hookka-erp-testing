@@ -7,7 +7,6 @@
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -32,7 +31,7 @@ const LINE = {
 };
 
 // startedJc: the job card the PUT's production_started check finds, or null.
-function stubDb(startedJc) {
+function stubDb(startedJc, status = "IN_PRODUCTION") {
   const sqls = [];
   const prepare = (sql) => {
     const s = String(sql).replace(/\s+/g, " ").trim();
@@ -41,7 +40,7 @@ function stubDb(startedJc) {
       sql: s,
       bind: (...a) => { args = a; return o; },
       first: async () => {
-        if (/^SELECT \* FROM sales_orders WHERE id = \?/i.test(s)) return { ...SO };
+        if (/^SELECT \* FROM sales_orders WHERE id = \?/i.test(s)) return { ...SO, status };
         if (/FROM job_cards jc JOIN production_orders po/i.test(s) && /NOT IN \('WAITING', 'CANCELLED'\)/.test(s)) return startedJc;
         return null;
       },
@@ -96,8 +95,13 @@ test("a department has started: the same edit is refused before any write", asyn
   assert.equal(db.sqls.length, 0, "nothing written");
 });
 
-test("edit screens no longer lock lines by status", () => {
-  for (const p of ["src/pages/sales/edit.tsx", "src/pages/m/screens/so/SoEditSheet.tsx", "src/pages/m/config/forms.ts", "src/api/routes/sales-orders.ts"]) {
-    assert.doesNotMatch(readFileSync(p, "utf8"), /soItemsLocked|SO_ITEMS_LOCKED_ERROR/, p);
+test("ON_HOLD skips the job-card check, so its lines stay locked (also when the save resumes it)", async () => {
+  for (const body of [{ customerId: "c1", items: [edited] }, { customerId: "c1", status: "IN_PRODUCTION", items: [edited] }]) {
+    const db = stubDb({ status: "IN_PROGRESS", departmentName: "Fab Cut", departmentCode: "FAB_CUT", completedDate: null }, "ON_HOLD");
+    const res = await put(db, body);
+    const out = await res.json();
+    assert.equal(res.status, 409, JSON.stringify(out));
+    assert.equal(out.reason, "items_locked");
+    assert.equal(db.sqls.length, 0, "nothing written");
   }
 });

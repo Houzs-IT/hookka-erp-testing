@@ -75,3 +75,14 @@ export function soProductionHeaderChanged(before: SoProductionHeader, after: SoP
     str(before.companySODate).slice(0, 10) !== str(after.companySODate).slice(0, 10)
   );
 }
+
+// HK-0213: lines stay editable through CONFIRMED / IN_PRODUCTION (the PUT's
+// production_started check locks them once a job card leaves WAITING). Any
+// later status (ON_HOLD, SHIPPED, ...) skips that check, so lines lock there.
+// Service orders are not covered (unchanged since HK-0207).
+const LINE_EDIT_STATUSES = new Set(["DRAFT", "PENDING", "CONFIRMED", "IN_PRODUCTION"]);
+
+export function soLinesLocked(status: unknown, isServiceOrder?: unknown): boolean {
+  if (isServiceOrder === true || isServiceOrder === 1 || isServiceOrder === "true") return false;
+  return !LINE_EDIT_STATUSES.has(String(status ?? "").toUpperCase());
+}
