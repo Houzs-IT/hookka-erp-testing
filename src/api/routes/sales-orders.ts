@@ -92,7 +92,7 @@ import { loadSpecialsConfig, loadHeightsConfig } from "../lib/specials-config";
 import { validateRepairScopeInput } from "../../lib/repair-scope";
 import { buildOrderFootprint } from "../lib/order-footprint";
 import { toIsoDate, normaliseBodyDates } from "../lib/iso-date";
-import { SO_ITEMS_LOCKED_ERROR, soItemsLocked, soProductionHeaderChanged, soProductionLinesChanged } from "../lib/so-production-fields";
+import { soProductionHeaderChanged, soProductionLinesChanged } from "../lib/so-production-fields";
 
 import {
   parseCustomSpecials,
@@ -3987,13 +3987,10 @@ app.put("/:id", async (c) => {
       // NOTE (owner 2026-06-11): NO RM0 gate on edit either — by explicit request.
 
       productionLinesChanged = soProductionLinesChanged(oldItems, newItems);
-      // HK-0207 — a confirmed order's items are fixed. Stored status and stored
-      // service-order flag (never the body's), so a DRAFT confirmed in this same
-      // save can still edit and a client can't opt out by sending isServiceOrder.
-      const storedRow = existing as unknown as Record<string, unknown>;
-      if (productionLinesChanged && soItemsLocked(existing.status, storedRow.isServiceOrder ?? storedRow.is_service_order)) {
-        return c.json({ success: false, error: SO_ITEMS_LOCKED_ERROR, reason: "items_locked" }, 409);
-      }
+      // HK-0213 — no status lock on lines here: HK-0207 (PR #1715) locked them
+      // from confirm on, and Office could no longer fix size / composition
+      // before production. Lines lock once a job card leaves WAITING (the
+      // production_started check above).
 
       subtotalSen = newItems.reduce((sum, i) => sum + i.lineTotalSen, 0);
       totalSen = subtotalSen;

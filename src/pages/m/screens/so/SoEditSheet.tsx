@@ -14,7 +14,6 @@ import { TNUM } from "../dashboard/home-style";
 import { Plus } from "lucide-react";
 import { editHeaderFromDoc, editItemFromServer, newEditLine, soEditBlockers, soEditBody, soExpectedUpdatedAt, splitSofaLine, type SoEditHeader } from "../../lib/so-edit";
 import { rmToSen, type ReviewItem, type ScanCatalog } from "../../lib/scan-so";
-import { SO_ITEMS_LOCKED_ERROR, soItemsLocked } from "@/api/lib/so-production-fields";
 
 type Row = Record<string, unknown>;
 const rm = (n: number) => `RM ${n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -37,8 +36,6 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
   const cat = useCachedJson<{ success?: boolean; data?: ScanCatalog }>("/api/scan-po/catalog");
   const catalog = cat.data?.success && cat.data.data ? cat.data.data : null;
   const draft = String(doc.status ?? "") === "DRAFT";
-  // HK-0207: a confirmed order's items are locked; only the details save.
-  const itemsLocked = soItemsLocked(doc.status, doc.isServiceOrder);
 
   const options = (customers.data?.data ?? []).map((c) => ({ id: String(c.id ?? ""), name: String(c.name ?? c.code ?? c.id ?? "") }));
   // Keep the order's own customer selectable even when the list is unavailable to this role.
@@ -60,7 +57,7 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
     const result = await verifiedSave<Row>({
       endpoint: url,
       method: "PUT",
-      body: (({ items: lines, ...head }) => (itemsLocked ? head : { ...head, items: lines }))(soEditBody(header, items, overrideToken, soExpectedUpdatedAt(doc))),
+      body: soEditBody(header, items, overrideToken, soExpectedUpdatedAt(doc)),
       readback: async () => {
         const r = await fetch(`${url}?_v=${Date.now()}`, { credentials: "include", cache: "no-store" });
         if (!r.ok) return null;
@@ -119,8 +116,7 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
           <span style={sectionLabel}>ORDER ITEMS</span>
           <span style={{ fontSize: 12, color: M.muted }}>{items.length} line{items.length === 1 ? "" : "s"}</span>
         </div>
-        {itemsLocked ? <div style={{ fontSize: 12, color: M.muted, marginTop: 6 }}>{SO_ITEMS_LOCKED_ERROR}</div> : null}
-        <fieldset disabled={itemsLocked} style={{ ...card, padding: "0 14px", marginTop: 8, minWidth: 0 }}>
+        <div style={{ ...card, padding: "0 14px", marginTop: 8 }}>
           {items.length === 0 ? <div style={{ padding: "16px 0", fontSize: 13, color: M.ink }}>No items. An order needs at least one.</div> : null}
           {items.map((it, idx) => (
             <SoLineEditor
@@ -135,14 +131,14 @@ export function SoEditSheet({ doc, id, overrideToken, onClose, onSaved }: {
             />
           ))}
           {/* BUG-2026-12-01-655 (M4): add a line, as desktop's edit page does. */}
-          {itemsLocked ? null : <button
+          <button
             type="button"
             onClick={() => setItems((list) => [...list, newEditLine(`new-${Date.now()}`)])}
             style={{ ...ghost, width: "100%", height: 42, margin: "4px 0 12px", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 13 }}
           >
             <Plus size={16} strokeWidth={2} aria-hidden="true" /> Add item
-          </button>}
-        </fieldset>
+          </button>
+        </div>
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, marginTop: 10, padding: "0 4px" }}>
           <span style={{ fontSize: 12.5, color: M.ink }}>Base total (before surcharges and discounts)</span>
           <span style={{ fontSize: 15, fontWeight: 700, color: M.raisin, ...TNUM }}>{rm(total)}</span>
