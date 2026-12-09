@@ -89,7 +89,8 @@ function DateGroup({ group, asOf, categorySets, open, onToggle, colorOf, onOpenO
 }
 
 export function UpcomingDueCard({ enabled }: { enabled: boolean }) {
-  const { data, loading, error } = useCachedJson<Feed>(enabled ? DASHBOARD_FEED_URL : null);
+  // HK-0212: built from the overdue rows, so it changes when a DO is dispatched; ask again while the feed is stale.
+  const { data, loading, error } = useCachedJson<Feed>(enabled ? DASHBOARD_FEED_URL : null, 300, { retryStale: true });
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
   const colorOf = useDeptColors(enabled);

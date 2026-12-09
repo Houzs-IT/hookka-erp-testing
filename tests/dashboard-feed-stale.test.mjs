@@ -42,3 +42,8 @@ test("the phone overdue card and the problem tile also ask again while the feed 
   assert.match(phone, /useCachedJson<Feed>\(enabled \? DASHBOARD_FEED_URL : null, 300, \{ retryStale: true \}\)/);
   assert.match(tiles, /useCachedJson<Feed>\("\/api\/dashboard\/prototype", 300, \{ retryStale: true \}\)/);
 });
+
+test("the phone upcoming-due card (built from the same overdue rows) also asks again while the feed is stale", () => {
+  const upcoming = readFileSync(new URL("../src/pages/m/screens/dashboard/HomeSalesUpcoming.tsx", import.meta.url), "utf8");
+  assert.match(upcoming, /useCachedJson<Feed>\(enabled \? DASHBOARD_FEED_URL : null, 300, \{ retryStale: true \}\)/);
+});
