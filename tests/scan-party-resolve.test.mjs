@@ -16,6 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  matchHubByName,
   normalizeHubName,
   resolveScanParty,
 } from "../src/lib/scan-party-resolve.ts";
@@ -171,4 +172,63 @@ test("scan-po-modal routes pickers, hub gate and create through the resolver", a
     /\(c\) => c\.id === po\.customerId,/,
     "hub picker must not read raw po.customerId again (the original defect)",
   );
+});
+
+// HK-0214 (Siti, 9 Dec 2026): 2990 Home prints "DELIVER TO: PG WAREHOUSE", and
+// its hubs are "2990 KL" / "2990 PG". The printed name matched no hub, so the
+// SO had no hub and the create fell back to the letterhead state (KL).
+const HOME_2990 = {
+  id: "cust-2990",
+  name: "2990 HOME SDN BHD",
+  hubs: [
+    { id: "hub-2990-kl", shortName: "2990 KL", state: "KL" },
+    { id: "hub-2990-pg", shortName: "2990 PG", state: "PG" },
+  ],
+};
+
+test("HK-0214: 'PG WAREHOUSE' on the PO → the customer's PG hub", () => {
+  const r = resolveScanParty([...CUSTOMERS, HOME_2990], {
+    customerName: "2990 HOME SDN. BHD.",
+    deliveryHub: "PG WAREHOUSE",
+  });
+  assert.equal(r.customerId, "cust-2990");
+  assert.equal(r.hubId, "hub-2990-pg");
+});
+
+test("HK-0214: 'KL WAREHOUSE' on the PO → the customer's KL hub", () => {
+  const r = resolveScanParty([HOME_2990], {
+    customerName: "2990 HOME SDN. BHD.",
+    deliveryHub: "KL WAREHOUSE",
+  });
+  assert.equal(r.hubId, "hub-2990-kl");
+});
+
+test("HK-0214: no hub on the PO → still no hub guessed", () => {
+  const r = resolveScanParty([HOME_2990], {
+    customerName: "2990 HOME SDN. BHD.",
+    deliveryHub: null,
+  });
+  assert.equal(r.hubId, null);
+});
+
+test("HK-0214: a word that fits two hubs picks neither", () => {
+  assert.equal(matchHubByName(HOME_2990.hubs, "2990 WAREHOUSE"), null);
+  assert.equal(matchHubByName(HOME_2990.hubs, "WAREHOUSE"), null);
+});
+
+test("HK-0214: an exact hub name still wins over the word match", () => {
+  const hubs = [
+    { id: "a", shortName: "KL Warehouse" },
+    { id: "b", shortName: "KL" },
+  ];
+  assert.equal(matchHubByName(hubs, "KL Warehouse")?.id, "a");
+  assert.equal(matchHubByName(hubs, "kl")?.id, "b");
+});
+
+test("HK-0214: a hub named after a filler word still matches it", () => {
+  const hubs = [
+    { id: "w", shortName: "2990 WAREHOUSE" },
+    { id: "k", shortName: "2990 KL" },
+  ];
+  assert.equal(matchHubByName(hubs, "WAREHOUSE")?.id, "w");
 });
