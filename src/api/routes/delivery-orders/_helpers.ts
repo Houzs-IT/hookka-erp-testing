@@ -19,6 +19,8 @@ import {
 } from "../../lib/do-cost-cascade";
 import { loadSoLinePriceIndex, priceForItem } from "../../lib/do-value";
 import { getOrgId } from "../../lib/tenant";
+import { invalidate } from "../../lib/kv-cache";
+import { dashboardPrototypeKvKey } from "../../lib/dashboard-prototype-key";
 import { netOutstandingSen } from "../../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../../lib/overdue-lock";
 import { denyForeignCustomerWrite } from "../../lib/customer-scope";
@@ -5877,6 +5879,13 @@ export async function applyDeliveryOrderUpdate(
         before: { status: existing.status },
         after: { status: nextStatus },
       });
+    }
+
+    // HK-0212: the overdue card counts dispatched sets by DO status; drop the
+    // feed's 60s KV copy so the next read sees this change (or says it is stale).
+    if (existing.status !== nextStatus) {
+      // Best effort: the DO is already saved; a KV error only leaves the copy to expire.
+      await invalidate(c, dashboardPrototypeKvKey(getOrgId(c))).catch(() => {});
     }
 
     // -------------------------------------------------------------------

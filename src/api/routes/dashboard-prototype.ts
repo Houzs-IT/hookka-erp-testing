@@ -62,6 +62,8 @@ import { requireReadOrDashboardTab, requirePermission, hasPermission, dashboardR
 import { buildServiceSlice } from "../lib/dashboard-service-slice";
 import { isCustomerScoped, foreignCustomerIds, filterPayload } from "../lib/customer-scope";
 import { collectOnTimeDelivery, EMPTY_ON_TIME } from "../lib/on-time-delivery";
+import { dashboardPrototypeKvKey, PROTOTYPE_FEED_V } from "../lib/dashboard-prototype-key";
+import type { StaleCopy } from "../../lib/stale-refresh";
 import { collectOverdueSetsRows, summarizeOverdueSets, summarizeUpcomingDue, todayInMalaysia } from "../lib/customer-overdue-sets";
 import { poInPlanning, poReadyForDelivery, type PipelinePO } from "../../lib/delivery-pipeline";
 import { loadPoValueMap, loadDoValueMap } from "../lib/do-value";
@@ -403,8 +405,8 @@ app.get("/", async (c) => {
   // v15 (2026-12-02): sales.upcomingDue, orders due in the next 7 days (HK-0180).
   // v16 (2026-12-03): upcomingDue window widened to 21 days.
   // v17 (2026-12-04): overdue / upcoming orders carry a Bedframe / Sofa split (byCategory).
-  const protoV = "v17";
-  const kvKey = `dashboard:prototype:${orgId}:${protoV}`;
+  // The version and key live in ../lib/dashboard-prototype-key.ts (HK-0212).
+  const kvKey = dashboardPrototypeKvKey(orgId);
   const computePrototype = async () => {
   // ---- Sales ------------------------------------------------------------
   // Whole book, not a window: the prototype owns the month picker, so it
@@ -1932,7 +1934,11 @@ app.get("/", async (c) => {
   const db = c.var.DB;
   const rawPayload = await cached(c, kvKey, 60, async () => {
     await ensureFeedSnapshotTable(db);
-    return withSnapshot(
+    // HK-0212: a copy served while the rebuild runs carries `stale`, so the page
+    // asks again (src/lib/stale-refresh.ts). It rides in the KV copy too, which
+    // onRevalidated drops once the rebuild lands.
+    let servedStale: StaleCopy | undefined;
+    const feed = await withSnapshot(
       db,
       { tableName: FEED_SNAPSHOT_TABLE, sourceTables: PROTOTYPE_SOURCE_TABLES },
       orgId,
@@ -1940,7 +1946,7 @@ app.get("/", async (c) => {
         await pruneFeedSnapshots(db, orgId);
         return computePrototype();
       },
-      `prototype:${protoV}:${dayKey(new Date().toISOString())}`,
+      `prototype:${PROTOTYPE_FEED_V}:${dayKey(new Date().toISOString())}`,
       c,
       {
         staleWhileRevalidate: true,
@@ -1950,8 +1956,12 @@ app.get("/", async (c) => {
         maxAgeMs: Date.now() % 1_800_000,
         onRevalidated: () => invalidate(c, kvKey),
         shouldStore: (p) => Object.values(p.availability).every((s) => s.live !== false),
+        onServedStale: (copy) => {
+          servedStale = copy;
+        },
       },
     );
+    return servedStale ? { ...feed, stale: servedStale } : feed;
   });
 
   // Redact at the response boundary, not by skipping the queries above — the
