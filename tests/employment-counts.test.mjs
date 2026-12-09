@@ -40,5 +40,5 @@ test("batch 2b: capacity, Command Center today, Floor Live, Attendance cards, ph
   assert.match(read("src/pages/m/screens/employees/overview-model.ts"), /if \(range\) return workers\.filter\(\(w\) => employedDuring\(w, range\.from, range\.to\)\);/);
   // The v13 cache bump carried this change; a later bump keeps it.
   assert.match(read("src/api/routes/dashboard-prototype.ts"), /\/\/ v13 \(2026-11-21\): workers carry joinDate/);
-  assert.match(read("src/api/routes/dashboard-prototype.ts"), /const protoV = "v(1[3-9]|[2-9]\d)";/);
+  assert.match(read("src/api/lib/dashboard-prototype-key.ts"), /PROTOTYPE_FEED_V = "v(1[3-9]|[2-9]\d)";/);
 });

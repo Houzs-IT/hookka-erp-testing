@@ -249,7 +249,7 @@ test("the feed splits counts by category in one grouped query and the cache key 
   const lib = readFileSync("src/api/lib/customer-overdue-sets.ts", "utf8");
   assert.match(lib, /soi\.item_category IN \('BEDFRAME', 'SOFA'\)/);
   assert.match(lib, /GROUP BY po\.sales_order_id, po\.item_category,/);
-  assert.match(readFileSync("src/api/routes/dashboard-prototype.ts", "utf8"), /const protoV = "v17";/);
+  assert.match(readFileSync("src/api/lib/dashboard-prototype-key.ts", "utf8"), /PROTOTYPE_FEED_V = "v17";/);
 });
 
 test("HK-0180 (Violet 2026-12-04): sofa / bedframe sets per date; sofa = 1 order = 1 set, bedframe = pieces", async () => {

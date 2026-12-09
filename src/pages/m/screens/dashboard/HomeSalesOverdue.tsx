@@ -50,7 +50,7 @@ const ORDERS_SHOWN = 5;
 // Card
 // ---------------------------------------------------------------------------
 export function CustomerOverdueCard({ enabled }: { enabled: boolean }) {
-  const { data, loading, error } = useCachedJson<Feed>(enabled ? DASHBOARD_FEED_URL : null);
+  const { data, loading, error } = useCachedJson<Feed>(enabled ? DASHBOARD_FEED_URL : null, 300, { retryStale: true });
   const summary = data?.sales?.overdueSets ?? null;
   const [filter, setFilter] = useState<ProductionFilter>("all");
   const [open, setOpen] = useState<string | null>(null); // customer key

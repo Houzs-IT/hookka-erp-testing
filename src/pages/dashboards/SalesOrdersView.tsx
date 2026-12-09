@@ -86,7 +86,8 @@ export function SalesOrdersView({
   months: string[];
   onPeriodChange: (p: Period) => void;
 }) {
-  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype");
+  // HK-0212: ask again while the feed answers with its older copy (a DO just dispatched).
+  const { data, loading, error } = useCachedJson<Feed>("/api/dashboard/prototype", 300, { retryStale: true });
   const [stateFilter, setStateFilter] = useState<string | null>(null);
 
   // `?? []` allocates a fresh array each render, which would make every
