@@ -235,8 +235,12 @@ const NAV_HIDE_BY_ROLE: Record<string, string[]> = {
     "/customers", "/leads",
     // Products & BOM.
     "/products", "/cnc-templates", "/bom", "/maintenance/sofa-combos",
-    // Warehouse / Inventory.
-    "/inventory", "/warehouse",
+    // Warehouse. "/inventory" is NOT listed (owner 2026-12-10, Stock Take for
+    // one QA account): the QA role holds no `inventory` permission, so
+    // hiddenNavPrefixes already hides Inventory and Stock Take for every QA
+    // account. Listing it here as well would hide them even from a QA account a
+    // Super Admin has explicitly given Inventory in Settings → Permissions.
+    "/warehouse",
     // Production stays — "Production 是还好".
   ],
 };
