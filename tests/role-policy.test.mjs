@@ -272,6 +272,25 @@ test("QA sees Quality, Procurement and Production — and not the rest", async (
   }
 });
 
+test("a QA account given Inventory sees Stock Take; other QA accounts still do not", async () => {
+  // Owner 2026-12-10: Stock Take for one QA login. The role hide list used to
+  // carry "/inventory", which hid the page even after Inventory was ticked for
+  // that account. The role's own lack of `inventory` still hides it for the rest.
+  const { hiddenNavPrefixes, hiddenNavForRole } = await import("../src/api/lib/nav-permissions.ts");
+  const isHidden = (hidden, href) => [...hidden].some((p) => href === p || href.startsWith(`${p}/`));
+  const plain = new Set([...hiddenNavPrefixes(permissionsForRole("QA")), ...hiddenNavForRole("QA")]);
+  assert.ok(isHidden(plain, "/inventory/stock-take"), "plain QA must not see Stock Take");
+  assert.ok(isHidden(plain, "/inventory"));
+  const own = new Set([...permissionsForRole("QA"), "inventory:read", "inventory:create"]);
+  const granted = new Set([...hiddenNavPrefixes(own), ...hiddenNavForRole("QA")]);
+  assert.ok(!isHidden(granted, "/inventory/stock-take"), "QA with Inventory should see Stock Take");
+  assert.ok(!isHidden(granted, "/inventory"));
+  // The rest of the owner's QA hide list is unchanged.
+  for (const href of ["/warehouse", "/products", "/sales", "/dashboard", "/inventory/fabrics", "/inventory/adjustments"]) {
+    assert.ok(isHidden(granted, href), `QA with Inventory still should not see ${href}`);
+  }
+});
+
 test("QA keeps the permissions its own pages need", () => {
   // "核心权限可以保留" — the menu loses the link, the API does not lose access.
   // Revoking these to tidy a menu would break the QC pages that read them.
