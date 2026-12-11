@@ -70,7 +70,8 @@ test("User Management is SUPER_ADMIN only, and waits while the role is unknown",
 test("RouteGuard wraps every /m route, the tab bar and the rail use the same gates", () => {
   assert.match(read("MobileLayout.tsx"), /<RouteGuard>\s*<Routes>[\s\S]*<\/Routes>\s*<\/RouteGuard>/);
   assert.match(read("components/BottomTabBar.tsx"), /visibleTabs\(isNavAllowed\)/);
-  assert.match(read("components/LeftRail.tsx"), /MOBILE_NAV_GATE\["sales"\]/);
+  assert.match(read("components/LeftRail.tsx"), /withMenuBadges\(withRoleGates\(visibleModuleGroups\(isNavAllowed\), serverRole\), badges\)/);
+  assert.match(read("nav.ts"), /MOBILE_NAV_GATE\["sales"\]/);
   assert.match(read("components/RouteGuard.tsx"), /role="alert"[\s\S]*Back to Home/);
 });
 

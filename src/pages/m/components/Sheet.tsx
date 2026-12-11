@@ -156,11 +156,19 @@ export function Sheet({ open, onClose, title, children, bare = false, phoneRadiu
               onClick={onClose}
               aria-label="Close"
               style={{
+                // 44x44 target (P13-6). The negative margins give back the space the old 32px box used, so the title row
+                // keeps its height and the X glyph stays where it was.
+                width: 44,
+                height: 44,
+                margin: "-6px -6px -6px 0",
+                flex: "none",
                 background: "none",
                 border: "none",
-                padding: 6,
+                padding: 0,
                 cursor: "pointer",
                 display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
               <X size={20} strokeWidth={1.75} color={M.muted} />

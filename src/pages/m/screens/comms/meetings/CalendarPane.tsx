@@ -320,9 +320,9 @@ export function DatePickerGrid({ month, selected, now, onMonth, onPick }: { mont
   return (
     <div style={{ padding: "4px 16px calc(24px + env(safe-area-inset-bottom))" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-        <button type="button" aria-label="Previous month" onClick={() => step(-1)} style={round}><ChevronLeft size={18} strokeWidth={2} /></button>
+        <button type="button" className="m-hit" aria-label="Previous month" onClick={() => step(-1)} style={round}><ChevronLeft size={18} strokeWidth={2} /></button>
         <span style={{ flex: 1, textAlign: "center", fontSize: 15, fontWeight: 700 }}>{periodTitle("month", month)}</span>
-        <button type="button" aria-label="Next month" onClick={() => step(1)} style={round}><ChevronRight size={18} strokeWidth={2} /></button>
+        <button type="button" className="m-hit" aria-label="Next month" onClick={() => step(1)} style={round}><ChevronRight size={18} strokeWidth={2} /></button>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 2 }}>
         {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((h) => <span key={h} style={{ textAlign: "center", fontSize: 10.5, fontWeight: 700, color: C.faint, padding: "4px 0" }}>{h}</span>)}

@@ -476,7 +476,7 @@ export function CommsSheet({ open, onClose, title, sub, children, footer }: { op
           <div style={{ fontSize: 16, fontWeight: 700 }}>{title}</div>
           {sub ? <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{sub}</div> : null}
         </div>
-        <button type="button" onClick={onClose} aria-label="Close" style={{ ...BTN, width: 40, height: 40, margin: "-6px -8px 0 0", background: "none", display: "flex", alignItems: "center", justifyContent: "center", color: C.faint }}>
+        <button type="button" className="m-hit" onClick={onClose} aria-label="Close" style={{ ...BTN, width: 40, height: 40, margin: "-6px -8px 0 0", background: "none", display: "flex", alignItems: "center", justifyContent: "center", color: C.faint }}>
           <X size={20} strokeWidth={1.9} />
         </button>
       </div>

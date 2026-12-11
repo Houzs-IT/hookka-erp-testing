@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-11**: mobile final polish (Meetings / Finance / header / sheet touch targets, notifications in the drawer, tablet rail and hamburger, Finance Back) added (branch `feat/mobile-final-polish`, to `main`, not pushed); nothing else re-checked.
 > **Last verified: 2026-12-08**: mobile follow-up batch (M6 notification links, M7 meeting upload retry, M8 Employees Back-to-close, M9 Service Order loading, M11 supplier address, M13 hit areas, M16 comments, M17 Delivery Return / Copy hidden) added (branch `fix/mobile-followup-batch`, from `upstream/main` c35f9c99e, uncommitted, owner reviews first); nothing else re-checked.
 > **Last verified: 2026-12-07**: mobile Phase 11 Products / Inventory / Warehouse (clean product titles + size chips, RM inactive/merged badge (counts follow desktop), WIP source order cards open the production order, WIP KPIs, BOM wording, rack paging, Stock In/Out lazy read, Used-in unavailable state) added (branch `feat/mobile-phase11-products-inventory-warehouse`, to `main`, not committed); nothing else re-checked.
 > **Last verified: 2026-12-04**: mobile Phase 10 Production / Planning / Outsource (Lead Times longest-lead headline and wording, Tracker Hookka DD source, Proposals 1,000-cap warning and paging, Production detail rows and job-card lines, sofa tile sets + pieces, Malaysia clock) added (branch `feat/mobile-phase10-production-planning-outsource`, to `main`, not committed); nothing else re-checked.
@@ -8171,3 +8172,12 @@ Branch `feat/mcp-round4` (worktree `hookka-erp-testing-worktrees/mcp-round4`). S
 ## 2026-12-07 — P&L: a month not counted yet shows no raw-material opening / closing (owner 「如果当月还没有close 就不要显示」, accumulated 「用第一种」)
 1. DONE (branch `fix/pl-unclosed-month-rm-stock`): under stock_take_only, a window's RM opening / closing come from the last counted month at or before each end (`src/lib/rm-closed-month.ts`). A window with no counted month shows neither, so its raw materials are its purchases; the FY accumulated closes on the last count. WIP / FG unchanged (owner: 「FG 和wip 不需要」).
 2. MEASURED before (prod, Monthly P&L anchor 2026-12): Dec TOTAL RAW MATERIALS RM 108,932.31 = all of November's count expensed in December, Dec NP −16,137.31.
+
+## 🔵 Mobile final polish (owner 2026-12-11 「Proceed with the final mobile polish batch」, feat/mobile-final-polish)
+
+Ask: verify in the browser first (360 / 375 / 390 / 430 and 768 / 1024), implement the confirmed issues, add notification access to the drawer and tablet rail, no overlapping targets, no desktop / backend / business-logic change, full suite, one PR, no commit until reviewed.
+1. ✅ Meetings controls under 44 px get `m-hit` (Close search, Remove reminder / file, stepper, colour swatches, month arrows, comms Close). BUG-2026-12-11-825.
+2. ✅ Tablet header Back and shared Sheet Close are 44 px, glyph and title unmoved. 825.
+3. ✅ Notifications: dot on the hamburger, row in the drawer, entry (with count) in the tablet rail; one shared read. 825.
+4. ✅ Finance: period arrows 44 px hit area; Back through `useBack`; voucher loading Back works. 825.
+5. ⏸ Not changed (reasons in the bug file): Book-at half-hour rows, Week-view block height, expanded rail row height, Finance / Home chips, Meetings In person / Online toggle (36 px), tablet Scan customer PO (36 px wide).

@@ -68,7 +68,7 @@ test("routes: /m/finance and /m/finance/:screen, code-split; a refused screen sa
   assert.match(route, /const row = financeRowFor\(screen, isNavAllowed\);\n\s*if \(!row\) return <FinanceNoAccessScreen title="Finance" onBack=\{back\} \/>;/);
   assert.match(route, /allowedFinanceMenu\(isNavAllowed\)/);
   // Batch 3: the menu is the prototype's (drawer on a phone; a tablet backs out to More).
-  assert.match(route, /<FinScreen title="Finance" menu onBack=\{\(\) => navigate\("\/m\/more"\)\}>/);
+  assert.match(route, /<FinScreen title="Finance" menu onBack=\{menuBack\}>/);
   assert.match(route, /const toMenu = "\/m\/finance";/, "every screen backs out to the Finance menu");
   assert.match(route, /t="No finance pages for your role"/);
 });

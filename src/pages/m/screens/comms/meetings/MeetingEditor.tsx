@@ -226,7 +226,7 @@ export function MeetingEditor({ st, set, setOnline, tick, me, rooms, people, mee
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <SelectBox label="Reminder time" value={String(rm.min)} small onChange={(v) => set({ reminders: d.reminders.map((x, j) => (j === i ? { ...x, min: Number(v) } : x)) })} options={REMINDER_OPTIONS.map(([v, l]) => [String(v), l] as [string, string])} />
                     </div>
-                    <button type="button" aria-label="Remove reminder" onClick={() => set({ reminders: d.reminders.filter((_, j) => j !== i) })} style={{ ...BTN, width: 40, height: 40, flex: "none", background: "none", color: C.faint, display: "flex", alignItems: "center", justifyContent: "center" }}><Trash2 size={16} strokeWidth={2} /></button>
+                    <button type="button" className="m-hit" aria-label="Remove reminder" onClick={() => set({ reminders: d.reminders.filter((_, j) => j !== i) })} style={{ ...BTN, width: 40, height: 40, flex: "none", background: "none", color: C.faint, display: "flex", alignItems: "center", justifyContent: "center" }}><Trash2 size={16} strokeWidth={2} /></button>
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
                     {(["erp", "email"] as const).map((ch) => {
@@ -260,7 +260,7 @@ export function MeetingEditor({ st, set, setOnline, tick, me, rooms, people, mee
                   <Paperclip size={14} strokeWidth={2} color="var(--c-gold-mid)" style={{ flex: "none" }} />
                   <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</span>
                   <span style={{ fontSize: 11, color: C.faint, ...NUM }}>{f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</span>
-                  <button type="button" aria-label={`Remove ${f.name}`} onClick={() => onFiles(files.filter((_, j) => j !== i))} style={{ ...BTN, width: 36, height: 36, background: "none", color: C.faint, display: "flex", alignItems: "center", justifyContent: "center" }}><X size={15} strokeWidth={2} /></button>
+                  <button type="button" className="m-hit" aria-label={`Remove ${f.name}`} onClick={() => onFiles(files.filter((_, j) => j !== i))} style={{ ...BTN, width: 36, height: 36, background: "none", color: C.faint, display: "flex", alignItems: "center", justifyContent: "center" }}><X size={15} strokeWidth={2} /></button>
                 </div>
               ))}
               <input ref={fileRef} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
@@ -284,7 +284,7 @@ export function MeetingEditor({ st, set, setOnline, tick, me, rooms, people, mee
 
 function StepBtn({ label, onClick, icon: Icon }: { label: string; onClick: () => void; icon: typeof Plus }) {
   return (
-    <button type="button" aria-label={label} onClick={onClick} style={{ ...BTN, width: 36, height: 36, flex: "none", borderRadius: "50%", background: C.card, boxShadow: SH.ring, color: C.gold, display: "flex", alignItems: "center", justifyContent: "center" }}>
+    <button type="button" className="m-hit" aria-label={label} onClick={onClick} style={{ ...BTN, width: 36, height: 36, flex: "none", borderRadius: "50%", background: C.card, boxShadow: SH.ring, color: C.gold, display: "flex", alignItems: "center", justifyContent: "center" }}>
       <Icon size={15} strokeWidth={2.4} />
     </button>
   );
