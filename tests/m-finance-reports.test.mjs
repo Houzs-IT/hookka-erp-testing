@@ -74,7 +74,8 @@ test("each screen reads its desktop endpoint", () => {
 
 test("the menu now lists the four reports; failures and empty months are said in words", () => {
   const route = read(dir + "FinanceRoute.tsx");
-  for (const k of ["overview", "pl", "cashflow", "bs"]) assert.match(route, new RegExp(`\\n  ${k}: \\(\\) => <`), k);
+  for (const k of ["materialtrend", "pl", "cashflow", "bs"]) assert.match(route, new RegExp(`\\n  ${k}: \\(\\) => <`), k);
+  assert.match(route, /screen === "overview" \? \(\) => <FinanceTabsScreen initial="ov" \/>/, "the old Overview link opens the merged screen on its Overview tab");
   for (const f of ["PlScreen.tsx", "CashFlowScreen.tsx", "BalanceSheetScreen.tsx", "OverviewScreen.tsx"]) {
     assert.match(read(dir + f), /<FinState icon=\{CloudOff\} bg="#FBE7E3" c=\{F\.neg\} t="Couldn't load the /, `${f}: a failed read says so`);
   }

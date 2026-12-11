@@ -400,3 +400,48 @@ body {
 .m-no-invert {
   filter: none !important;
 }
+
+/* ===========================================================================
+ * Finance (Home Finance v1, owner 2026-12-10): the Finance / Receivable kit's
+ * palette and glass surfaces as theme variables, light + dark, so every Finance
+ * screen follows the app's theme. Light values = the kit's original palette;
+ * dark values = the approved design's dark tokens. Read only through F in
+ * screens/finance/fin-format.ts.
+ * ========================================================================= */
+body[data-theme="light"],
+body:not([data-theme]) {
+  --fin-ink: #1F1D1B; --fin-body: #4D4630; --fin-muted: #6B6358; --fin-faint: #9A9082; --fin-chev: #B5AC9C;
+  --fin-paper: #FAF8F4; --fin-card: #FFFFFF; --fin-cream: #F4EFE6; --fin-track: #F0ECE9;
+  --fin-hair: #EEE9E4; --fin-line: #E6E0D9;
+  --fin-gold: #6B5C32; --fin-gold-mid: #8B7A4E; --fin-gold-light: #A08C5B; --fin-sand: #CDBE98;
+  --fin-pos: #4F7C3A; --fin-neg: #9A3A2D; --fin-amber: #9C6F1E; --fin-teal: #3E6570;
+  --fin-warn-txt: #85600F; --fin-info-txt: #3E6570;
+  --fin-tint-w: 100%;
+  --fin-glass: linear-gradient(160deg, rgba(255,255,255,.82) 0%, rgba(255,255,255,.58) 55%, rgba(250,244,232,.62) 100%);
+  --fin-glass-sh: inset 0 1px 0 rgba(255,255,255,.95), inset 0 0 0 1px rgba(255,255,255,.55), inset 0 -1px 0 rgba(201,169,97,.18), 0 1px 2px rgba(31,29,27,.04), 0 10px 24px -14px rgba(107,92,50,.30), 0 28px 48px -30px rgba(31,29,27,.32);
+  --fin-panel: rgba(255,255,255,.7); --fin-panel-sh: inset 0 1px 0 #FFFFFF, inset 0 0 0 1px rgba(31,29,27,.05);
+  --fin-pagegrad: radial-gradient(70% 45% at 0% 0%, rgba(201,169,97,.22) 0%, rgba(201,169,97,0) 70%), radial-gradient(60% 40% at 100% 55%, rgba(139,122,78,.14) 0%, rgba(139,122,78,0) 70%), radial-gradient(70% 40% at 10% 100%, rgba(201,169,97,.16) 0%, rgba(201,169,97,0) 70%), linear-gradient(165deg, #EDE6DA 0%, #F5F0E8 38%, #FAF8F4 62%, #F1EADF 100%);
+  --fin-ring: rgba(31,29,27,.05);
+  --fin-tone-warn-bg: #FAEFCB; --fin-tone-warn-fg: #85600F; --fin-tone-warn-ring: #EAD9AE;
+  --fin-tone-info-bg: #E0EDF0; --fin-tone-info-fg: #1F4654; --fin-tone-info-ring: #C9DDE2;
+  --fin-tone-ok-bg: #EEF3E4; --fin-tone-ok-fg: #2F5E3C; --fin-tone-ok-ring: #CFE0C3;
+  --fin-tone-bad-bg: #FBE7E3; --fin-tone-bad-fg: #7A2318; --fin-tone-bad-ring: #F0D4CD;
+}
+body[data-theme="dark"] {
+  --fin-ink: #F3EEE6; --fin-body: #D2C9B9; --fin-muted: #A39A8A; --fin-faint: #8F8676; --fin-chev: #7D7467;
+  --fin-paper: #171512; --fin-card: #221F1B; --fin-cream: #2E2922; --fin-track: #2C2823;
+  --fin-hair: #34302A; --fin-line: #3A352E;
+  --fin-gold: #D9C28A; --fin-gold-mid: #B8A266; --fin-gold-light: #A08C5B; --fin-sand: #8A7D5C;
+  --fin-pos: #8FC47A; --fin-neg: #F08A78; --fin-amber: #D9B061; --fin-teal: #8EC3CF;
+  --fin-warn-txt: #E3BF5E; --fin-info-txt: #8EC3CF;
+  --fin-tint-w: 16%;
+  --fin-glass: linear-gradient(160deg, #26221D 0%, #201D19 100%);
+  --fin-glass-sh: inset 0 1px 0 rgba(255,255,255,.05), 0 0 0 1px rgba(255,255,255,.06), 0 14px 30px -16px rgba(0,0,0,.7);
+  --fin-panel: rgba(255,255,255,.03); --fin-panel-sh: inset 0 0 0 1px rgba(255,255,255,.06);
+  --fin-pagegrad: radial-gradient(70% 45% at 0% 0%, rgba(201,169,97,.10) 0%, rgba(201,169,97,0) 70%), #151310;
+  --fin-ring: rgba(255,255,255,.07);
+  --fin-tone-warn-bg: rgba(217,176,97,.14); --fin-tone-warn-fg: #E3BF5E; --fin-tone-warn-ring: rgba(217,176,97,.28);
+  --fin-tone-info-bg: rgba(142,195,207,.14); --fin-tone-info-fg: #A9D3DD; --fin-tone-info-ring: rgba(142,195,207,.28);
+  --fin-tone-ok-bg: rgba(143,196,122,.14); --fin-tone-ok-fg: #A5D68F; --fin-tone-ok-ring: rgba(143,196,122,.28);
+  --fin-tone-bad-bg: rgba(240,138,120,.14); --fin-tone-bad-fg: #F5A596; --fin-tone-bad-ring: rgba(240,138,120,.28);
+}

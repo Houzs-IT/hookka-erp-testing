@@ -32,7 +32,7 @@ export const DASHBOARD_VIEWS = [
   { key: "operations", label: "Operations", blurb: "Production, backlog, plant load", built: true },
   { key: "people", label: "Employees", blurb: "Efficiency and attendance", built: true },
   { key: "service", label: "Service", blurb: "Cases, report, to do", built: false },
-  { key: "finance", label: "Finance", blurb: "Per head, returns, outlook", built: false },
+  { key: "finance", label: "Finance", blurb: "Income, cash and balance sheet", built: true },
   { key: "ocr", label: "OCR", blurb: "Accuracy of the PO scanner", built: false },
 ] as const;
 export type DashView = (typeof DASHBOARD_VIEWS)[number]["key"];

@@ -16,7 +16,7 @@ import { explainMonth, shareOfSales, type ModelQty, type OverviewMetric, type Ov
 import type { APAgingEntry, ARAgingEntry } from "@/types";
 import { AGING_BUCKETS, agingBarWidths, agingTotals, type AgingBucketKey } from "./m-finance-lib";
 import { agingPartiesInBucket } from "./fin-overview-lib";
-import { FinCard, FinChips, FinScreen, FinSeg, FinSheet, FinSkel, FinState, type SheetRow } from "./fin-kit";
+import { FinCard, FinChips, FinSeg, FinSheet, FinSkel, FinState, type SheetRow } from "./fin-kit";
 import { FinFresh } from "./fin-fresh";
 import { AGE_COLOURS, F, barGeometry, monYear, rm, rmShort, tile } from "./fin-format";
 
@@ -68,7 +68,8 @@ const SERIES: Series[] = [
 
 type AgingResp = { success?: boolean; data?: { ar?: ARAgingEntry[]; ap?: APAgingEntry[] } };
 
-export function OverviewScreen() {
+/** The Overview's body, without the screen header: shared by the merged Finance screen and the Home Finance view. */
+export function OverviewBody() {
   const navigate = useNavigate();
   const [range, setRange] = useState<Range>("3");
   const [expl, setExpl] = useState<{ s: Series; m: OverviewMonth } | null>(null);
@@ -84,9 +85,9 @@ export function OverviewScreen() {
   const failed = !!error || resp?.success === false;
   const n = months.length;
   const crowded = n > 6;
-  const lastName = last ? `${monYear(last.ym)}${last.running ? " *" : ""}` : "";
+  const lastName = last ? monYear(last.ym) : "";
   const topMonth = months.find((m) => m.ym === topPick) ?? last;
-  const topName = topMonth ? `${monYear(topMonth.ym)}${topMonth.running ? " *" : ""}` : "";
+  const topName = topMonth ? monYear(topMonth.ym) : "";
 
   const chart = (s: Series) => {
     const vals = months.map(s.bar);
@@ -100,7 +101,7 @@ export function OverviewScreen() {
         sub={`Last ${n} month${n === 1 ? "" : "s"}${s.tickNote ? ` · ${s.tickNote}` : ""}`}
         val={{ v: s.head(last), s: `${lastName} · ${s.sub(last)}` }}
         bars={months.map((m, i) => ({
-          l: crowded ? shortMon(m.ym)[0] : `${shortMon(m.ym)}${m.running ? "*" : ""}`,
+          l: crowded ? shortMon(m.ym)[0] : shortMon(m.ym),
           sel: i === n - 1,
           v: crowded ? "" : s.label(m),
           vneg: (vals[i] ?? 0) < 0,
@@ -152,7 +153,7 @@ export function OverviewScreen() {
     : [];
 
   return (
-    <FinScreen title="Overview" onBack={() => navigate("/m/finance")}>
+    <>
       <FinSeg opts={[{ k: "3", l: "3 months" }, { k: "6", l: "6 months" }, { k: "12", l: "12 months" }]} cur={range} set={setRange} aria="Months shown" />
       <FinFresh url={ovUrl} resp={resp} updating={updating} error={error} />
       {loading && !resp ? (
@@ -164,7 +165,7 @@ export function OverviewScreen() {
       ) : (
         <>
           {SERIES.map(chart)}
-          {n > 1 ? <FinChips opts={months.map((m) => ({ k: m.ym, l: `${shortMon(m.ym)}${m.running ? " *" : ""}` })).reverse()} cur={topMonth?.ym ?? last.ym} set={setTopPick} /> : null}
+          {n > 1 ? <FinChips opts={months.map((m) => ({ k: m.ym, l: shortMon(m.ym) })).reverse()} cur={topMonth?.ym ?? last.ym} set={setTopPick} /> : null}
           {topCard("Top 5 Sofa models", Sofa, topMonth?.top?.SOFA ?? [])}
           {topCard("Top 5 Bedframe models", BedDouble, topMonth?.top?.BEDFRAME ?? [])}
           {aging?.success ? (
@@ -185,10 +186,10 @@ export function OverviewScreen() {
       <FinSheet
         open={!!expl}
         onClose={() => setExpl(null)}
-        title={expl ? `${expl.s.title} · ${monYear(expl.m.ym)}${expl.m.running ? " *" : ""}` : ""}
+        title={expl ? `${expl.s.title} · ${monYear(expl.m.ym)}` : ""}
         rows={explRows}
         note="Same calculation as the desktop Overview."
       />
-    </FinScreen>
+    </>
   );
 }

@@ -12,9 +12,9 @@ import {
 const read = (p) => readFileSync(new URL(`../src/pages/m/${p}`, import.meta.url), "utf8");
 
 // ---- views ----------------------------------------------------------------
-test("six views, in the desktop order; Sales, Operations and Employees are built, the rest are Soon", () => {
+test("six views, in the desktop order; Sales, Operations, Employees and Finance are built, the rest are Soon", () => {
   assert.deepEqual(DASHBOARD_VIEWS.map((v) => v.key), ["sales", "operations", "people", "service", "finance", "ocr"]);
-  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people"]);
+  assert.deepEqual(DASHBOARD_VIEWS.filter((v) => v.built).map((v) => v.key), ["sales", "operations", "people", "finance"]);
 });
 
 test("a tab-restricted role sees only its tabs; everyone else sees all six", () => {

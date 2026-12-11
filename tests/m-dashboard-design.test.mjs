@@ -20,7 +20,7 @@ import {
 
 const read = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const dir = "src/pages/m/screens/finance/";
-const scr = read(dir + "DashScreen.tsx");
+const scr = read(dir + "dash-data.ts") + read(dir + "DashScreen.tsx");
 const sec = read(dir + "DashSections.tsx");
 const shell = read(dir + "finance-shell.tsx");
 
@@ -80,8 +80,8 @@ test("the design's look (Batch 3 prototype): kit cards, bars with the forecast t
   assert.match(sec, /Units completed run high \(double-counted batches\), so RM \/ unit runs low\. RM \/ head is unaffected\./, "the repo's warning stays");
 });
 
-test("month names: in words, starred while running", () => {
-  assert.equal(monthName({ key: "2026-10", partial: true }), "Oct 2026 *");
+test("month names: in words, no symbol while running", () => {
+  assert.equal(monthName({ key: "2026-10", partial: true }), "Oct 2026");
   assert.equal(shortName({ key: "2026-09", partial: false }), "Sep", "the design's Sep, not en-GB Sept");
 });
 

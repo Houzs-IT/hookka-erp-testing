@@ -7,7 +7,7 @@
 // URL: /m?view=<sales|operations|people|service|finance|ocr>&mode&month&from&to&lbl&day
 // (period scheme = the desktop's, so a phone link and a desktop link agree).
 // Old /m/dashboard[/:tab] links are redirected here by LegacyDashboardRedirect.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Factory, Landmark, Moon, ScanText, Search, Sun, Sunrise, TrendingUp, Users, Wrench, Hourglass,
@@ -41,6 +41,8 @@ import { SalesView } from "./SalesView";
 import { OpsView, type OpsSubKey } from "./OpsView";
 import { FloorLivePhone } from "./FloorLivePhone";
 import { EmpView } from "./EmpView";
+import { useFinStepper } from "../finance/fin-stepper-store";
+const FinanceHomeView = lazy(() => import("./FinanceHomeView"));
 import type { EmpAccess } from "./emp-data";
 import type { OpsAccess } from "./ops-data";
 import { ScanToCreate } from "./ScanToCreate";
@@ -337,6 +339,7 @@ function ViewBar({
   const top = useStickyBelowHeader();
   const phone = useResponsiveLayout().mode === "phone";
   const [cal, setCal] = useState(false);
+  const finStep = useFinStepper();
   const closeCal = useCallback(() => setCal(false), []);
   const label = DASHBOARD_VIEWS.find((v) => v.key === view)?.label ?? "Dashboard";
   const ViewIcon = VIEW_ICON[view];
@@ -355,6 +358,12 @@ function ViewBar({
       {dir === "prev" ? <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" /> : <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />}
     </button>
   );
+  const finArrow = (dir: "prev" | "next", fn: (() => void) | undefined) => (
+    <button type="button" aria-label={dir === "prev" ? "Previous period" : "Next period"} aria-disabled={!fn} onClick={() => fn?.()}
+      style={{ width: 32, height: 36, border: "none", background: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: fn ? "pointer" : "default", color: fn ? M.raisin : M.faint, WebkitTapHighlightColor: "transparent" }}>
+      {dir === "prev" ? <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" /> : <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />}
+    </button>
+  );
   const stickyTop = phone ? "env(safe-area-inset-top, 0px)" : top;
   return (
     <div style={{ position: sticky ? "sticky" : "relative", ...(sticky ? { top: stickyTop } : null), zIndex: 30, margin: "6px 10px 0", padding: "12px 12px 6px", borderRadius: "22px 22px 0 0", background: `linear-gradient(180deg, color-mix(in srgb, ${M.card} 82%, transparent), color-mix(in srgb, ${M.card} 66%, transparent))`, backdropFilter: "blur(22px) saturate(170%)", WebkitBackdropFilter: "blur(22px) saturate(170%)", boxShadow: `inset 0 1px 0 ${M.card}, inset 1px 0 0 color-mix(in srgb, ${M.card} 55%, transparent), inset -1px 0 0 color-mix(in srgb, ${M.card} 55%, transparent)` }}>
@@ -367,6 +376,16 @@ function ViewBar({
           {canSwitch ? <ChevronDown size={16} strokeWidth={2.2} color={M.taupe} aria-hidden="true" /> : null}
         </button>
         <span style={{ flex: 1 }} />
+        {view === "finance" && finStep ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: "auto" }}>
+            {finArrow("prev", finStep.onPrev)}
+            <span style={{ ...GLASS_PILL, height: 38, display: "inline-flex", alignItems: "center", gap: 7, padding: "0 13px", borderRadius: 999, color: M.raisin }}>
+              <CalendarDays size={15} strokeWidth={2} aria-hidden="true" />
+              <span style={{ fontSize: 14, fontWeight: 700, whiteSpace: "nowrap", ...TNUM }}>{finStep.label}</span>
+            </span>
+            {finArrow("next", finStep.onNext)}
+          </div>
+        ) : null}
         {period ? (
           <div style={{ display: "flex", alignItems: "center", gap: 2, marginLeft: "auto" }}>
             {arrow("prev", prev)}
@@ -735,6 +754,15 @@ function Dashboard() {
           </div>
         ) : (
           <EmpView access={peopleAccess} period={period} today={today} logSignal={logSignal} drill={{ logDate: drillDate, effSignal, effDate: drillDate }} />
+        )
+      ) : view === "finance" ? (
+        // The Finance view reads /api/accounting/*, so it needs accounting:read (the desktop's gate); each tab inside keeps its own page gate.
+        !hasPermission("accounting", "read") ? (
+          <NotAvailable view="finance" onFirst={firstAllowed && firstAllowed !== "finance" ? () => setView(firstAllowed) : null} firstLabel={firstLabel} />
+        ) : (
+          <div style={{ padding: "14px 16px 120px", display: "flex", flexDirection: "column", gap: 12 }} data-testid="home-finance">
+            <Suspense fallback={<SectionState kind="loading" minHeight={240} />}><FinanceHomeView /></Suspense>
+          </div>
         )
       ) : view !== "sales" ? (
         <ComingSoon view={view!} onSales={allowed.includes("sales") ? () => setView("sales") : null} />

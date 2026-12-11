@@ -17,12 +17,12 @@ import { SwipeBack } from "./finance-shell";
 import { FinLabel, FinMenu, FinScreen, FinSkel, FinState } from "./fin-kit";
 import { F } from "./fin-format";
 import { AgingScreen } from "./AgingScreen";
-import { OverviewScreen } from "./OverviewScreen";
 import { PlScreen } from "./PlScreen";
 import { CashFlowScreen } from "./CashFlowScreen";
 import { BalanceSheetScreen } from "./BalanceSheetScreen";
-import { DashScreen } from "./DashScreen";
+import { FinanceTabsScreen } from "./FinanceTabs";
 import { CashScreen } from "./CashScreen";
+import { MaterialTrendScreen } from "./MaterialTrendScreen";
 // The Payment Voucher screens (the biggest Finance module: ladder, edit, scan, documents) load when a voucher page opens,
 // so the report screens and the menu do not download them (bundle gate, Phase 8).
 const VoucherListScreen = lazy(() => import("./VoucherScreens").then((m) => ({ default: m.VoucherListScreen })));
@@ -33,9 +33,9 @@ const toMenu = "/m/finance";
 
 // The screens the phone has; the menu shows these only.
 const SCREENS: Partial<Record<FinanceScreen, (back: () => void) => ReactNode>> = {
-  dashboard: () => <DashScreen />,
+  dashboard: () => <FinanceTabsScreen initial="dash" />,
   cash: () => <CashScreen />,
-  overview: () => <OverviewScreen />,
+  materialtrend: () => <MaterialTrendScreen />,
   pl: () => <PlScreen />,
   cashflow: () => <CashFlowScreen />,
   bs: () => <BalanceSheetScreen />,
@@ -71,7 +71,8 @@ export default function FinanceRoute() {
     const row = financeRowFor(screen, isNavAllowed);
     if (!row) return <FinanceNoAccessScreen title="Finance" onBack={back} />;
     if (row.screen === "vouchers" && id) return id.startsWith("pay:") ? <Suspense fallback={<VoucherLoading />}><OlderPaymentDetailScreen id={id} /></Suspense> : <Suspense fallback={<VoucherLoading />}><VoucherDetailScreen id={id} /></Suspense>;
-    const render = SCREENS[row.screen];
+    // The old Overview link opens the merged screen on its Overview tab.
+    const render = screen === "overview" ? () => <FinanceTabsScreen initial="ov" /> : SCREENS[row.screen];
     if (!render) return <FinanceNoAccessScreen title={row.label} note="Not on the phone yet — open it on the desktop." onBack={back} />;
     // A swipe from the left edge backs out to this menu (the iPhone home-screen app).
     return <SwipeBack onBack={back}>{render(back)}</SwipeBack>;

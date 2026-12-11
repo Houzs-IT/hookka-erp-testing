@@ -16,12 +16,13 @@ const gate = (hidden) => (href) => !hidden.includes(href.split("?")[0]);
 test("the menu: four sections, nine screens, each with the desktop page's gate", () => {
   assert.deepEqual(FINANCE_MENU.map((s) => s.title), ["Finance", "Reports", "Debtors & Creditors", "Payments"]);
   const rows = FINANCE_MENU.flatMap((s) => s.rows);
-  assert.deepEqual(rows.map((r) => r.screen), ["dashboard", "cash", "overview", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"]);
+  assert.deepEqual(rows.map((r) => r.screen), ["dashboard", "cash", "materialtrend", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"]);
   assert.equal(rows.find((r) => r.screen === "dashboard").navGate, "/finance-dashboard");
   assert.equal(rows.find((r) => r.screen === "vouchers").navGate, "/accounting?tab=payments");
   assert.equal(rows.find((r) => r.screen === "debtors").navGate, "/accounting?tab=ar");
   assert.equal(rows.find((r) => r.screen === "dashboard").alsoGate, "/accounting", "Phase 8 F8-H3: the endpoints behind the dashboard need accounting:read");
-  assert.equal(FINANCE_NAV_GATES.length, 10, "nine page gates + the dashboard's second gate");
+  assert.equal(rows.find((r) => r.screen === "dashboard").orGate, "/accounting?tab=overview", "Dashboard and Overview are one row: either page opens it");
+  assert.equal(FINANCE_NAV_GATES.length, 10, "the same ten gates as before the merge: nothing added, nothing dropped");
 });
 
 test("no permission, no row: a role without accounting sees no finance row (the dashboard's reports all need accounting:read)", () => {
@@ -35,10 +36,12 @@ test("no permission, no row: a role without accounting sees no finance row (the 
 test("a role with accounting but not forecasts keeps every report row except the dashboard (nothing is widened)", () => {
   const isAllowed = gate(["/finance-dashboard"]);
   const rows = allowedFinanceMenu(isAllowed).flatMap((s) => s.rows.map((r) => r.screen));
-  assert.deepEqual(rows, ["cash", "overview", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"]);
+  assert.deepEqual(rows, ["dashboard", "cash", "materialtrend", "pl", "cashflow", "bs", "debtors", "creditors", "vouchers"].filter((k) => k !== "materialtrend"), "the merged row stays for a role that can open the Overview page; Material Trend rides the dashboard gate");
   const both = allowedFinanceMenu(() => true).flatMap((s) => s.rows.map((r) => r.screen));
   assert.ok(both.includes("dashboard"));
-  assert.equal(financeRowFor("dashboard", isAllowed), null);
+  assert.ok(financeRowFor("dashboard", isAllowed), "the merged row opens for the Overview page alone (its Overview tab only)");
+  assert.equal(financeRowFor("materialtrend", isAllowed), null, "Material Trend needs the dashboard's gates, not the Overview's");
+  assert.equal(financeRowFor("overview", gate(["/accounting"])), null, "the old Overview link is refused without the Overview gate");
 });
 
 test("a role with no finance page at all gets no Finance row in More", () => {
