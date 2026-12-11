@@ -13,7 +13,7 @@
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
@@ -178,6 +178,8 @@ const app = new Hono<Env>();
 // so this filter is a no-op in single-tenant mode but enforces isolation
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
   // write need ever have run here. Memoized per isolate, so only the first
@@ -979,6 +981,8 @@ app.post("/backfill-hub-by-state", async (c) => {
 // (defined BEFORE /:id so the route matches first)
 // ---------------------------------------------------------------------------
 app.get("/status-changes", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const res = await c.var.DB.prepare(
     "SELECT * FROM so_status_changes ORDER BY timestamp DESC",
   ).all<SOStatusChangeRow>();
@@ -1011,6 +1015,9 @@ app.get("/status-changes", async (c) => {
 // ---------------------------------------------------------------------------
 
 app.get("/stats", async (c) => {
+  // The Sales dashboard tab shows these figures to a tab-limited role.
+  const denied = await requireReadOrDashboardTab(c, "sales-orders", "sales");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   // Reads is_stock — ensure it exists on this DB first, same as GET / above.
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(c.var.DB)); // a READ (BUG-2026-11-21)
@@ -1442,6 +1449,8 @@ app.get("/repair-components", async (c) => {
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
 app.get("/:id/edit-eligibility", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const id = c.req.param("id");
   const so = await c.var.DB
     .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
@@ -2984,6 +2993,8 @@ app.get("/:ref/footprint", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   let id = c.req.param("id");
   // Doc-chain callers (the DO / Invoice relationship graph, incl. consolidated
   // DOs that carry no salesOrderId) may anchor on the SO NUMBER rather than its
