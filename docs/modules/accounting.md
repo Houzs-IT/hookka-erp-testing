@@ -79,6 +79,15 @@ read-only/append-only. Money is integer sen throughout.
    nets ledger legs per account (incl. opening-slice — see `src/lib/opening-slice.ts`).
 4. **Closing-stock journal** — `buildClosingStockLegs` (**L5667**) posts month-end 330 = closing −
    opening from `stockSummaryRange` (still the source for the journal legs, even though P&L reads FIFO).
+5. **Scan Petty Cash → draft JV** (owner 2026-12-11) — New Journal Entry's *Scan Petty Cash*
+   (`src/pages/accounting/tabs/PettyCashScan.tsx`, logic in `src/lib/petty-cash-jv.ts`) reads the
+   petty cash listing (Excel in the browser, or a PDF / photo via `POST /api/scan-finance/petty-cash-listing`)
+   and its receipts (`POST /api/scan-finance/extract`), and prefills one debit per Out row plus one
+   credit of the total to `320-0000` CASH IN HAND. In rows (top-ups) stay out — a top-up is a PV
+   TRANSFER. Accounts are learned from earlier posted journals that credit `320-0000`, then from
+   approved PV lines. Saving attaches the files to the journal
+   (`/api/accounting/journals/:id/attachments`, file store `resourceType = 'journal_entry'`;
+   deletable only while DRAFT). Prefill only — the journal saves as DRAFT.
 
 ## Key functions / sections (locate-to-function)
 | Tab / endpoint / function | file:line | Role |

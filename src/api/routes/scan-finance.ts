@@ -25,7 +25,9 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
-import { runExtract } from "../lib/scan-engine";
+import { runExtract, buildMediaBlock, stripJsonFences, toBase64 } from "../lib/scan-engine";
+import { claudeFetch, MISSING_ANTHROPIC_KEY_ERROR } from "../lib/claude-fetch";
+import { listingFromOcr } from "../../lib/petty-cash-jv";
 
 const app = new Hono<Env>();
 
@@ -113,6 +115,78 @@ app.post("/extract", async (c) => {
       docs: shaped,
     },
   });
+});
+
+// ---------------------------------------------------------------------------
+// POST /petty-cash-listing — Scan Petty Cash (owner 2026-12-11): read the
+// petty cash book (a photo / screenshot / PDF of the sheet: Date · payee ·
+// Name · In · Out · Balance) row by row. Only reads; the New Journal Entry
+// form turns the rows into a draft journal for review (src/lib/petty-cash-jv.ts).
+// An Excel sheet never comes here — the browser reads it directly.
+// ---------------------------------------------------------------------------
+// A dense table of small figures: the larger model, one call, no learning loop.
+const LISTING_MODEL = "claude-sonnet-5-5";
+const LISTING_TIMEOUT_MS = 150_000;
+const LISTING_PROMPT = `You read a PETTY CASH BOOK of a furniture factory in Malaysia: a table, one row per cash payment, with columns Date, payee (often an unlabelled column, e.g. LALAMOVE, DJ HARDWARE, MR DIY), Name (what was bought), In, Out, Balance. Out is often printed with a minus sign. The first row may hold only the opening balance.
+
+Return JSON only, exactly this shape:
+{"openingBalance": number|null, "rows": [{"date": "DD.MM.YYYY"|null, "payee": string, "name": string, "in": number|null, "out": number|null, "balance": number|null}]}
+
+Rules:
+- Every table row with an In or Out amount, in the order printed, top to bottom, across every page. Do not skip, merge, sort or total rows.
+- Amounts in ringgit as plain numbers (459.00 → 459). "out" may keep its minus sign. Copy every figure exactly as printed; never compute or correct one.
+- Dates day first, as printed (10.11.2026). Copy text in capitals as printed; an empty cell is "".
+- openingBalance: the balance on the first row that has a balance but no In / Out, else null.
+- No totals row, no header row.
+The very first character of your answer must be '{' and the last '}'.`;
+
+app.post("/petty-cash-listing", async (c) => {
+  const denied = await requirePermission(c, "accounting", "create");
+  if (denied) return denied;
+  let formData: FormData;
+  try {
+    formData = await c.req.formData();
+  } catch (e) {
+    return c.json({ success: false, error: `Invalid multipart body: ${(e as Error).message}` }, 400);
+  }
+  const file = formData.get("file");
+  if (!(file instanceof File)) return c.json({ success: false, error: "Missing `file` field." }, 400);
+  if (file.size > MAX_FILE_BYTES) {
+    return c.json({ success: false, error: `File too large (${(file.size / 1024 / 1024).toFixed(1)}MB). Max 32MB.` }, 400);
+  }
+  const media = buildMediaBlock({ mimeType: file.type || "", fileName: file.name || "", base64: toBase64(await file.arrayBuffer()) });
+  if (!media) return c.json({ success: false, error: "Only PDF or image files are read here — an Excel sheet is read in the browser." }, 400);
+  const apiKey = c.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return c.json({ success: false, error: MISSING_ANTHROPIC_KEY_ERROR }, 500);
+  let text = "";
+  try {
+    const resp = await claudeFetch({
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      signal: AbortSignal.timeout(LISTING_TIMEOUT_MS),
+      body: JSON.stringify({
+        model: LISTING_MODEL,
+        max_tokens: 16000,
+        temperature: 0,
+        messages: [{ role: "user", content: [{ type: "text", text: LISTING_PROMPT }, media, { type: "text", text: "Read every row of the petty cash book above." }] }],
+      }),
+    }, "scan_petty_cash");
+    const body = await resp.text();
+    if (!resp.ok) return c.json({ success: false, error: `Anthropic ${resp.status}: ${body.slice(0, 300)}` }, 502);
+    const parsed = JSON.parse(body) as { content?: { type: string; text?: string }[] };
+    text = parsed.content?.find((b) => b.type === "text")?.text ?? "";
+  } catch (e) {
+    return c.json({ success: false, error: `Scan failed: ${(e as Error).message}` }, 502);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(stripJsonFences(text));
+  } catch {
+    return c.json({ success: false, error: "The scan did not come back as a table — try a sharper photo or the Excel file." }, 502);
+  }
+  const listing = listingFromOcr(raw);
+  if (!listing.rows.length) return c.json({ success: false, error: "No petty cash rows were found in the file." }, 422);
+  return c.json({ success: true, data: listing });
 });
 
 function shapeDoc(d: RawDoc) {

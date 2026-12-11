@@ -21,6 +21,7 @@ import { NO_STALE_RUN, planStaleRetry } from "@/lib/stale-refresh";
 import { plPastForecastCol } from "@/lib/pl-forecast-edit";
 import { MonthlyPlForecastEditor } from "./monthly-pl-forecast-editor";
 import { MonthlyBalanceSheet } from "./monthly-balance-sheet";
+import { PettyCashScanButton, PettyScanSummary, ReceiptMark, type PettyScanResult, type PettyScanLine } from "./tabs/PettyCashScan";
 import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
@@ -3921,6 +3922,12 @@ function JournalsTab({
                     </tbody>
                   </table>
                 </div>
+                {!sys && (
+                  <DocAttachmentsBlock
+                    base={jvAttachBase(je.id)} docNo={je.entryNo} voided={state !== "ACTIVE" || je.status === "REVERSED"} onChanged={() => {}}
+                    lockedNote="Evidence locked — a posted journal keeps its files."
+                  />
+                )}
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#F0ECE9]">
                   <Button variant="outline" size="sm" onClick={() => printVoucher(buildJvVoucher(je))}><Printer className="h-4 w-4" /> Print voucher</Button>
                   {sys && (
@@ -3974,7 +3981,9 @@ function JournalEntryForm({
   // handleSave().  See sprint 7 — replacing key={idx} on mutable rows.
   // (The old debitStr/creditStr raw-text fields are gone — MoneyInput owns
   // the mid-typing display now, BUG-2026-08-31-171.)
-  type JournalLineRow = JournalLine & { _uid: string };
+  // `_hint` / `_receipt`: a Scan Petty Cash line's account source and receipt
+  // mark (client-only, stripped with `_uid` before saving).
+  type JournalLineRow = JournalLine & { _uid: string; _hint?: PettyScanLine["hint"]; _receipt?: PettyScanLine["receipt"] };
   const newRow = (): JournalLineRow => ({
     _uid: crypto.randomUUID(),
     accountCode: "",
@@ -3990,6 +3999,25 @@ function JournalEntryForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const { toast } = useToast();
+  // Scan Petty Cash (owner 2026-12-11): the scan's summary, and the files to
+  // attach once the journal is saved.
+  const [pettyScan, setPettyScan] = useState<PettyScanResult | null>(null);
+  const applyPettyScan = (r: PettyScanResult) => {
+    setPettyScan(r);
+    if (r.date) setDate(r.date);
+    setDescription(r.description);
+    setLines(r.lines.map((l) => ({
+      _uid: crypto.randomUUID(),
+      accountCode: l.accountCode,
+      accountName: accounts.find((a) => a.code === l.accountCode)?.name ?? "",
+      debitSen: l.debitSen,
+      creditSen: l.creditSen,
+      description: l.description,
+      _hint: l.hint,
+      _receipt: l.receipt,
+    })));
+  };
 
   // Postable accounts only (headers excluded). Phase 2 fix: the old
   // `parentCode` filter also dropped legitimate TOP-LEVEL postable
@@ -4015,7 +4043,8 @@ function JournalEntryForm({
     const updated = [...lines];
     if (field === "accountCode") {
       const acc = accounts.find((a) => a.code === value);
-      updated[idx] = { ...updated[idx], accountCode: value as string, accountName: acc?.name || "" };
+      // A picked account is the user's own — the scan's hint no longer applies.
+      updated[idx] = { ...updated[idx], accountCode: value as string, accountName: acc?.name || "", _hint: undefined };
     } else if (field === "debitSen" || field === "creditSen") {
       // Convert from ringgit input to sen
       const sen = Math.round(Number(value) * 100);
@@ -4052,8 +4081,8 @@ function JournalEntryForm({
     }
     // Strip the client-only `_uid` so the server receives a clean JournalLine[].
     const payloadLines = validLines.map((l) => {
-      const { _uid: _drop, ...rest } = l;
-      void _drop;
+      const { _uid: _drop, _hint: _h, _receipt: _r, ...rest } = l;
+      void _drop; void _h; void _r;
       return rest;
     });
 
@@ -4063,12 +4092,25 @@ function JournalEntryForm({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ date, description, reference: reference.trim(), lines: payloadLines }),
     });
-    const data = asMutationResponse(await res.json());
-    setSaving(false);
+    const raw = (await res.json()) as { data?: { id?: string } };
+    const data = asMutationResponse(raw);
 
     if (data?.success) {
+      // The scanned listing and receipts stay with the journal. A failed upload
+      // does not undo the save — the file can be added from the journal's view.
+      const savedId = editing?.id ?? raw?.data?.id;
+      if (pettyScan?.attach.length && savedId) {
+        let ok = 0;
+        for (const f of pettyScan.attach) {
+          try { await uploadAttachment(jvAttachBase(savedId), f); ok++; }
+          catch (e) { toast.error(`${f.name}: ${(e as Error).message}`); }
+        }
+        if (ok) toast.success(`${ok} file${ok === 1 ? "" : "s"} attached to the journal`);
+      }
+      setSaving(false);
       onSave();
     } else {
+      setSaving(false);
       setError(data?.error || "Failed to save journal entry");
     }
   };
@@ -4076,13 +4118,17 @@ function JournalEntryForm({
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle>{editing ? `Edit ${editing.entryNo ?? "Journal Entry"} (draft)` : "New Journal Entry"}</CardTitle>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <CardTitle>{editing ? `Edit ${editing.entryNo ?? "Journal Entry"} (draft)` : "New Journal Entry"}</CardTitle>
+          {!editing && <PettyCashScanButton onResult={applyPettyScan} />}
+        </div>
       </CardHeader>
       <CardContent>
         <div className="space-y-4">
           {error && (
             <div className={`rounded-md ${DANGER.bg} ${DANGER.border} border ${DANGER.text} px-4 py-2 text-sm`}>{error}</div>
           )}
+          {pettyScan && <PettyScanSummary r={pettyScan} />}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
@@ -4149,6 +4195,12 @@ function JournalEntryForm({
                         onChange={(code) => updateLine(idx, "accountCode", code)}
                         placeholder="Type code or name…"
                       />
+                      {pettyScan && !line.accountCode && line.debitSen > 0 && (
+                        <div className="text-[10px] text-[#9A3A2D] mt-0.5">Pick an account — nothing learned for this line</div>
+                      )}
+                      {line._hint && line.accountCode && (
+                        <div className={`text-[10px] mt-0.5 ${line._hint.kind === "suggested" ? "text-[#B45309]" : "text-[#6B7280]"}`}>{line._hint.text}</div>
+                      )}
                     </td>
                     {/* Owner 2026-08-31 「按了一次就跑去分和sen」: the raw
                         number inputs reformatted to .00 after every keystroke
@@ -4179,6 +4231,7 @@ function JournalEntryForm({
                         onChange={(e) => updateLine(idx, "description", e.target.value)}
                         className="w-full rounded border border-[#E2DDD8] px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#6B5C32]"
                       />
+                      {line._receipt && <div className="mt-0.5"><ReceiptMark s={line._receipt} /></div>}
                     </td>
                     <td className="py-1.5 px-2">
                       {lines.length > 2 && (
@@ -11444,6 +11497,8 @@ type PvAttachmentList = { rows: PvAttachment[]; canAdd: boolean; canDelete: bool
 // routes keep its own rules.
 const pvAttachBase = (pvId: string) => `/api/accounting/payment-vouchers/${pvId}/attachments`;
 const billAttachBase = (billNo: string) => `/api/accounting/other-party-bills/${encodeURIComponent(billNo)}/attachments`;
+// Journal attachments (owner 2026-12-11): the petty cash listing and receipts.
+const jvAttachBase = (jvId: string) => `/api/accounting/journals/${encodeURIComponent(jvId)}/attachments`;
 async function fetchAttachments(base: string): Promise<PvAttachmentList> {
   const res = await fetch(`${base}?x=${Date.now()}`, { cache: "no-store" });
   const j = (await res.json()) as { success?: boolean; error?: string; data?: PvAttachmentList };
