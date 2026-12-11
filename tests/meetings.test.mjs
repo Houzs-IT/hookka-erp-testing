@@ -150,3 +150,20 @@ test("a meeting file opens inline only as png / jpeg / pdf; anything else is a d
   assert.equal(res.headers.get("Content-Disposition"), 'inline; filename="q.pdf"');
   assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
 });
+
+test("one network can book at most 10 times in 15 minutes; the 11th never reaches the hub", async (t) => {
+  const calls = fakeHub(t, () => json({ ok: true, token: "a".repeat(64) }, 201));
+  const kv = new Map();
+  const env = { ...ENV, SESSION_CACHE: { get: async (k) => kv.get(k) ?? null, put: async (k, v) => { kv.set(k, v); } } };
+  const book = (ip) => appAs(null, "SALES", env).request("/api/public/meetings/links/hk-0123456789/book", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "cf-connecting-ip": ip },
+    body: JSON.stringify({ start: "2026-11-24T02:00:00Z", end: "2026-11-24T03:00:00Z", roomId: 9, name: "Mr Lee", email: "lee@example.com" }),
+  });
+  for (let i = 0; i < 10; i++) assert.equal((await book("203.0.113.7")).status, 201);
+  const res = await book("203.0.113.7");
+  assert.equal(res.status, 429);
+  assert.match((await res.json()).error, /Too many bookings/);
+  assert.equal(calls.filter((x) => x.url.endsWith("/book")).length, 10);
+  assert.equal((await book("198.51.100.2")).status, 201, "another network is not blocked");
+});

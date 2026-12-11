@@ -28,6 +28,7 @@ import { hubFileHeaders } from "../lib/hub-file-headers";
 import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
 import { apiRateLimit } from "../lib/api-rate-limit";
+import { checkLoginRateLimit, clientIp } from "../lib/rate-limit";
 import { mailSoon } from "../lib/meeting-mail";
 
 const app = new Hono<Env>();
@@ -403,6 +404,11 @@ publicMeetings.get("/links/:code/day", async (c) => {
 publicMeetings.post("/links/:code/book", async (c) => {
   const code = c.req.param("code");
   if (!LINK_CODE.test(code)) return c.json({ error: DEAD }, 404);
+  // Each booking mails the typed address, and apiRateLimit above is warn-only
+  // unless API_RATE_LIMIT_MODE=enforce: cap bookings per IP here (10 / 15 min, as Houzs ERP).
+  if (await checkLoginRateLimit(c, `meetings-book:${clientIp(c)}`, 10, 900)) {
+    return c.json({ error: "Too many bookings from this network. Please try again in 15 minutes." }, 429);
+  }
   const hub = guestHub(c);
   if (hub instanceof Response) return hub;
   const b = await readJson(c);
