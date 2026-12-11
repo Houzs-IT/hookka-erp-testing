@@ -81,6 +81,7 @@ import { EMPTY_NEW_CUSTOMER, newCustomerCreateBody, newCustomerOnboardingBody, t
 import { ConsentFormDownloads } from "@/components/customer/ConsentFormDownloads";
 import { FLOW_FILE_ACCEPT } from "@/lib/flow-files";
 import { useSofaSeatHeights } from "@/lib/use-sofa-seat-heights";
+import { fetchVariantsConfig } from "@/lib/kv-config";
 import { sofaSeatLabel } from "@/lib/sofa-seat-heights";
 import { useDiscardGuard, useFormDiscardGuard } from "@/lib/use-discard-guard";
 import { figureOrDash } from "@/lib/loading-figure";
@@ -688,6 +689,9 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
           "[Quotation] org-letterhead fetch failed — using fallback.",
         );
       }
+      // The PDF's size columns read the Maintenance Sizes cache; unloaded, it
+      // falls back to the default set plus every stored price (BUG-826).
+      await fetchVariantsConfig();
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
@@ -809,6 +813,9 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       } catch {
         /* fallback letterhead */
       }
+      // The PDF's size columns read the Maintenance Sizes cache; unloaded, it
+      // falls back to the default set plus every stored price (BUG-826).
+      await fetchVariantsConfig();
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );

@@ -1,10 +1,7 @@
 // ---------------------------------------------------------------------------
-// quotation-pdf-removed-size.test.mjs — HK-0217 / BUG-2026-12-11-826.
-//
-// Quotation 300-2: Maintenance Sizes went from 43 to 36, but customer_products
-// still held 43" prices. The customer price screen showed 32/36; the PDF
-// appended a 43" column. Own file because the kv cache hydrates once per
-// process (quotation-pdf-seat-heights.test.mjs hydrates a different list).
+// quotation-pdf-removed-size.test.mjs — BUG-2026-12-11-826.
+// Own file because the kv cache hydrates once per process, and
+// quotation-pdf-seat-heights.test.mjs hydrates a different Sizes list.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
