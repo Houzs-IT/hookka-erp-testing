@@ -3089,7 +3089,12 @@ app.put("/:id", async (c) => {
 // counted 31 Oct, invoiced 2 Nov). Feeds ONLY the P&L's "By goods received"
 // view; the ledger, AP and the invoice date are untouched. Empty clears it.
 app.put("/:id/received-date", async (c) => {
-  const denied = await requirePermission(c, "purchase-invoices", "update");
+  // It moves the invoice's ledger purchase to another P&L month (#1693): a
+  // finance decision, gated like void / unvoid, not by purchase-invoices:update.
+  const denied = requireFinance(c);
+  if (denied?.status === 403) {
+    return c.json({ success: false, error: "Only Finance or a Super Admin can change an invoice's received date." }, 403);
+  }
   if (denied) return denied;
   const db = c.var.DB;
   const id = c.req.param("id");
