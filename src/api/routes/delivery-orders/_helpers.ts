@@ -4634,7 +4634,8 @@ export async function queueDoCustomerNotice(
           // the download path gets, so the emailed invoice == what the owner
           // prints (owner 2026-07-13). Best-effort — a null just degrades to
           // the plain layout, never blocks the notice.
-          const printExtras = await computeInvoicePrintExtras(c.var.DB, inv.id).catch(() => null);
+          // null org: inv.id is this DO's own invoice (read above), so it follows the DO's gate.
+          const printExtras = await computeInvoicePrintExtras(c.var.DB, inv.id, null).catch(() => null);
           const dueRow = await c.var.DB.prepare(
             "SELECT dueDate FROM invoices WHERE id = ?",
           )

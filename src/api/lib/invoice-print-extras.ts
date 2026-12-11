@@ -93,14 +93,18 @@ export interface InvoicePrintExtras {
 /**
  * Compute the invoice's print enrichment, or null when the invoice is not
  * found. Same output shape the /print-extras endpoint returns.
+ *
+ * orgId: the caller's company; another company's invoice reads as not found.
+ * null only when the caller already holds the id from a row it gated itself.
  */
 export async function computeInvoicePrintExtras(
   db: DbLike,
   invoiceId: string,
+  orgId: string | null,
 ): Promise<InvoicePrintExtras | null> {
-  const inv = await db
-    .prepare("SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?")
-    .bind(invoiceId)
+  const inv = await (orgId === null
+    ? db.prepare("SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?").bind(invoiceId)
+    : db.prepare("SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ? AND orgId = ?").bind(invoiceId, orgId))
     .first<{
       id: string;
       salesOrderId: string | null;
