@@ -135,3 +135,7 @@ read-only/append-only. Money is integer sen throughout.
 
 ## Related modules
 [[sales]] [[procurement]] [[inventory]] [[production]] [[delivery]]
+
+### Mobile Finance v1 (phone only)
+
+The phone Finance area (`src/pages/m/screens/finance/`, Home view `src/pages/m/screens/dashboard/FinanceHomeView.tsx`) reads the same `/api/accounting/*` endpoints and the shared helpers in `src/lib/finance-dashboard-calc.ts`, `dashboard-forecast.ts` and `bs-monthly.ts`; it adds no calculation of its own. `FinanceTabs.tsx` merges Dashboard and Overview into one screen (each tab keeps its own permission gate, see `finance-menu.ts`), keeps the period, Month/Quarter mode, tab and scroll in `sessionStorage`, and is mounted both on Home (`?view=finance`, gated by `accounting:read`) and as `/m/finance/dashboard`. New screens: `MaterialTrendScreen.tsx`, Balance Sheet "Six months" (`BsSixMonths.tsx`) and Cash Flow "Range" (`CfRange.tsx`). Back from a report uses the shared `useBack`. Left out on purpose: Year mode, the Overview Month-by-Month table, company filters and By Company views.
