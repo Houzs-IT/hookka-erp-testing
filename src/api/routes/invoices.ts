@@ -2003,8 +2003,8 @@ app.post("/", async (c) => {
            customerId, customerName, customerState, customerAddress,
            attention, customerPhone, customerPOId, hubId, hubName,
            subtotalSen, taxSen, totalSen, status, invoiceDate, dueDate, paidAmount,
-           paymentDate, paymentMethod, notes, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           paymentDate, paymentMethod, notes, created_at, updated_at, orgId
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
         invoiceNo,
@@ -2033,6 +2033,7 @@ app.post("/", async (c) => {
         body.notes ?? "",
         now,
         now,
+        getOrgId(c),
       ),
       ...items.map((item) =>
         c.var.DB.prepare(

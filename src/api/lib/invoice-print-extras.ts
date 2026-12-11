@@ -102,9 +102,9 @@ export async function computeInvoicePrintExtras(
   invoiceId: string,
   orgId: string | null,
 ): Promise<InvoicePrintExtras | null> {
-  const inv = await (orgId === null
-    ? db.prepare("SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?").bind(invoiceId)
-    : db.prepare("SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ? AND orgId = ?").bind(invoiceId, orgId))
+  const inv = await db
+    .prepare(`SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?${orgId === null ? "" : " AND orgId = ?"}`)
+    .bind(...(orgId === null ? [invoiceId] : [invoiceId, orgId]))
     .first<{
       id: string;
       salesOrderId: string | null;

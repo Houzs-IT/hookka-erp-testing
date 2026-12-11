@@ -1,10 +1,4 @@
-// Every by-id invoice handler is scoped to the caller's own company (BUG-CLASSES C12).
-//
-// The list, stats and aging reads bound orgId; the four by-id entry points next to
-// them did not (read 2026-12-11): GET /:id, GET /:id/print-extras, PUT /:id,
-// DELETE /:id each opened `FROM invoices WHERE id = ?`. One company uses the system
-// today, so none was exploitable; with a second, an invoice id was enough to read,
-// edit, void or delete another company's invoice.
+// Every by-id invoice handler is scoped to the caller's company: BUG-2026-12-11-828 (BUG-CLASSES C12).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -51,17 +45,31 @@ test("the owning company still gets its print extras", async () => {
 
 const src = readFileSync(new URL("../src/api/routes/invoices.ts", import.meta.url), "utf8");
 
-test("no by-id invoice handler is left without a company predicate", () => {
+test("every by-id invoice handler reads the invoice with a company predicate", () => {
+  // The SQL itself, not a getOrgId call somewhere in the handler: a later call
+  // (e.g. the re-read after PUT) would hide a first read that lost its predicate.
+  const SCOPED = /FROM invoices WHERE id = \? AND orgId = \?/;
+  const fetchFn = src.slice(src.indexOf("async function fetchInvoiceWithChildren"), src.indexOf("\n}\n", src.indexOf("async function fetchInvoiceWithChildren")));
+  assert.match(fetchFn, SCOPED, "fetchInvoiceWithChildren (GET /:id) reads unscoped");
+  assert.match(fetchFn, /orgId: string/);
   const re = /^app\.(get|post|put|patch|delete)\("([^"]*:id[^"]*)"/gm;
-  const starts = [];
-  let m;
-  while ((m = re.exec(src))) starts.push({ key: `${m[1]} ${m[2]}`, at: m.index });
-  const missing = starts
-    .filter((h) => {
-      const next = src.indexOf("\napp.", h.at + 1);
-      return !/getOrgId\(c\)/.test(src.slice(h.at, next === -1 ? src.length : next));
-    })
-    .map((h) => h.key);
-  assert.ok(starts.length >= 5, `expected the by-id handlers, found ${starts.length}`);
-  assert.deepEqual(missing, [], `by-id invoice handlers with no company scoping:\n  ${missing.join("\n  ")}`);
+  const missing = [];
+  let m, n = 0;
+  while ((m = re.exec(src))) {
+    n++;
+    const next = src.indexOf("\napp.", m.index + 1);
+    const body = src.slice(m.index, next === -1 ? src.length : next);
+    const first = body.match(/FROM invoices WHERE id = \?[^"`]*/);
+    const scoped = first
+      ? SCOPED.test(first[0])
+      : /fetchInvoiceWithChildren\(c\.var\.DB, id, getOrgId\(c\)\)|computeInvoicePrintExtras\(c\.var\.DB, id, getOrgId\(c\)\)/.test(body);
+    if (!scoped) missing.push(`${m[1]} ${m[2]}`);
+  }
+  assert.ok(n >= 5, `expected the by-id handlers, found ${n}`);
+  assert.deepEqual(missing, [], `by-id invoice handlers whose first invoice read is unscoped:\n  ${missing.join("\n  ")}`);
+});
+
+test("a new invoice is stamped with the creator's company, so its own re-read finds it", () => {
+  const post = src.slice(src.indexOf('app.post("/",'), src.indexOf("\napp.", src.indexOf('app.post("/",') + 1));
+  assert.match(post, /INSERT INTO invoices \([^)]*\borgId\b/);
 });
