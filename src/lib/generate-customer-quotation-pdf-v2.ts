@@ -119,8 +119,7 @@ function sortHeights(list: string[]): string[] {
 }
 
 /**
- * The sofa seat-height columns for one PDF: the Maintenance Sizes list read NOW
- * (callers load that cache first, see the Export handlers in customers.tsx).
+ * The sofa seat-height columns for one PDF: the Maintenance Sizes list read NOW.
  *
  * A price stored at a size that is no longer in that list is left out: SO and
  * CO writes reject such a sizeLabel (sofa-size-validation.ts), so no screen can

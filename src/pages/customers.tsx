@@ -689,8 +689,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
           "[Quotation] org-letterhead fetch failed — using fallback.",
         );
       }
-      // PDF size columns read the Maintenance Sizes cache; load it first (BUG-826).
-      await fetchVariantsConfig();
+      if (!(await fetchVariantsConfig())) throw new Error("Maintenance Sizes did not load (BUG-826)");
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
@@ -812,8 +811,7 @@ function CustomerProductsPanel({ customerId, customerName, customer }: { custome
       } catch {
         /* fallback letterhead */
       }
-      // PDF size columns read the Maintenance Sizes cache; load it first (BUG-826).
-      await fetchVariantsConfig();
+      if (!(await fetchVariantsConfig())) throw new Error("Maintenance Sizes did not load (BUG-826)");
       const { default: generateCustomerQuotationPdfV2 } = await import(
         "@/lib/generate-customer-quotation-pdf-v2"
       );
