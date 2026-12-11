@@ -679,11 +679,12 @@ async function orderInvoiceItemsLikeDo(
     .map((x) => x.it);
 }
 
-async function fetchInvoiceWithChildren(db: D1Database, id: string) {
+// The header read carries the org; the child reads key off it and are dropped when it misses.
+async function fetchInvoiceWithChildren(db: D1Database, id: string, orgId: string) {
   const [inv, itemsRes, paymentsRes] = await Promise.all([
     db
-      .prepare("SELECT * FROM invoices WHERE id = ?")
-      .bind(id)
+      .prepare("SELECT * FROM invoices WHERE id = ? AND orgId = ?")
+      .bind(id, orgId)
       .first<InvoiceRow>(),
     db
       .prepare("SELECT * FROM invoice_items WHERE invoiceId = ?")
@@ -2002,8 +2003,8 @@ app.post("/", async (c) => {
            customerId, customerName, customerState, customerAddress,
            attention, customerPhone, customerPOId, hubId, hubName,
            subtotalSen, taxSen, totalSen, status, invoiceDate, dueDate, paidAmount,
-           paymentDate, paymentMethod, notes, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           paymentDate, paymentMethod, notes, created_at, updated_at, orgId
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
         invoiceNo,
@@ -2032,6 +2033,7 @@ app.post("/", async (c) => {
         body.notes ?? "",
         now,
         now,
+        getOrgId(c),
       ),
       ...items.map((item) =>
         c.var.DB.prepare(
@@ -2147,7 +2149,7 @@ app.post("/", async (c) => {
     // invoice row is now committed, so queueDoCustomerNotice resolves it.
     fireCustomerNoticeBestEffort(c, doRow.id, "DELIVERED");
 
-    const created = await fetchInvoiceWithChildren(c.var.DB, id);
+    const created = await fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c));
     if (!created) {
       return c.json(
         { success: false, error: "Failed to create invoice" },
@@ -2188,7 +2190,7 @@ app.get("/:id/print-extras", async (c) => {
   const denied = await requirePermission(c, "invoices", "read");
   if (denied) return denied;
   const id = c.req.param("id");
-  const extras = await computeInvoicePrintExtras(c.var.DB, id);
+  const extras = await computeInvoicePrintExtras(c.var.DB, id, getOrgId(c));
   if (!extras) {
     return c.json({ success: false, error: "Invoice not found" }, 404);
   }
@@ -2214,7 +2216,7 @@ app.get("/:id", async (c) => {
   await ensureInvoiceNoteIndexes(c.var.DB);
   await ensureCnAllocations(c.var.DB);
   const [inv, lockReason, cnRes, dnRes] = await Promise.all([
-    fetchInvoiceWithChildren(c.var.DB, id),
+    fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c)),
     // Lock status (payment recorded / status=PAID?) — surfaced to the
     // detail page so it can render a "credit note required" banner.
     checkInvoiceLocked(c.var.DB, id),
@@ -2514,9 +2516,9 @@ app.put("/:id", async (c) => {
   const id = c.req.param("id");
   try {
     const existing = await c.var.DB.prepare(
-      "SELECT * FROM invoices WHERE id = ?",
+      "SELECT * FROM invoices WHERE id = ? AND orgId = ?",
     )
-      .bind(id)
+      .bind(id, getOrgId(c))
       .first<InvoiceRow>();
     if (!existing) {
       return c.json({ success: false, error: "Invoice not found" }, 404);
@@ -3352,7 +3354,7 @@ app.put("/:id", async (c) => {
       recordAuditCreatedMetric(c, { resource: "invoices", action: "void" });
     }
 
-    const updated = await fetchInvoiceWithChildren(c.var.DB, id);
+    const updated = await fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c));
 
     return c.json({ success: true, data: updated });
   } catch (err) {
@@ -3382,9 +3384,9 @@ app.delete("/:id", async (c) => {
   // also hand its source DO back for re-invoicing, so we need to know what it
   // was billing. See buildInvoiceDeathReleaseStatements below.
   const existing = await c.var.DB.prepare(
-    "SELECT id, invoiceNo, status, customerId, totalSen, paidAmount, deliveryOrderId, salesOrderId FROM invoices WHERE id = ?",
+    "SELECT id, invoiceNo, status, customerId, totalSen, paidAmount, deliveryOrderId, salesOrderId FROM invoices WHERE id = ? AND orgId = ?",
   )
-    .bind(id)
+    .bind(id, getOrgId(c))
     .first<{
       id: string;
       invoiceNo: string | null;
