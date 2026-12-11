@@ -53,11 +53,11 @@ test("pl-statement swaps only the purchase map on basis=received and lists the m
   assert.match(acct, /purchaseBasis,\n\s+receiptShifts,/);
 });
 
-test("PUT /:id/received-date is permission-gated, org-scoped and audited", () => {
+test("PUT /:id/received-date is finance-gated, org-scoped and audited", () => {
   const i = pis.indexOf('app.put("/:id/received-date"');
   assert.ok(i > 0);
-  const body = pis.slice(i, i + 2200);
-  assert.match(body, /requirePermission\(c, "purchase-invoices", "update"\)/);
+  const body = pis.slice(i, i + 2400);
+  assert.match(body, /const denied = requireFinance\(c\);/);
   assert.match(body, /WHERE id = \? AND orgId = \?/);
   assert.match(body, /action: "set-received-date"/);
   assert.match(body, /updated_at = \?/); // refreshes the stored P&L copy
