@@ -66,6 +66,7 @@ test("Finance Dashboard: the desktop read; both screens in the menu; the rail's 
   assert.match(route, /\n  dashboard: \(\) => <FinanceTabsScreen initial="dash" \/>,/);
   assert.match(route, /\n  cash: \(\) => <CashScreen \/>,/);
   const rail = read("src/pages/m/components/LeftRail.tsx");
-  assert.match(rail, /\{ kind: "item", key: "finance", label: "Finance", icon: Landmark, path: "\/m\/finance", navGateAny: FINANCE_NAV_GATES \}/);
-  assert.match(rail, /if \(e\.kind === "item" && e\.navGateAny && !e\.navGateAny\.some\(isNavAllowed\)\) return null;/);
+  // The rail lists the phone drawer's own groups through the same gates (P13), so the Finance row and its navGateAny come from nav.ts.
+  assert.match(rail, /visibleModuleGroups\(isNavAllowed\)/);
+  assert.match(read("src/pages/m/nav.ts"), /\{ label: "Finance", icon: Landmark, path: "\/m\/finance", navGateAny: FINANCE_NAV_GATES \}/);
 });

@@ -160,7 +160,7 @@ test("older payments: the route id round-trips to the right record type, and rej
   assert.equal(parseOlderRouteId("c0ffee-voucher-id"), null, "a voucher id is not an older payment");
   assert.equal(parseOlderRouteId("pay:XX:1"), null);
   const route = read(dir + "FinanceRoute.tsx");
-  assert.match(route, /id\.startsWith\("pay:"\) \? <Suspense fallback=\{<VoucherLoading \/>\}><OlderPaymentDetailScreen id=\{id\} \/><\/Suspense> : <Suspense fallback=\{<VoucherLoading \/>\}><VoucherDetailScreen id=\{id\} \/><\/Suspense>/);
+  assert.match(route, /id\.startsWith\("pay:"\) \? <Suspense fallback=\{<VoucherLoading onBack=\{back\} \/>\}><OlderPaymentDetailScreen id=\{id\} \/><\/Suspense> : <Suspense fallback=\{<VoucherLoading onBack=\{back\} \/>\}><VoucherDetailScreen id=\{id\} \/><\/Suspense>/);
   assert.match(route, /lazy\(\(\) => import\("\.\/OlderPayments"\)/, "loaded on demand, not in the Finance chunk");
 });
 

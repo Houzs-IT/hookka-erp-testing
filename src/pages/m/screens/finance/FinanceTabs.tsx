@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useBack } from "../../lib/use-back";
 import { CalendarDays, ChevronLeft, ChevronRight, LayoutGrid } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
 import { financeTabsFor } from "../../finance-menu";
@@ -89,7 +90,7 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
   const tabs = [...(can.dash ? [{ k: "dash" as Tab, l: "Dashboard" }] : []), ...(can.ov ? [{ k: "ov" as Tab, l: "Overview" }] : [])];
 
   const arrow = (dir: "prev" | "next", fn: (() => void) | undefined) => (
-    <button type="button" aria-label={dir === "prev" ? "Previous period" : "Next period"} disabled={!fn} onClick={fn}
+    <button type="button" className="m-hit" aria-label={dir === "prev" ? "Previous period" : "Next period"} disabled={!fn} onClick={fn}
       style={{ width: 32, height: 38, border: "none", background: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", cursor: fn ? "pointer" : "default", color: fn ? F.ink : F.chev }}>
       {dir === "prev" ? <ChevronLeft size={18} strokeWidth={2} aria-hidden="true" /> : <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />}
     </button>
@@ -133,9 +134,9 @@ export function FinanceTabs({ initial = "dash", home = false }: { initial?: Tab;
 
 /** /m/finance/dashboard and /m/finance/overview: the tabs under a screen header. */
 export function FinanceTabsScreen({ initial }: { initial: Tab }) {
-  const navigate = useNavigate();
+  const back = useBack("/m/finance");
   return (
-    <FinScreen title="Finance Dashboard" onBack={() => navigate("/m/finance")}>
+    <FinScreen title="Finance Dashboard" onBack={back}>
       <FinanceTabs initial={initial} />
     </FinScreen>
   );

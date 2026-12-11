@@ -117,7 +117,7 @@ test("drawer: 318px, slides from left, pinned profile + search + footer, accessi
 });
 
 test("hamburger is flat, labelled and phone-only", () => {
-  assert.match(menuButton, /aria-label="Open menu"/);
+  assert.match(menuButton, /"Open menu"/);
   assert.match(menuButton, /background: "none"/);
   assert.match(menuButton, /border: "none"/);
   assert.match(menuButton, /mode !== "phone" \|\| !drawer\) return null/);

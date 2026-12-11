@@ -12,27 +12,15 @@
 //
 // ADDITIVE: imported only by MobileLayout when the fold media query matches.
 // ===========================================================================
-import { DASHBOARD_NAV_HREF } from "../screens/dashboard/dashboard-m-lib";
 import { type LucideIcon } from "lucide-react";
 import {
-  LayoutDashboard,
+  Bell,
   Home,
-  ShoppingCart,
-  Truck,
-  Wallet,
-  Wrench,
-  Factory,
-  Warehouse,
-  ShoppingBag,
-  HardHat,
-  Megaphone,
-  Mail,
   LogOut,
   Moon,
   Sun,
   PanelLeftClose,
   PanelLeftOpen,
-  Landmark,
   Monitor,
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -41,40 +29,36 @@ import { useMobileThemeMode } from "../lib/theme-mode";
 import { getCurrentUser, clearAuth } from "@/lib/auth";
 import { setPreferDesktop } from "@/lib/prefer-desktop";
 import { usePermissions } from "@/lib/use-permission";
-import { FINANCE_NAV_GATES } from "../finance-menu";
-import { MOBILE_NAV_GATE } from "../nav";
+import { visibleModuleGroups, withMenuBadges, withRoleGates, type ModuleGroup } from "../nav";
+import { useMenuBadges } from "../lib/use-menu-badges";
+import { unreadBadgeText, useUnreadNotificationCount } from "../lib/use-unread-count";
 
 type RailEntry =
   | { kind: "section"; label: string }
-  // navGate: desktop href whose server nav gate also hides this row (as in nav.ts).
-  | { kind: "item"; key: string; label: string; icon: LucideIcon; path: string; navGate?: string; navGateAny?: string[] };
+  | { kind: "item"; key: string; label: string; icon: LucideIcon; path: string; badge?: string | number };
 
-// dc12 Fold railDefs — same order + section labels.
-const ENTRIES: RailEntry[] = [
-  { kind: "section", label: "Workspace" },
-  // The merged dashboard is THE Dashboard since 2026-10-17 (owner 2026-10-24:
-  // "为什么还是 prototype"); the /m start page is Home.
-  { kind: "item", key: "dashboard-prototype", label: "Dashboard", icon: LayoutDashboard, path: "/m/dashboard", navGate: DASHBOARD_NAV_HREF },
-  { kind: "item", key: "home", label: "Home", icon: Home, path: "/m" },
-  { kind: "section", label: "Sales & Customers" },
-  { kind: "item", key: "sales", label: "Sales Orders", icon: ShoppingCart, path: "/m/sales", navGate: MOBILE_NAV_GATE["sales"] },
-  { kind: "item", key: "delivery", label: "Delivery Orders", icon: Truck, path: "/m/delivery", navGate: MOBILE_NAV_GATE["delivery"] },
-  { kind: "item", key: "invoices", label: "Receivables", icon: Wallet, path: "/m/invoices", navGate: MOBILE_NAV_GATE["invoices"] },
-  { kind: "item", key: "servicecases", label: "Service Cases", icon: Wrench, path: "/m/servicecases", navGate: MOBILE_NAV_GATE["servicecases"] },
-  { kind: "section", label: "Operations" },
-  { kind: "item", key: "production", label: "Production", icon: Factory, path: "/m/production", navGate: MOBILE_NAV_GATE["production"] },
-  { kind: "item", key: "warehouse", label: "Warehouse", icon: Warehouse, path: "/m/warehouse", navGate: MOBILE_NAV_GATE["warehouse"] },
-  { kind: "item", key: "procurement", label: "Procurement", icon: ShoppingBag, path: "/m/procurement", navGate: MOBILE_NAV_GATE["procurement"] },
-  { kind: "section", label: "People & Comms" },
-  { kind: "item", key: "employees", label: "Employees", icon: HardHat, path: "/m/employees", navGate: MOBILE_NAV_GATE["employees"] },
-  { kind: "item", key: "finance", label: "Finance", icon: Landmark, path: "/m/finance", navGateAny: FINANCE_NAV_GATES },
-  { kind: "item", key: "announcements", label: "Announcements", icon: Megaphone, path: "/m/announcements", navGate: MOBILE_NAV_GATE["announcements"] },
-  { kind: "item", key: "mailcenter", label: "Mail Center", icon: Mail, path: "/m/mail-center", navGate: MOBILE_NAV_GATE["mail-center"] },
-];
+const NOTIFICATIONS_PATH = "/m/updates";
+
+// The rail lists the SAME modules as the phone drawer (the phone menu is the reference): everything below the pinned
+// Workspace rows comes from MORE_GROUPS through the same gates and badges (see NavDrawer), so a module added to the phone
+// menu appears here too and the two can never drift apart again. Home stays pinned because the phone has it as a tab;
+// Notifications because tablets have no hamburger (P13-7).
+function buildEntries(groups: ModuleGroup[]): RailEntry[] {
+  const out: RailEntry[] = [
+    { kind: "section", label: "Workspace" },
+    { kind: "item", key: "home", label: "Home", icon: Home, path: "/m" },
+    { kind: "item", key: NOTIFICATIONS_PATH, label: "Notifications", icon: Bell, path: NOTIFICATIONS_PATH },
+  ];
+  for (const g of groups) {
+    out.push({ kind: "section", label: g.title });
+    for (const it of g.items) out.push({ kind: "item", key: it.path, label: it.label, icon: it.icon, path: it.path, badge: it.badge });
+  }
+  return out;
+}
 
 function isActive(itemPath: string, pathname: string): boolean {
   if (itemPath === "/m") return pathname === "/m" || pathname === "/m/";
-  return pathname.startsWith(itemPath);
+  return pathname === itemPath || pathname.startsWith(`${itemPath}/`);
 }
 
 export function LeftRail({
@@ -86,7 +70,10 @@ export function LeftRail({
 }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { isNavAllowed } = usePermissions();
+  const { isNavAllowed, role: serverRole } = usePermissions();
+  const unread = useUnreadNotificationCount();
+  const badges = useMenuBadges();
+  const entries = buildEntries(withMenuBadges(withRoleGates(visibleModuleGroups(isNavAllowed), serverRole), badges));
   const user = getCurrentUser();
   const initials = (user?.displayName || "U")
     .split(" ")
@@ -205,9 +192,7 @@ export function LeftRail({
           minHeight: 0,
         }}
       >
-        {ENTRIES.map((e, i) => {
-          if (e.kind === "item" && e.navGate && !isNavAllowed(e.navGate)) return null;
-          if (e.kind === "item" && e.navGateAny && !e.navGateAny.some(isNavAllowed)) return null;
+        {entries.map((e, i) => {
           if (e.kind === "section") {
             if (compact) {
               return <div key={`sec-${i}`} aria-hidden style={{ height: i === 0 ? 4 : 10 }} />;
@@ -230,13 +215,15 @@ export function LeftRail({
           }
           const act = isActive(e.path, pathname);
           const Icon = e.icon;
+          const badgeText = e.key === NOTIFICATIONS_PATH ? (unread > 0 ? unreadBadgeText(unread) : "") : e.badge ? String(e.badge) : "";
           return (
             <button
               key={e.key}
               onClick={() => navigate(e.path)}
-              aria-label={e.label}
+              aria-label={badgeText ? `${e.label}, ${badgeText} unread` : e.label}
               title={compact ? e.label : undefined}
               style={{
+                position: "relative",
                 display: "flex",
                 alignItems: "center",
                 gap: compact ? 0 : 11,
@@ -268,6 +255,18 @@ export function LeftRail({
               >
                 {e.label}
               </span>}
+              {badgeText ? (
+                <span
+                  aria-hidden="true"
+                  style={
+                    compact
+                      ? { position: "absolute", top: 4, left: "calc(50% + 3px)", minWidth: 16, height: 16, boxSizing: "border-box", padding: "0 4px", borderRadius: 999, background: M.sevCritical, color: "#fff", fontSize: 9.5, fontWeight: 700, lineHeight: "16px", textAlign: "center", boxShadow: `0 0 0 2px ${act ? M.taupe : M.paper}` }
+                      : { marginLeft: "auto", minWidth: 20, height: 20, boxSizing: "border-box", padding: "0 6px", borderRadius: 999, background: M.sevCritical, color: "#fff", fontSize: 11, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", fontVariantNumeric: "tabular-nums" }
+                  }
+                >
+                  {badgeText}
+                </span>
+              ) : null}
             </button>
           );
         })}

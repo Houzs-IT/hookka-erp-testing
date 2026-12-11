@@ -93,7 +93,7 @@ export function RoomForm({ initial, locations, futureBookings, saving, error, on
             <div style={{ marginBottom: 6, ...LABEL }}>Colour in the calendar</div>
             <div role="radiogroup" aria-label="Colour" style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               {ROOM_COLORS.map((c) => (
-                <button key={c} type="button" role="radio" aria-checked={x.color === c} aria-label={`Colour ${c}`} onClick={() => setX({ ...x, color: c })}
+                <button key={c} type="button" className="m-hit" role="radio" aria-checked={x.color === c} aria-label={`Colour ${c}`} onClick={() => setX({ ...x, color: c })}
                   style={{ ...BTN, width: 36, height: 36, borderRadius: "50%", background: c, boxShadow: x.color === c ? `0 0 0 3px var(--c-paper), 0 0 0 5px ${c}` : "none", display: "flex", alignItems: "center", justifyContent: "center", color: "#FFFFFF" }}>
                   {x.color === c ? <Check size={16} strokeWidth={3} /> : null}
                 </button>
@@ -104,9 +104,9 @@ export function RoomForm({ initial, locations, futureBookings, saving, error, on
             {rules.map(([l, list, key], i) => (
               <div key={key} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px", borderTop: rowTop(i) }}>
                 <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600 }}>{l}</span>
-                <button type="button" aria-label={`Less: ${l.toLowerCase()}`} onClick={() => setX({ ...x, [key]: stepOption(list, x[key], -1) })} style={{ ...BTN, width: 34, height: 34, borderRadius: "50%", background: C.paper, boxShadow: SH.ring, color: C.gold, display: "flex", alignItems: "center", justifyContent: "center" }}><Minus size={14} strokeWidth={2.4} /></button>
+                <button type="button" className="m-hit" aria-label={`Less: ${l.toLowerCase()}`} onClick={() => setX({ ...x, [key]: stepOption(list, x[key], -1) })} style={{ ...BTN, width: 34, height: 34, borderRadius: "50%", background: C.paper, boxShadow: SH.ring, color: C.gold, display: "flex", alignItems: "center", justifyContent: "center" }}><Minus size={14} strokeWidth={2.4} /></button>
                 <span style={{ minWidth: 72, textAlign: "center", fontSize: 13.5, fontWeight: 800, ...NUM }}>{optionLabel(list, x[key])}</span>
-                <button type="button" aria-label={`More: ${l.toLowerCase()}`} onClick={() => setX({ ...x, [key]: stepOption(list, x[key], 1) })} style={{ ...BTN, width: 34, height: 34, borderRadius: "50%", background: C.paper, boxShadow: SH.ring, color: C.gold, display: "flex", alignItems: "center", justifyContent: "center" }}><Plus size={14} strokeWidth={2.4} /></button>
+                <button type="button" className="m-hit" aria-label={`More: ${l.toLowerCase()}`} onClick={() => setX({ ...x, [key]: stepOption(list, x[key], 1) })} style={{ ...BTN, width: 34, height: 34, borderRadius: "50%", background: C.paper, boxShadow: SH.ring, color: C.gold, display: "flex", alignItems: "center", justifyContent: "center" }}><Plus size={14} strokeWidth={2.4} /></button>
               </div>
             ))}
           </div>

@@ -94,7 +94,7 @@ test("swipe back: from the left edge, past 30% of the width, in the iPhone home-
   assert.match(shell, /if \(e\.clientX - box\.left > SWIPE_EDGE_PX\) return;/);
   assert.match(shell, /transition: dragging \? "none" : "transform \.22s cubic-bezier\(\.2,\.8,\.2,1\)"/);
   assert.match(read(dir + "FinanceRoute.tsx"), /return <SwipeBack onBack=\{back\}>\{render\(back\)\}<\/SwipeBack>;/);
-  assert.match(read(dir + "FinanceRoute.tsx"), /const back = \(\) => navigate\(toMenu\);/);
+  assert.match(read(dir + "FinanceRoute.tsx"), /const back = useBack\(toMenu\);/);
 });
 
 test("a percentage chart's point carries its figure on the phone (owner 2026-10-20)", () => {

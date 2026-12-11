@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 import { lazy, Suspense, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useBack } from "../../lib/use-back";
 import { Lock } from "lucide-react";
 import { usePermissions } from "@/lib/use-permission";
 import { allowedFinanceMenu, financeRowFor, type FinanceScreen } from "../../finance-menu";
@@ -41,12 +42,12 @@ const SCREENS: Partial<Record<FinanceScreen, (back: () => void) => ReactNode>> =
   bs: () => <BalanceSheetScreen />,
   debtors: (back) => <AgingScreen side="debtor" onBack={back} />,
   creditors: (back) => <AgingScreen side="creditor" onBack={back} />,
-  vouchers: () => <Suspense fallback={<VoucherLoading />}><VoucherListScreen /></Suspense>,
+  vouchers: (back) => <Suspense fallback={<VoucherLoading onBack={back} />}><VoucherListScreen /></Suspense>,
 };
 
-function VoucherLoading() {
+function VoucherLoading({ onBack }: { onBack: () => void }) {
   return (
-    <FinScreen title="Payment Vouchers" onBack={() => undefined}>
+    <FinScreen title="Payment Vouchers" onBack={onBack}>
       <FinSkel n={3} h={108} />
     </FinScreen>
   );
@@ -65,12 +66,14 @@ export default function FinanceRoute() {
   const { screen, id } = useParams();
   const navigate = useNavigate();
   const { isNavAllowed } = usePermissions();
-  const back = () => navigate(toMenu);
+  // One Back rule for every Finance screen (P13-9): real history Back when there is an earlier phone page, else the menu.
+  const back = useBack(toMenu);
+  const menuBack = useBack("/m/more");
 
   if (screen) {
     const row = financeRowFor(screen, isNavAllowed);
     if (!row) return <FinanceNoAccessScreen title="Finance" onBack={back} />;
-    if (row.screen === "vouchers" && id) return id.startsWith("pay:") ? <Suspense fallback={<VoucherLoading />}><OlderPaymentDetailScreen id={id} /></Suspense> : <Suspense fallback={<VoucherLoading />}><VoucherDetailScreen id={id} /></Suspense>;
+    if (row.screen === "vouchers" && id) return id.startsWith("pay:") ? <Suspense fallback={<VoucherLoading onBack={back} />}><OlderPaymentDetailScreen id={id} /></Suspense> : <Suspense fallback={<VoucherLoading onBack={back} />}><VoucherDetailScreen id={id} /></Suspense>;
     // The old Overview link opens the merged screen on its Overview tab.
     const render = screen === "overview" ? () => <FinanceTabsScreen initial="ov" /> : SCREENS[row.screen];
     if (!render) return <FinanceNoAccessScreen title={row.label} note="Not on the phone yet — open it on the desktop." onBack={back} />;
@@ -82,7 +85,7 @@ export default function FinanceRoute() {
     .map((s) => ({ ...s, rows: s.rows.filter((r) => !!SCREENS[r.screen]) }))
     .filter((s) => s.rows.length > 0);
   return (
-    <FinScreen title="Finance" menu onBack={() => navigate("/m/more")}>
+    <FinScreen title="Finance" menu onBack={menuBack}>
       {menu.length === 0 ? (
         <FinState icon={Lock} bg={F.track} c={F.muted} t="No finance pages for your role" s="Ask an admin if you need access to Finance." />
       ) : (

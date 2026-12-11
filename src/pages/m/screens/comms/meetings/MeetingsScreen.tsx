@@ -443,7 +443,7 @@ export default function MeetingsScreen() {
               <Search size={18} strokeWidth={1.75} color="var(--c-faint)" aria-hidden />
               <input autoFocus className="c-input" type="text" inputMode="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Meetings, people, rooms" aria-label="Search meetings, people and rooms"
                 style={{ flex: 1, minWidth: 0, height: "100%", border: "none", outline: "none", background: "transparent", fontSize: 16, fontFamily: "inherit", color: C.ink, padding: 0 }} />
-              <button type="button" aria-label="Close search" onClick={() => { setSearchOn(false); setQ(""); }} style={{ ...BTN, width: 36, height: 36, flex: "none", background: "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <button type="button" className="m-hit" aria-label="Close search" onClick={() => { setSearchOn(false); setQ(""); }} style={{ ...BTN, width: 36, height: 36, flex: "none", background: "transparent", display: "flex", alignItems: "center", justifyContent: "center" }}>
                 <span style={{ width: 22, height: 22, borderRadius: "50%", background: C.track, display: "flex", alignItems: "center", justifyContent: "center" }}><X size={13} strokeWidth={2.4} color="var(--c-muted)" /></span>
               </button>
             </label>
