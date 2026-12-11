@@ -124,8 +124,10 @@ app.post("/extract", async (c) => {
 // form turns the rows into a draft journal for review (src/lib/petty-cash-jv.ts).
 // An Excel sheet never comes here — the browser reads it directly.
 // ---------------------------------------------------------------------------
-// A dense table of small figures: the larger model, one call, no learning loop.
-const LISTING_MODEL = "claude-sonnet-5-5";
+// A dense table of small figures: the larger model the customer-PO scan already
+// runs on (claude-sonnet-5-5 was refused upstream on prod, 2026-12-11), one
+// call, no learning loop.
+const LISTING_MODEL = "claude-sonnet-4-6";
 const LISTING_TIMEOUT_MS = 150_000;
 const LISTING_PROMPT = `You read a PETTY CASH BOOK of a furniture factory in Malaysia: a table, one row per cash payment, with columns Date, payee (often an unlabelled column, e.g. LALAMOVE, DJ HARDWARE, MR DIY), Name (what was bought), In, Out, Balance. Out is often printed with a minus sign. The first row may hold only the opening balance.
 
@@ -158,6 +160,8 @@ app.post("/petty-cash-listing", async (c) => {
   if (!media) return c.json({ success: false, error: "Only PDF or image files are read here — an Excel sheet is read in the browser." }, 400);
   const apiKey = c.env.ANTHROPIC_API_KEY;
   if (!apiKey) return c.json({ success: false, error: MISSING_ANTHROPIC_KEY_ERROR }, 500);
+  // Upstream failures answer 422, not 502: Cloudflare swaps a 502 for its own
+  // HTML page, and the user would see "Scan failed" with no reason.
   let text = "";
   try {
     const resp = await claudeFetch({
@@ -172,17 +176,17 @@ app.post("/petty-cash-listing", async (c) => {
       }),
     }, "scan_petty_cash");
     const body = await resp.text();
-    if (!resp.ok) return c.json({ success: false, error: `Anthropic ${resp.status}: ${body.slice(0, 300)}` }, 502);
+    if (!resp.ok) return c.json({ success: false, error: `Anthropic ${resp.status}: ${body.slice(0, 300)}` }, 422);
     const parsed = JSON.parse(body) as { content?: { type: string; text?: string }[] };
     text = parsed.content?.find((b) => b.type === "text")?.text ?? "";
   } catch (e) {
-    return c.json({ success: false, error: `Scan failed: ${(e as Error).message}` }, 502);
+    return c.json({ success: false, error: `Scan failed: ${(e as Error).message}` }, 422);
   }
   let raw: unknown;
   try {
     raw = JSON.parse(stripJsonFences(text));
   } catch {
-    return c.json({ success: false, error: "The scan did not come back as a table — try a sharper photo or the Excel file." }, 502);
+    return c.json({ success: false, error: "The scan did not come back as a table — try a sharper photo or the Excel file." }, 422);
   }
   const listing = listingFromOcr(raw);
   if (!listing.rows.length) return c.json({ success: false, error: "No petty cash rows were found in the file." }, 422);
