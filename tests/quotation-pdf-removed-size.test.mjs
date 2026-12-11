@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
 
 register("./tests/_alias-loader.mjs", pathToFileURL("./"));
 register("./tests/_asset-loader.mjs", pathToFileURL("./"));
@@ -46,4 +47,12 @@ test("a size removed from Maintenance Sizes is not printed, though old prices fo
   assert.match(t, /560\.00/);
   assert.doesNotMatch(t, /43"/);
   assert.doesNotMatch(t, /841\.00/);
+});
+
+test("every quotation export stops when Maintenance Sizes did not load (BUG-CLASSES C15 row 9)", () => {
+  const src = readFileSync("src/pages/customers.tsx", "utf8");
+  const builds = (src.match(/await import\(\s*"@\/lib\/generate-customer-quotation-pdf-v2"\s*\)/g) ?? []).length;
+  const guarded = src.match(/if \(!\(await fetchVariantsConfig\(\)\)\) throw /g) ?? [];
+  assert.ok(builds > 0, "no quotation export found in customers.tsx");
+  assert.equal(guarded.length, builds, "an Export handler builds the PDF without checking that Sizes loaded");
 });
