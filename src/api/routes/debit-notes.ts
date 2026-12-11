@@ -21,8 +21,11 @@ import {
   buildDebitNoteLedgerLegs,
   buildNoteUnpostStatements,
   invoiceAfterNoteReversal,
+  isNoteStatusMoved,
   noteLedgerSourceType,
+  noteStatusGuard,
 } from "../lib/note-ledger";
+import { actorName } from "../lib/actor-name";
 import {
   DEBIT_NOTE_REASONS,
   noteDeleteStatement,
@@ -319,9 +322,12 @@ app.put("/:id", async (c) => {
     let status = existing.status;
     let approvedBy = existing.approvedBy;
     if (body.status) {
+      if (!["DRAFT", "APPROVED", "POSTED"].includes(body.status)) {
+        return c.json({ success: false, error: "Status must be DRAFT, APPROVED or POSTED." }, 400);
+      }
       status = body.status;
       if (body.status === "APPROVED" || body.status === "POSTED") {
-        approvedBy = body.approvedBy || "Admin";
+        approvedBy = await actorName(c);
       }
     }
 
@@ -344,6 +350,7 @@ app.put("/:id", async (c) => {
       existing.status !== "POSTED" && status === "POSTED";
 
     const statements: D1PreparedStatement[] = [
+      noteStatusGuard(c.var.DB, "debit_note", id, existing.status),
       c.var.DB.prepare(
         "UPDATE debit_notes SET status = ?, approvedBy = ? WHERE id = ?",
       ).bind(status, approvedBy, id),
@@ -459,7 +466,17 @@ app.put("/:id", async (c) => {
       }
     }
 
-    await c.var.DB.batch(statements);
+    try {
+      await c.var.DB.batch(statements);
+    } catch (e) {
+      if (isNoteStatusMoved(e)) {
+        return c.json(
+          { success: false, error: `Debit note ${existing.noteNumber} was just changed by someone else. Reload it and try again.` },
+          409,
+        );
+      }
+      throw e;
+    }
 
     const updated = await c.var.DB.prepare(
       "SELECT * FROM debit_notes WHERE id = ?",
@@ -511,6 +528,7 @@ app.post("/:id/unpost", async (c) => {
   }
   const amount = Number(existing.totalAmount) || 0;
   const statements: D1PreparedStatement[] = [
+    noteStatusGuard(c.var.DB, "debit_note", id, existing.status),
     c.var.DB.prepare(
       "UPDATE debit_notes SET status = 'DRAFT', approvedBy = NULL WHERE id = ?",
     ).bind(id),
@@ -581,7 +599,17 @@ app.post("/:id/unpost", async (c) => {
     }
   }
 
-  await c.var.DB.batch(statements);
+  try {
+    await c.var.DB.batch(statements);
+  } catch (e) {
+    if (isNoteStatusMoved(e)) {
+      return c.json(
+        { success: false, error: `Debit note ${existing.noteNumber} was just changed by someone else. Reload it and try again.` },
+        409,
+      );
+    }
+    throw e;
+  }
 
   const updated = await c.var.DB.prepare(
     "SELECT * FROM debit_notes WHERE id = ?",
