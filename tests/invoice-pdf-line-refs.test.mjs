@@ -89,3 +89,16 @@ test("a consignment-note invoice prints each line's consignment order, every one
   ]);
   assert.deepEqual(c.orderRefs, ["PO: -", "SO: -", "REF: -", "CO SO: -"]);
 });
+
+test("a failed consignment-note lookup still prints the invoice, with blank refs", async () => {
+  const db = stubDb({
+    invoices: [{ id: "INV1", salesOrderId: null, deliveryOrderId: null, paidAmount: 0 }],
+    invoice_items: [{ id: "a", productCode: "5539-CNR", fabricCode: "", sizeLabel: "", unitPriceSen: 81400, priceEdited: 0 }],
+  });
+  const prepare = db.prepare;
+  db.prepare = (sql) => sql.includes("FROM consignment_items")
+    ? { bind: () => ({ all: async () => { throw new Error("relation missing"); } }) }
+    : prepare(sql);
+  const extras = await computeInvoicePrintExtras(db, "INV1");
+  assert.equal(extras.items.a, undefined);
+});

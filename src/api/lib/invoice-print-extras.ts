@@ -374,6 +374,7 @@ export async function computeInvoicePrintExtras(
     // the link lives on consignment_notes.convertedInvoiceId. Its lines carry
     // no CN-item id, so refs key by product code, and a code taken from
     // several consignment orders lists every one of them.
+    // Best-effort, like the invoice GET's CN lookup: a failed read prints blank refs.
     const cnRes = await db
       .prepare(
         `SELECT ci.productCode,
@@ -391,7 +392,11 @@ export async function computeInvoicePrintExtras(
         companyCOId?: string | null; company_co_id?: string | null;
         customerCOId?: string | null; customer_co_id?: string | null;
         reference?: string | null;
-      }>();
+      }>()
+      .catch((err: unknown) => {
+        console.error("[invoice-print-extras] source CN lookup failed:", err instanceof Error ? err.message : String(err));
+        return { results: [] };
+      });
     const byCode = new Map<string, { po: Set<string>; ref: Set<string>; co: Set<string> }>();
     const add = (set: Set<string>, v: string | null) => { if (v && v.trim()) set.add(v.trim()); };
     for (const r of cnRes.results ?? []) {
