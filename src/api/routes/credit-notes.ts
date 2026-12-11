@@ -21,8 +21,11 @@ import {
   buildCreditNoteLedgerLegs,
   buildNoteUnpostStatements,
   invoiceAfterNoteReversal,
+  isNoteStatusMoved,
   noteLedgerSourceType,
+  noteStatusGuard,
 } from "../lib/note-ledger";
+import { actorName } from "../lib/actor-name";
 import { ensureDeliveryReturnTables } from "../lib/delivery-return-create";
 import {
   CREDIT_NOTE_REASONS,
@@ -474,10 +477,8 @@ app.post("/", idempotent(), async (c) => {
       ["DRAFT", "APPROVED", "POSTED"].includes(body.status)
         ? (body.status as string)
         : "DRAFT";
-    const approvedBy =
-      isIssuedStatus(requestedStatus) && typeof body.approvedBy === "string"
-        ? body.approvedBy
-        : null;
+    // Who approved is the signed-in user, never a name the request typed.
+    const approvedBy = isIssuedStatus(requestedStatus) ? await actorName(c) : null;
     // Each invoice: issued (when the note is), and its part within what is
     // still uncollected on it — an oversized part would floor the invoice at
     // 0 yet strip the FULL amount off customer A/R (Phase 1, 2026-06).
@@ -660,9 +661,12 @@ app.put("/:id", async (c) => {
     let status = existing.status;
     let approvedBy = existing.approvedBy;
     if (body.status) {
+      if (!["DRAFT", "APPROVED", "POSTED"].includes(body.status)) {
+        return c.json({ success: false, error: "Status must be DRAFT, APPROVED or POSTED." }, 400);
+      }
       status = body.status;
       if (body.status === "APPROVED" || body.status === "POSTED") {
-        approvedBy = body.approvedBy || "Admin";
+        approvedBy = await actorName(c);
       }
     }
 
@@ -695,6 +699,7 @@ app.put("/:id", async (c) => {
       !isIssuedStatus(existing.status) && isIssuedStatus(status);
 
     const statements: D1PreparedStatement[] = [
+      noteStatusGuard(c.var.DB, "credit_note", id, existing.status),
       c.var.DB.prepare(
         "UPDATE credit_notes SET status = ?, approvedBy = ? WHERE id = ?",
       ).bind(status, approvedBy, id),
@@ -783,7 +788,17 @@ app.put("/:id", async (c) => {
       }
     }
 
-    await c.var.DB.batch(statements);
+    try {
+      await c.var.DB.batch(statements);
+    } catch (e) {
+      if (isNoteStatusMoved(e)) {
+        return c.json(
+          { success: false, error: `Credit note ${existing.noteNumber} was just changed by someone else. Reload it and try again.` },
+          409,
+        );
+      }
+      throw e;
+    }
 
     const updated = await c.var.DB.prepare(
       "SELECT * FROM credit_notes WHERE id = ?",
@@ -837,6 +852,7 @@ app.post("/:id/unpost", async (c) => {
   }
   const amount = Number(existing.totalAmount) || 0;
   const statements: D1PreparedStatement[] = [
+    noteStatusGuard(c.var.DB, "credit_note", id, existing.status),
     c.var.DB.prepare(
       "UPDATE credit_notes SET status = 'DRAFT', approvedBy = NULL WHERE id = ?",
     ).bind(id),
@@ -900,7 +916,17 @@ app.post("/:id/unpost", async (c) => {
     );
   }
 
-  await c.var.DB.batch(statements);
+  try {
+    await c.var.DB.batch(statements);
+  } catch (e) {
+    if (isNoteStatusMoved(e)) {
+      return c.json(
+        { success: false, error: `Credit note ${existing.noteNumber} was just changed by someone else. Reload it and try again.` },
+        409,
+      );
+    }
+    throw e;
+  }
 
   const updated = await c.var.DB.prepare(
     "SELECT * FROM credit_notes WHERE id = ?",

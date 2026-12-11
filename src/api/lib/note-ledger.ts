@@ -279,6 +279,32 @@ export async function buildNoteUnpostStatements(
   ];
 }
 
+/** Raised inside a note's status batch when its status moved after the
+ *  request read it (two tabs, a double tap, a retry). */
+export const NOTE_STATUS_MOVED = "NOTE_STATUS_MOVED";
+const NOTE_TABLES = { credit_note: "credit_notes", debit_note: "debit_notes" } as const;
+
+/** Put FIRST in a note's post / Back to Draft batch. It locks the note's row,
+ *  so a second request waits for the first to commit, then fails the whole
+ *  batch (cascade and GL included) when the status is no longer the one read.
+ *  The ELSE names a column so the planner cannot fold the CAST into an error
+ *  that fires on every call (same shape as the consignment return guard). */
+export function noteStatusGuard(db: Db, kind: NoteKind, id: string, readStatus: string | null) {
+  return db
+    .prepare(
+      `SELECT CASE WHEN status IS NOT DISTINCT FROM ? THEN 1
+                   ELSE CAST('${NOTE_STATUS_MOVED} ' || id AS INTEGER) END AS ok
+         FROM ${NOTE_TABLES[kind]} WHERE id = ? FOR UPDATE`,
+    )
+    .bind(readStatus, id);
+}
+
+/** True when a batch failed on {@link noteStatusGuard}. */
+export function isNoteStatusMoved(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return msg.includes(NOTE_STATUS_MOVED);
+}
+
 /** An invoice's totals once a note's amount is put back (Back to Draft): a
  *  credit note's amount returns to the invoice, a debit note's comes off.
  *  Status follows what is now paid against the new total. Pure. The caller
