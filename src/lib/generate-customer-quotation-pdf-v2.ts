@@ -119,11 +119,12 @@ function sortHeights(list: string[]): string[] {
 }
 
 /**
- * The sofa seat-height columns for one PDF: the Maintenance Sizes list read NOW.
+ * The sofa seat-height columns for one PDF: the Maintenance Sizes list read NOW
+ * (callers load that cache first, see the Export handlers in customers.tsx).
  *
  * A price stored at a size that is no longer in that list is left out: SO and
  * CO writes reject such a sizeLabel (sofa-size-validation.ts), so no screen can
- * order it, and printing it put a removed 43" back on quotation 300-2.
+ * order it.
  * With no list, nothing is enforced, so priced heights outside the fallback
  * set are appended (BUG-634).
  */
