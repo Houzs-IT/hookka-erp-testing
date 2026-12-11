@@ -1992,6 +1992,83 @@ app.delete("/journals/:id", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Journal attachments (owner 2026-12-11, petty cash JV: the listing and its
+// receipts stay with the journal). The same file store and the same one
+// upload / one delete path as the payment vouchers (resourceType
+// 'journal_entry', resourceId = the journal's id). Evidence rules follow the
+// journal's life: a voided / reversed / deleted journal takes no new file, and
+// once posted its files are locked (nothing deleted).
+// ---------------------------------------------------------------------------
+const JV_ATTACH_RESOURCE = "journal_entry";
+async function journalForAttach(db: Env["Variables"]["DB"], orgId: string, id: string): Promise<{ id: string; status: string; active: boolean } | null> {
+  const e = await db.prepare(
+    `SELECT journal_entries.id, journal_entries.status, dl.state AS lifecycleState
+       FROM journal_entries
+       LEFT JOIN document_lifecycle dl
+         ON dl.orgId = journal_entries.orgId
+        AND dl.sourceType = 'manual'
+        AND dl.sourceId = journal_entries.id
+      WHERE journal_entries.id = ? AND journal_entries.orgId = ?`,
+  ).bind(id, orgId).first<{ id: string; status: string; lifecycleState?: string | null; lifecyclestate?: string | null }>();
+  if (!e) return null;
+  const state = String((e.lifecycleState ?? e.lifecyclestate) ?? "ACTIVE");
+  return { id: e.id, status: String(e.status), active: state === "ACTIVE" && e.status !== "REVERSED" && e.status !== "VOID" };
+}
+
+app.get("/journals/:id/attachments", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const je = await journalForAttach(c.var.DB, orgId, c.req.param("id"));
+  if (!je) return c.json({ success: false, error: "Journal entry not found" }, 404);
+  const res = await c.var.DB.prepare(
+    "SELECT id, filename, contentType, sizeBytes, uploadedAt, uploadedBy FROM file_assets WHERE orgId = ? AND resourceType = ? AND resourceId = ? ORDER BY uploadedAt ASC",
+  ).bind(orgId, JV_ATTACH_RESOURCE, je.id).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
+  const rows = (res.results ?? []).map((r) => ({
+    id: String(r.id), filename: String(r.filename ?? ""), contentType: String(r.contentType ?? r.content_type ?? ""),
+    sizeBytes: Math.round(Number(r.sizeBytes ?? r.size_bytes) || 0), uploadedAt: String(r.uploadedAt ?? r.uploaded_at ?? ""),
+    uploadedBy: (r.uploadedBy ?? r.uploaded_by ?? null) as string | null,
+  }));
+  return c.json({ success: true, data: { rows, canAdd: je.active, canDelete: je.active && je.status === "DRAFT" } });
+});
+
+app.post("/journals/:id/attachments", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  const je = await journalForAttach(c.var.DB, getOrgId(c), c.req.param("id"));
+  if (!je) return c.json({ success: false, error: "Journal entry not found" }, 404);
+  if (!je.active) return c.json({ success: false, error: "A voided or reversed journal takes no attachments" }, 400);
+  let form: FormData;
+  try { form = await c.req.formData(); } catch { return c.json({ success: false, error: "invalid multipart body" }, 400); }
+  const file = form.get("file");
+  if (!(file instanceof File)) return c.json({ success: false, error: "file field required" }, 400);
+  const stored = await storeUploadedFile(c, { file, resourceType: JV_ATTACH_RESOURCE, resourceId: je.id });
+  if (!stored.ok) return c.json({ success: false, error: stored.error }, stored.status);
+  await emitAudit(c, { resource: "journals", resourceId: je.id, action: "attach", after: stored.data });
+  return c.json({ success: true, data: stored.data }, 201);
+});
+
+app.delete("/journals/:id/attachments/:fileId", async (c) => {
+  const denied = await requirePermission(c, "accounting", "update");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const je = await journalForAttach(c.var.DB, orgId, c.req.param("id"));
+  if (!je) return c.json({ success: false, error: "Journal entry not found" }, 404);
+  if (!je.active) return c.json({ success: false, error: "A voided or reversed journal's attachments are kept as evidence" }, 400);
+  if (je.status !== "DRAFT") return c.json({ success: false, error: "Evidence is locked once a journal is posted" }, 400);
+  const fileId = c.req.param("fileId");
+  // The file must belong to THIS journal — never delete by id alone.
+  const own = await c.var.DB.prepare(
+    "SELECT id FROM file_assets WHERE id = ? AND orgId = ? AND resourceType = ? AND resourceId = ?",
+  ).bind(fileId, orgId, JV_ATTACH_RESOURCE, je.id).first<{ id: string }>();
+  if (!own) return c.json({ success: false, error: "Attachment not found on this journal" }, 404);
+  const removed = await removeStoredFile(c, fileId);
+  if (!removed.ok) return c.json({ success: false, error: removed.error }, removed.status);
+  await emitAudit(c, { resource: "journals", resourceId: je.id, action: "detach", before: { fileId } });
+  return c.json({ success: true });
+});
+
+// ---------------------------------------------------------------------------
 // AR CONTROL (Phase 2, 2026-06)
 //
 // "Can the debtor control account be trusted?" in one screen:

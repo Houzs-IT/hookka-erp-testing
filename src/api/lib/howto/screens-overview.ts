@@ -205,6 +205,7 @@ export const SCREENS: ScreenEntry[] = [
       // ---- Journal Entries (?tab=journals) ----
       { label: "New Journal Entry", kind: "button", does: "Journal Entries: opens a blank journal form." },
       { label: "Add Line", kind: "button", does: "Journal form: adds a debit / credit line (Insert key does the same)." },
+      { label: "Scan Petty Cash", kind: "button", does: "New journal form: drop the petty cash listing (Excel, or a PDF / photo read by POST /api/scan-finance/petty-cash-listing) and its receipts (read by POST /api/scan-finance/extract). Fills one debit per Out row, account learned from earlier petty cash journals and vouchers, and one credit of the total to 320-0000; checks the running balance and marks each row's receipt. Saving attaches the files (POST /api/accounting/journals/:id/attachments). Prefill only — saves as DRAFT.", permission: "accounting:create" },
       { label: "Save Journal Entry", kind: "button", does: "Journal form: saves with POST /api/accounting/journals (PUT /api/accounting/journals/:id when editing). Enabled only when debits equal credits.", permission: "accounting:create" },
       { label: "View detail", kind: "row-action", does: "Journal Entries: opens the entry's detail popup." },
       { label: "Print voucher", kind: "row-action", does: "Journal Entries: prints the journal voucher." },

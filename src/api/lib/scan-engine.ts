@@ -99,7 +99,7 @@ const BOUNDARY_TIMEOUT_MS = 120_000;
 type DBLike = D1Database;
 
 // ---------- toBase64 (chunked, no Buffer) -----------------------------------
-function toBase64(buf: ArrayBuffer): string {
+export function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   const chunkSize = 0x8000;
   let binary = "";
@@ -815,7 +815,7 @@ type AnthropicResponse = {
 
 // Pick the right Claude media block (PDF vs image) + media_type. Mirrors the
 // shapes the two legacy routes used to build inline.
-function buildMediaBlock(opts: {
+export function buildMediaBlock(opts: {
   mimeType: string;
   fileName: string;
   base64: string;
