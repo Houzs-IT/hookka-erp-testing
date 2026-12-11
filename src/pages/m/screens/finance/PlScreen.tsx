@@ -171,7 +171,7 @@ function StatementView({ line, setLine, basis }: { line: Line; setLine: (l: Line
     ...(lastFy ? [{ k: "fyp" as const, l: "Last FY" }] : []),
   ];
   const stepper = per === "m"
-    ? <FinStep l={monYear(period) + (running ? " *" : "")} s={running ? "Running month · so far" : "Closed month"} tone={running ? "run" : "plain"}
+    ? <FinStep l={monYear(period)} s={running ? "Running month · so far" : "Closed month"} tone={running ? "run" : "plain"}
         onPrev={mi < months.length - 1 ? () => setMi(mi + 1) : undefined} onNext={mi > 0 ? () => setMi(mi - 1) : undefined} />
     : per === "q"
       ? <FinStep l={label.replace(" · so far", "")} s={running ? "Fiscal quarter · so far" : "Fiscal quarter"} tone={running ? "run" : "plain"}
@@ -250,14 +250,13 @@ function MonthlyView({ line, setLine, basis }: { line: Line; setLine: (l: Line) 
   const fcIndex = (ymKey: string) => cols.findIndex((c) => c.forecast && !c.accum && (c.ym ?? "") === ymKey);
   const rows: Row[] = monthsShown.map(({ c, j }, i) => {
     const ymKey = c.ym ?? c.key;
-    const run = ymKey === thisMonth;
     const v = netRow?.values[j] ?? null;
     const fj = fcOn ? fcIndex(ymKey) : -1;
     const showFc = fj >= 0 && !(hidePast && ymKey < thisMonth);
     const gp = gpRow?.pctValues[j];
     return {
       key: ymKey,
-      l: `${monYear(ymKey)}${run ? " *" : ""}`,
+      l: monYear(ymKey),
       s: [salesRow ? `Revenue ${rm(salesRow.values[j] ?? 0)}` : "", gp != null ? `GP ${gp.toFixed(1)}%` : ""].filter(Boolean).join(" · ") || undefined,
       v: v == null ? "—" : rm(v),
       vc: (v ?? 0) < 0 ? F.neg : F.ink,
@@ -337,7 +336,7 @@ function CostView() {
   const total = items.reduce((s, x) => s + x.v, 0);
   const pos = items.reduce((s, x) => s + Math.max(0, x.v), 0);
   const trendGroup = groups.find((g) => g.group === trend);
-  const trendRows: SheetRow[] = trendGroup ? toDate.slice(-6).map((i) => ({ key: d!.cols[i], l: `${monYear(d!.cols[i])}${d!.cols[i] === thisMonth ? " *" : ""}`, v: rm(amountOf(trendGroup, i)), w: 600 })) : [];
+  const trendRows: SheetRow[] = trendGroup ? toDate.slice(-6).map((i) => ({ key: d!.cols[i], l: monYear(d!.cols[i]), v: rm(amountOf(trendGroup, i)), w: 600 })) : [];
   const measWord = { spend: "spent on materials", purchase: "purchased", closing: last !== undefined && d ? `closing stock at ${monYear(d.cols[last])}` : "closing stock" }[meas];
   return (
     <>

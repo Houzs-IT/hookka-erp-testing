@@ -13,8 +13,8 @@
 // Read-only: no Edit Layout, no export.
 // ---------------------------------------------------------------------------
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Building2, CalendarRange, CircleCheck, CloudOff, Scale, TriangleAlert } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { Building2, CircleCheck, CloudOff, Scale, TriangleAlert } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
@@ -23,10 +23,12 @@ import { groupBsEntries } from "@/lib/bs-groups";
 import { orgIdParam, useCompanyOptions } from "@/pages/accounting/shared";
 import type { BalanceSheetEntry } from "@/types";
 import { bsSides } from "./m-finance-lib";
-import { FinBanner, FinCard, FinChips, FinRow, FinScreen, FinSeg, FinSkel, FinState, FinStep, type Row } from "./fin-kit";
+import { FinBanner, FinCard, FinChips, FinScreen, FinSeg, FinSkel, FinState, FinStep, type Row } from "./fin-kit";
 import { FinFresh } from "./fin-fresh";
 import { F, monYear, rm } from "./fin-format";
 import { BsDrillSheet } from "./fin-statement";
+import { BsSixMonths } from "./BsSixMonths";
+import { useBack } from "../../lib/use-back";
 
 type BsResp = {
   success?: boolean; error?: string;
@@ -35,10 +37,12 @@ type BsResp = {
 type Cat = BalanceSheetEntry["category"];
 
 export function BalanceSheetScreen() {
-  const navigate = useNavigate();
+  const finBack = useBack("/m/finance");
   const today = todayYmdMY();
   const months = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
-  const [at, setAt] = useState(0);
+  // ?period=YYYY-MM (the Finance Dashboard's "Open Balance Sheet") opens that month-end; anything else opens the latest.
+  const [qs] = useSearchParams();
+  const [at, setAt] = useState(() => Math.max(0, months.indexOf(qs.get("period") ?? "")));
   const period = months[at];
   const [view, setView] = useState<"stmt" | "monthly">("stmt");
   const companies = useCompanyOptions();
@@ -101,14 +105,14 @@ export function BalanceSheetScreen() {
       : undefined;
 
   return (
-    <FinScreen title="Balance Sheet" onBack={() => navigate("/m/finance")}>
-      <FinStep l={`As at ${monYear(period)}${running ? " *" : ""}`} s={running ? "Running month · as at today" : "Month end"} tone={running ? "run" : "plain"}
+    <FinScreen title="Balance Sheet" onBack={finBack}>
+      <FinStep l={`As at ${monYear(period)}`} s={running ? "Running month · as at today" : "Month end"} tone={running ? "run" : "plain"}
         onPrev={at < months.length - 1 ? () => setAt(at + 1) : undefined} onNext={at > 0 ? () => setAt(at - 1) : undefined} />
-      <FinSeg opts={[{ k: "stmt", l: "Statement" }, { k: "monthly", l: "Monthly" }]} cur={view} set={setView} aria="View" h={40} />
-      <FinChips opts={companies.map((o) => ({ k: o.value, l: o.value ? o.label : "Consolidated" }))} cur={company} set={(k) => { setCompany(k); setOpen({}); }} />
+      <FinSeg opts={[{ k: "stmt", l: "Statement" }, { k: "monthly", l: "Six months" }]} cur={view} set={setView} aria="View" h={40} />
+      {companies.some((o) => o.value !== "") ? <FinChips opts={companies.map((o) => ({ k: o.value, l: o.value ? o.label : "Consolidated" }))} cur={company} set={(k) => { setCompany(k); setOpen({}); }} /> : null}
       {view === "stmt" ? <FinFresh url={bsUrl} resp={data} updating={updating} error={error} /> : null}
       {view === "monthly" ? (
-        <MonthlyCard months={months.slice(at, at + 6)} company={company} today={today} />
+        <BsSixMonths end={period} />
       ) : loading && !data ? (
         <FinSkel n={2} h={160} />
       ) : failed ? (
@@ -129,35 +133,6 @@ export function BalanceSheetScreen() {
         </>
       )}
     </FinScreen>
-  );
-}
-
-/** Recent month-ends, each its own /pl read: net assets (fixed + net current) and total assets. */
-function MonthlyCard({ months, company, today }: { months: string[]; company: string; today: string }) {
-  return (
-    <FinCard title="Monthly Balance Sheet" icon={CalendarRange} sub="Net assets at each month end">
-      <div style={{ marginTop: 10, borderRadius: 14, background: "#FFFFFF", boxShadow: `inset 0 0 0 1px ${F.line}`, overflow: "hidden" }}>
-        {months.map((ym, i) => <MonthRow key={ym} ym={ym} company={company} first={i === 0} today={today} />)}
-      </div>
-    </FinCard>
-  );
-}
-
-function MonthRow({ ym, company, first, today }: { ym: string; company: string; first: boolean; today: string }) {
-  const url = company ? `/api/accounting/pl?period=${ym}${orgIdParam(company)}` : `/api/accounting/pl?period=${ym}`;
-  const { data, error } = useCachedJson<BsResp>(url);
-  const entries = data?.success ? data.data?.balanceSheet ?? null : null;
-  const s = entries ? bsSides(entries) : null;
-  const run = ym === today.slice(0, 7);
-  const failed = !!error || data?.success === false;
-  return (
-    <FinRow first={first} r={{
-      l: `As at ${monYear(ym)}${run ? " *" : ""}`,
-      s: s ? `Total assets ${rm(s.fixed + s.current)}` : failed ? "Could not be read" : "Loading…",
-      sc: failed ? F.neg : undefined,
-      v: s ? rm(s.left) : "—",
-      vc: s && s.left < 0 ? F.neg : F.ink,
-    }} />
   );
 }
 

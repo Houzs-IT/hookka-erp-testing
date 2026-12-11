@@ -25,20 +25,21 @@ import { F, type DocAmt, type Tile } from "./fin-format";
 export type { DocAmt, Tile } from "./fin-format";
 
 
-const CARD_SH = "0 0 0 1px rgba(31,29,27,.04),0 2px 4px rgba(31,29,27,.06),0 14px 30px -14px rgba(31,29,27,.30)";
+const CARD_SH = F.glassSh;
+const GLASS = { background: F.glass, WebkitBackdropFilter: "blur(22px) saturate(170%)", backdropFilter: "blur(22px) saturate(170%)" } as const;
 const FIELD_SH = "0 1px 2px rgba(31,29,27,.05),0 8px 22px -10px rgba(31,29,27,.18)";
 const NUM: CSSProperties = { fontVariantNumeric: "tabular-nums" };
 
 
 
 const chipStyle = (on: boolean) => ({
-  bg: on ? F.gold : "#FFFFFF",
-  fg: on ? "#FFFFFF" : "#3A352C",
+  bg: on ? F.gold : F.card,
+  fg: on ? "#FFFFFF" : F.body,
   sh: on ? "0 6px 14px -6px rgba(107,92,50,.6)" : "0 1px 2px rgba(31,29,27,.06),0 4px 10px -6px rgba(31,29,27,.16)",
   w: on ? 700 : 600,
 });
 const segStyle = (on: boolean) => ({
-  bg: on ? "#FFFFFF" : "transparent",
+  bg: on ? F.card : "transparent",
   fg: on ? F.ink : F.body,
   sh: on ? "0 1px 2px rgba(31,29,27,.08),0 6px 14px -6px rgba(31,29,27,.20)" : "none",
   w: on ? 700 : 600,
@@ -110,7 +111,7 @@ export function FinScreen({ title, onBack, menu, actions, dock, children }: {
     if (typeof window !== "undefined" && window.scrollY > 0) window.scrollTo(0, 0);
   }, []);
   return (
-    <div ref={rootRef} style={{ minHeight: "100%", background: F.paper, color: F.ink }}>
+    <div ref={rootRef} style={{ minHeight: "100%", background: F.pageGrad, color: F.ink }}>
       <header style={{ display: "flex", alignItems: "center", gap: 6, height: 52, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
         {left ? (
           <button type="button" onClick={left} aria-label={showMenu ? "Open menu" : "Back"}
@@ -126,7 +127,7 @@ export function FinScreen({ title, onBack, menu, actions, dock, children }: {
               style={{
                 width: 42, height: 42, borderRadius: "50%", border: "none", flex: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: a.disabled ? "default" : "pointer", opacity: a.disabled ? 0.5 : 1,
-                background: a.gold ? F.grad : "#FFFFFF", color: a.gold ? "#FFFFFF" : F.gold,
+                background: a.gold ? F.grad : F.card, color: a.gold ? "#FFFFFF" : F.gold,
                 boxShadow: a.gold ? "0 8px 18px -8px rgba(107,92,50,.65)" : "0 1px 2px rgba(31,29,27,.06),0 6px 16px -8px rgba(31,29,27,.22)",
               }}>
               <Icon size={a.gold ? 20 : 18} strokeWidth={2} />
@@ -145,7 +146,7 @@ export function FinLabel({ l, r }: { l: string; r?: string }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 4px 0" }}>
       <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1, color: F.gold, whiteSpace: "nowrap" }}>{l}</span>
-      <span style={{ flex: 1, height: 1, background: "rgba(31,29,27,.08)" }} />
+      <span style={{ flex: 1, height: 1, background: F.line }} />
       {r ? <span style={{ fontSize: 11.5, color: F.muted, whiteSpace: "nowrap" }}>{r}</span> : null}
     </div>
   );
@@ -155,7 +156,7 @@ export type MenuItem = { key: string; l: string; s: string; icon: LucideIcon; c:
 /** A white menu card of rows: tinted icon tile, title, one-line note, chevron. */
 export function FinMenu({ items }: { items: MenuItem[] }) {
   return (
-    <div style={{ borderRadius: 18, background: "#FFFFFF", boxShadow: CARD_SH, overflow: "hidden" }}>
+    <div style={{ borderRadius: 20, ...GLASS, boxShadow: CARD_SH, overflow: "hidden" }}>
       {items.map((i, n) => {
         const Icon = i.icon;
         return (
@@ -186,7 +187,7 @@ export function FinStep({ l, s, tone, onPrev, onNext }: { l: string; s?: string;
     </button>
   );
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: 6, borderRadius: 16, background: "#FFFFFF", boxShadow: "0 0 0 1px rgba(31,29,27,.05),0 8px 18px -12px rgba(31,29,27,.28)" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: 6, borderRadius: 16, ...GLASS, boxShadow: CARD_SH }}>
       {btn(onPrev, "Previous", <ChevronLeft size={18} strokeWidth={2.2} />)}
       <div style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
         <div style={{ fontSize: 14.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l}</div>
@@ -247,7 +248,7 @@ export function FinSelect({ sel, flex }: { sel: SelectSpec; flex?: boolean }) {
   return (
     <div style={{ position: "relative", flex: flex ? 1 : "none", maxWidth: flex ? undefined : "44%", minWidth: 0 }}>
       <select value={sel.v} onChange={(e) => sel.on(e.target.value)} aria-label={sel.aria}
-        style={{ height: 44, width: flex ? "100%" : undefined, maxWidth: "100%", boxSizing: "border-box", padding: "0 30px 0 12px", borderRadius: 14, border: "none", background: "#FFFFFF", boxShadow: FIELD_SH, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, color: F.ink, appearance: "none", WebkitAppearance: "none" }}>
+        style={{ height: 44, width: flex ? "100%" : undefined, maxWidth: "100%", boxSizing: "border-box", padding: "0 30px 0 12px", borderRadius: 14, border: "none", background: F.card, boxShadow: FIELD_SH, fontFamily: "inherit", fontSize: 13.5, fontWeight: 700, color: F.ink, appearance: "none", WebkitAppearance: "none" }}>
         {sel.opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
       </select>
       <span style={{ position: "absolute", right: 10, top: 13, pointerEvents: "none", color: F.goldMid }}><ChevronDown size={16} strokeWidth={2} /></span>
@@ -259,7 +260,7 @@ export function FinSelect({ sel, flex }: { sel: SelectSpec; flex?: boolean }) {
 export function FinSearch({ v, on, ph, sel }: { v: string; on: (v: string) => void; ph: string; sel?: SelectSpec }) {
   return (
     <div style={{ display: "flex", gap: 8 }}>
-      <label style={{ flex: 1, minWidth: 0, height: 44, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 9, padding: "0 13px", background: "#FFFFFF", borderRadius: 14, boxShadow: FIELD_SH }}>
+      <label style={{ flex: 1, minWidth: 0, height: 44, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 9, padding: "0 13px", background: F.card, borderRadius: 14, boxShadow: FIELD_SH }}>
         <SearchIcon />
         <input type="text" inputMode="search" value={v} onChange={(e) => on(e.target.value)} placeholder={ph} aria-label={ph}
           style={{ flex: 1, minWidth: 0, height: "100%", border: "none", outline: "none", background: "transparent", fontSize: 16, fontFamily: "inherit", color: F.ink, padding: 0 }} />
@@ -276,12 +277,8 @@ function SearchIcon() {
   );
 }
 
-const TONES = {
-  warn: ["#FAEFCB", "#85600F", "#EAD9AE"],
-  info: ["#E0EDF0", "#1F4654", "#C9DDE2"],
-  ok: ["#EEF3E4", "#2F5E3C", "#CFE0C3"],
-  bad: ["#FBE7E3", "#7A2318", "#F0D4CD"],
-} as const;
+const tone3 = (t: string) => [`var(--fin-tone-${t}-bg)`, `var(--fin-tone-${t}-fg)`, `var(--fin-tone-${t}-ring)`] as const;
+const TONES = { warn: tone3("warn"), info: tone3("info"), ok: tone3("ok"), bad: tone3("bad") } as const;
 export type Tone = keyof typeof TONES;
 
 /** A tinted note: bold lead + text. */
@@ -310,7 +307,7 @@ export type HeroTile = { k: string; v: string; s?: string; dot?: string; vc?: st
 export function FinHero({ k, tag, v, vc, s, stack, tiles, cols = 2 }: { k: string; tag?: string; v: string; vc?: string; s?: ReactNode; stack?: StackPart[]; tiles?: HeroTile[]; cols?: number }) {
   const tfs = cols >= 3 ? 11.5 : 13.5;
   return (
-    <section style={{ position: "relative", overflow: "hidden", borderRadius: 20, padding: 16, background: "#FFFFFF", color: F.ink, boxShadow: `inset 4px 0 0 ${F.gold},${CARD_SH}` }}>
+    <section style={{ position: "relative", overflow: "hidden", borderRadius: 22, padding: 16, ...GLASS, color: F.ink, boxShadow: CARD_SH }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".8px", color: F.gold, textTransform: "uppercase" }}>{k}</span>
         <span style={{ flex: 1 }} />
@@ -349,7 +346,9 @@ export type Row = {
   bt?: string;
 };
 
-export type BarPoint = { l: string; sel: boolean; v: string; vneg?: boolean; h: number; fh?: number | null; c: string; aria: string; onTap?: () => void };
+export type BarPoint = {
+  /** The selected bar's tooltip text (the full amount); falls back to its short value. */
+  tip?: string; l: string; sel: boolean; v: string; vneg?: boolean; h: number; fh?: number | null; c: string; aria: string; onTap?: () => void };
 
 export type CardProps = {
   title?: string; icon?: LucideIcon; sub?: ReactNode;
@@ -357,7 +356,7 @@ export type CardProps = {
   seg?: { opts: Opt<string>[]; cur: string; set: (k: string) => void };
   chips?: { opts: Opt<string>[]; cur: string | null; set: (k: string) => void; on?: (k: string) => boolean };
   val?: { v: string; c?: string; s?: ReactNode; d?: string; dc?: string; di?: LucideIcon };
-  bars?: BarPoint[]; barLegend?: boolean;
+  bars?: BarPoint[]; barLegend?: boolean; barAxis?: { top: string; mid: string }; barPlanWord?: string;
   stack?: StackPart[];
   tiles?: Tile[]; cols?: number;
   rows?: Row[]; head?: { a: string; b: string; c?: string };
@@ -377,7 +376,7 @@ export function FinCard(p: CardProps) {
   const tfs = cols >= 3 ? 11.5 : 13.5;
   const Icon = p.icon;
   return (
-    <section data-m-fin={p.test} style={{ borderRadius: 20, padding: 14, background: "#FFFFFF", boxShadow: CARD_SH, opacity: p.op ?? 1 }}>
+    <section data-m-fin={p.test} style={{ borderRadius: 22, padding: 16, ...GLASS, boxShadow: CARD_SH, opacity: p.op ?? 1 }}>
       {p.title ? (
         <>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -390,7 +389,7 @@ export function FinCard(p: CardProps) {
             </div>
             {p.right ? <span style={{ flex: "none", height: 22, display: "inline-flex", alignItems: "center", gap: 4, padding: "0 8px", borderRadius: 999, background: p.rBg ?? F.track, color: p.rFg ?? F.body, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>{p.right}</span> : null}
           </div>
-          <div style={{ height: 1, background: "rgba(31,29,27,.07)", margin: "12px 0" }} />
+          <div style={{ height: 1, background: F.line, margin: "12px 0" }} />
         </>
       ) : null}
       {p.seg ? (
@@ -434,7 +433,7 @@ export function FinCard(p: CardProps) {
           ) : null}
         </>
       ) : null}
-      {p.bars ? <FinBars bars={p.bars} legend={p.barLegend} /> : null}
+      {p.bars ? <FinBars bars={p.bars} legend={p.barLegend} axis={p.barAxis} planWord={p.barPlanWord} /> : null}
       {p.stack ? <FinStack parts={p.stack} /> : null}
       {p.tiles ? (
         <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gap: 6, marginTop: 10 }}>
@@ -443,7 +442,7 @@ export function FinCard(p: CardProps) {
             const Tag = tap ? "button" : "div";
             return (
               <Tag key={t.k} {...(tap ? { type: "button" as const, onClick: t.onTap, "aria-pressed": !!t.on } : {})}
-                style={{ minWidth: 0, padding: "9px 10px 9px 12px", border: "none", borderRadius: 13, background: `linear-gradient(150deg,#FFFFFF 45%,${t.tint ?? "rgba(244,239,230,.9)"})`, boxShadow: `inset 3px 0 0 ${t.rail ?? F.goldLight},inset 0 0 0 1px ${t.ring ?? "rgba(31,29,27,.06)"}`, fontFamily: "inherit", textAlign: "left", cursor: tap ? "pointer" : "default", gridColumn: t.span === 2 ? "span 2" : "auto", boxSizing: "border-box" }}>
+                style={{ minWidth: 0, padding: "9px 10px 9px 12px", border: "none", borderRadius: 13, background: `linear-gradient(150deg,${F.card} 45%,${t.tint ? `color-mix(in srgb, ${t.tint} var(--fin-tint-w, 100%), ${F.card})` : F.cream})`, boxShadow: `inset 3px 0 0 ${t.rail ?? F.goldLight},inset 0 0 0 1px ${t.ring ?? "rgba(31,29,27,.06)"}`, fontFamily: "inherit", textAlign: "left", cursor: tap ? "pointer" : "default", gridColumn: t.span === 2 ? "span 2" : "auto", boxSizing: "border-box" }}>
                 <span style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 9.5, fontWeight: 700, letterSpacing: ".3px", color: F.gold, textTransform: "uppercase", lineHeight: 1.2 }}>
                   {t.dot ? <span style={{ width: 7, height: 7, flex: "none", borderRadius: 2, background: t.dot }} /> : null}{t.k}
                 </span>
@@ -459,7 +458,7 @@ export function FinCard(p: CardProps) {
       {p.empty ? <div style={{ padding: "18px 8px", textAlign: "center", fontSize: 12.5, color: F.muted, lineHeight: 1.45 }}>{p.empty}</div> : null}
       {p.btn ? (
         <button type="button" onClick={p.btn.onTap}
-          style={{ width: "100%", marginTop: 12, height: 42, borderRadius: 999, border: "none", background: "linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.72))", boxShadow: "inset 0 1px 0 #FFFFFF,0 0 0 1px rgba(201,169,97,.3),0 6px 14px -8px rgba(107,92,50,.45)", color: F.gold, fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}>
+          style={{ width: "100%", marginTop: 12, height: 42, borderRadius: 999, border: "none", background: F.card, boxShadow: `0 0 0 1px ${F.line},0 6px 14px -8px rgba(107,92,50,.45)`, color: F.gold, fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}>
           {p.btn.l}<ChevronRight size={15} strokeWidth={2.2} />
         </button>
       ) : null}
@@ -480,15 +479,25 @@ export function FinNote({ children, mt = 10 }: { children: ReactNode; mt?: numbe
 
 /** The card's bar chart: one bar per period (selected full gold, others sand),
  *  a dashed forecast tick per bar, labels and values under it. */
-export function FinBars({ bars, legend }: { bars: BarPoint[]; legend?: boolean }) {
+export function FinBars({ bars, legend, axis, planWord = "Forecast" }: { bars: BarPoint[]; legend?: boolean; planWord?: string; axis?: { top: string; mid: string } }) {
   return (
-    <div style={{ marginTop: 12, padding: "12px 8px 8px", borderRadius: 14, background: F.paper, boxShadow: `inset 0 0 0 1px ${F.hair}` }}>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 132 }}>
+    <div style={{ marginTop: 12, padding: "12px 8px 8px", borderRadius: 16, background: F.panel, boxShadow: F.panelSh }}>
+      <div style={{ position: "relative", display: "flex", alignItems: "flex-end", gap: 6, height: 132 }}>
+        {axis ? (
+          <>
+            {[{ b: "82%", t: axis.top }, { b: "41%", t: axis.mid }, { b: "0%", t: "0" }].map((g) => (
+              <div key={g.b} aria-hidden="true" style={{ position: "absolute", left: 0, right: 0, bottom: g.b, borderTop: `1px ${g.b === "0%" ? "solid" : "dashed"} ${F.line}`, pointerEvents: "none" }}>
+                <span style={{ position: "absolute", left: 0, top: -14, fontSize: 10, color: F.muted, fontVariantNumeric: "tabular-nums" }}>{g.t}</span>
+              </div>
+            ))}
+          </>
+        ) : null}
         {bars.map((r, i) => (
           <button key={i} type="button" onClick={r.onTap} aria-label={r.aria}
             style={{ flex: 1, minWidth: 0, height: "100%", border: "none", background: "none", padding: 0, cursor: r.onTap ? "pointer" : "default", display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center", position: "relative" }}>
-            <span style={{ position: "relative", width: "100%", maxWidth: 34, height: `${r.h}%`, borderRadius: "7px 7px 3px 3px", background: r.c, transition: "height .45s ease" }}>
+            <span style={{ position: "relative", width: "100%", maxWidth: axis ? 26 : 34, height: `${r.h}%`, borderRadius: "7px 7px 3px 3px", background: r.c, transition: "height .45s ease" }}>
               {r.fh != null ? <span style={{ position: "absolute", left: -4, right: -4, bottom: `${r.fh}%`, borderTop: `2px dashed ${F.teal}` }} /> : null}
+              {axis && r.sel ? <span style={{ position: "absolute", bottom: "100%", ...(i === bars.length - 1 ? { right: -6, transform: "translateY(-6px)" } : { left: "50%", transform: "translate(-50%,-6px)" }), padding: "3px 8px", borderRadius: 8, background: F.ink, color: F.paper, fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", zIndex: 2 }}>{r.tip ?? r.v}</span> : null}
             </span>
           </button>
         ))}
@@ -502,7 +511,7 @@ export function FinBars({ bars, legend }: { bars: BarPoint[]; legend?: boolean }
       {legend ? (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", marginTop: 8, fontSize: 10.5, color: F.body }}>
           <span style={{ display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}><span style={{ width: 12, height: 8, borderRadius: 2, background: F.gold }} />Actual</span>
-          <span style={{ display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}><span style={{ width: 12, height: 0, borderTop: `2px dashed ${F.teal}` }} />Forecast</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 5, whiteSpace: "nowrap" }}><span style={{ width: 12, height: 0, borderTop: `2px dashed ${F.teal}` }} />{planWord}</span>
         </div>
       ) : null}
     </div>
@@ -513,7 +522,7 @@ export function FinBars({ bars, legend }: { bars: BarPoint[]; legend?: boolean }
 /** The card's table of rows (optional header strip). */
 export function FinRows({ rows, head }: { rows: Row[]; head?: { a: string; b: string; c?: string } }) {
   return (
-    <div style={{ marginTop: 10, borderRadius: 14, background: "#FFFFFF", boxShadow: `inset 0 0 0 1px ${F.line}`, overflow: "hidden" }}>
+    <div style={{ marginTop: 10, borderRadius: 14, background: F.card, boxShadow: `inset 0 0 0 1px ${F.line}`, overflow: "hidden" }}>
       {head ? (
         <div style={{ display: "flex", gap: 8, padding: "8px 12px", background: F.cream, borderBottom: `1px solid ${F.line}`, fontSize: 10, fontWeight: 700, letterSpacing: ".4px", color: F.gold, textTransform: "uppercase" }}>
           <span style={{ flex: 1 }}>{head.a}</span>
@@ -565,7 +574,7 @@ export function FinDoc({ code, st, stFg, stBg, rail, date, party, refs, stack, a
   return (
     <div role={onTap ? "button" : undefined} tabIndex={onTap ? 0 : undefined} aria-label={aria} data-m-fin={test}
       onClick={onTap} onKeyDown={onTap ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTap(); } } : undefined}
-      style={{ position: "relative", overflow: "hidden", background: "#FFFFFF", borderRadius: 16, padding: "13px 14px 12px 17px", cursor: onTap ? "pointer" : "default", opacity: op ?? 1, boxShadow: "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.22)" }}>
+      style={{ position: "relative", overflow: "hidden", ...GLASS, borderRadius: 16, padding: "13px 14px 12px 17px", cursor: onTap ? "pointer" : "default", opacity: op ?? 1, boxShadow: "0 1px 2px rgba(31,29,27,.05),0 12px 28px -16px rgba(31,29,27,.22)" }}>
       <span aria-hidden="true" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 4, background: rail ?? F.goldLight }} />
       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
         {/* The number stays whole; a long status pill gives way instead. */}
@@ -593,7 +602,7 @@ export function FinDoc({ code, st, stFg, stBg, rail, date, party, refs, stack, a
       {stack ? <FinStack parts={stack} h={6} mt={10} /> : null}
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${Math.max(1, amts.length)},minmax(0,1fr))`, gap: 6, marginTop: 10 }}>
         {amts.map((a) => (
-          <div key={a.k} style={{ minWidth: 0, padding: "7px 10px", borderRadius: 10, background: a.gold ? "#F7F1E3" : F.paper }}>
+          <div key={a.k} style={{ minWidth: 0, padding: "7px 10px", borderRadius: 10, background: a.gold ? F.cream : F.paper }}>
             <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: ".5px", color: a.kc ?? F.goldMid, textTransform: "uppercase", whiteSpace: "nowrap" }}>{a.k}</div>
             <div style={{ fontSize: a.fs ?? 14, fontWeight: 700, color: a.c ?? F.ink, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", ...NUM }}>{a.v}</div>
           </div>
@@ -631,7 +640,7 @@ export function FinDoc({ code, st, stFg, stBg, rail, date, party, refs, stack, a
 export function FinState({ icon: Icon, bg, c, t, s, btn }: { icon: LucideIcon; bg: string; c: string; t: string; s?: ReactNode; btn?: { l: string; onTap: () => void } }) {
   return (
     <div role={c === F.neg ? "alert" : undefined}
-      style={{ padding: "32px 20px", borderRadius: 20, background: "#FFFFFF", boxShadow: "0 0 0 1px rgba(31,29,27,.06),0 2px 4px rgba(31,29,27,.06),0 12px 24px -12px rgba(31,29,27,.30)", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+      style={{ padding: "32px 20px", borderRadius: 20, background: F.card, boxShadow: "0 0 0 1px rgba(31,29,27,.06),0 2px 4px rgba(31,29,27,.06),0 12px 24px -12px rgba(31,29,27,.30)", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
       <span style={{ width: 50, height: 50, borderRadius: 16, background: bg, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon size={22} strokeWidth={1.8} color={c} /></span>
       <div style={{ fontSize: 15, fontWeight: 700 }}>{t}</div>
       {s ? <div style={{ fontSize: 13, color: F.body, lineHeight: 1.45, maxWidth: 290 }}>{s}</div> : null}
@@ -649,7 +658,7 @@ export function FinSkel({ n = 3, h = 108 }: { n?: number; h?: number }) {
     <>
       <style>{"@keyframes fin-pulse{0%,100%{opacity:.55}50%{opacity:1}}@media (prefers-reduced-motion:reduce){[data-fin-skel]{animation:none!important}}"}</style>
       {Array.from({ length: n }, (_, i) => (
-        <div key={i} data-fin-skel="" aria-hidden="true" style={{ height: h, borderRadius: 20, background: "#FFFFFF", boxShadow: "0 0 0 1px rgba(31,29,27,.05)", animation: "fin-pulse 1.2s ease-in-out infinite" }} />
+        <div key={i} data-fin-skel="" aria-hidden="true" style={{ height: h, borderRadius: 22, ...GLASS, boxShadow: "none", animation: "fin-pulse 1.2s ease-in-out infinite" }} />
       ))}
       <span role="status" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>Loading…</span>
     </>
@@ -667,7 +676,7 @@ export function FinDock({ primary, more }: { primary?: { l: string; icon?: Lucid
       <div style={{ pointerEvents: "auto", width: "100%", boxSizing: "border-box", display: "flex", gap: 8, padding: "10px 16px", background: F.paper, boxShadow: `0 -1px 0 ${F.line}` }}>
         {more ? (
           <button type="button" onClick={more} aria-label="More voucher actions"
-            style={{ width: 50, height: 50, flex: "none", borderRadius: 14, border: "none", background: "#FFFFFF", color: F.gold, boxShadow: "0 0 0 1px rgba(201,169,97,.4),0 8px 18px -10px rgba(31,29,27,.3)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+            style={{ width: 50, height: 50, flex: "none", borderRadius: 14, border: "none", background: F.card, color: F.gold, boxShadow: "0 0 0 1px rgba(201,169,97,.4),0 8px 18px -10px rgba(31,29,27,.3)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" /></svg>
           </button>
         ) : null}
@@ -705,9 +714,9 @@ export function FinSheet({ open, onClose, title, sub, text, rows, note, children
         </button>
       </div>
       <div className="so-scroll" style={{ overflowY: "auto", padding: "4px 16px 30px", scrollbarWidth: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-        {text ? <div style={{ padding: "12px 14px", borderRadius: 14, background: "#FFFFFF", boxShadow: `inset 0 0 0 1px ${F.line}`, fontSize: 13, lineHeight: 1.55, color: F.ink, whiteSpace: "pre-line" }}>{text}</div> : null}
+        {text ? <div style={{ padding: "12px 14px", borderRadius: 14, background: F.card, boxShadow: `inset 0 0 0 1px ${F.line}`, fontSize: 13, lineHeight: 1.55, color: F.ink, whiteSpace: "pre-line" }}>{text}</div> : null}
         {rows && rows.length ? (
-          <div style={{ borderRadius: 14, background: "#FFFFFF", boxShadow: `inset 0 0 0 1px ${F.line},0 10px 22px -14px rgba(31,29,27,.24)`, overflow: "hidden" }}>
+          <div style={{ borderRadius: 14, background: F.card, boxShadow: `inset 0 0 0 1px ${F.line},0 10px 22px -14px rgba(31,29,27,.24)`, overflow: "hidden" }}>
             {rows.map((r, i) => {
               const Icon = r.icon;
               return (

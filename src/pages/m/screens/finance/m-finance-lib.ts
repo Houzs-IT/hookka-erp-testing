@@ -210,10 +210,10 @@ export function cfSectionTotals(lines: readonly { section: string; value: number
     .map(({ k, value }) => ({ name: sentenceCase(k), value }));
 }
 
-/** "Oct 2026 *" — a dashboard month in words, starred while it is still running. */
-export const monthName = (r: { key: string; partial: boolean }) => `${dashMonthLabel(r.key, true)}${r.partial ? " *" : ""}`;
+/** "Oct 2026" — a dashboard month in words. A running month is marked by the live badge and the banner, not by a symbol. */
+export const monthName = (r: { key: string; partial: boolean }) => `${dashMonthLabel(r.key, true)}`;
 /** "Oct*" — the same, short, for the chart. */
-export const shortName = (r: { key: string; partial: boolean }) => `${dashMonthLabel(r.key, false)}${r.partial ? "*" : ""}`;
+export const shortName = (r: { key: string; partial: boolean }) => `${dashMonthLabel(r.key, false)}`;
 
 /** The swipe back on the phone's Finance screens: it starts within 28px of
  *  the left edge and goes back once dragged past 30% of the width. */
@@ -240,3 +240,14 @@ export function uniqueInvoiceIds(rows: readonly { kind: string; id: string; no: 
   for (const [no, id] of seen) if (id) out.set(no, id);
   return out;
 }
+
+/** "2026-11" → the month n months earlier ("2026-06" for n = 5). */
+export function monthsBefore(ym: string, n: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const t = y * 12 + (m - 1) - n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+}
+
+/** Net assets as the Six months table shows them: the sheet's fixed + current − current liabilities − non-current
+ *  liabilities (bsSides().left − longLiab), the figure equity must equal when the sheet balances. */
+export const netAssets = (s: ReturnType<typeof bsSides>): number => s.left - s.longLiab;

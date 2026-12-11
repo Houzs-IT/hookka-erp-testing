@@ -194,7 +194,7 @@ test("desktop: the dashboard asks again on the shared schedule and shows Updatin
 });
 
 const cached = read("src/lib/cached-fetch.ts");
-const phone = read("src/pages/m/screens/finance/DashScreen.tsx");
+const phone = read("src/pages/m/screens/finance/dash-data.ts") + read("src/pages/m/screens/finance/DashScreen.tsx");
 
 test("phone: useCachedJson's opt-in retryStale drives the same schedule; the dashboard opts in", () => {
   assert.match(cached, /retryStale\?: boolean/);

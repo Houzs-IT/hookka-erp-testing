@@ -10,17 +10,19 @@
 // capex inputs.
 // ---------------------------------------------------------------------------
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { ArrowLeftRight, CalendarX, CloudOff, Info } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { todayYmdMY } from "@/lib/utils";
 import { COMPANY } from "@/lib/constants";
 import { monthOptions, periodLabel } from "@/lib/finance-reports";
-import { cfColumnIndex } from "./m-finance-lib";
+import { cfColumnIndex, monthsBefore } from "./m-finance-lib";
 import { FinBanner, FinCard, FinChips, FinHero, FinScreen, FinSeg, FinSkel, FinState, FinStep, type Row } from "./fin-kit";
 import { FinFresh } from "./fin-fresh";
 import { F, monYear, rm } from "./fin-format";
 import { CfDrillSheet } from "./fin-statement";
+import { CfRange } from "./CfRange";
+import { useBack } from "../../lib/use-back";
 
 type CfRow = {
   kind: "section" | "group" | "line" | "subtotal" | "result" | "total" | "bf" | "cf" | "gap";
@@ -35,10 +37,13 @@ type CfData = { period: string; columns: CfCol[]; rows: CfRow[] };
 type CfResp = { success?: boolean; error?: string; data?: CfData };
 
 export function CashFlowScreen() {
-  const navigate = useNavigate();
+  const finBack = useBack("/m/finance");
   const today = todayYmdMY();
   const months = useMemo(() => monthOptions(today.slice(0, 7), 18), [today]);
-  const [at, setAt] = useState(0);
+  // ?period=YYYY-MM (the Finance Dashboard's "Open Cash Flow") opens that month; anything else opens the latest.
+  const [qs] = useSearchParams();
+  const [at, setAt] = useState(() => Math.max(0, months.indexOf(qs.get("period") ?? "")));
+  const [mode, setMode] = useState<"month" | "range">(qs.get("view") === "range" ? "range" : "month");
   const period = months[at];
   const [level, setLevel] = useState(2);
   const [forecast, setForecast] = useState(false);
@@ -133,16 +138,20 @@ export function CashFlowScreen() {
   });
 
   return (
-    <FinScreen title="Cash Flow" onBack={() => navigate("/m/finance")}>
-      <FinStep l={`${monYear(period)}${running ? " *" : ""}`} s={running ? "Running month · so far" : "Closed month"} tone={running ? "run" : "plain"}
+    <FinScreen title="Cash Flow" onBack={finBack}>
+      <FinSeg opts={[{ k: "month", l: "Month" }, { k: "range", l: "Range" }]} cur={mode} set={setMode} aria="View" h={40} />
+      <FinStep l={mode === "range" ? `${monYear(monthsBefore(period, 5))} – ${monYear(period)}` : monYear(period)}
+        s={mode === "range" ? `Six months ending ${monYear(period)}${running ? " · month to date" : ""}` : running ? "Running month · so far" : "Closed month"} tone={running ? "run" : "plain"}
         onPrev={at < months.length - 1 ? () => setAt(at + 1) : undefined} onNext={at > 0 ? () => setAt(at - 1) : undefined} />
-      <FinSeg opts={[1, 2, 3].map((n) => ({ k: String(n), l: `Level ${n}` }))} cur={String(level)} set={(k) => setLevel(Number(k))} aria="Detail level" h={40} />
-      <FinChips opts={[{ k: "fc", l: "Forecast" }]} cur={null} on={() => forecast} set={() => setForecast((f) => !f)} />
+      {mode === "month" ? <FinSeg opts={[1, 2, 3].map((n) => ({ k: String(n), l: `Level ${n}` }))} cur={String(level)} set={(k) => setLevel(Number(k))} aria="Detail level" h={40} /> : null}
+      {mode === "month" ? <FinChips opts={[{ k: "fc", l: "Forecast" }]} cur={null} on={() => forecast} set={() => setForecast((f) => !f)} /> : null}
       <FinFresh url={cfUrl} resp={data} updating={updating} error={error} />
       {loading && !data ? (
         <FinSkel n={2} h={150} />
       ) : failed ? (
         <FinState icon={CloudOff} bg="#FBE7E3" c={F.neg} t="Couldn't load the cash flow." s={data?.error || "The finance service didn't answer."} btn={{ l: "Try again", onTap: () => refresh() }} />
+      ) : mode === "range" ? (
+        <CfRange end={period} latest={months[0]} stmt={actual} forecast={forecast} setForecast={setForecast} />
       ) : !stmt || ci < 0 || stmt.rows.length === 0 ? (
         <FinState icon={CalendarX} bg={F.track} c={F.muted} t="No cash flow for selected month" s={<>No cash flow for {label}. Pick another month.</>} />
       ) : (

@@ -60,10 +60,10 @@ test("Daily Cash: the desktop read, the shared image through the share sheet, re
 
 test("Finance Dashboard: the desktop read; both screens in the menu; the rail's Finance entry", () => {
   const dash = read(dir + "DashScreen.tsx");
-  assert.match(dash, /"\/api\/accounting\/dashboard\?granularity=month&periods=12"/);
+  assert.match(read(dir + "dash-data.ts"), /"\/api\/accounting\/dashboard\?granularity=month&periods=12"/);
   assert.match(dash, /const gap = dashGap\(line, actual, forecast\);/);
   const route = read(dir + "FinanceRoute.tsx");
-  assert.match(route, /\n  dashboard: \(\) => <DashScreen \/>,/);
+  assert.match(route, /\n  dashboard: \(\) => <FinanceTabsScreen initial="dash" \/>,/);
   assert.match(route, /\n  cash: \(\) => <CashScreen \/>,/);
   const rail = read("src/pages/m/components/LeftRail.tsx");
   assert.match(rail, /\{ kind: "item", key: "finance", label: "Finance", icon: Landmark, path: "\/m\/finance", navGateAny: FINANCE_NAV_GATES \}/);

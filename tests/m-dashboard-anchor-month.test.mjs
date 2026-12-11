@@ -30,7 +30,7 @@ test("BUG-308: the anchor is the latest month with actuals, not the last row", (
 });
 
 test("BUG-308: the screen charts the four months ending at the anchor and names them", () => {
-  const src = readFileSync("src/pages/m/screens/finance/DashScreen.tsx", "utf8").replace(/\r\n/g, "\n");
+  const src = (readFileSync("src/pages/m/screens/finance/dash-data.ts", "utf8") + readFileSync("src/pages/m/screens/finance/DashScreen.tsx", "utf8")).replace(/\r\n/g, "\n");
   // Since 2026-10-20 (the owner's phone design): the last four months that
   // happened — the same guarantee, through the desktop's period rule.
   // Batch 3: the prototype's period chips (monthly = the same four months; quarterly the desktop's quarters).

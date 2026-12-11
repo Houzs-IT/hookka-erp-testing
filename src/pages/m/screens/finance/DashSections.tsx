@@ -8,14 +8,14 @@
 // kit only draws them.
 // ---------------------------------------------------------------------------
 import { useState } from "react";
-import { ArrowLeftRight, FileSpreadsheet, HardHat, Minus, Percent, PieChart, Scale, TrendingDown, TrendingUp, Users } from "lucide-react";
+import { ArrowLeftRight, Coins, FileSpreadsheet, ShoppingCart, Waypoints, HardHat, Minus, Percent, PieChart, Scale, TrendingDown, TrendingUp, Users } from "lucide-react";
 import {
   csAmount, csCategories, csForecastAmt, csForecastSales, csLineProdRev, csLineSales, pctOf as pctOf2, salaryCardMonth,
   type CsLine, type CsMeasure, type DashCalcRow,
 } from "@/lib/finance-dashboard-calc";
 import { CS_COLOURS } from "@/lib/finance-chart-look";
 import type { DashBsFigures, DashCashFigures } from "@/lib/dashboard-forecast";
-import { cfSectionTotals, dashGap, monthName, shareWidths, shortName, MOBILE_DASH_LINES, type DashLine } from "./m-finance-lib";
+import { cfSectionTotals, dashGap, monthName, shareWidths, shortName, vsForecast, MOBILE_DASH_LINES, type DashLine } from "./m-finance-lib";
 import { FinCard, FinSheet, type Row } from "./fin-kit";
 import { F, barGeometry, rm, rmShort, tile, valColour } from "./fin-format";
 
@@ -39,6 +39,51 @@ export type DashFullRow = DashCalcRow & {
 const p2 = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}%`);
 const GOLDS = ["#6B5C32", "#8B7A4E", "#A08C5B", "#C9A961", "#CDBE98", "#E6DCC7"];
 const BLUES = ["#2B5797", "#5B7FB8", "#A9BEDD", "#7E98C2", "#C9D6EA", "#4A6FA8"];
+
+// ---- Income & cash glance ----------------------------------------------------------
+/** The four-figure glance at the top of the dashboard (Home Finance v1): revenue, gross profit, net profit and the
+ *  month's net cash change. Each figure and its gap to forecast is the dashboard row's own (vsForecast); a tap picks
+ *  that line in the Income Statement card, or opens Cash Flow for the month. */
+export function GlanceCards({ month, tag, onLine, onCash }: { month: DashFullRow; tag: string; onLine: (l: DashLine) => void; onCash: () => void }) {
+  const cf = month.cashFlow;
+  const items: { k: string; icon: typeof Coins; bg: string; v: string; sub: string; good?: boolean; live?: boolean; tap: () => void }[] = ([
+    { k: "Revenue", line: "sales" as const, icon: ShoppingCart, bg: "linear-gradient(145deg,#8B7A4E,#6B5C32)" },
+    { k: "Gross profit", line: "gross" as const, icon: TrendingUp, bg: "linear-gradient(145deg,#C9A961,#A08C5B)" },
+    { k: "Net profit", line: "net" as const, icon: Coins, bg: "linear-gradient(145deg,#4F7C3A,#3D6229)" },
+  ]).map((x) => {
+    const a = month.actual ? month.actual[x.line] : null;
+    const f = month.forecast ? month.forecast[x.line] : null;
+    const vs = vsForecast(a, f, false);
+    return { k: x.k, icon: x.icon, bg: x.bg, v: rm(a), sub: vs ? `${vs.good ? "▲" : "▼"} ${vs.text}` : "No forecast", good: vs?.good, tap: () => onLine(x.line) };
+  });
+  items.push({ k: "Net cash change", live: month.partial, icon: Waypoints, bg: "linear-gradient(145deg,#B5462F,#9A3A2D)", v: rm(cf?.net ?? null), sub: cf?.inflow != null && cf?.outflow != null ? `Cash in ${rmShort(cf.inflow)} · out ${rmShort(Math.abs(cf.outflow))}` : "—", tap: onCash });
+  return (
+    <section aria-label="Income and cash" data-m-fin="dash-glance">
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "2px 4px 10px" }}>
+        <span style={{ fontSize: 15, fontWeight: 700, letterSpacing: "-.2px", color: F.ink }}>Income &amp; cash</span>
+        {month.partial ? <span style={{ height: 20, display: "inline-flex", alignItems: "center", gap: 5, padding: "0 8px", borderRadius: 999, background: "color-mix(in srgb, var(--fin-pos) 14%, transparent)", color: F.pos, fontSize: 11, fontWeight: 700 }}><span style={{ width: 5, height: 5, borderRadius: "50%", background: F.pos }} />live</span> : null}
+        <span style={{ flex: 1 }} />
+        <span style={{ fontSize: 12, color: F.muted }}>{tag}</span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 10 }}>
+        {items.map((t) => {
+          const Icon = t.icon;
+          return (
+            <button key={t.k} type="button" onClick={t.tap} style={{ minWidth: 0, textAlign: "left", fontFamily: "inherit", border: "none", cursor: "pointer", padding: 14, borderRadius: 20, background: F.glass, WebkitBackdropFilter: "blur(22px) saturate(170%)", backdropFilter: "blur(22px) saturate(170%)", boxShadow: F.glassSh, color: F.ink }}>
+              <span style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 6 }}>
+                <span style={{ width: 34, height: 34, borderRadius: 10, background: t.bg, display: "flex", alignItems: "center", justifyContent: "center" }}><Icon size={16} strokeWidth={2} color="#FFFFFF" /></span>
+                <span style={{ height: 22, display: "inline-flex", alignItems: "center", gap: 4, padding: "0 8px", borderRadius: 999, boxShadow: `inset 0 0 0 1.5px ${F.sand}`, fontSize: 9.5, fontWeight: 800, letterSpacing: ".6px", color: F.gold, textTransform: "uppercase", whiteSpace: "nowrap" }}>{t.live ? <span style={{ width: 5, height: 5, borderRadius: "50%", background: F.pos }} /> : null}{t.live ? "Live" : tag}</span>
+              </span>
+              <span style={{ display: "block", marginTop: 10, fontSize: 13, fontWeight: 700 }}>{t.k}</span>
+              <span style={{ display: "block", marginTop: 2, fontSize: 16, fontWeight: 800, letterSpacing: "-.3px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums" }}>{t.v}</span>
+              <span style={{ display: "block", marginTop: 3, fontSize: 11.5, fontWeight: 600, color: t.good === undefined ? F.muted : t.good ? F.pos : F.neg }}>{t.sub}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 // ---- Income Statement ------------------------------------------------------------
 export function IncomeCard({ months, sel, onSel, line, setLine, quarter, actual, forecast, gap }: {
@@ -126,7 +171,7 @@ const MEASURE_WORD: Record<CsMeasure, string> = { spend: "spent on materials", p
 /** The cost card (shared with P&L › Cost structure view): measure segment,
  *  line chips, total, share bar, one row per material — a row opens that
  *  material's months. `rows` are the periods the trend sheet lists. */
-export function CostStructureCard({ month, rows, sub }: { month: DashFullRow; rows: DashFullRow[]; sub: string }) {
+export function CostStructureCard({ month, rows, sub, onTrend }: { month: DashFullRow; rows: DashFullRow[]; sub: string; onTrend?: (mat: string | null, meas: CsMeasure, line: CsLine) => void }) {
   const [meas, setMeas] = useState<CsMeasure>("spend");
   const [line, setLine] = useState<CsLine>("all");
   const [trend, setTrend] = useState<string | null>(null);
@@ -165,9 +210,10 @@ export function CostStructureCard({ month, rows, sub }: { month: DashFullRow; ro
           v: rm(amounts[i]),
           rail: CS_COLOURS[i % CS_COLOURS.length],
           go: true,
-          onTap: () => setTrend(c),
+          onTap: () => (onTrend ? onTrend(c, meas, line) : setTrend(c)),
         })) : undefined}
         empty={cats.length ? undefined : "No material figures for this period."}
+        btn={onTrend && cats.length ? { l: "Open Material Trend", onTap: () => onTrend(null, meas, line) } : undefined}
       />
       <FinSheet open={!!trend} onClose={() => setTrend(null)} title={`${trend ?? ""} · trend`} sub={`${rows.length} period${rows.length === 1 ? "" : "s"} · ${MEASURE_WORD[meas]}`}
         rows={tRows.map((r) => ({ key: r.key, l: r.l, v: String(r.v ?? ""), w: 600 }))}
