@@ -113,7 +113,12 @@ import {
   type ReportPeriod,
 } from "../lib/mcp-round4";
 import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
-import { renderServerPdf, uploadExportAndSign, uploadPdfAndSign, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
+import { decodeDataUrl, dedupeRefs, documentDigest, EMBED_FILES_MAX, EMBED_MAX_BYTES, EMBED_TOTAL_MAX_BYTES, FILE_SOURCES, fileContent, type FileRef, pdfResource, pickDocument, planEmbeds, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
+import { renderPurchaseOrderPdf, renderServerPdf, uploadExportAndSign, uploadPdfAndSign, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
+import type { OrgRegistryRow } from "../../lib/generate-purchase-order-pdf";
+import { buildJobCardStickerPdf } from "../lib/jobcard-sticker-pdf";
+import { oemMark, planStickers, readOemMarks, STICKER_MAX, type StickerRead } from "../lib/mcp-stickers";
+import { workerCjkFontLoader } from "../lib/worker-cjk-font";
 import { buildXlsx, EXPORT_LISTS, EXPORT_MAX_ROWS, EXPORT_PAGE_SIZE, exportFileName, exportRows, exportTotal, filterRows, pagesToRead, pickColumns } from "../lib/mcp-export";
 import { ALL_PAGES_MAX_ROWS, joinedReply, readAllPages } from "../lib/mcp-all-pages";
 import { AnswerCache, CACHEABLE_TOOLS, countRecentCalls, MAX_BATCH, RATE_LIMIT_STATUS, RATE_PER_DAY, RATE_PER_MINUTE, rateDecision } from "../lib/mcp-limits";
@@ -456,7 +461,7 @@ Only when no quick answer fits: list_modules → list_endpoints → erp_get. Wit
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
-For a PDF: find the document id, then get_pdf (sales orders, delivery orders and invoices come back as a 15-minute download link; purchase orders as a link to the ERP page). Give the person the link.
+When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data and attaches the PDF. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as a 15-minute download link). Job card stickers: get_sticker_pdf {code: production order number or job card id, department?}. Give the person the link.
 ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). Nothing else can be changed: no payments, stock, prices, payroll or deletes.
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture is behind its 15-minute link) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
@@ -631,7 +636,7 @@ const TOOLS = [
   {
     name: "get_pdf",
     title: "Get a document's PDF",
-    description: "The PDF of a sales order, delivery order or invoice — the same file the ERP's Download PDF button makes — as a download link valid for 15 minutes. For a purchase order it returns a link to the ERP page instead (press PDF there). Get the document's id first (erp_get / search).",
+    description: "The PDF of a sales order, purchase order, delivery order or invoice — the same file the ERP's Download PDF button makes — as a download link valid for 15 minutes. Get the document's id first (erp_get / search).",
     inputSchema: {
       type: "object",
       properties: {
@@ -639,6 +644,36 @@ const TOOLS = [
         id: { type: "string", description: "The document's id from the ERP" },
       },
       required: ["type", "id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_document",
+    title: "Get a document by its number (data + PDF)",
+    description: "Give any document number (sales order, delivery order, invoice, purchase order, production order, GRN, purchase invoice, credit note, delivery return, payment voucher...) or a product code / customer / supplier name. Returns the document's key data, its PDF where the ERP makes one, and its uploaded files (POD photos, supplier scans, after-sales photos, payment proofs) attached to the reply, each with a download link. Production order = its job-card stickers PDF. Only documents this person may open.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number: { type: "string", description: "The document number, e.g. SO-2611-011" },
+        attachments: { type: "boolean", description: "Also attach the document's uploaded files (POD photos, scans, photos). Default true." },
+      },
+      required: ["number"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_sticker_pdf",
+    title: "Job card stickers as a PDF",
+    description: `The job-card stickers of a production order (or of one job card) as a PDF — the same stickers the Production page prints: 100x150mm for Fabric Cutting / Fabric Sewing, 50x75mm for the other departments, one page per sticker, same QR. Upholstery / Packing (FG stickers) and Fibre stickers are printed from the Production page. Download link valid 15 minutes; at most ${STICKER_MAX} stickers.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: { type: "string", description: "Production order number (e.g. SO-2612-001-01), its id, or a job card id" },
+        department: { type: "string", description: "Only this department's stickers, e.g. FAB_CUT, FAB_SEW, WOOD_CUT, FRAMING, WEBBING, FOAM. Omit for every department of the order." },
+      },
+      required: ["code"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -891,7 +926,7 @@ export const DOC_LINKS: Record<string, { page: string; api: string }> = {
   invoice: { page: "/invoices", api: "/api/invoices" },
 };
 
-type ToolResult = { content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[]; isError?: boolean; structuredContent?: Record<string, unknown> };
+type ToolResult = { content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string } | { type: "resource"; resource: { uri: string; mimeType: string; blob: string } })[]; isError?: boolean; structuredContent?: Record<string, unknown> };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
 async function canAny(c: Context<Env>, resources: string[]): Promise<boolean> {
@@ -1764,6 +1799,156 @@ async function exportExcel(c: Context<Env>, id: McpIdentity, token: string, args
   };
 }
 
+type DocPdfKind = PdfKind | "purchase-order";
+type PdfOut = { ok: true; bytes: Uint8Array; filename: string } | { ok: false; status: number; message: string };
+
+/** A document's PDF, read and drawn as the person: SO / DO / invoice (unified template) or PO (the page's template). */
+async function docPdf(c: Context<Env>, token: string, kind: DocPdfKind, docId: string): Promise<PdfOut> {
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(docId)) return { ok: false, status: 400, message: "Give the document id." };
+  if (kind === "purchase-order") {
+    const po = await readValue(c, token, `/api/purchase-orders/${encodeURIComponent(docId)}`, undefined);
+    if (!po.ok) return { ok: false, status: po.status, message: po.message };
+    const doc = ((po.value as { data?: Record<string, unknown> }).data ?? po.value) as Record<string, unknown>;
+    const sup = doc.supplierId ? await readValue(c, token, `/api/suppliers/${encodeURIComponent(String(doc.supplierId))}`, undefined) : null;
+    const supRow = sup?.ok ? ((sup.value as { data?: { purchaseOrgCode?: string } }).data ?? null) : null;
+    const orgs = await readValue(c, token, "/api/organisations", undefined);
+    const registry = orgs.ok ? (orgs.value as { organisations?: OrgRegistryRow[] }).organisations : undefined;
+    return { ok: true, ...renderPurchaseOrderPdf(doc, supRow?.purchaseOrgCode || "HOOKKA", registry) };
+  }
+  const spec = SERVER_PDF_KINDS[kind];
+  const d = classifyPath(`${spec.api}/${docId}`);
+  if (!d.ok || !(await canAny(c, d.resources))) return { ok: false, status: 403, message: "Not available to your role." };
+  const docRes = await innerGet(c, token, `${spec.api}/${encodeURIComponent(docId)}`);
+  const docJson = (await docRes.json().catch(() => null)) as { success?: boolean; data?: Record<string, unknown> } | null;
+  if (docRes.status >= 400 || !docJson) {
+    return { ok: false, status: docRes.status, message: docRes.status === 403 ? "Not available to your role." : docRes.status === 404 ? "Document not found." : `The ERP answered HTTP ${docRes.status}.` };
+  }
+  const doc = (docJson.success && docJson.data ? docJson.data : docJson) as Record<string, unknown>;
+  // The page's second input: a DO / invoice's print-extras; a sales order's customer (its "Bill To").
+  const exPath = kind === "sales-order" ? (doc.customerId ? `/api/customers/${encodeURIComponent(String(doc.customerId))}` : null) : `${spec.api}/${encodeURIComponent(docId)}/print-extras`;
+  const exRes = exPath ? await innerGet(c, token, exPath) : null;
+  const exJson = exRes ? ((await exRes.json().catch(() => null)) as { success?: boolean; data?: Record<string, unknown> } | null) : null;
+  const extras = exJson?.success && exJson.data ? exJson.data : undefined;
+  return { ok: true, ...(await renderServerPdf(kind, doc, extras, c.env, c.req.url)) };
+}
+
+const SEARCH_KIND_PDF: Record<string, DocPdfKind | "stickers"> = {
+  sales_order: "sales-order",
+  service_order: "sales-order",
+  delivery_order: "delivery-order",
+  invoice: "invoice",
+  purchase_order: "purchase-order",
+  production_order: "stickers",
+};
+
+/** get_document: any document number -> its key data + its PDF embedded in the reply (and a 15-minute link). */
+async function innerJson(c: Context<Env>, token: string, path: string): Promise<unknown> {
+  const r = await innerGet(c, token, path);
+  if (r.status >= 400) return null;
+  return r.json().catch(() => null);
+}
+
+/**
+ * A document's uploaded files. Called only after the person has read the document itself
+ * (GET <api>/:id as them succeeded), so the file list is that document's; each file route
+ * still applies its own gate (flow documents: the document's read) as the person.
+ */
+async function documentFiles(c: Context<Env>, token: string, kind: string, docId: string, record: unknown): Promise<FileRef[]> {
+  const src = FILE_SOURCES[kind];
+  const refs: FileRef[] = [];
+  if (src) {
+    for (const t of src.types) refs.push(...refsFromFileRows(await innerJson(c, token, `/api/files?resourceType=${encodeURIComponent(t)}&resourceId=${encodeURIComponent(docId)}`)));
+    if (src.flow) refs.push(...refsFromLineFiles(await innerJson(c, token, `/api/files/flow-lines?doc=${src.flow}&id=${encodeURIComponent(docId)}`)));
+    if (src.pod) {
+      const pod = (await innerJson(c, token, `/api/delivery-orders/${encodeURIComponent(docId)}/pod-photos`)) as { data?: unknown } | null;
+      refs.push(...refsFromDataUrls("pod-", pod?.data));
+    }
+  }
+  const rec = record && typeof record === "object" && "data" in record ? (record as { data: unknown }).data : record;
+  refs.push(...refsFromDataUrls("", rec));
+  return dedupeRefs(refs);
+}
+
+async function fileBytes(c: Context<Env>, token: string, f: FileRef): Promise<Uint8Array | null> {
+  if (f.dataUrl) return decodeDataUrl(f.dataUrl);
+  if (!f.fileId) return null;
+  const r = await innerGet(c, token, `/api/files/${encodeURIComponent(f.fileId)}/stream`);
+  return r.status === 200 ? new Uint8Array(await r.arrayBuffer()) : null;
+}
+
+async function fileLink(c: Context<Env>, token: string, orgId: string, f: FileRef, bytes: Uint8Array | null): Promise<string | null> {
+  if (f.fileId) {
+    const r = await innerGet(c, token, `/api/files/${encodeURIComponent(f.fileId)}/download`);
+    return r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+  }
+  if (!bytes) return null;
+  const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".")) : "";
+  return uploadExportAndSign(c.env, orgId, f.name, bytes, f.mimeType, ext);
+}
+
+async function getDocumentTool(c: Context<Env>, token: string, orgId: string, number: string, withFiles: boolean): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
+  const target = `document:${number}`.slice(0, 200);
+  if (!/^[A-Za-z0-9./_ -]{2,60}$/.test(number)) return { result: text("Give a document number, e.g. SO-2611-011.", true), status: 400, target, note: "" };
+  const found = await readValue(c, token, "/api/search", { q: number, limit: 8 });
+  if (!found.ok) return { result: text(found.message, true), status: found.status, target, note: found.note };
+  const hit = pickDocument(found.value, number, originOf(c));
+  if (!hit) return { result: text(`No document numbered "${number}" that you can see. (Search only returns what your role may open.)`, true), status: 404, target, note: "not found" };
+  const api = FETCH_API[hit.kind];
+  const read = api ? await readValue(c, token, `${api}/${encodeURIComponent(hit.id)}`, undefined) : null;
+  if (read && !read.ok) return { result: text(read.message, true), status: read.status, target, note: read.note };
+  const data = read?.ok ? documentDigest(read.value) : null;
+  const how = SEARCH_KIND_PDF[hit.kind];
+  let pdf: PdfOut | null = null;
+  if (how === "stickers") {
+    const reader: StickerRead = async (path, query) => {
+      const r = await readValue(c, token, path, query);
+      return r.ok ? { ok: true, value: r.value } : { ok: false, status: r.status, message: r.message };
+    };
+    const plan = await planStickers(reader, hit.id, null, originOf(c), myToday());
+    if (plan.ok && plan.stickers.length > 0 && plan.stickers.length <= STICKER_MAX) {
+      const wip = await readValue(c, token, "/api/kv-config/variants-config", undefined, { path: "/api/kv-config/variants-config", resources: ["production-orders"] });
+      const wipValue = wip.ok ? (wip.value as { data?: { wipTypes?: unknown } | null }).data?.wipTypes : undefined;
+      const bytes = await buildJobCardStickerPdf(plan.stickers, await readOemMarks(reader, plan.stickers), wipValue, oemMark, workerCjkFontLoader(c.env, c.req.url));
+      pdf = { ok: true, bytes, filename: `${plan.order.poNo}-stickers.pdf` };
+    } else {
+      pdf = { ok: false, status: plan.ok ? 404 : plan.status, message: plan.ok ? "No job-card stickers to print for this order." : plan.message };
+    }
+  } else if (how) {
+    pdf = await docPdf(c, token, how, hit.id);
+  }
+  const out: Record<string, unknown> = { type: hit.kind, number: hit.label, page: hit.url, data };
+  const content: ToolResult["content"] = [];
+  if (pdf?.ok) {
+    const url = await uploadPdfAndSign(c.env, orgId, pdf.filename, pdf.bytes);
+    out.pdf = { filename: pdf.filename, attached: pdf.bytes.byteLength <= EMBED_MAX_BYTES, downloadUrl: url, expiresInMinutes: 15 };
+    if (pdf.bytes.byteLength <= EMBED_MAX_BYTES) content.push(pdfResource(url, pdf.bytes));
+    else out.pdfNote = `The PDF is ${Math.round(pdf.bytes.byteLength / 1048576)} MB, too big to attach; use the download link.`;
+  } else {
+    out.pdfNote = pdf ? `No PDF: ${pdf.message}` : "This kind of document has no PDF from the AI connector yet; open the page and press Print / PDF.";
+  }
+  if (withFiles && read?.ok) {
+    const refs = await documentFiles(c, token, hit.kind, hit.id, read.value);
+    const used = content.reduce((n, x) => n + (x.type === "resource" ? Math.floor((x.resource.blob.length * 3) / 4) : 0), 0);
+    const { embed, linkOnly } = planEmbeds(refs, used);
+    const listed: Record<string, unknown>[] = [];
+    for (const f of embed) {
+      const bytes = await fileBytes(c, token, f);
+      const url = await fileLink(c, token, orgId, f, bytes);
+      if (bytes) content.push(fileContent(url ?? hit.url, f.mimeType, bytes));
+      listed.push({ name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024), attached: !!bytes, downloadUrl: url ?? undefined });
+    }
+    for (const f of linkOnly) {
+      const url = await fileLink(c, token, orgId, f, f.dataUrl ? decodeDataUrl(f.dataUrl) : null);
+      listed.push({ name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024), attached: false, downloadUrl: url ?? undefined });
+    }
+    out.files = listed;
+    if (linkOnly.length) out.filesNote = `${linkOnly.length} file(s) not attached (at most ${EMBED_FILES_MAX} files / ${EMBED_TOTAL_MAX_BYTES / 1048576} MB per reply); use their download links.`;
+  }
+  let body = JSON.stringify(out);
+  if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS);
+  return { result: { content: [{ type: "text", text: body }, ...content] }, status: 200, target, note: pdf?.ok ? `pdf ${Math.round(pdf.bytes.byteLength / 1024)}KB` : "no pdf" };
+}
+
 /**
  * Round 4c P3 + P5: a quick answer also as `structuredContent` (its tools/list
  * entry carries an open outputSchema), with an ERP link and money in RM; the
@@ -1895,41 +2080,56 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
           .sort();
         result = text(JSON.stringify({ prefix: d.path, endpoints: paths.slice(0, 200) }));
       }
-    } else if (name === "get_pdf" && (args.type === "delivery-order" || args.type === "invoice" || args.type === "sales-order")) {
-      const kind = args.type as PdfKind;
+    } else if (name === "get_pdf" && (args.type === "delivery-order" || args.type === "invoice" || args.type === "sales-order" || args.type === "purchase-order")) {
+      const kind = String(args.type) as DocPdfKind;
       const docId = String(args.id ?? "").trim();
       target = `pdf:${kind}:${docId}`;
-      if (!/^[A-Za-z0-9._-]{1,80}$/.test(docId)) {
-        result = text("Give the document id.", true);
+      const pdf = await docPdf(c, token, kind, docId);
+      if (!pdf.ok) {
+        result = text(pdf.message, true);
+        status = pdf.status;
+      } else {
+        const url = await uploadPdfAndSign(c.env, id.orgId || "hookka", pdf.filename, pdf.bytes);
+        result = text(JSON.stringify({ filename: pdf.filename, downloadUrl: url, expiresInMinutes: 15, note: "Give the person this link; it downloads the PDF and stops working after 15 minutes." }));
+      }
+    } else if (name === "get_document") {
+      const r = await getDocumentTool(c, token, id.orgId || "hookka", String(args.number ?? "").trim(), args.attachments !== false);
+      result = r.result;
+      status = r.status;
+      target = r.target;
+      note = r.note;
+    } else if (name === "get_sticker_pdf") {
+      const code = String(args.code ?? "").trim();
+      const dept = typeof args.department === "string" && /^[A-Za-z_]{2,20}$/.test(args.department) ? args.department.toUpperCase() : null;
+      target = `stickers:${code}${dept ? `:${dept}` : ""}`.slice(0, 200);
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(code)) {
+        result = text("Give the production order number or a job card id.", true);
         status = 400;
       } else {
-        const spec = SERVER_PDF_KINDS[kind];
-        const d = classifyPath(`${spec.api}/${docId}`);
-        if (!d.ok || !(await canAny(c, d.resources))) {
-          result = text("Not available to your role.", true);
-          status = 403;
+        const read: StickerRead = async (path, query) => {
+          const r = await readValue(c, token, path, query);
+          return r.ok ? { ok: true, value: r.value } : { ok: false, status: r.status, message: r.message };
+        };
+        const plan = await planStickers(read, code, dept, originOf(c), myToday());
+        if (!plan.ok) {
+          result = text(plan.message, true);
+          status = plan.status;
+        } else if (plan.stickers.length === 0) {
+          result = text(plan.skipped.length ? `${plan.order.poNo}: ${plan.skipped.join(", ")} print FG / fibre stickers, not job-card stickers. Print those from the Production page.` : `${plan.order.poNo} has no job-card stickers to print.`, true);
+          status = 404;
+        } else if (plan.stickers.length > STICKER_MAX) {
+          result = text(`${plan.stickers.length} stickers is more than ${STICKER_MAX}; pass department to print one department at a time.`, true);
+          status = 400;
         } else {
-          const docRes = await innerGet(c, token, `${spec.api}/${encodeURIComponent(docId)}`);
-          const docJson = (await docRes.json().catch(() => null)) as { success?: boolean; data?: Record<string, unknown> } | null;
-          if (docRes.status >= 400 || !docJson) {
-            result = text(docRes.status === 403 ? "Not available to your role." : docRes.status === 404 ? "Document not found." : `The ERP answered HTTP ${docRes.status}.`, true);
-            status = docRes.status;
-          } else {
-            const doc = (docJson.success && docJson.data ? docJson.data : docJson) as Record<string, unknown>;
-            // The page's second input: a DO / invoice's print-extras; a sales order's customer (its "Bill To").
-            const exPath =
-              kind === "sales-order"
-                ? doc.customerId
-                  ? `/api/customers/${encodeURIComponent(String(doc.customerId))}`
-                  : null
-                : `${spec.api}/${encodeURIComponent(docId)}/print-extras`;
-            const exRes = exPath ? await innerGet(c, token, exPath) : null;
-            const exJson = exRes ? ((await exRes.json().catch(() => null)) as { success?: boolean; data?: Record<string, unknown> } | null) : null;
-            const extras = exJson?.success && exJson.data ? exJson.data : undefined;
-            const { bytes, filename } = await renderServerPdf(kind, doc, extras, c.env, c.req.url);
-            const url = await uploadPdfAndSign(c.env, id.orgId || "hookka", filename, bytes);
-            result = text(JSON.stringify({ filename, downloadUrl: url, expiresInMinutes: 15, note: "Give the person this link; it downloads the PDF and stops working after 15 minutes." }));
-          }
+          // Only the WIP type names (the component badge) are used; the key is read as the person behind production-orders.
+          const wipTypes = await readValue(c, token, "/api/kv-config/variants-config", undefined, { path: "/api/kv-config/variants-config", resources: ["production-orders"] });
+          const wipValue = wipTypes.ok ? (wipTypes.value as { data?: { wipTypes?: unknown } | null }).data?.wipTypes : undefined;
+          const marks = await readOemMarks(read, plan.stickers);
+          const bytes = await buildJobCardStickerPdf(plan.stickers, marks, wipValue, oemMark, workerCjkFontLoader(c.env, c.req.url));
+          const filename = `${plan.order.poNo}${dept ? `-${dept}` : ""}-stickers.pdf`;
+          const url = await uploadPdfAndSign(c.env, id.orgId || "hookka", filename, bytes);
+          note = `${plan.stickers.length} stickers`;
+          result = text(JSON.stringify({ filename, downloadUrl: url, stickers: plan.stickers.length, departments: [...new Set(plan.stickers.map((s) => s.deptCode))], notIncluded: plan.skipped.length ? `${plan.skipped.join(", ")}: printed from the Production page (FG / fibre stickers)` : undefined, expiresInMinutes: 15 }));
         }
       }
     } else if (name === "erp_link" || name === "get_pdf") {

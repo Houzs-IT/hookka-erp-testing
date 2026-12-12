@@ -218,8 +218,9 @@ export function generateStickerData(
   basePath: string = "/production/scan",
   pieceNo?: number,
   totalPieces?: number,
+  origin?: string,
 ): string {
-  const baseUrl = appOrigin() || "http://localhost:3000";
+  const baseUrl = origin || appOrigin() || "http://localhost:3000";
   // FG-<DEPT> sentinels (FG-PACKING / FG-FAB_CUT / FG-FAB_SEW) already encode the
   // dept in the op id, so the &dept= param is redundant — omit it to keep the QR
   // small (version ~5, reliably scannable). Per-JC op ids (no FG- prefix) keep it.
@@ -271,8 +272,9 @@ export function generateCompartmentStickerData(
   basePath: string = "/worker/scan",
   pieceNo?: number,
   totalPieces?: number,
+  origin?: string,
 ): string {
-  const baseUrl = appOrigin() || "http://localhost:3000";
+  const baseUrl = origin || appOrigin() || "http://localhost:3000";
   let url = `${baseUrl}${basePath}?po=${encodeURIComponent(poNo)}&c=${encodeURIComponent(compartmentCode)}`;
   if (pieceNo && pieceNo > 0) url += `&p=${encodeURIComponent(String(pieceNo))}`;
   if (totalPieces && totalPieces > 0) url += `&t=${encodeURIComponent(String(totalPieces))}`;

@@ -13,9 +13,10 @@
 // (generate-so-pdf.ts → renderUnifiedSalesOrderBytes), so the server builds it
 // with the very same functions, fed GET /api/sales-orders/:id and the
 // customer's company address (the page's "Bill To", GET /api/customers/:id).
-// Purchase orders still print through a browser-only jsPDF + autotable
-// template (generate-purchase-order-pdf.ts); the connector answers those with
-// a link to the ERP page — not a clean port, see docs/plans/mcp-connector.md.
+// Purchase orders (2026-12-12) print through the page's own jsPDF + autotable
+// template (generate-purchase-order-pdf.ts, returnDoc) with the same three
+// inputs the page uses: GET /api/purchase-orders/:id, the supplier's Purchase
+// Company and the organisations registry (the letterhead).
 // Known difference: a DO's POD photo pages (browser-only) are not appended.
 // ---------------------------------------------------------------------------
 import { buildUnifiedDocPdf } from "./unified-do-invoice-pdf";
@@ -26,6 +27,7 @@ import { isCancelledStatus } from "../../lib/pdf-cancelled-stamp";
 import { doInputFromOrder, invoiceInputFromInvoice, salesOrderInputFromOrder } from "../../lib/unified-doc-download";
 import { putFile, signedDownloadUrl } from "./supabase-storage";
 import { pdfFileName } from "../../lib/pdf-preview";
+import { generatePurchaseOrderPdf, letterheadForPurchaseOrg, type OrgRegistryRow, type PurchaseOrderWithLetterhead } from "../../lib/generate-purchase-order-pdf";
 
 export const PDF_LINK_TTL_S = 15 * 60;
 export const PDF_BUCKET = "hookka-files";
@@ -69,6 +71,21 @@ export async function renderServerPdf(
     opts,
   );
   return { bytes, filename: pdfFileName((doc.invoiceNo ?? doc.invoiceNumber) as string, doc.customerName as string, "INV") };
+}
+
+/**
+ * A purchase order's PDF: the page's own template, fed what the page feeds it.
+ * `purchaseOrgCode` = the supplier's Purchase Company (HOOKKA when unknown).
+ */
+export function renderPurchaseOrderPdf(
+  po: Rec,
+  purchaseOrgCode: string,
+  organisations: OrgRegistryRow[] | undefined,
+): { bytes: Uint8Array; filename: string } {
+  const lh = letterheadForPurchaseOrg(purchaseOrgCode, organisations);
+  const doc = generatePurchaseOrderPdf({ ...(po as unknown as PurchaseOrderWithLetterhead), purchaseOrgCode }, lh, { returnDoc: true });
+  if (!doc) throw new Error("The purchase order PDF could not be made.");
+  return { bytes: new Uint8Array(doc.output("arraybuffer")), filename: pdfFileName(po.poNo as string, po.supplierName as string, "PO") };
 }
 
 /** Upload under the person's org and return a short-lived signed link. */

@@ -62,8 +62,10 @@ test("sofa sub-parts skip, base and bedframe pieces print", () => {
   }
 });
 
-test("both print paths use the one rule, no inline copy left", () => {
+test("both print paths (and the AI connector) use the one rule, no inline copy left", () => {
   const page = readFileSync(resolve(process.cwd(), "src/pages/production/index.tsx"), "utf8");
-  assert.equal(page.match(/travelsWithBaseSticker\(row\)/g)?.length, 2);
+  const shared = readFileSync(resolve(process.cwd(), "src/lib/jobcard-stickers.ts"), "utf8");
+  assert.equal(page.match(/stickersForDeptRows\(/g)?.length, 2, "dept tab + Fab Sew batch print go through the shared builder");
+  assert.equal(shared.match(/travelsWithBaseSticker\(row\)/g)?.length, 1);
   assert.doesNotMatch(page, /row\.wipType === "CUSHION" \|\|/);
 });

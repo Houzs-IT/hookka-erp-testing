@@ -87,7 +87,7 @@ test("main document PDF generators pass their free text through pdfText", () => 
     "src/lib/generate-credit-note-pdf.ts",
   ]) {
     const src = read(f);
-    assert.match(src, /from "@\/lib\/pdf-text"/, f);
+    assert.match(src, /from "(@\/lib|\.)\/pdf-text"/, f);
     assert.match(src, /pdfTextOr?\(/, f);
   }
   // SO / DO / Invoice share the unified renderer: both wrap helpers clean first.
