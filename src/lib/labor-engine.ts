@@ -561,7 +561,7 @@ export type MonthlyLaborResult = {
     otPaySen: number;
     /** Weekday OT pay = weekday OT hours × otMultiplier × (÷26 ÷ day-span). */
     otWeekdayPaySen: number;
-    /** Sunday OT pay = all Sunday hours × 2 × (÷26 ÷ day-span). */
+    /** Sunday OT pay = all Sunday hours × the Sunday multiplier in force that day (2 before 2026-12-11, 1.5 from) × (÷26 ÷ day-span). */
     otSundayPaySen: number;
     /** Public-holiday OT pay = all holiday hours × 3 × (÷26 ÷ day-span). */
     otHolidayPaySen: number;
@@ -644,7 +644,7 @@ export function computeMonthlyLabor(
     const [yy, mm, dd] = date.split("-").map(Number);
     const dow = new Date(yy, (mm || 1) - 1, dd || 1).getDay();
     if (dow === 0) {
-      otSundayHours += h; // Sunday — whole day at 2× (wins over a holiday too)
+      otSundayHours += h; // Sunday — whole day at the Sunday multiplier (wins over a holiday too)
     } else if (holidaySet.has(date)) {
       otHolidayHours += h; // public holiday on a weekday — whole day at 3×
     } else if (workingHoursPerDay > 0) {
