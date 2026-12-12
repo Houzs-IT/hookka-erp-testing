@@ -76,6 +76,18 @@ test("a booking conflict reaches the page with its whole body", async (t) => {
   assert.deepEqual(await res.json(), conflict);
 });
 
+test("guest links page by cursor: ?cursor=<id> is passed on, nextCursor comes back, anything else asks page one", async (t) => {
+  const calls = fakeHub(t, () => json({ links: [{ id: 40 }], nextCursor: 40 }));
+  const res = await appAs("user-aina").request("/api/meetings/links?cursor=57");
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { links: [{ id: 40 }], nextCursor: 40 });
+  assert.equal(calls[0].url, "https://hub.example/api/v1/sys/meetings/links?cursor=57");
+  await appAs("user-aina").request("/api/meetings/links?cursor=57%26x%3D1");
+  await appAs("user-aina").request("/api/meetings/links");
+  assert.equal(calls[1].url, "https://hub.example/api/v1/sys/meetings/links");
+  assert.equal(calls[2].url, "https://hub.example/api/v1/sys/meetings/links");
+});
+
 test("a guest sends only the booking fields, as a guest", async (t) => {
   const calls = fakeHub(t, () => json({ ok: true, token: "a".repeat(64) }, 201));
   const res = await appAs(null).request("/api/public/meetings/links/hk-0123456789/book", {

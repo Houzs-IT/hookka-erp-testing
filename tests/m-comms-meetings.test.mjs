@@ -33,7 +33,8 @@ test("status is the server's, with its own started / ended times (no end-before-
   assert.equal(statusPill(meeting({ status: "ended", startedAt: iso(at(26, 8, 52)), endedAt: iso(at(26, 9, 5)) })).label, "Ended 09:05");
   assert.match(autoNote(meeting({ status: "ended", startedAt: iso(at(26, 8, 52)), endedAt: iso(at(26, 9, 5)) }), "me"), /^Started 08:52\. Ended 09:05\.$/);
   assert.equal(autoNote(meeting({}), "me"), "Not pressed? It starts at 09:00 and ends at 10:00 by itself.");
-  assert.match(dialogs, /Not pressed\? It starts at/);
+  // Desktop (the hub's 2026-12-11 page) words the same rule as "Starts by itself at ... if no one presses it."
+  assert.match(dialogs, /Starts by itself at \$\{fmtTime\(ms\(meeting\.start\)\)\} if no one presses it\./);
 });
 
 test("Start / End / Edit / Cancel follow desktop MeetingDetail exactly", () => {
@@ -44,8 +45,8 @@ test("Start / End / Edit / Cancel follow desktop MeetingDetail exactly", () => {
   assert.deepEqual(detailActs(meeting({ organizer: "a", bookedBy: "me" }), "me"), ["start", "end", "edit", "cancel"], "the person who booked it may");
   assert.deepEqual(detailActs(meeting({ guest: { name: "G", phone: "1", email: "g@x.y", company: "" } }), "me"), ["start", "end", "cancel"], "no Edit on a guest booking");
   assert.match(lockNote(meeting({ organizer: "a", bookedBy: "a" }), "me", people), /^Only Sample Worker A /);
-  assert.match(dialogs, /m\.status === "scheduled" && <button/);
-  assert.match(dialogs, /p\.canChange && m\.status !== "ended" && !m\.guest/);
+  assert.match(dialogs, /meeting\.status === "scheduled" && <button/);
+  assert.match(dialogs, /props\.canChange && meeting\.status !== "ended" && !meeting\.guest/);
 });
 
 test("emails: grouped by kind, each sent / not sent with its reason / waiting — never per-recipient Delivered", () => {
@@ -78,7 +79,7 @@ test("room dialog options are the desktop's exactly (no Speakers, no Coffee mach
 test("room body keys = desktop saveRoom; a new room starts like desktop roomForm", () => {
   const f = roomFormOf(null, 0);
   assert.deepEqual(Object.keys(roomBody(f)), ["name", "location", "address", "floor", "seats", "equipment", "days", "openFrom", "openTo", "color", "bufferMin", "maxHours", "advanceDays", "active", "closures"]);
-  const desk = read("pages/meetings/index.tsx").match(/const body = \{ ([^}]+) \}/)[1].split(", ").map((x) => x.split(":")[0]);
+  const desk = read("pages/meetings/use-meeting-actions.ts").match(/const body = \{ ([^}]+) \}/)[1].split(", ").map((x) => x.split(":")[0]);
   assert.deepEqual(Object.keys(roomBody(f)), desk);
   assert.equal(f.openFrom, 9);
   assert.equal(f.openTo, 18);

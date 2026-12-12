@@ -342,7 +342,9 @@ app.get("/log", async (c) => {
 app.get("/links", async (c) => {
   const hub = await hubFor(c);
   if (hub instanceof Response) return hub;
-  return relay(c, hubFetch(hub, "/links"));
+  // The hub pages the list: ?cursor=<id> asks for the page after it, and nextCursor (relayed in the body) says where it ends.
+  const cursor = c.req.query("cursor") ?? "";
+  return relay(c, hubFetch(hub, ID.test(cursor) ? `/links?cursor=${cursor}` : "/links"));
 });
 
 app.post("/links", async (c) => {
