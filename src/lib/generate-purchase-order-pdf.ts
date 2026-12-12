@@ -1,6 +1,6 @@
-import jsPDF from "jspdf";
+import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { PurchaseOrder } from "@/lib/mock-data";
+import type { PurchaseOrder } from "./mock-data";
 import {
   fmtCurrency,
   splitCodeName,
@@ -10,9 +10,9 @@ import {
   drawSectionLabel,
   drawDocFooter,
   PDF,
-} from "@/lib/pdf-utils";
-import { COMPANY } from "@/lib/constants";
-import { pdfText, pdfTextOr } from "@/lib/pdf-text";
+} from "./pdf-utils";
+import { COMPANY } from "./constants";
+import { pdfText, pdfTextOr } from "./pdf-text";
 import { hasLetterheadDetails } from "./org-letterhead-row";
 import { deliverJsPdf, pdfFileName, type PdfOutputMode } from "./pdf-preview";
 import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";

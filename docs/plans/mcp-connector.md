@@ -98,10 +98,21 @@ was cancelled or expired, so an email body is kept only while it waits for the y
 already uses the same pdf-lib generator (`generate-so-pdf.ts` → `renderUnifiedSalesOrderBytes`
 = `buildUnifiedSalesOrderData(salesOrderInputFromOrder(order, customer.companyAddress))`), and
 the server calls those same functions with `GET /api/sales-orders/:id` and the customer's
-company address (`GET /api/customers/:id`). **Purchase orders** still print through a
-browser-only jsPDF + jspdf-autotable template (`generate-purchase-order-pdf.ts`, letterhead
-drawing, ~450 lines); porting it to the Worker is not a clean port, so `get_pdf` returns the
-ERP page link with "press PDF there".
+company address (`GET /api/customers/:id`). **Purchase orders** (2026-12-12) render on the
+Worker through the page's own jsPDF template (`generate-purchase-order-pdf.ts`, `returnDoc`), fed
+`GET /api/purchase-orders/:id`, the supplier's Purchase Company and `/api/organisations` (the
+letterhead); `pdf-utils.ts` now takes the logo from `hookka-logo-base64.ts` (same PNG) instead of
+a Vite `?inline` import. **Job card stickers:** `get_sticker_pdf {code, department?}` draws the
+Production page's 100x150mm (Fab Cut / Fab Sew) and 50x75mm stickers with pdf-lib, from the same
+`buildBaseRows` pass and `src/lib/jobcard-stickers.ts` builder the page uses; Upholstery / Packing
+(FG stickers) and Fibre stickers are not included. **Any document by number** (owner 2026-12-12): `get_document {number, attachments?}` finds the
+exact number through `/api/search` as the person, reads the record as the person, and replies with
+its key data, its PDF as an embedded `application/pdf` resource (SO / DO / invoice / PO; a
+production order gives its job-card stickers), and its uploaded files - images as MCP `image`
+content, anything else as an embedded resource - each with a download link. Files are listed only
+after the person has read the record itself (file_assets of the record's types and its lines' own
+files, DO POD photos, data-URL photos / signatures on the record); each file route applies its own
+gate. Caps: 10 files and 15 MB per reply, the rest as links (`lib/mcp-document.ts`).
 
 **Untested live:** confirm against the real IT Hub and the real mail provider (only mocks /
 unit tests so far); the SO PDF from a real order on prod.
@@ -222,8 +233,7 @@ same length before a custom range) — `resolvePeriod`.
 | `company_report {period, month}` | `/api/accounting/dashboard?granularity=month&from&to` (the Board Report's source rows), `/api/accounting/aging` | `accounting:read` → same. |
 
 Decisions worth knowing:
-- **K7 PO server PDF: skipped.** The PO prints through a browser-only jsPDF + autotable
-  template; porting it is not cheap (see §3b). `get_pdf` for a PO still returns the page link.
+- **K7 PO server PDF: done 2026-12-12** (see §3b).
 - **K8 consumption this month: skipped** — the only source is `GET /api/cost-ledger?type=RM_ISSUE`,
   which returns the whole history (no date filter). Not read.
 - **No warehouse split** in K4 / K8: Hookka has one balance per raw material and counts finished

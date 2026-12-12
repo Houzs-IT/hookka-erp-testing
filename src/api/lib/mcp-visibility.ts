@@ -56,6 +56,7 @@ export const TOOL_NEEDS: Record<string, ToolNeed> = {
   data_gaps: { any: ["/api/products", "/api/product-costing/x", "/api/sales-orders", "/api/workers", "/api/suppliers"] },
   document_flow: { any: [...DOC_APIS, "/api/production-orders"] },
   get_pdf: { any: DOC_APIS },
+  get_sticker_pdf: { all: ["/api/production-orders"] },
   erp_link: { any: DOC_APIS },
 };
 

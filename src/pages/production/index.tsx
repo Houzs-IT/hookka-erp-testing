@@ -11,7 +11,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Plus, Lock, ExternalLink, Filter, ChevronDown } from "lucide-react";
 import { DataGrid } from "@/components/ui/data-grid";
 import type { Column, ContextMenuItem } from "@/components/ui/data-grid";
-import { getQRCodeDataURL, generateStickerData, generateCompartmentStickerData } from "@/lib/qr-utils";
+import { getQRCodeDataURL, generateStickerData } from "@/lib/qr-utils";
 import { appOrigin } from "@/lib/app-origin";
 import { todayYmdMY } from "@/lib/utils";
 import { deriveBarcodeToken } from "@/lib/job-card-id";
@@ -32,6 +32,7 @@ import { readCsrfCookie, CSRF_HEADER_NAME } from "@/lib/csrf";
 import { workerCoversDept, isPickableWorker } from "@/lib/worker";
 import { fetchVariantsConfig, getVariantsConfigSync } from "@/lib/kv-config";
 import { componentBadgeLabel } from "@/lib/wip-types";
+import { oemMarkForSticker, stickersForDeptRows } from "@/lib/jobcard-stickers";
 import { legPacksSeparately, type LegHeightOption } from "@/lib/leg-packing";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
 
@@ -71,7 +72,7 @@ import type { BaseRowsResponse } from "./baserows.worker";
 // loader (Fab Cut tab) runs this synchronously on a freshly-fetched,
 // all-dept order set so its DeptRow output is byte-identical to the grid's
 // — see loadFabSewStickers.
-import { buildOnePickerEntry, buildBaseRows, travelsWithBaseSticker, type PickerByDept } from "./baserows-core";
+import { buildOnePickerEntry, buildBaseRows, type PickerByDept } from "./baserows-core";
 import { CellBox } from "./components/CellBox";
 import { WorkOrderCard } from "./components/OverviewCards";
 import { CheckboxMultiSelect } from "@/components/checkbox-multi-select";
@@ -792,12 +793,7 @@ export default function ProductionPage({
     // so `itemCategory` was always undefined, `key` was always "", and the
     // OEM tag never printed for anyone. Owner 2026-08-06: Houzs Century is
     // set to TAG for sofa and SO-2608-082-01 came out with no tag on it.
-    const cat = (row.itemCategory || row.category || "").toUpperCase();
-    const key = cat === "BEDFRAME" ? "bedframe" : cat === "SOFA" ? "sofa" : cat === "ACCESSORY" ? "accessory" : "";
-    if (!key) return "";
-    const mk = custOemRef.current.get(row.customerName || "");
-    const v = mk?.[key as "bedframe" | "sofa" | "accessory"];
-    return v === "TAG" || v === "LABEL" ? v : "";
+    return oemMarkForSticker({ customerName: row.customerName, category: row.itemCategory || row.category }, custOemRef.current);
   };
   // FG sticker Notes: largest size (11 → 7pt) whose wrapped lines fit above the QR (bedframe gets one label line).
   const notesFontSize = (row: Parameters<typeof oemMarkFor>[0] & { specialOrder?: string }): number => {
@@ -4602,149 +4598,13 @@ export default function ProductionPage({
     // scanned). `gridFilteredDeptRows` reflects the grid's current
     // search/filter; falls back to the full deptRows until the grid
     // reports back on first paint.
-    const orderById = new Map(filteredOrders.map((o) => [o.id, o] as const));
     // Cast via unknown because gridFilteredDeptRows is declared with a
     // narrower inline type (id/poId/jobCardId) above where DeptRow is
     // defined — it actually receives full DeptRow objects from the grid.
     const rowsSource = (gridFilteredDeptRows as unknown as DeptRow[] | null) ?? deptRows;
-    for (const row of rowsSource) {
-      const order = orderById.get(row.poId);
-      if (!order) continue;
-      // Wei Siang 2026-05-15: on the FAB_SEW tab for sofa, the
-      // operator sews the whole upholstery assembly in one pass —
-      // they don't need separate stickers for Back Cushion / Armrest /
-      // Headrest. Skip those sub-component JCs in the sticker list.
-      // The BASE sticker is the one that travels with the assembly.
-      if (
-        (activeTab === "FAB_SEW" || activeTab === "FAB_CUT") &&
-        travelsWithBaseSticker(row)
-      ) {
-        continue;
-      }
-      // FAB_CUT / FAB_SEW: ONE sticker per sofa variant — the BASE represents
-      // the whole variant (CUSHION/ARMREST/HEADREST skipped above). Its QR
-      // encodes the FG-<DEPT> sentinel, so scanning routes to scan-complete-dept,
-      // which fans out and marks EVERY compartment job card of this variant in
-      // this department complete in one scan (Wei Siang 2026-06-03: one worker
-      // does the whole variant). Every other dept keeps per-JC stickers + the
-      // standard /scan-complete flow. The variant PO travels in the QR `po` param.
-      const opId =
-        activeTab === "FAB_SEW"
-          ? "FG-FAB_SEW"
-          : activeTab === "FAB_CUT"
-            ? "FG-FAB_CUT"
-            : row.jobCardId;
-      // qty > 1 fans the row into N physical piece stickers, each with
-      // its own p=N&t=M marker so the worker portal can reject double-
-      // scans. qty=1 stays single-sticker.
-      //
-      // Wei Siang 2026-05-15 (REVISED later same day): fan out for ALL
-      // dept tabs including FAB_CUT / FAB_SEW. A row with qty=6 now
-      // produces 6 physical stickers, each with its own Fab Cut /
-      // Fab Sew sign-off line and "Piece N of 6" marker. Each fanned-
-      // out sticker represents one physical fabric panel, so displayQty
-      // is 1 (the "Qty" line on the body says "Qty 1" — this sticker
-      // covers 1 piece). The piece-position marker conveys batch context.
-      // Fan out one physical sticker PER PIECE — use piecesToCut (the
-      // cutting-recipe panel count), NOT qty (the order quantity, always
-      // 1). See BUG-2026-06-01-001: qty used to carry the piece count;
-      // it now carries order quantity, so the piece count moved here.
-      // FAB_CUT stays ONE sticker per variant (one worker cuts the whole
-      // variant — Wei Siang 2026-06-03). FAB_SEW now fans out PER PIECE like
-      // every other dept (Wei Siang 2026-06-06: a qty-2 Divan = 2 Fab Sew
-      // stickers, scan each to complete that piece). The shared FG-FAB_SEW
-      // sentinel is kept (one sticker still serves both Sewing and Upholstery —
-      // the completing dept is decided by who scans, and pieceNo flows in the
-      // QR p=/t= so the backend completes just the scanned piece).
-      // FAB_SEW per-piece fan-out is ONLY for bedframe pieces (Divan / Headboard),
-      // which are separately scannable. A sofa BASE represents the WHOLE variant
-      // (base + cushion + armrest sewn together — Wei Siang 2026-06-03 / -07), so
-      // it stays ONE sticker. FAB_CUT is one-per-variant too.
-      const pieceCount =
-        activeTab === "FAB_CUT" ||
-        (activeTab === "FAB_SEW" && row.wipType === "BASE")
-          ? 1
-          : Math.max(1, row.piecesToCut || 1);
-      const displayQty = pieceCount > 1 ? 1 : Math.max(1, row.piecesToCut || 1);
-      // Wei Siang 2026-05-15: BASE on FAB_SEW shows the variant-
-      // qualified product code (e.g. "5540-1A(LHF)" / "5540-2A(RHF)")
-      // as the WIP label, NOT the long fabric-encoded string
-      // (e.g. "5537-2S -Base 28 GD8371-02") and NOT just the bare
-      // model ("5540"). The sewing operator needs to see the variant
-      // marker so they know WHICH compartment of the sofa they're
-      // assembling.
-      const stickerWipName =
-        activeTab === "FAB_SEW" && row.wipType === "BASE"
-          ? row.productCode || row.model || row.wip || ""
-          : row.wip;
-      // Fab Sew sticker carries the SHORT compartment subtype (the wipKey's 3rd
-      // ::-segment, e.g. DIVAN / SOFA_BASE) so the QR stays low-density (v5,
-      // scannable like Fab Cut). Empty for a wipKey-less row → op=<jobCardId>.
-      const fsCompartment =
-        activeTab === "FAB_SEW" ? (row.wipKey || "").split("::")[2] || "" : "";
-      for (let p = 1; p <= pieceCount; p++) {
-        stickers.push({
-          key: pieceCount > 1 ? `${row.id}:${p}` : row.id,
-          poNo: order.poNo,
-          deptCode: activeTab,
-          jobCardId: opId,
-          wipName: stickerWipName,
-          wipCode: "",
-          sizeLabel: row.size || "",
-          qty: displayQty,
-          customerPOId: row.customerPOId || "",
-          customerState: row.customerState || "",
-          customerName: row.customerName || "",
-          customerRef: row.customerRef || "",
-          salesOrderNo: row.salesOrderNo || "",
-          model: row.model || "",
-          wipType: row.wipType || "",
-          category: row.category || "",
-          colour: row.colour || "",
-          gap: row.gap || "",
-          divan: row.divan || "",
-          leg: row.leg || "",
-          totalHeight: row.totalHeight || "",
-          specialOrder: row.specialOrder || "",
-          pieceNo: p,
-          totalPieces: pieceCount,
-          // Fab Sew sticker = the SHORT compartment form (c=<subtype>) so the QR
-          // is low-density (v5) and scans like Fab Cut; the dense wipKey/UUID blob
-          // (v6+) was what the camera couldn't lock onto. Completion resolves the
-          // right dept server-side: handleConfirmScan routes a FAB_SEW card to
-          // scan-complete-shared (dept by the worker's section; a sofa BASE fans
-          // out to the whole variant). wipKey-less rows fall back to op=jobCardId.
-          // FAB_CUT keeps its FG sentinel; other depts already use op=<jobCardId>.
-          qrPayload:
-            activeTab !== "FAB_SEW"
-              ? generateStickerData(
-                  order.poNo,
-                  activeTab,
-                  opId,
-                  "/worker/scan",
-                  pieceCount > 1 ? p : undefined,
-                  pieceCount > 1 ? pieceCount : undefined,
-                )
-              : fsCompartment
-                ? generateCompartmentStickerData(
-                    order.poNo,
-                    fsCompartment,
-                    "/worker/scan",
-                    pieceCount > 1 ? p : undefined,
-                    pieceCount > 1 ? pieceCount : undefined,
-                  )
-                : generateStickerData(
-                    order.poNo,
-                    "FAB_SEW",
-                    row.jobCardId,
-                    "/worker/scan",
-                    pieceCount > 1 ? p : undefined,
-                    pieceCount > 1 ? pieceCount : undefined,
-                  ),
-        });
-      }
-    }
-    return stickers;
+    const poNoById = new Map(filteredOrders.map((o) => [o.id, o.poNo] as const));
+    // Shared with the AI connector's get_sticker_pdf (src/lib/jobcard-stickers.ts).
+    return stickersForDeptRows(rowsSource, poNoById, activeTab);
   }, [filteredOrders, activeTab, wipNameFor, deptRows, gridFilteredDeptRows]);
 
   // FAB_CUT only: load + build the downstream Fabric Sewing (FAB_SEW)
@@ -4899,82 +4759,9 @@ export default function ProductionPage({
       for (const o of scoped) pickerIndex.set(o.id, buildOnePickerEntry(o));
       const builtRows = buildBaseRows(scoped, pickerIndex, "full", "FAB_SEW", today);
       const fabSewRows = builtRows.filter((r) => r._deptCode === "FAB_SEW");
-      const orderById = new Map(scoped.map((o) => [o.id, o] as const));
-      const stickers: JobCardSticker[] = [];
-      for (const row of fabSewRows) {
-        const order = orderById.get(row.poId);
-        if (!order) continue;
-        // Same FAB_SEW rule as onScreenStickers: the operator sews the whole
-        // upholstery assembly in one pass — skip the Back Cushion / Armrest /
-        // Headrest sub-component JCs; the BASE sticker travels with the
-        // assembly.
-        if (travelsWithBaseSticker(row)) continue;
-        // FAB_SEW shared sticker — sentinel opId (one sticker serves both
-        // Sewing and Upholstery; completing dept decided by who scans). Fans
-        // out PER PIECE (Wei Siang 2026-06-06), mirroring the FAB_SEW branch of
-        // onScreenStickers — a qty-2 Divan = 2 stickers, scan each.
-        const opId = "FG-FAB_SEW";
-        // Sofa BASE = one sticker for the whole variant; only bedframe pieces
-        // (Divan / Headboard) fan per piece (mirror onScreenStickers).
-        const pieceCount =
-          row.wipType === "BASE" ? 1 : Math.max(1, row.piecesToCut || 1);
-        const displayQty = pieceCount > 1 ? 1 : Math.max(1, row.piecesToCut || 1);
-        // BASE on FAB_SEW shows the variant-qualified product code as the WIP
-        // label (e.g. "5540-1A(LHF)"), not the long fabric-encoded string —
-        // identical to the FAB_SEW branch of onScreenStickers.
-        const stickerWipName =
-          row.wipType === "BASE"
-            ? row.productCode || row.model || row.wip || ""
-            : row.wip;
-        // Short compartment subtype for the low-density QR (mirror onScreenStickers).
-        const fsCompartment = (row.wipKey || "").split("::")[2] || "";
-        for (let p = 1; p <= pieceCount; p++) {
-          stickers.push({
-            key: pieceCount > 1 ? `fabsew:${row.id}:${p}` : `fabsew:${row.id}`,
-            poNo: order.poNo,
-            deptCode: "FAB_SEW",
-            jobCardId: opId,
-            wipName: stickerWipName,
-            wipCode: "",
-            sizeLabel: row.size || "",
-            qty: displayQty,
-            customerPOId: row.customerPOId || "",
-            customerState: row.customerState || "",
-            customerName: row.customerName || "",
-            customerRef: row.customerRef || "",
-            salesOrderNo: row.salesOrderNo || "",
-            model: row.model || "",
-            wipType: row.wipType || "",
-            category: row.category || "",
-            colour: row.colour || "",
-            gap: row.gap || "",
-            divan: row.divan || "",
-            leg: row.leg || "",
-            totalHeight: row.totalHeight || "",
-            specialOrder: row.specialOrder || "",
-            pieceNo: p,
-            totalPieces: pieceCount,
-            // SHORT compartment form (c=<subtype>) → low-density v5 QR (mirror
-            // onScreenStickers); wipKey-less rows fall back to op=<jobCardId>.
-            qrPayload: fsCompartment
-              ? generateCompartmentStickerData(
-                  order.poNo,
-                  fsCompartment,
-                  "/worker/scan",
-                  pieceCount > 1 ? p : undefined,
-                  pieceCount > 1 ? pieceCount : undefined,
-                )
-              : generateStickerData(
-                  order.poNo,
-                  "FAB_SEW",
-                  row.jobCardId,
-                  "/worker/scan",
-                  pieceCount > 1 ? p : undefined,
-                  pieceCount > 1 ? pieceCount : undefined,
-                ),
-          });
-        }
-      }
+      const poNoById = new Map(scoped.map((o) => [o.id, o.poNo] as const));
+      // Same builder as the Fab Sew tab's own print (src/lib/jobcard-stickers.ts).
+      const stickers: JobCardSticker[] = stickersForDeptRows(fabSewRows, poNoById, "FAB_SEW", { keyPrefix: "fabsew:" });
       setFabSewStickers(stickers);
       return stickers;
     } catch (err) {

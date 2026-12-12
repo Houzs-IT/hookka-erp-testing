@@ -3,8 +3,12 @@
 // ============================================================
 
 import type jsPDF from "jspdf";
-import logoDataUrl from "@/assets/hookka-logo.png?inline";
-import { COMPANY, type CompanyCode } from "@/lib/constants";
+import { HOOKKA_LOGO_PNG_BASE64 } from "../api/lib/hookka-logo-base64";
+
+// The same PNG as src/assets/hookka-logo.png, as a constant so the Worker can draw
+// these documents too (the AI connector's get_pdf, owner 2026-12-12).
+const logoDataUrl = `data:image/png;base64,${HOOKKA_LOGO_PNG_BASE64}`;
+import { COMPANY, type CompanyCode } from "./constants";
 
 const LOGO_ASPECT = 2038 / 907;
 
