@@ -34,8 +34,9 @@ export async function ensurePayRuleVersions(db: D1Database): Promise<void> {
   // breaks the caller: every pay screen loads versions through here.
   try {
     await seedHoursOnlyRule(db);
+    await seedSundayOtRule(db);
   } catch (e) {
-    console.error("[pay-rules] hours-only seed failed, retried on the next call:", e);
+    console.error("[pay-rules] owner-ruling seed failed, retried on the next call:", e);
     return;
   }
   _mig = true;
@@ -90,7 +91,7 @@ export function hoursOnlySeedRules(versions: PayRuleVersion[]): PayRulesConfig |
   return { ...inForce, hourRateDivisorMode: "hoursOnly" };
 }
 
-export async function seedHoursOnlyRule(db: D1Database): Promise<void> {
+async function readVersionsFresh(db: D1Database): Promise<PayRuleVersion[]> {
   // Read through a batch, not a plain SELECT: this decides pay, and Hyperdrive
   // serves a plain SELECT from its cache (BUG-CLASSES C29).
   const stmt = db.prepare("SELECT * FROM pay_rule_versions");
@@ -99,24 +100,21 @@ export async function seedHoursOnlyRule(db: D1Database): Promise<void> {
     typeof batch === "function"
       ? (((await db.batch([stmt]))[0]?.results ?? []) as Row[])
       : ((await stmt.all<Row>()).results ?? []);
-  const rules = hoursOnlySeedRules(rows.map(toVersion));
-  if (!rules) return;
+  return rows.map(toVersion);
+}
+
+type OwnerSeed = { id: string; effectiveFrom: string; note: string; createdBy: string };
+
+async function writeOwnerSeed(db: D1Database, seed: OwnerSeed, rules: PayRulesConfig, what: string): Promise<void> {
   const res = await db
     .prepare(
       `INSERT INTO pay_rule_versions (id, effectivefrom, rulesjson, note, createdat, createdby)
        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
     )
-    .bind(
-      HOURS_ONLY_SEED.id,
-      HOURS_ONLY_SEED.effectiveFrom,
-      JSON.stringify(rules),
-      HOURS_ONLY_SEED.note,
-      new Date().toISOString(),
-      HOURS_ONLY_SEED.createdBy,
-    )
+    .bind(seed.id, seed.effectiveFrom, JSON.stringify(rules), seed.note, new Date().toISOString(), seed.createdBy)
     .run();
   if ((res.meta?.changes ?? 0) === 0) return;
-  console.log(`[pay-rules] seeded ${HOURS_ONLY_SEED.id}: hours-only from ${HOURS_ONLY_SEED.effectiveFrom}`);
+  console.log(`[pay-rules] seeded ${seed.id}: ${what} from ${seed.effectiveFrom}`);
   // Every pay_rule_versions write wipes the worker pay snapshots (see
   // routes/pay-rules.ts). The table is global, so every org's rows go.
   for (const table of ["worker_payslips_snapshot", "worker_history_snapshot"]) {
@@ -126,6 +124,36 @@ export async function seedHoursOnlyRule(db: D1Database): Promise<void> {
       console.warn(`[pay-rules] ${table} wipe after the seed failed:`, e);
     }
   }
+}
+
+export async function seedHoursOnlyRule(db: D1Database): Promise<void> {
+  const rules = hoursOnlySeedRules(await readVersionsFresh(db));
+  if (rules) await writeOwnerSeed(db, HOURS_ONLY_SEED, rules, "hours-only");
+}
+
+// Owner ruling 2026-12-12: every hour worked on a Sunday is OT at 1.5x (was 2x);
+// Sunday is not a rest day. From 2026-12-11; earlier dates keep 2x. Public
+// holiday 3x and every other knob unchanged. Written once like the hours-only
+// rule above; a later change is a newer scheduled rule, never an edit here.
+export const SUNDAY_OT_SEED = {
+  id: "prv-owner-20261212-sunday-ot-1-5",
+  effectiveFrom: "2026-12-11",
+  sundayOtMultiplier: 1.5,
+  note: "Owner ruling 2026-12-12: Sunday hours are OT at 1.5x (was 2x); Sunday is not a rest day. Public holiday 3x unchanged. Added automatically on deploy.",
+  createdBy: "system",
+} as const;
+
+/** The rules in force on 2026-12-11 with only the Sunday multiplier set to 1.5;
+ *  null when 1.5 is already the rule on that date. */
+export function sundayOtSeedRules(versions: PayRuleVersion[]): PayRulesConfig | null {
+  const inForce = resolvePayRulesAsOf(versions, SUNDAY_OT_SEED.effectiveFrom);
+  if (inForce.sundayOtMultiplier === SUNDAY_OT_SEED.sundayOtMultiplier) return null;
+  return { ...inForce, sundayOtMultiplier: SUNDAY_OT_SEED.sundayOtMultiplier };
+}
+
+export async function seedSundayOtRule(db: D1Database): Promise<void> {
+  const rules = sundayOtSeedRules(await readVersionsFresh(db));
+  if (rules) await writeOwnerSeed(db, SUNDAY_OT_SEED, rules, "Sunday OT 1.5x");
 }
 
 /** All versions, defaults-normalised, unsorted. Resilient: any failure →
