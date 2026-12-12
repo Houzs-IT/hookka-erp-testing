@@ -1,4 +1,4 @@
-// JSON calls to /api/meetings for the Meetings page (see kit.tsx for why this exists).
+// JSON calls to /api/meetings for the Meetings page (see kit.ts for why this exists).
 // A refusal throws MeetingsApiError with the status and raw body: a 409 is a conflict.
 export class MeetingsApiError extends Error {
   readonly status: number;
@@ -10,30 +10,38 @@ export class MeetingsApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown, form?: FormData): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    credentials: "include",
-    headers: form ? undefined : body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
-  });
-  const raw = await res.text();
-  if (!res.ok) {
-    let msg = "Something went wrong. Please try again.";
-    try {
-      const j = JSON.parse(raw) as { error?: unknown };
-      if (typeof j.error === "string" && j.error !== "conflict") msg = j.error;
-      else if (j.error === "conflict") msg = "That time is taken.";
-    } catch {
-      /* not JSON: keep the plain sentence */
-    }
-    throw new MeetingsApiError(msg, res.status, raw);
+function messageOf(status: number, raw: string): string {
+  try {
+    const j = JSON.parse(raw) as { error?: unknown };
+    if (j.error === "conflict") return "That time is taken.";
+    if (typeof j.error === "string" && j.error) return j.error;
+  } catch {
+    /* not JSON: the plain sentence for the status */
   }
+  if (status === 401) return "You are signed out. Sign in again.";
+  if (status === 403) return "You do not have permission for this.";
+  return "Something went wrong. Please try again.";
+}
+
+async function call<T>(method: string, path: string, body?: unknown, form?: FormData): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: "include",
+      headers: form || body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
+    });
+  } catch {
+    throw new MeetingsApiError(method === "GET" ? "Could not reach the server. Check your internet connection and try again." : "No answer came back from the server, so this may still have been saved. Refresh and check before trying again.", 0, "");
+  }
+  const raw = await res.text();
+  if (!res.ok) throw new MeetingsApiError(messageOf(res.status, raw), res.status, raw);
   return (raw ? JSON.parse(raw) : {}) as T;
 }
 
 export const api = {
-  get: <T,>(path: string, _opts?: { signal?: AbortSignal }) => call<T>("GET", path),
+  get: <T,>(path: string) => call<T>("GET", path),
   post: <T = unknown,>(path: string, body?: unknown) => call<T>("POST", path, body ?? {}),
   patch: <T = unknown,>(path: string, body?: unknown) => call<T>("PATCH", path, body ?? {}),
   postForm: <T = unknown,>(path: string, form: FormData) => call<T>("POST", path, undefined, form),

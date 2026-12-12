@@ -368,3 +368,79 @@ export function directoryTree(people: Person[]): { company: string; departments:
 }
 
 export const guestLinkUrl = (origin: string, code: string) => `${origin.replace(/\/+$/, "")}/book/${code}`;
+
+/* ---------- added for the desktop page port of the IT Hub's 2026-12-11 Meetings page ----------
+ * New names only: the phone (src/pages/m/screens/comms/meetings) keeps every export above as it
+ * was. Where the hub changed a helper's behaviour (weeks start Monday, "9:00 AM" clock times,
+ * a Work week view), the hub's version is here under a new name and src/pages/meetings/meetings.ts
+ * gives it the hub's name for the desktop page files. */
+
+export const MIN_DRAG_SLOT_MS = 30 * MIN;
+export const DEFAULT_SLOT_MS = HOUR;
+export const DEFAULT_REPEAT_SPAN_DAYS = 56;
+export const MALAYSIA_OFFSET_MS = 8 * HOUR;
+export const WEEK_DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** The Monday on or before `timestamp` (the desktop weeks run Monday to Sunday). */
+export const startOfMondayWeek = (timestamp: number) => {
+  const date = new Date(startOfDay(timestamp));
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return date.getTime();
+};
+/** The first Monday cell of the month grid and how many cells cover the month. */
+export function monthGrid(anchor: number): { first: number; cellCount: number } {
+  const anchorDate = new Date(anchor);
+  const first = startOfMondayWeek(new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1).getTime());
+  const daysInMonth = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 0).getDate();
+  const leadingDays = Math.round((new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1).getTime() - first) / DAY);
+  return { first, cellCount: Math.ceil((leadingDays + daysInMonth) / 7) * 7 };
+}
+
+export const minutesToHhmm = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+/** 9:00 AM, 2:30 PM */
+export function minutesToClock(minutesOfDayValue: number): string {
+  const hour = Math.floor(minutesOfDayValue / 60);
+  return `${hour % 12 || 12}:${String(minutesOfDayValue % 60).padStart(2, "0")} ${hour % 24 >= 12 ? "PM" : "AM"}`;
+}
+export const fmtClock = (timestamp: number): string => minutesToClock(minutesOfDay(timestamp));
+/** 9:00 AM - 10:30 AM; compact drops the first AM/PM when both match (9:00 - 10:30 AM). */
+export const fmtClockRange = (startTime: number, endTime: number, isCompact = false) => {
+  const [startClock, endClock] = [fmtClock(startTime), fmtClock(endTime)];
+  const startMeridiem = startClock.slice(-3);
+  const shownStart = isCompact && startMeridiem === endClock.slice(-3) ? startClock.slice(0, -3) : startClock;
+  return `${shownStart} - ${endClock}`;
+};
+export type MinutesStyle = "long" | "compact" | "decimal";
+export function fmtMinutes(minutes: number, style: MinutesStyle): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (style === "decimal") return `${minutes / 60} h`;
+  if (style === "compact") return rest ? `${hours}h ${rest}m` : `${hours}h`;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+export const hourLabel = (hour: number, { isCompact = false }: { isCompact?: boolean } = {}) => `${hour % 12 || 12}${hour < 12 ? (isCompact ? "a" : " AM") : isCompact ? "p" : " PM"}`;
+/** A drag across a day column as a booking; a short drag books the default hour. */
+export function dragRangeToSlot(day: number, startMinute: number, endMinute: number): { start: number; end: number } {
+  const start = atHour(day, 0) + Math.min(startMinute, endMinute) * MIN;
+  const end = atHour(day, 0) + Math.max(startMinute, endMinute) * MIN;
+  return { start, end: end - start < MIN_DRAG_SLOT_MS ? start + DEFAULT_SLOT_MS : end };
+}
+export const floorLabel = (floor: string) => (/^\d+$/.test(floor.trim()) ? `Level ${floor.trim()}` : floor);
+export const countLabel = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+/** Today · Monday, 23 November */
+export function fmtDayHeading(day: number, now: number): string {
+  const today = startOfDay(now);
+  const prefix = day === today ? "Today · " : day === addDays(today, 1) ? "Tomorrow · " : "";
+  return `${prefix}${fmtDayLong(day)}`;
+}
+/** Busy people with clock times: "Adrian is in Supplier visit from 1:30 PM to 3:00 PM." */
+export function busyClockSentences(c: Conflict, people: Map<string, Person>): string[] {
+  return c.people.map((p) => `${personName(p.key, people)} is in ${p.meeting.title} from ${fmtClock(p.meeting.start)} to ${fmtClock(p.meeting.end)}.`);
+}
+
+/** The desktop calendar's views: VIEWS plus the Monday-to-Friday Work week. */
+export const CALENDAR_VIEWS = ["day", "week", "workweek", "month", "rooms", "list"] as const;
+export type CalendarView = (typeof CALENDAR_VIEWS)[number];
+export const isCalendarView = (v: string | null): v is CalendarView => !!v && (CALENDAR_VIEWS as readonly string[]).includes(v);
+export const VIEW_LABELS = { day: "Day", week: "Week", workweek: "Work week", month: "Month", rooms: "Rooms", list: "List" } satisfies Record<CalendarView, string>;
