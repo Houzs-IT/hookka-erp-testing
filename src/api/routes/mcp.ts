@@ -115,7 +115,8 @@ import {
 import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
 import { renderServerPdf, uploadExportAndSign, uploadPdfAndSign, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
 import { buildXlsx, EXPORT_LISTS, EXPORT_MAX_ROWS, EXPORT_PAGE_SIZE, exportFileName, exportRows, exportTotal, filterRows, pagesToRead, pickColumns } from "../lib/mcp-export";
-import { AnswerCache, CACHEABLE_TOOLS, countRecentCalls, MAX_BATCH, RATE_LIMIT_STATUS, rateDecision } from "../lib/mcp-limits";
+import { ALL_PAGES_MAX_ROWS, joinedReply, readAllPages } from "../lib/mcp-all-pages";
+import { AnswerCache, CACHEABLE_TOOLS, countRecentCalls, MAX_BATCH, RATE_LIMIT_STATUS, RATE_PER_DAY, RATE_PER_MINUTE, rateDecision } from "../lib/mcp-limits";
 import {
   consumeCode,
   createCode,
@@ -150,7 +151,7 @@ export function mcpAppFetch(req: Request, env: unknown, ctx?: unknown): Promise<
 }
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-export const MAX_RESULT_CHARS = 30_000;
+export const MAX_RESULT_CHARS = 100_000;
 const SERVER_INFO = { name: "hookka-erp", title: "Hookka ERP", version: "1.0.0" };
 
 const originOf = (c: Context<Env>): string => new URL(c.req.url).origin;
@@ -451,7 +452,7 @@ ANSWER FAST — use a quick answer first, it is one call and already summarised:
 - period (every period tool): today | week | month | last_month | quarter | year, or from + to (YYYY-MM-DD); the answer compares with the period before.
 - A list as an Excel file: export_excel {list, search, status, from, to, fields} (15-minute download link).
 - A document by number or a customer / product name: search {query}, then fetch {id} for the full record.
-Only when no quick answer fits: list_modules → list_endpoints → erp_get. With erp_get pass "fields" (only the keys you need) and query filters (from/to YYYY-MM-DD, page/limit, search) to keep replies small.
+Only when no quick answer fits: list_modules → list_endpoints → erp_get. With erp_get pass "fields" (only the keys you need) and query filters (from/to YYYY-MM-DD, page/limit, search) to keep replies small. For a whole paged list pass all_pages: true (one question, up to ${ALL_PAGES_MAX_ROWS} rows). Each person may ask ${RATE_PER_MINUTE} questions a minute and ${RATE_PER_DAY} a day (resets at midnight Malaysia time); whoami shows how many are left.
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
@@ -587,7 +588,7 @@ const TOOLS = [
   {
     name: "whoami",
     title: "Who am I connected as",
-    description: "The ERP account this connection uses, its role, and which modules it may read.",
+    description: "The ERP account this connection uses, its role, which modules it may read, and its AI question limits with how many are used today.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -613,13 +614,14 @@ const TOOLS = [
   {
     name: "erp_get",
     title: "Read from the ERP",
-    description: "Read one ERP endpoint as the signed-in person (GET only) and return its JSON. Large replies are cut; narrow them with query parameters.",
+    description: `Read one ERP endpoint as the signed-in person (GET only) and return its JSON. Large replies are cut at ${MAX_RESULT_CHARS} characters; narrow them with query parameters. For a paged list set all_pages to read every page in one call (up to ${ALL_PAGES_MAX_ROWS} rows, counted as one question).`,
     inputSchema: {
       type: "object",
       properties: {
         path: { type: "string", description: "Endpoint path without query string, e.g. /api/working-hour-entries/production-revenue" },
         query: { type: "object", description: "Query parameters, e.g. {\"from\":\"2026-11-01\",\"to\":\"2026-11-24\"}", additionalProperties: { type: ["string", "number", "boolean"] } },
         fields: { type: "array", items: { type: "string" }, description: "Only keep these keys (at any depth), e.g. [\"soNo\",\"customerName\",\"totalSen\"]. Makes big replies small and fast." },
+        all_pages: { type: "boolean", description: `Read page 1, 2, 3... of a paged list (query "page") and join the rows, up to ${ALL_PAGES_MAX_ROWS} rows. Keep any page-size parameter (limit, pageSize) at its largest. The reply starts with allPages: rowsRead, total, nextPage (continue from there with query.page) and why reading stopped.` },
       },
       required: ["path"],
       additionalProperties: false,
@@ -1005,6 +1007,48 @@ async function readEndpoint(
   if (r.removed.size) notes.push(`Fields hidden for this person: ${[...r.removed].join(", ")}.`);
   if (cut) notes.push(`Reply cut at ${MAX_RESULT_CHARS} characters — pass "fields" and narrow it with query parameters (dates, page/limit, search), or use a quick answer.`);
   return { result: text((notes.length ? notes.join(" ") + "\n" : "") + out), status: r.status, note: [...r.removed].join(","), target: r.target };
+}
+
+/** erp_get with all_pages: every page of one list endpoint, joined, cut at a whole row when too long. */
+async function readAllPagesEndpoint(
+  c: Context<Env>,
+  token: string,
+  rawPath: string,
+  query: Record<string, unknown> | undefined,
+  fields: string[],
+): Promise<{ result: ToolResult; status: number; note: string; target: string }> {
+  const startPage = Math.max(1, Math.floor(Number(query?.page ?? 1)) || 1);
+  let target = rawPath;
+  const removed = new Set<string>();
+  const r = await readAllPages(async (page) => {
+    const v = await readValue(c, token, rawPath, { ...(query ?? {}), page });
+    if (page === startPage) target = v.target;
+    if (!v.ok) return v;
+    for (const k of v.removed) removed.add(k);
+    return { ok: true, value: v.value };
+  }, startPage);
+  if (!r.ok) return { result: text(r.message, true), status: r.status, note: r.note, target };
+  const picked = r.rows.map((row) => pickFields(row, fields));
+  const render = (n: number): string => {
+    const joined = joinedReply({ ...r, rows: picked.slice(0, n) }) as { allPages: Record<string, unknown> };
+    if (n < picked.length) joined.allPages = { ...joined.allPages, rowsReturned: n, cutBecause: `reply over ${MAX_RESULT_CHARS} characters: pass fields, or continue with query.page` };
+    return JSON.stringify(fields.length ? { allPages: joined.allPages, ...(pickFields(joined, fields) as Record<string, unknown>) } : joined);
+  };
+  let keep = picked.length;
+  let out = render(keep);
+  if (out.length > MAX_RESULT_CHARS) {
+    let lo = 0;
+    let hi = keep;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (render(mid).length <= MAX_RESULT_CHARS) lo = mid;
+      else hi = mid - 1;
+    }
+    keep = lo;
+    out = render(keep);
+  }
+  const hidden = removed.size ? `Fields hidden for this person: ${[...removed].join(", ")}.\n` : "";
+  return { result: text(hidden + out), status: 200, note: `all_pages: ${r.pagesRead} pages, ${r.rows.length} rows`, target: `${target} [all_pages]` };
 }
 
 /** A quick answer: the summary as JSON, or the first refusal / error in plain words. */
@@ -1827,7 +1871,9 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       const actions = await actionsEnabled(c.var.DB);
       const sw = actions ? await writeActionSwitches(c.var.DB) : null;
       const on = sw ? ["meetings", "email", ...(sw.mail_reply ? ["Mail Center replies"] : []), ...(sw.note ? ["notes on POs / service cases"] : []), ...(sw.po_approval ? ["PO approval"] : [])] : [];
-      result = text(JSON.stringify({ name: id.name, role: id.role, readableModules: mods.length, readOnly: !actions, actions: actions ? `${on.join(", ")}, each after the person confirms` : "switched off" }));
+      const used = await countRecentCalls(c.var.DB, id.userId);
+      const limits = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY, dayResets: "midnight Malaysia time", usedToday: used.today, leftToday: Math.max(0, RATE_PER_DAY - used.today), maxReplyCharacters: MAX_RESULT_CHARS, allPagesMaxRows: ALL_PAGES_MAX_ROWS };
+      result = text(JSON.stringify({ name: id.name, role: id.role, readableModules: mods.length, readOnly: !actions, actions: actions ? `${on.join(", ")}, each after the person confirms` : "switched off", limits }));
     } else if (name === "list_modules") {
       const mods: { prefix: string; module: string }[] = [];
       for (const m of moduleCatalog()) if (await canAny(c, m.resources)) mods.push({ prefix: m.prefix, module: m.resources[0] });
@@ -2034,7 +2080,8 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       status = ok ? 200 : 404;
     } else if (name === "erp_get") {
       const fields = Array.isArray(args.fields) ? (args.fields as unknown[]).map(String).filter(Boolean).slice(0, 40) : [];
-      const r = await readEndpoint(c, token, String(args.path ?? ""), (args.query as Record<string, unknown>) ?? undefined, fields);
+      const query = (args.query as Record<string, unknown> | undefined) ?? undefined;
+      const r = args.all_pages === true ? await readAllPagesEndpoint(c, token, String(args.path ?? ""), query, fields) : await readEndpoint(c, token, String(args.path ?? ""), query, fields);
       result = r.result;
       status = r.status;
       note = r.note;

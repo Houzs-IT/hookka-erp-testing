@@ -172,6 +172,6 @@ test("rate limit: a batch is capped and the calls already made in this request c
   assert.match(mcp, /if \(msgs\.length > MAX_BATCH\) \{/);
   assert.match(mcp, /rateDecision\(n\.lastMinute \+ seen\.calls, n\.today \+ seen\.calls\)/);
   assert.match(mcp, /seen\.calls\+\+;\n\s+return reply\(await callTool\(/);
-  // 29 logged + 1 already run in this request reaches the per-minute limit.
-  assert.equal(rateDecision(29 + 1, 0), RATE_MINUTE_MESSAGE);
+  // 59 logged + 1 already run in this request reaches the per-minute limit.
+  assert.equal(rateDecision(59 + 1, 0), RATE_MINUTE_MESSAGE);
 });

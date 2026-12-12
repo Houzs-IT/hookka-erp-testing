@@ -18,8 +18,8 @@
 // old — the ERP's own list snapshots are older than that.
 // ---------------------------------------------------------------------------
 
-export const RATE_PER_MINUTE = 30;
-export const RATE_PER_DAY = 600;
+export const RATE_PER_MINUTE = 60;
+export const RATE_PER_DAY = 3000;
 export const RATE_LIMIT_STATUS = 429;
 /** Most JSON-RPC messages in one POST: call rows are logged after the call, so a big batch would all see the old count. */
 export const MAX_BATCH = 10;
@@ -27,8 +27,8 @@ export const LEAK_CHECK_CLIENT_ID = "mcpc_leak_check";
 /** Round 4d: the morning brief / test brief runs daily_brief as the person under this client. Not counted toward the person's rate limit. */
 export const PROACTIVE_CLIENT_ID = "mcpc_morning_brief";
 
-export const RATE_MINUTE_MESSAGE = "Too many requests — wait a minute. (Limit: 30 AI questions per minute per person.)";
-export const RATE_DAY_MESSAGE = "Daily limit reached. (Limit: 600 AI questions per person per day; it resets at midnight Malaysia time.)";
+export const RATE_MINUTE_MESSAGE = "Too many requests — wait a minute. (Limit: 60 AI questions per minute per person.)";
+export const RATE_DAY_MESSAGE = "Daily limit reached. (Limit: 3,000 AI questions per person per day; it resets at midnight Malaysia time.)";
 
 /** Over a limit → the message to show; under → null. */
 export function rateDecision(lastMinute: number, today: number, perMinute = RATE_PER_MINUTE, perDay = RATE_PER_DAY): string | null {
