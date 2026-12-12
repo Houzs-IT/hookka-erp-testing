@@ -6,7 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const s = readFileSync("src/pages/production/index.tsx", "utf8");
+// The FG sticker builder moved to src/lib/fg-stickers.ts (shared with the AI
+// connector, 2026-12-13); the page keeps the rendering.
+const s = readFileSync("src/pages/production/index.tsx", "utf8") + "\n" + readFileSync("src/lib/fg-stickers.ts", "utf8");
 
 test("pillows are ONE extra piece per order, a carton sticker", () => {
   assert.match(s, /compartmentCount \+ \(hasLegs \? 1 : 0\) \+ \(legacy \? legacyGroups\.size : hasPillow \? 1 : 0\)/);

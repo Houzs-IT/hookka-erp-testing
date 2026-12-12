@@ -92,3 +92,29 @@ export function isOrderInFibreStickerScope(
   const parentSalesOrderNo = order.companySOId || order.companyCOId || "";
   return order.itemCategory === "SOFA" && fibreSalesOrderNos.has(parentSalesOrderNo);
 }
+
+export interface FibreStickerPart {
+  header: PackingStickerHeader;
+  setPosition: FibreStickerSetPosition;
+  fromPacking: boolean;
+}
+
+/**
+ * Each Fibre job-card sticker's printed header (its PO's packing sticker, else
+ * the Fibre job card's own details) and its x/N position within its sales
+ * order. Shared by the Production page and the AI connector's get_sticker_pdf.
+ */
+export function fibreStickerParts(
+  stickers: Array<FibreJobCardStickerSource>,
+  packingHeaders: PackingStickerHeader[],
+): FibreStickerPart[] {
+  const setPositions = numberWithinSalesOrder(stickers);
+  return stickers.map((sticker, index) => {
+    const packingHeader = pickPackingHeaderForPo(packingHeaders, sticker.poNo);
+    return {
+      header: packingHeader ?? buildFallbackPackingHeader(sticker),
+      setPosition: setPositions[index],
+      fromPacking: !!packingHeader,
+    };
+  });
+}

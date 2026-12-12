@@ -23,6 +23,9 @@ const publicRoute = read("src/api/routes/public-rack-write.ts");
 const tokenLib = read("src/api/lib/jobcard-qr-token.ts");
 const writeHelper = read("src/api/lib/packing-rack-write.ts");
 const prodRoute = read("src/api/routes/production-orders.ts");
+// The PACKING-card resolution + mint moved out of the route (2026-12-13) so the
+// read-only GET twin shares it; `mint` decides whether a missing token is made.
+const tokenResolver = read("src/api/lib/packing-rack-tokens.ts");
 const workerRoute = read("src/api/routes/worker.ts");
 const workerSrc = read("src/api/worker.ts");
 const rateCfg = read("src/api/lib/api-rate-limit-config.ts");
@@ -234,14 +237,25 @@ test("public route never mints tokens — minting stays on the authed endpoint",
   assert.match(block, /if\s*\(denied\)\s*return\s+denied/);
   assert.match(
     block,
-    /getOrCreateJobCardQrToken\(c\.var\.DB,/,
-    "the mint endpoint mints via getOrCreateJobCardQrToken",
+    /resolvePackingRackTokens\(c\.var\.DB, wanted, true,/,
+    "the POST endpoint resolves with mint = true",
   );
-  // The mint endpoint must import the helpers.
   assert.match(
-    prodRoute,
-    /import\s*\{[\s\S]*?getOrCreateJobCardQrToken[\s\S]*?\}\s*from\s*["']\.\.\/lib\/jobcard-qr-token["']/,
-    "production-orders.ts must import the token helpers",
+    tokenResolver,
+    /if \(mint\) \{\s*await Promise\.all\(\s*uniqueCardIds\.map\(async \(cid\) => \{\s*const t = await getOrCreateJobCardQrToken\(db, cid\);/,
+    "the resolver mints via getOrCreateJobCardQrToken only when mint is set",
+  );
+  // The GET twin (the AI connector reads with GET only) must never mint.
+  const getAt = prodRoute.indexOf('app.get("/packing-rack-tokens"');
+  assert.ok(getAt >= 0 && getAt < prodRoute.indexOf('app.get("/:id"'), "the GET twin is registered before /:id");
+  const getBlock = prodRoute.slice(getAt, getAt + 2000);
+  assert.match(getBlock, /requirePermission\(c,\s*"production-orders",\s*"read"\)/);
+  assert.match(getBlock, /resolvePackingRackTokens\(c\.var\.DB, wanted, false,/, "the GET twin never mints");
+  // The resolver must import the helpers.
+  assert.match(
+    tokenResolver,
+    /import\s*\{[\s\S]*?getOrCreateJobCardQrToken[\s\S]*?\}\s*from\s*["']\.\/jobcard-qr-token["']/,
+    "packing-rack-tokens.ts must import the token helpers",
   );
 });
 
@@ -364,9 +378,8 @@ test("worker.ts scan-lookup has the trim/CI + fg_units poNo fallback (the refere
 });
 
 test("mint endpoint mirrors the poNo-drift recovery (trim/CI + fg_units, live-PO only)", () => {
-  const at = prodRoute.indexOf('app.post("/packing-rack-tokens"');
-  assert.ok(at >= 0, "the mint endpoint must exist");
-  const block = prodRoute.slice(at, at + 9500);
+  assert.ok(prodRoute.indexOf('app.post("/packing-rack-tokens"') >= 0, "the mint endpoint must exist");
+  const block = tokenResolver;
   assert.match(
     block,
     /LOWER\(TRIM\(poNo\)\)\s+IN/,
@@ -413,7 +426,8 @@ test("parseStickerData reads the optional jc= job-card id", () => {
 });
 
 test("packingStickerUrl appends &jc= to the fallback when the card id is known", () => {
-  const page = read("src/pages/production/index.tsx");
+  // Shared by the Production page and the AI connector (2026-12-13).
+  const page = read("src/lib/fg-stickers.ts");
   assert.match(
     page,
     /url\s*\+=\s*`&jc=\$\{encodeURIComponent\(s\.packingJobCardId\)\}`/,
