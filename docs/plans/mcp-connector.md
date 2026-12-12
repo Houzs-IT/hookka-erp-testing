@@ -143,7 +143,7 @@ Decisions worth knowing:
   are left out; filters run on the fetched rows (newest 5,000 when truncated). Stored like
   `get_pdf`: `hookka-files/mcp-exports/<org>/`, 15-minute signed link
   (`uploadExportAndSign`). Logged in `mcp_calls` as `export:<list> rows=N [truncated]`.
-- **Rate limit** (`lib/mcp-limits.ts`): `tools/call` only, 30 / minute and 600 / Malaysia
+- **Rate limit** (`lib/mcp-limits.ts`): `tools/call` only, 60 / minute and 3,000 / Malaysia
   day per person, one indexed count on `mcp_calls (user_id, created_at)` (the index
   `mcp_calls_user_idx` already self-applies in `ensureMcpTables`, so no new migration).
   Refused calls (status 429) and the leak check (`mcpc_leak_check`, which uses `runToolAs`
