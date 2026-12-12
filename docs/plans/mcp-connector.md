@@ -108,11 +108,13 @@ Production page's 100x150mm (Fab Cut / Fab Sew) and 50x75mm stickers with pdf-li
 (FG stickers) and Fibre stickers are not included. **Any document by number** (owner 2026-12-12): `get_document {number, attachments?}` finds the
 exact number through `/api/search` as the person, reads the record as the person, and replies with
 its key data, its PDF as an embedded `application/pdf` resource (SO / DO / invoice / PO; a
-production order gives its job-card stickers), and its uploaded files - images as MCP `image`
-content, anything else as an embedded resource - each with a download link. Files are listed only
-after the person has read the record itself (file_assets of the record's types and its lines' own
-files, DO POD photos, data-URL photos / signatures on the record); each file route applies its own
-gate. Caps: 10 files and 15 MB per reply, the rest as links (`lib/mcp-document.ts`).
+production order gives its job-card stickers), and a LIST of its uploaded files and originals
+(name, type, size, fileId) - never their bytes (owner correction 2026-12-12: obtainable, not all
+at once). `get_file {id}` returns one: the id names the owning record, which is re-read as the
+person and its file list rebuilt; only a file on that list is served, through its own route
+(images as MCP `image` content, anything else as an embedded resource, over 15 MB link only).
+Sources: file_assets of the record's types and its lines' own files, DO POD photos, data-URL
+photos / signatures on the record (`lib/mcp-document.ts`).
 
 **Untested live:** confirm against the real IT Hub and the real mail provider (only mocks /
 unit tests so far); the SO PDF from a real order on prod.

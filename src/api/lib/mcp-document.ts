@@ -100,8 +100,30 @@ export const FILE_SOURCES: Record<string, { types: string[]; flow?: string; pod?
 /** One uploaded file of a document: a stored file (by id) or an inline data URL. */
 export type FileRef = { name: string; mimeType: string; size: number; fileId?: string; dataUrl?: string };
 
-export const EMBED_FILES_MAX = 10;
-export const EMBED_TOTAL_MAX_BYTES = 15 * 1024 * 1024;
+/** One file on demand (get_file): above this it goes out as a link only. */
+export const FILE_EMBED_MAX_BYTES = 15 * 1024 * 1024;
+
+const fileKey = (f: FileRef): string => (f.fileId ? `f${f.fileId}` : `d${f.name}`);
+
+/** The id get_file takes: the owning record plus the file, so the record is re-read before the file is served. */
+export function fileRefId(kind: string, recordId: string, f: FileRef): string {
+  return `${kind}:${recordId}:${fileKey(f)}`;
+}
+
+export function parseFileRefId(raw: unknown): { kind: string; recordId: string; key: string } | null {
+  const m = /^([a-z_]{2,40}):([A-Za-z0-9._-]{1,80}):([fd][A-Za-z0-9._ -]{1,160})$/.exec(String(raw ?? "").trim());
+  return m ? { kind: m[1], recordId: m[2], key: m[3] } : null;
+}
+
+/** The file of this record's list that the id names (null: not this record's file). */
+export function findFile(refs: FileRef[], key: string): FileRef | null {
+  return refs.find((f) => fileKey(f) === key) ?? null;
+}
+
+/** get_document's list: what each file is, never its bytes. */
+export function fileList(kind: string, recordId: string, refs: FileRef[]): { fileId: string; name: string; mimeType: string; sizeKB: number }[] {
+  return refs.map((f) => ({ fileId: fileRefId(kind, recordId, f), name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024) }));
+}
 
 function rowsOf(body: unknown): Record<string, unknown>[] {
   const d = body && typeof body === "object" && "data" in body ? (body as { data: unknown }).data : body;
@@ -168,20 +190,6 @@ export function dedupeRefs(refs: FileRef[]): FileRef[] {
     seen.add(k);
     return true;
   });
-}
-
-/** Embed in list order while under both caps; the rest go out as links only. */
-export function planEmbeds(refs: FileRef[], alreadyBytes: number): { embed: FileRef[]; linkOnly: FileRef[] } {
-  const embed: FileRef[] = [];
-  const linkOnly: FileRef[] = [];
-  let total = alreadyBytes;
-  for (const r of refs) {
-    if (embed.length < EMBED_FILES_MAX && r.size > 0 && total + r.size <= EMBED_TOTAL_MAX_BYTES) {
-      embed.push(r);
-      total += r.size;
-    } else linkOnly.push(r);
-  }
-  return { embed, linkOnly };
 }
 
 /** An attached file as an MCP content item: images as `image`, anything else as an embedded resource. */

@@ -113,7 +113,7 @@ import {
   type ReportPeriod,
 } from "../lib/mcp-round4";
 import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
-import { decodeDataUrl, dedupeRefs, documentDigest, EMBED_FILES_MAX, EMBED_MAX_BYTES, EMBED_TOTAL_MAX_BYTES, FILE_SOURCES, fileContent, type FileRef, pdfResource, pickDocument, planEmbeds, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
+import { decodeDataUrl, dedupeRefs, documentDigest, EMBED_MAX_BYTES, FILE_EMBED_MAX_BYTES, FILE_SOURCES, fileContent, fileList, findFile, type FileRef, parseFileRefId, pdfResource, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
 import { renderPurchaseOrderPdf, renderServerPdf, uploadExportAndSign, uploadPdfAndSign, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
 import type { OrgRegistryRow } from "../../lib/generate-purchase-order-pdf";
 import { buildJobCardStickerPdf } from "../lib/jobcard-sticker-pdf";
@@ -461,7 +461,7 @@ Only when no quick answer fits: list_modules → list_endpoints → erp_get. Wit
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
-When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data and attaches the PDF. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as a 15-minute download link). Job card stickers: get_sticker_pdf {code: production order number or job card id, department?}. Give the person the link.
+When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as a 15-minute download link). Job card stickers: get_sticker_pdf {code: production order number or job card id, department?}. Give the person the link.
 ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). Nothing else can be changed: no payments, stock, prices, payroll or deletes.
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture is behind its 15-minute link) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
@@ -651,16 +651,23 @@ const TOOLS = [
   {
     name: "get_document",
     title: "Get a document by its number (data + PDF)",
-    description: "Give any document number (sales order, delivery order, invoice, purchase order, production order, GRN, purchase invoice, credit note, delivery return, payment voucher...) or a product code / customer / supplier name. Returns the document's key data, its PDF where the ERP makes one, and its uploaded files (POD photos, supplier scans, after-sales photos, payment proofs) attached to the reply, each with a download link. Production order = its job-card stickers PDF. Only documents this person may open.",
+    description: "Give any document number (sales order, delivery order, invoice, purchase order, production order, GRN, purchase invoice, credit note, delivery return, payment voucher...) or a product code / customer / supplier name. Returns the document's key data, its PDF where the ERP makes one (attached), and a list of its uploaded files and originals (customer PO scan, POD photos, supplier invoices, after-sales photos, payment proofs) with a fileId each; get one with get_file. Production order = its job-card stickers PDF. Only documents this person may open.",
     inputSchema: {
       type: "object",
       properties: {
         number: { type: "string", description: "The document number, e.g. SO-2611-011" },
-        attachments: { type: "boolean", description: "Also attach the document's uploaded files (POD photos, scans, photos). Default true." },
+        attachments: { type: "boolean", description: "Also list the document's uploaded files and originals (name, type, size, fileId). Default true." },
       },
       required: ["number"],
       additionalProperties: false,
     },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "get_file",
+    title: "One uploaded file of a document",
+    description: "One file from get_document's files list, by its fileId: an image comes back as an image, anything else (PDF, Excel, Word, video) as an attached file, with a download link. Over 15 MB: link only. Only files on records this person may open.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "A fileId from get_document's files list" } }, required: ["id"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
@@ -1886,6 +1893,27 @@ async function fileLink(c: Context<Env>, token: string, orgId: string, f: FileRe
   return uploadExportAndSign(c.env, orgId, f.name, bytes, f.mimeType, ext);
 }
 
+/** get_file: one uploaded file, after re-reading its record as the person and finding it in that record's list. */
+async function getFileTool(c: Context<Env>, token: string, orgId: string, rawId: unknown): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
+  const ref = parseFileRefId(rawId);
+  const target = `file:${String(rawId ?? "")}`.slice(0, 200);
+  if (!ref) return { result: text("Give a fileId from get_document's files list.", true), status: 400, target, note: "" };
+  const api = FETCH_API[ref.kind];
+  if (!api) return { result: text("That file id does not name a record the connector can open.", true), status: 400, target, note: "" };
+  const read = await readValue(c, token, `${api}/${encodeURIComponent(ref.recordId)}`, undefined);
+  if (!read.ok) return { result: text(read.message, true), status: read.status, target, note: read.note };
+  const f = findFile(await documentFiles(c, token, ref.kind, ref.recordId, read.value), ref.key);
+  if (!f) return { result: text("That file is not (or no longer) on this record.", true), status: 404, target, note: "not on record" };
+  const tooBig = f.size > FILE_EMBED_MAX_BYTES;
+  const bytes = tooBig && !f.dataUrl ? null : await fileBytes(c, token, f);
+  const url = await fileLink(c, token, orgId, f, bytes);
+  if (!tooBig && !bytes) return { result: text("The file could not be read just now.", true), status: 502, target, note: "read failed" };
+  const info = { name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024), downloadUrl: url ?? undefined, attached: !!bytes && !tooBig, note: tooBig ? `Over ${FILE_EMBED_MAX_BYTES / 1048576} MB: use the download link.` : undefined };
+  const content: ToolResult["content"] = [{ type: "text", text: JSON.stringify(info) }];
+  if (bytes && !tooBig) content.push(fileContent(url ?? "", f.mimeType, bytes));
+  return { result: { content }, status: 200, target, note: `${info.sizeKB}KB` };
+}
+
 async function getDocumentTool(c: Context<Env>, token: string, orgId: string, number: string, withFiles: boolean): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
   const target = `document:${number}`.slice(0, 200);
   if (!/^[A-Za-z0-9./_ -]{2,60}$/.test(number)) return { result: text("Give a document number, e.g. SO-2611-011.", true), status: 400, target, note: "" };
@@ -1928,21 +1956,8 @@ async function getDocumentTool(c: Context<Env>, token: string, orgId: string, nu
   }
   if (withFiles && read?.ok) {
     const refs = await documentFiles(c, token, hit.kind, hit.id, read.value);
-    const used = content.reduce((n, x) => n + (x.type === "resource" ? Math.floor((x.resource.blob.length * 3) / 4) : 0), 0);
-    const { embed, linkOnly } = planEmbeds(refs, used);
-    const listed: Record<string, unknown>[] = [];
-    for (const f of embed) {
-      const bytes = await fileBytes(c, token, f);
-      const url = await fileLink(c, token, orgId, f, bytes);
-      if (bytes) content.push(fileContent(url ?? hit.url, f.mimeType, bytes));
-      listed.push({ name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024), attached: !!bytes, downloadUrl: url ?? undefined });
-    }
-    for (const f of linkOnly) {
-      const url = await fileLink(c, token, orgId, f, f.dataUrl ? decodeDataUrl(f.dataUrl) : null);
-      listed.push({ name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024), attached: false, downloadUrl: url ?? undefined });
-    }
-    out.files = listed;
-    if (linkOnly.length) out.filesNote = `${linkOnly.length} file(s) not attached (at most ${EMBED_FILES_MAX} files / ${EMBED_TOTAL_MAX_BYTES / 1048576} MB per reply); use their download links.`;
+    out.files = fileList(hit.kind, hit.id, refs);
+    if (refs.length) out.filesNote = "Uploaded files and originals are listed, not attached. Call get_file {id: fileId} for the one the person wants.";
   }
   let body = JSON.stringify(out);
   if (body.length > MAX_RESULT_CHARS) body = body.slice(0, MAX_RESULT_CHARS);
@@ -2092,6 +2107,12 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         const url = await uploadPdfAndSign(c.env, id.orgId || "hookka", pdf.filename, pdf.bytes);
         result = text(JSON.stringify({ filename: pdf.filename, downloadUrl: url, expiresInMinutes: 15, note: "Give the person this link; it downloads the PDF and stops working after 15 minutes." }));
       }
+    } else if (name === "get_file") {
+      const r = await getFileTool(c, token, id.orgId || "hookka", args.id);
+      result = r.result;
+      status = r.status;
+      target = r.target;
+      note = r.note;
     } else if (name === "get_document") {
       const r = await getDocumentTool(c, token, id.orgId || "hookka", String(args.number ?? "").trim(), args.attachments !== false);
       result = r.result;
