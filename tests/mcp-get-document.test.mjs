@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   pickDocument, documentDigest, pdfResource, refsFromFileRows, refsFromLineFiles, refsFromDataUrls,
-  dedupeRefs, planEmbeds, fileContent, decodeDataUrl, EMBED_FILES_MAX, EMBED_TOTAL_MAX_BYTES, DOCUMENT_KINDS, FILE_SOURCES,
+  dedupeRefs, fileContent, decodeDataUrl, DOCUMENT_KINDS, FILE_SOURCES, fileList, fileRefId, parseFileRefId, findFile,
 } from "../src/api/lib/mcp-document.ts";
 
 const search = { success: true, data: { groups: [
@@ -43,14 +44,31 @@ test("files: stored rows, line files (own only), data-URL photos, dedupe", () =>
   assert.deepEqual([...decodeDataUrl("data:text/plain;base64,aGk=")], [104, 105]);
 });
 
-test("files: at most 10 attached and 15 MB in all (the PDF counts); the rest as links", () => {
-  const many = Array.from({ length: 12 }, (_, i) => ({ fileId: `f${i}`, name: `f${i}`, mimeType: "image/png", size: 1000 }));
-  const a = planEmbeds(many, 0);
-  assert.equal(a.embed.length, EMBED_FILES_MAX);
-  assert.equal(a.linkOnly.length, 2);
-  const big = planEmbeds([{ fileId: "b", name: "b", mimeType: "video/mp4", size: EMBED_TOTAL_MAX_BYTES - 10 }, { fileId: "c", name: "c", mimeType: "image/png", size: 5 }], 20);
-  assert.deepEqual(big.embed.map((f) => f.fileId), ["c"]);
-  assert.deepEqual(big.linkOnly.map((f) => f.fileId), ["b"]);
+test("get_document lists files (no bytes); get_file ids name the record and the file", () => {
+  const refs = [{ fileId: "f1", name: "PO scan.pdf", mimeType: "application/pdf", size: 2048 }, { name: "pod-photo-1.jpg", mimeType: "image/jpeg", size: 10, dataUrl: "data:image/jpeg;base64,AA==" }];
+  const list = fileList("sales_order", "so1", refs);
+  assert.deepEqual(list, [
+    { fileId: "sales_order:so1:ff1", name: "PO scan.pdf", mimeType: "application/pdf", sizeKB: 2 },
+    { fileId: "sales_order:so1:dpod-photo-1.jpg", name: "pod-photo-1.jpg", mimeType: "image/jpeg", sizeKB: 0 },
+  ]);
+  assert.ok(list.every((f) => !("dataUrl" in f) && !("blob" in f)));
+  const p = parseFileRefId("sales_order:so1:ff1");
+  assert.deepEqual(p, { kind: "sales_order", recordId: "so1", key: "ff1" });
+  assert.equal(findFile(refs, p.key), refs[0]);
+  assert.equal(findFile(refs, "ff999"), null, "a file not on the record is refused");
+  assert.equal(parseFileRefId("f1"), null);
+  assert.equal(parseFileRefId("sales_order:so1:../x"), null);
+  assert.equal(fileRefId("delivery_order", "do1", refs[1]), "delivery_order:do1:dpod-photo-1.jpg");
+});
+
+test("get_file re-reads the owning record as the person before any file, and serves only a file on its list", () => {
+  const src = readFileSync(new URL("../src/api/routes/mcp.ts", import.meta.url), "utf8");
+  const block = src.slice(src.indexOf("async function getFileTool"), src.indexOf("async function getDocumentTool"));
+  assert.ok(block.indexOf("readValue(c, token, `${api}/") < block.indexOf("documentFiles("));
+  assert.match(block, /if \(!read\.ok\) return/);
+  assert.match(block, /findFile\(/);
+  const doc = src.slice(src.indexOf("async function getDocumentTool"), src.indexOf("function structured("));
+  assert.doesNotMatch(doc, /fileBytes\(|fileContent\(/, "get_document never sends file bytes");
 });
 
 test("files: an image goes back as MCP image content, anything else (PDF, Excel, video) as an embedded resource", () => {
