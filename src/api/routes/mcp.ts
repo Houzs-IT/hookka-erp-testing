@@ -117,7 +117,12 @@ import { decodeDataUrl, dedupeRefs, documentDigest, EMBED_MAX_BYTES, FILE_EMBED_
 import { renderPurchaseOrderPdf, renderServerPdf, uploadExportAndSign, uploadPdfAndSign, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
 import type { OrgRegistryRow } from "../../lib/generate-purchase-order-pdf";
 import { buildJobCardStickerPdf } from "../lib/jobcard-sticker-pdf";
-import { oemMark, planStickers, readOemMarks, STICKER_MAX, type StickerRead } from "../lib/mcp-stickers";
+import { FG_STICKER_DEPTS, jobCardStickersFor, oemMark, planFgStickers, planFibreStickers, planStickers, readOemMarks, resolveStickerScope, STICKER_MAX, type StickerRead, type StickerVariants } from "../lib/mcp-stickers";
+import { buildFgStickerPdf, buildFibreStickerPdf, fgStickerPages } from "../lib/fg-sticker-pdf";
+import { packingStickerUrl } from "../../lib/fg-stickers";
+import { oemMarkForSticker } from "../../lib/jobcard-stickers";
+import { canonicalizeOrigin } from "../../lib/app-origin";
+import { componentBadgeLabel } from "../../lib/wip-types";
 import { workerCjkFontLoader } from "../lib/worker-cjk-font";
 import { buildXlsx, EXPORT_LISTS, EXPORT_MAX_ROWS, EXPORT_PAGE_SIZE, exportFileName, exportRows, exportTotal, filterRows, pagesToRead, pickColumns } from "../lib/mcp-export";
 import { ALL_PAGES_MAX_ROWS, joinedReply, readAllPages } from "../lib/mcp-all-pages";
@@ -461,7 +466,7 @@ Only when no quick answer fits: list_modules → list_endpoints → erp_get. Wit
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
-When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as a 15-minute download link). Job card stickers: get_sticker_pdf {code: production order number or job card id, department?}. Give the person the link.
+When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as a 15-minute download link). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers. Give the person the link.
 ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). Nothing else can be changed: no payments, stock, prices, payroll or deletes.
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture is behind its 15-minute link) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
@@ -672,13 +677,13 @@ const TOOLS = [
   },
   {
     name: "get_sticker_pdf",
-    title: "Job card stickers as a PDF",
-    description: `The job-card stickers of a production order (or of one job card) as a PDF — the same stickers the Production page prints: 100x150mm for Fabric Cutting / Fabric Sewing, 50x75mm for the other departments, one page per sticker, same QR. Upholstery / Packing (FG stickers) and Fibre stickers are printed from the Production page. Download link valid 15 minutes; at most ${STICKER_MAX} stickers.`,
+    title: "Production stickers as a PDF (job card, FG, Fibre)",
+    description: `The stickers the Production page prints, as a PDF, for a production order, one job card, or every production order of a sales order (e.g. SO-2611-011): the same fields, the same QR, one page per sticker. Job-card stickers: 100x150mm for Fabric Cutting / Fabric Sewing, 50x75mm for the other departments. department PACKING (or UPHOLSTERY / FG): the FG packing stickers, 100x150mm, one per box — only once the Production page has printed them (that print creates the FG units; this tool never does). department FIBRE: the Fibre stickers, 100x150mm. Download link valid 15 minutes; at most ${STICKER_MAX} stickers.`,
     inputSchema: {
       type: "object",
       properties: {
-        code: { type: "string", description: "Production order number (e.g. SO-2612-001-01), its id, or a job card id" },
-        department: { type: "string", description: "Only this department's stickers, e.g. FAB_CUT, FAB_SEW, WOOD_CUT, FRAMING, WEBBING, FOAM. Omit for every department of the order." },
+        code: { type: "string", description: "Production order number (e.g. SO-2612-001-01), its id, a job card id, or a sales order number (e.g. SO-2611-011: every production order of it)" },
+        department: { type: "string", description: "PACKING (FG stickers), FIBRE (Fibre stickers), or one job-card department, e.g. FAB_CUT, FAB_SEW, WOOD_CUT, FRAMING, WEBBING, FOAM. Omit for every job-card department of the order." },
       },
       required: ["code"],
       additionalProperties: false,
@@ -1914,6 +1919,67 @@ async function getFileTool(c: Context<Env>, token: string, orgId: string, rawId:
   return { result: { content }, status: 200, target, note: `${info.sizeKB}KB` };
 }
 
+/** get_sticker_pdf: job-card, FG (packing) or Fibre stickers of a production order, job card or sales order, read as the person. */
+async function stickerPdfTool(c: Context<Env>, token: string, orgId: string, args: Record<string, unknown>): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
+  const code = String(args.code ?? "").trim();
+  const dept = typeof args.department === "string" && /^[A-Za-z_]{2,20}$/.test(args.department) ? args.department.toUpperCase() : null;
+  const target = `stickers:${code}${dept ? `:${dept}` : ""}`.slice(0, 200);
+  const fail = (message: string, status: number) => ({ result: text(message, true), status, target, note: "" });
+  if (!/^[A-Za-z0-9._-]{1,80}$/.test(code)) return fail("Give the production order number, a job card id, or a sales order number.", 400);
+  const read: StickerRead = async (path, query) => {
+    const r = await readValue(c, token, path, query);
+    return r.ok ? { ok: true, value: r.value } : { ok: false, status: r.status, message: r.message };
+  };
+  const scope = await resolveStickerScope(read, code);
+  if (!scope.ok) return fail(scope.message, scope.status);
+  const want = scope.card ? scope.card.departmentCode : dept;
+  // The variants config is read as the person behind production-orders: only the WIP type names (component badge) and the leg-height catalogs.
+  const variantsRead = async (): Promise<StickerVariants> => {
+    const v = await readValue(c, token, "/api/kv-config/variants-config", undefined, { path: "/api/kv-config/variants-config", resources: ["production-orders"] });
+    return v.ok ? ((v.value as { data?: StickerVariants }).data ?? null) : null;
+  };
+  const origin = canonicalizeOrigin(originOf(c));
+  const send = async (bytes: Uint8Array, filename: string, count: number, extra: Record<string, unknown>) => {
+    const url = await uploadPdfAndSign(c.env, orgId, filename, bytes);
+    return { result: text(JSON.stringify({ filename, downloadUrl: url, stickers: count, ...extra, expiresInMinutes: 15 })), status: 200, target, note: `${count} stickers` };
+  };
+
+  if (want && FG_STICKER_DEPTS.has(want)) {
+    const plan = await planFgStickers(read, scope, await variantsRead());
+    if (!plan.ok) return fail(plan.message, plan.status);
+    const marks = await readOemMarks(read, plan.stickers);
+    const pages = fgStickerPages(plan.stickers, (s) => packingStickerUrl(origin, s), (s) => oemMarkForSticker({ customerName: s.customerName, category: s.itemCategory }, marks));
+    if (pages.length > STICKER_MAX) return fail(`${pages.length} stickers is more than ${STICKER_MAX}; ask for one production order at a time.`, 400);
+    const bytes = await buildFgStickerPdf(pages, workerCjkFontLoader(c.env, c.req.url));
+    return send(bytes, `${scope.label}-FG-stickers.pdf`, pages.length, { kind: "FG (packing) stickers", productionOrders: scope.orders.map((o) => o.poNo) });
+  }
+  if (want === "FIBRE") {
+    const variants = await variantsRead();
+    const plan = await planFibreStickers(read, scope, variants, origin, myToday());
+    if (!plan.ok) return fail(plan.message, plan.status);
+    if (plan.stickers.length > STICKER_MAX) return fail(`${plan.stickers.length} stickers is more than ${STICKER_MAX}; ask for one production order at a time.`, 400);
+    const pages = plan.stickers.map((s) => ({ header: s.header, qrPayload: s.qrPayload, componentLabel: componentBadgeLabel(s, variants?.wipTypes), setPosition: s.setPosition }));
+    const bytes = await buildFibreStickerPdf(pages, workerCjkFontLoader(c.env, c.req.url));
+    return send(bytes, `${scope.label}-FIBRE-stickers.pdf`, pages.length, {
+      kind: "Fibre stickers",
+      note: plan.withoutPackingData.length ? `No FG units yet for ${plan.withoutPackingData.join(", ")}: those stickers carry the Fibre job card details, as the Production page does when it has no packing data.` : undefined,
+    });
+  }
+
+  const plan = jobCardStickersFor(scope, want, originOf(c), myToday());
+  if (!plan.ok) return fail(plan.message, plan.status);
+  if (plan.stickers.length === 0) {
+    return fail(plan.skipped.length ? `${plan.label}: ${plan.skipped.join(", ")} print FG / fibre stickers, not job-card stickers. Ask again with department PACKING (FG stickers) or FIBRE.` : `${plan.label} has no job-card stickers to print.`, 404);
+  }
+  if (plan.stickers.length > STICKER_MAX) return fail(`${plan.stickers.length} stickers is more than ${STICKER_MAX}; pass department to print one department at a time.`, 400);
+  const marks = await readOemMarks(read, plan.stickers);
+  const bytes = await buildJobCardStickerPdf(plan.stickers, marks, (await variantsRead())?.wipTypes, oemMark, workerCjkFontLoader(c.env, c.req.url));
+  return send(bytes, `${plan.label}${want ? `-${want}` : ""}-stickers.pdf`, plan.stickers.length, {
+    departments: [...new Set(plan.stickers.map((s) => s.deptCode))],
+    notIncluded: plan.skipped.length ? `${plan.skipped.join(", ")}: FG / fibre stickers; ask again with department PACKING or FIBRE` : undefined,
+  });
+}
+
 async function getDocumentTool(c: Context<Env>, token: string, orgId: string, number: string, withFiles: boolean): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
   const target = `document:${number}`.slice(0, 200);
   if (!/^[A-Za-z0-9./_ -]{2,60}$/.test(number)) return { result: text("Give a document number, e.g. SO-2611-011.", true), status: 400, target, note: "" };
@@ -2120,39 +2186,11 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       target = r.target;
       note = r.note;
     } else if (name === "get_sticker_pdf") {
-      const code = String(args.code ?? "").trim();
-      const dept = typeof args.department === "string" && /^[A-Za-z_]{2,20}$/.test(args.department) ? args.department.toUpperCase() : null;
-      target = `stickers:${code}${dept ? `:${dept}` : ""}`.slice(0, 200);
-      if (!/^[A-Za-z0-9._-]{1,80}$/.test(code)) {
-        result = text("Give the production order number or a job card id.", true);
-        status = 400;
-      } else {
-        const read: StickerRead = async (path, query) => {
-          const r = await readValue(c, token, path, query);
-          return r.ok ? { ok: true, value: r.value } : { ok: false, status: r.status, message: r.message };
-        };
-        const plan = await planStickers(read, code, dept, originOf(c), myToday());
-        if (!plan.ok) {
-          result = text(plan.message, true);
-          status = plan.status;
-        } else if (plan.stickers.length === 0) {
-          result = text(plan.skipped.length ? `${plan.order.poNo}: ${plan.skipped.join(", ")} print FG / fibre stickers, not job-card stickers. Print those from the Production page.` : `${plan.order.poNo} has no job-card stickers to print.`, true);
-          status = 404;
-        } else if (plan.stickers.length > STICKER_MAX) {
-          result = text(`${plan.stickers.length} stickers is more than ${STICKER_MAX}; pass department to print one department at a time.`, true);
-          status = 400;
-        } else {
-          // Only the WIP type names (the component badge) are used; the key is read as the person behind production-orders.
-          const wipTypes = await readValue(c, token, "/api/kv-config/variants-config", undefined, { path: "/api/kv-config/variants-config", resources: ["production-orders"] });
-          const wipValue = wipTypes.ok ? (wipTypes.value as { data?: { wipTypes?: unknown } | null }).data?.wipTypes : undefined;
-          const marks = await readOemMarks(read, plan.stickers);
-          const bytes = await buildJobCardStickerPdf(plan.stickers, marks, wipValue, oemMark, workerCjkFontLoader(c.env, c.req.url));
-          const filename = `${plan.order.poNo}${dept ? `-${dept}` : ""}-stickers.pdf`;
-          const url = await uploadPdfAndSign(c.env, id.orgId || "hookka", filename, bytes);
-          note = `${plan.stickers.length} stickers`;
-          result = text(JSON.stringify({ filename, downloadUrl: url, stickers: plan.stickers.length, departments: [...new Set(plan.stickers.map((s) => s.deptCode))], notIncluded: plan.skipped.length ? `${plan.skipped.join(", ")}: printed from the Production page (FG / fibre stickers)` : undefined, expiresInMinutes: 15 }));
-        }
-      }
+      const r = await stickerPdfTool(c, token, id.orgId || "hookka", args);
+      result = r.result;
+      status = r.status;
+      target = r.target;
+      note = r.note;
     } else if (name === "erp_link" || name === "get_pdf") {
       const kind = String(args.type ?? "");
       const docId = String(args.id ?? "").trim();

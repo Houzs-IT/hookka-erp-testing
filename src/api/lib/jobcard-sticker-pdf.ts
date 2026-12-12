@@ -34,12 +34,12 @@ function ink(font: PDFFont, s: string, fonts: StickerFonts): string {
   return font === fonts.cjk ? cjkSafe(s, new Set(font.getCharacterSet())) : winAnsi(s);
 }
 
-function width(s: string, size: number, base: PDFFont, fonts: StickerFonts): number {
+export function width(s: string, size: number, base: PDFFont, fonts: StickerFonts): number {
   const f = fontFor(base, s, fonts);
   return f.widthOfTextAtSize(ink(f, s, fonts), size);
 }
 
-function draw(page: PDFPage, s: string, x: number, y: number, size: number, base: PDFFont, fonts: StickerFonts, color = BLACK): number {
+export function draw(page: PDFPage, s: string, x: number, y: number, size: number, base: PDFFont, fonts: StickerFonts, color = BLACK): number {
   const f = fontFor(base, s, fonts);
   const t = ink(f, s, fonts);
   page.drawText(t, { x, y, size, font: f, color });
@@ -92,7 +92,7 @@ export function qrMatrix(payload: string): { size: number; dark: (r: number, c: 
   return { size: n + margin * 2, dark: (r, c) => r >= margin && c >= margin && r < n + margin && c < n + margin && !!q.modules.get(r - margin, c - margin) };
 }
 
-function drawQr(page: PDFPage, payload: string, x: number, yTop: number, sideMm: number): void {
+export function drawQr(page: PDFPage, payload: string, x: number, yTop: number, sideMm: number): void {
   const m = qrMatrix(payload);
   const cell = (sideMm * MM) / m.size;
   for (let r = 0; r < m.size; r++) {

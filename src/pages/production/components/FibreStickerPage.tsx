@@ -1,14 +1,11 @@
 import type { PackingStickerHeader, FibreStickerSetPosition } from "../fibre-sticker-set";
+import { fgModelFontSizePt } from "@/lib/fg-stickers";
 
 export interface FibreStickerPageProps {
   header: PackingStickerHeader;
   qrDataUrl?: string;
   componentLabel: string | null;
   setPosition: FibreStickerSetPosition;
-}
-
-function modelFontSizePt(productCode: string): number {
-  return Math.max(11, Math.min(20, Math.round(250 / (productCode.length + 2))));
 }
 
 function FieldRow({ label, value }: { label: string; value: string }) {
@@ -37,7 +34,7 @@ export function FibreStickerPage({ header, qrDataUrl, componentLabel, setPositio
             <span className="inline-block w-[30mm] font-semibold shrink-0">Model</span>
             <span
               className="font-bold whitespace-nowrap"
-              style={{ fontSize: `${modelFontSizePt(productCode)}pt`, lineHeight: 1.1 }}
+              style={{ fontSize: `${fgModelFontSizePt(productCode)}pt`, lineHeight: 1.1 }}
             >: {productCode}</span>
           </div>
           {header.boxLabel && (
