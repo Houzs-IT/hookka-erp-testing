@@ -45,8 +45,21 @@ export function base64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-/** A stable, non-secret name for a file in a reply; it is not a URL anyone can open. */
-export const fileUri = (kind: string, id: string, name: string): string => `hookka-file://${[kind, id, name].map(encodeURIComponent).join("/")}`;
+const NAME_BASE_MAX = 120;
+const safeSegment = (s: string): string => s.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "");
+
+/**
+ * A file name every client can save (owner 2026-12-13: "%20" in a name broke the iPhone app's download):
+ * only letters, digits, - _ . ; any other run becomes one "-", never percent-encoded; extension kept; empty is "file".
+ */
+export function safeName(name: string): string {
+  const m = /^(.*)\.([A-Za-z0-9]{1,10})$/.exec(name);
+  const base = safeSegment(m ? m[1] : name).slice(0, NAME_BASE_MAX).replace(/-+$/, "") || "file";
+  return m ? `${base}.${m[2]}` : base;
+}
+
+/** A stable, non-secret name for a file in a reply; it is not a URL anyone can open. Every segment is a safeName. */
+export const fileUri = (kind: string, id: string, name: string): string => `hookka-file://${[kind, id, name].map(safeName).join("/")}`;
 
 /** The tool's `part` argument: absent means 1; anything but a whole number of 1 or more is null. */
 export function partArg(v: unknown): number | null {
@@ -105,7 +118,8 @@ const outOfRange = (part: number, parts: number, name: string): FilePart => ({ o
  * One reply's worth of a file: the whole file when it fits in PART_MAX_BYTES, else part `part` of N. A PDF is cut by
  * pages into whole PDFs; anything else into byte ranges to be joined in order. Over FILE_MAX_BYTES nothing is sent.
  */
-export async function filePart(f: FileInput): Promise<FilePart> {
+export async function filePart(input: FileInput): Promise<FilePart> {
+  const f = { ...input, fileName: safeName(input.fileName) };
   const size = f.bytes.byteLength;
   const mimeType = f.mimeType.toLowerCase();
   if (size > FILE_MAX_BYTES) return { ok: false, status: 413, message: `${f.fileName} is ${mb(size)} MB, over the ${mb(FILE_MAX_BYTES)} MB the connector can send. It is not sent.` };
@@ -121,7 +135,7 @@ export async function filePart(f: FileInput): Promise<FilePart> {
     const { bytes } = pdf;
     const pages = groups[f.part - 1];
     const range = `${pages[0] + 1}-${pages[pages.length - 1] + 1}`;
-    const partName = `${stem(f.fileName)} (pages ${range} of ${pdf.pageCount}).pdf`;
+    const partName = safeName(`${stem(f.fileName)} (pages ${range} of ${pdf.pageCount}).pdf`);
     const next = f.part < groups.length ? `Part ${f.part} of ${groups.length}. Next: ${f.callFor(f.part + 1)}.` : `Last part (${groups.length} of ${groups.length}).`;
     return {
       ok: true,

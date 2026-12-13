@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PDFDocument } from "pdf-lib";
-import { FILE_MAX_BYTES, filePart, fileUri, PART_MAX_BYTES, partArg } from "../src/api/lib/mcp-file-parts.ts";
+import { FILE_MAX_BYTES, filePart, fileUri, PART_MAX_BYTES, partArg, safeName } from "../src/api/lib/mcp-file-parts.ts";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -50,7 +50,7 @@ test("filePart: a small PDF and a small xlsx are resources carrying the bytes un
   assert.equal(x.item.resource.mimeType, XLSX);
   noUrl(p);
   noUrl(x);
-  assert.equal(fileUri("so", "SO 1/2", "a b.pdf"), "hookka-file://so/SO%201%2F2/a%20b.pdf");
+  assert.equal(fileUri("so", "SO 1/2", "a b.pdf"), "hookka-file://so/SO-1-2/a-b.pdf");
 });
 
 test("filePart: a 25 MB PDF of many pages comes as whole PDFs by pages; part 2 re-parses and the page counts add up", { timeout: 120_000 }, async () => {
@@ -67,7 +67,7 @@ test("filePart: a 25 MB PDF of many pages comes as whole PDFs by pages; part 2 r
     const bytes = blobOf(r);
     assert.ok(bytes.byteLength <= PART_MAX_BYTES);
     const doc = await PDFDocument.load(bytes);
-    assert.equal(r.meta.partName, `big (pages ${r.meta.pages} of 25).pdf`);
+    assert.equal(r.meta.partName, `big-pages-${r.meta.pages}-of-25.pdf`);
     assert.equal(r.item.resource.mimeType, "application/pdf");
     if (k === 2) assert.ok(doc.getPageCount() > 0);
     pages += doc.getPageCount();
@@ -104,6 +104,24 @@ test("filePart: a PDF over 10 MB that pdf-lib cannot read falls back to byte par
   assert.equal(r.ok, true);
   assert.equal(r.meta.parts, 2);
   assert.equal(r.meta.partName, "scan.pdf.part1of2");
+});
+
+test("names and uris: only letters, digits, - _ . ; spaces, %, slashes and Chinese become one '-', never percent-encoded", async () => {
+  assert.equal(safeName("HC-SO-2611-068-Qi Qi Chong.pdf"), "HC-SO-2611-068-Qi-Qi-Chong.pdf");
+  assert.equal(safeName("HC-SO-2611-068-Qi%20Qi%20Chong.pdf"), "HC-SO-2611-068-Qi-20Qi-20Chong.pdf");
+  assert.equal(safeName(" /a b%c\\d/ 陈 小明 .xlsx"), "a-b-c-d.xlsx");
+  assert.equal(safeName("陈小明.pdf"), "file.pdf");
+  assert.equal(safeName(""), "file");
+  assert.equal(safeName(`${"x".repeat(300)}.pdf`), `${"x".repeat(120)}.pdf`);
+  assert.equal(fileUri("sales_order", "SO-2611-068", "SO-2611-068 Qi Qi Chong.pdf"), "hookka-file://sales_order/SO-2611-068/SO-2611-068-Qi-Qi-Chong.pdf");
+  const r = await filePart(input({ bytes: new Uint8Array([1, 2, 3]), fileName: "PO scan / 陈 100%.pdf", mimeType: "application/pdf", uriKind: "purchase_order", uriId: "po 1" }));
+  assert.equal(r.meta.fileName, "PO-scan-100.pdf");
+  assert.equal(r.meta.partName, "PO-scan-100.pdf");
+  assert.equal(r.item.resource.uri, "hookka-file://purchase_order/po-1/PO-scan-100.pdf");
+  const big = await filePart(input({ bytes: new Uint8Array(PART_MAX_BYTES + 1), fileName: "clip 陈 1.mp4", part: 2 }));
+  assert.equal(big.meta.partName, "clip-1.mp4.part2of2");
+  assert.ok(big.meta.howToJoin.includes('copy /b "clip-1.mp4.part1of2"+"clip-1.mp4.part2of2" "clip-1.mp4"'));
+  for (const v of [r, big]) assert.doesNotMatch(JSON.stringify(v.meta) + JSON.stringify(v.item.resource.uri), /%|\s(?=[^"]*\.(pdf|mp4))/);
 });
 
 test("filePart: over 100 MB nothing is sent; a part past the end is refused; part must be a whole number", async () => {

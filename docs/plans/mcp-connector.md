@@ -119,7 +119,7 @@ photos / signatures on the record (`lib/mcp-document.ts`).
 **Files, never links (owner 2026-12-13, same as Houzs PR 6513):** every tool that hands out a
 file returns the file itself in the reply (`lib/mcp-file-parts.ts` `filePart`): an image as an MCP
 `image` item, anything else as a `resource {uri: hookka-file://<kind>/<id>/<name>, mimeType, blob}`
-(the uri is a name, not something anyone can open). One reply carries at most 10 MiB of file;
+(the uri is a name, not something anyone can open). Every file name, part name and uri segment is `safeName`d: only letters, digits, `-` `_` `.`; any other run (space, `%`, `/`, Chinese) becomes one `-`, never percent-encoded, extension kept, base at most 120 characters, empty is `file` (a `%20` in a name broke the download in the iPhone Claude app). One reply carries at most 10 MiB of file;
 bigger files take `part` (1..N) and the reply says `{fileName, mimeType, size, parts, part}` plus
 the call for the next part. A PDF is cut by pages into whole PDFs (pdf-lib), named
 `<name> (pages a-b of N).pdf`; anything else (or a PDF pdf-lib cannot read) into 10 MiB byte
