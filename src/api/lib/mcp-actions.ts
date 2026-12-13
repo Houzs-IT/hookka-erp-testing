@@ -33,8 +33,9 @@ export const ACTION_TTL_MS = 10 * 60 * 1000;
 export const ACTIONS_PER_DAY = 30;
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
-export type ActionKind = "meeting" | "email" | "mail_reply" | "po_note" | "case_note" | "po_approval";
-export const ACTION_KINDS: readonly ActionKind[] = ["meeting", "email", "mail_reply", "po_note", "case_note", "po_approval"];
+/** "change" = round 5: any catalogued write route (generic propose_change or a named wrapper), lib/mcp-change.ts. */
+export type ActionKind = "meeting" | "email" | "mail_reply" | "po_note" | "case_note" | "po_approval" | "change";
+export const ACTION_KINDS: readonly ActionKind[] = ["meeting", "email", "mail_reply", "po_note", "case_note", "po_approval", "change"];
 
 // ── round 4b: one admin switch per write action (owner 2026-11-26) ──────────
 // Each is OFF until the owner turns it on, and only counts while the main
@@ -88,6 +89,8 @@ export function ensureActionTables(db: Db): Promise<void> {
          result_note   TEXT
        )`,
       `CREATE INDEX IF NOT EXISTS mcp_pending_actions_user_idx ON mcp_pending_actions (user_id, used_at)`,
+      // Round 5: the code a high-risk change needs on its second confirm_action.
+      `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS second_code TEXT`,
     ];
     for (const s of stmts) await db.prepare(s).run();
   });
@@ -246,6 +249,41 @@ export async function peekPendingKind(db: Db, id: string, tokenId: string, userI
     .first<Record<string, unknown>>();
   const kind = r ? (str(r, "kind") as ActionKind) : null;
   return kind && ACTION_KINDS.includes(kind) ? kind : null;
+}
+
+/** A pending action this token + person may still confirm, with its payload and second code — read only. */
+export async function peekPendingAction(
+  db: Db,
+  id: string,
+  tokenId: string,
+  userId: string,
+  now = Date.now(),
+): Promise<{ kind: ActionKind; payload: unknown; secondCode: string } | null> {
+  await ensureActionTables(db);
+  const r = await db
+    .prepare(
+      `SELECT kind, payload_json, second_code FROM mcp_pending_actions
+        WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ?`,
+    )
+    .bind(id, tokenId, userId, new Date(now).toISOString())
+    .first<Record<string, unknown>>();
+  if (!r) return null;
+  const kind = str(r, "kind") as ActionKind;
+  if (!ACTION_KINDS.includes(kind)) return null;
+  try {
+    return { kind, payload: JSON.parse(str(r, "payload_json", "payloadJson")), secondCode: str(r, "second_code", "secondCode") };
+  } catch {
+    return null;
+  }
+}
+
+/** High-risk change, first confirm: store the code the second confirm must carry. */
+export async function setSecondCode(db: Db, id: string, tokenId: string, userId: string, code: string): Promise<void> {
+  await ensureActionTables(db);
+  await db
+    .prepare("UPDATE mcp_pending_actions SET second_code = ? WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL")
+    .bind(code, id, tokenId, userId)
+    .run();
 }
 
 /** After the action ran: keep the outcome, drop the payload (the email body). */

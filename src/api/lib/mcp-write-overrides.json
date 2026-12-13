@@ -1,0 +1,118 @@
+{
+ "about": "Hand decisions for scripts/gen-mcp-write-catalog.mjs. routes: '<METHOD> <path>' -> {tier, reason, bodyKeys?, beforePath?}. extra: routes registered in a way the scanner cannot read (template-literal paths, register functions).",
+ "extra": [
+  {
+   "method": "POST",
+   "path": "/api/service-cases/:id/approval/approve",
+   "file": "src/api/routes/service-case-approvals.ts:86",
+   "permissions": [
+    "service-cases:approve"
+   ],
+   "bodyKeys": [
+    "note"
+   ],
+   "beforePath": "/api/service-cases/:id",
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/service-cases/:id/approval/reject",
+   "file": "src/api/routes/service-case-approvals.ts:86",
+   "permissions": [
+    "service-cases:approve"
+   ],
+   "bodyKeys": [
+    "note"
+   ],
+   "beforePath": "/api/service-cases/:id",
+   "audit": "none",
+   "tier": "high",
+   "reason": "reject"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail-center/threads/:id/replying",
+   "file": "src/api/routes/mail-reply-guard.ts:24",
+   "permissions": [
+    "mail-center:create"
+   ],
+   "bodyKeys": [],
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "a typing-presence signal for the Mail Center screen, not a change"
+  }
+ ],
+ "routes": {
+  "POST /api/production-orders/packing-rack-tokens": {
+   "tier": "high",
+   "reason": "mints the rack QR links that let anyone with the link write rack numbers"
+  },
+  "POST /api/mail-center/inbound": {
+   "tier": "never",
+   "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
+  },
+  "POST /api/qc-pending/trigger": {
+   "tier": "never",
+   "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
+  },
+  "POST /api/it-support/hub-events": {
+   "tier": "never",
+   "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
+  },
+  "POST /api/assistant/chat": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "DELETE /api/assistant/conversations/:id": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "PATCH /api/assistant/conversations/:id": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "PUT /api/assistant/conversations/:id": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "POST /api/meetings/meetings": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "PATCH /api/meetings/meetings/:id": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/meetings/links": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "PATCH /api/meetings/links/:id": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/meetings/meet-link": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/meetings/notifications/read": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/it-support/tickets": {
+   "tier": "normal",
+   "reason": "person-scoped: a ticket the person raises or replies to"
+  },
+  "POST /api/it-support/tickets/:code/replies": {
+   "tier": "normal",
+   "reason": "person-scoped: a ticket the person raises or replies to"
+  },
+  "POST /api/it-support/tickets/:code/confirm": {
+   "tier": "normal",
+   "reason": "person-scoped: a ticket the person raises or replies to"
+  }
+ }
+}

@@ -7,6 +7,8 @@
 // connector's module gate and field redaction. The secret is random per
 // isolate and never leaves it.
 // ---------------------------------------------------------------------------
+import { isCatalogWrite } from "./mcp-change";
+
 export const MCP_INNER_HEADER = "x-hookka-mcp-inner";
 
 let secret: string | null = null;
@@ -101,7 +103,7 @@ export function allowlistedAction(kind: string, ref = ""): { method: "POST" | "P
 }
 
 export function isAllowlisted(method: string, path: string): boolean {
-  return ALLOW_RE.some((a) => a.method === method.toUpperCase() && a.re.test(path));
+  return ALLOW_RE.some((a) => a.method === method.toUpperCase() && a.re.test(path)) || isCatalogWrite(method, path);
 }
 
 /** The keys each kind's body may carry (exactly what the ERP's own screen sends for that action). */

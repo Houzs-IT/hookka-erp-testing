@@ -95,12 +95,15 @@ test("an MCP token is read-only (except a confirmed, allowlisted action) and onl
   assert.doesNotMatch(mcp, /method: "(POST|PUT|PATCH|DELETE)"/);
 });
 
+// Round 5 (owner 2026-12-13): propose_change + the named change tools (lib/mcp-change-wrappers.ts).
+const CHANGE_TOOLS = ["propose_change", "propose_case_update", "propose_customer_price", "propose_delivery_order", "propose_po_supplier_date", "propose_production_date", "propose_sales_order", "propose_so_confirm", "propose_so_dates", "propose_so_prices"];
+
 test("every tool but the confirmed-action tools is read-only; every call is logged; module gate + redaction run before the reply", () => {
   const mcp = read("src/api/routes/mcp.ts");
   const tools = mcp.slice(mcp.indexOf("const TOOLS = ["), mcp.indexOf("];", mcp.indexOf("const TOOLS = [")));
   const names = [...tools.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(names.sort(), ["attendance_today", "cancel_action", "change_history", "confirm_action", "daily_brief", "deliveries_due", "document_flow", "erp_get", "erp_link", "export_excel", "fetch", "get_document", "get_file", "get_pdf", "get_sticker_pdf", "inventory_summary", "list_endpoints", "list_modules", "material_shortages", "order_backlog", "payables_summary", "production_late", "production_summary", "propose_email", "propose_mail_reply", "propose_meeting", "propose_note", "propose_po_approval", "purchasing_summary", "receivables_summary", "sales_summary", "search", "so_overdue", "whoami"]);
-  const actionTools = ["cancel_action", "confirm_action", "propose_email", "propose_meeting", "propose_mail_reply", "propose_note", "propose_po_approval"];
+  assert.deepEqual(names.sort(), ["attendance_today", "cancel_action", "change_history", "confirm_action", "daily_brief", "deliveries_due", "document_flow", "erp_get", "erp_link", "export_excel", "fetch", "get_document", "get_file", "get_pdf", "get_sticker_pdf", "inventory_summary", "list_endpoints", "list_modules", "material_shortages", "order_backlog", "payables_summary", "production_late", "production_summary", "propose_email", "propose_mail_reply", "propose_meeting", "propose_note", "propose_po_approval", "purchasing_summary", "receivables_summary", "sales_summary", "search", "so_overdue", "whoami", ...CHANGE_TOOLS].sort());
+  const actionTools = ["cancel_action", "confirm_action", "propose_email", "propose_meeting", "propose_mail_reply", "propose_note", "propose_po_approval", ...CHANGE_TOOLS];
   assert.equal((tools.match(/readOnlyHint: true/g) ?? []).length, names.length - actionTools.length);
   assert.equal((tools.match(/readOnlyHint: false/g) ?? []).length, actionTools.length);
   // Every read — erp_get and the quick answers — goes through readValue.

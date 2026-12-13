@@ -495,6 +495,16 @@ press; the `?highlight=` link stays alongside it.
 | (a screenshot of an ERP page) "What is this screen? What does this button do?" | `explain_screen {path, visible_text}` |
 | "Show me where to click" / "给我看在哪里按" | `show_me {path, label}` or `{guide_id, step}` |
 
+### Round 5 — any write through a route catalog (owner 2026-12-13)
+
+- Catalog: `scripts/gen-mcp-write-catalog.mjs` scans every mounted POST/PUT/PATCH/DELETE route into `src/api/lib/mcp-write-catalog.json` (method, path, module, permission, body keys, the GET that shows the record, own audit, tier). Hand corrections in `mcp-write-overrides.json`. `--check` fails when stale (tested); `--csv` for review.
+- Tiers: `never` (sign-in, passwords, uploads, worker app, internal / webhook, the connector's own settings, the in-app assistant chat); `high` (delete, cancel / void / reverse, money and payroll modules, users / roles / settings, bulk / import / backfill / sync, routes with no permission check found); `normal` (the rest).
+- Switches (kv_config, default OFF): main "Allow AI actions" → `mcp_module_<module>` → for high tier also `mcp_module_high_<module>`. Admin: Settings → AI Connector → "AI changes by module".
+- Tools: `propose_change {method, path, body}` and the named ones (`lib/mcp-change-wrappers.ts`): production dates, SO dates (lists the POs that move), draft SO, SO confirm, customer price, SO line prices (reason required), service case fields + status, PO supplier date, draft DO. Propose reads the record as the person (a record they cannot read cannot be changed) and shows each field before -> after; writes nothing.
+- Confirm (`lib/mcp-change.ts runChange`): switches again → the record unchanged since the proposal (409 otherwise) → body fence → the person's permission → one armed in-process call per request (`<cid>`, `<cid>.1`…) → read again → one audit row per document (before, after, via ai-connector, confirmationId). High tier: the first confirm only returns a 6-hex second code (`mcp_pending_actions.second_code`, self-applied); the second confirm with it runs.
+- Audit source: any write made with an MCP token is logged with source `ai-connector` (`audit.ts viaConnector`). Service-case PUT / status and customer price POST now journal field diffs (`entity-audit-routes.ts`).
+- Not used: `/api/production-orders/bulk-patch` (it re-calls PATCH over the network with the caller's token, which the fence refuses); bulk dates are sequential PATCHes.
+
 ## 4. OAuth (what Claude / ChatGPT need)
 
 - `/.well-known/oauth-protected-resource[/api/mcp]` and

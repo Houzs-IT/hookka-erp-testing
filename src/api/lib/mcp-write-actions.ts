@@ -38,10 +38,14 @@ import {
   finishPendingAction,
   kindAllowed,
   myDayStartIso,
+  peekPendingAction,
   peekPendingKind,
   readMailboxes,
+  setSecondCode,
   type ActionKind,
 } from "./mcp-actions";
+import { buildGenericChange, changeSummary, moduleAllowed, readBefore, runChange, type AuditEntry, type ChangePayload } from "./mcp-change";
+import { WRAPPERS } from "./mcp-change-wrappers";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -311,6 +315,10 @@ export type ActionDeps = {
   can: (resource: string, action: string) => Promise<boolean>;
   /** The ERP audit trail for a route that does not write one itself. */
   audit?: (kind: WriteKind, ref: string, after: Obj) => Promise<void>;
+  /** Round 5: one audit row (who, before, after, via ai-connector, confirmationId) per changed document. */
+  auditEntry?: (e: AuditEntry) => Promise<void>;
+  /** The person's role (a route that only Super Admin may call is refused up front). */
+  role?: string;
   now?: () => number;
 };
 export type Outcome = { ok: boolean; text: string; status: number; target: string };
@@ -435,7 +443,7 @@ async function requestFor(deps: ActionDeps, kind: ActionKind, payload: unknown):
  * action's own switch (peeked, so a switched-off action is refused without
  * using it up) → single-use claim → the body fence → ONE write as the person.
  */
-export async function confirmPending(deps: ActionDeps, raw: string): Promise<Outcome> {
+export async function confirmPending(deps: ActionDeps, raw: string, secondCode?: string): Promise<Outcome> {
   const cid = raw.trim();
   let target = `confirm:${cid}`;
   const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
@@ -450,8 +458,42 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
     const off = await kindAllowed(deps.db, peek);
     if (off) return fail(off, 403);
   }
+  if (peek === "change") {
+    const pend = await peekPendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
+    const cp = obj(pend?.payload) as unknown as ChangePayload;
+    const off = await moduleAllowed(deps.db, s(cp.module), (cp.tier ?? "normal") as ChangePayload["tier"]);
+    if (off) return fail(off, 403);
+    if (cp.tier === "high") {
+      const given = s(secondCode).trim().toUpperCase();
+      if (!given || !pend?.secondCode) {
+        const code = pend?.secondCode || newSecondCode();
+        if (!pend?.secondCode) await setSecondCode(deps.db, cid, deps.tokenId, deps.userId, code);
+        return {
+          ok: true,
+          status: 202,
+          target: `confirm-1of2:${cid}`,
+          text:
+            `HIGH-RISK — not done yet. ${cp.title}\n` +
+            "Ask the person to confirm a SECOND time, saying it is high-risk. Only if they say yes again, call confirm_action with " +
+            `confirmationId ${cid} and second_code ${code}. The proposal still expires 10 minutes after it was made.`,
+        };
+      }
+      if (given !== pend.secondCode) return fail("That second_code does not match. Nothing was done.", 400);
+    }
+  }
   const act = await consumePendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
   if (!act) return fail("That confirmation is unknown, already used, cancelled, expired (10 minutes) or not yours. Propose it again.", 404);
+  if (act.kind === "change") {
+    const cp = obj(act.payload) as unknown as ChangePayload;
+    target = `change:${s(cp.name)} ${(cp.requests ?? []).map((r) => `${r.method} ${r.path}`).join(", ").slice(0, 160)}`;
+    const o = await runChange(
+      { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) },
+      cid,
+      cp,
+    );
+    await finishPendingAction(deps.db, cid, o.status, o.text);
+    return { ok: o.ok, text: o.text, status: o.status, target };
+  }
   const p = obj(act.payload);
   target = act.kind === "meeting" || act.kind === "email" ? actionTarget(act.kind, act.payload) : `${act.kind}: ${s(p.ref)}`;
   let out: Reply;
@@ -477,4 +519,48 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
     await deps.audit("case_note", s(p.ref), { actionLogAdded: s(p.text).slice(0, 200), via: "ai-connector" }).catch(() => undefined);
   }
   return { ok: d.ok, text: d.text, status: out.status, target };
+}
+
+// ── round 5: propose_change + the named change tools (lib/mcp-change*.ts) ──
+
+const newSecondCode = (): string => {
+  const a = new Uint8Array(3);
+  crypto.getRandomValues(a);
+  return Array.from(a).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+};
+
+/**
+ * propose_change / propose_<named>: main switch → build (reads as the person)
+ * → module switch for its tier → the person's permission for every call →
+ * the value of every field NOW → ONE pending action. Nothing is written.
+ */
+export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): Promise<Outcome & { confirmationId?: string; summary?: string; warnings?: string[]; tier?: string }> {
+  let target = `propose:${tool}`;
+  const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
+  const main = await kindAllowed(deps.db, "change");
+  if (main) return fail(main, 403);
+  const cd = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) };
+  const build = tool === "propose_change" ? buildGenericChange : WRAPPERS[tool];
+  if (!build) return fail(`Unknown tool ${tool}.`, 400);
+  const b = await build(cd, args);
+  if (!b.ok) return fail(b.error, b.status);
+  const p = b.payload;
+  if (tool !== "propose_change") for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(r.body ?? {})])];
+  target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${r.path}`).join(", ").slice(0, 160)}`;
+  // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
+  const { matchRoute, missingRoutePermission } = await import("./mcp-change");
+  for (const r of p.requests) {
+    const hit = matchRoute(r.method, r.path);
+    if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
+    if (hit.route.tier === "high") p.tier = "high";
+    const lacks = await missingRoutePermission(cd, hit.route);
+    if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
+  }
+  const off = await moduleAllowed(deps.db, p.module, p.tier);
+  if (off) return fail(off, 403);
+  const unreadable = await readBefore(cd, p);
+  if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
+  const summary = changeSummary(p, b.warnings);
+  const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary }, deps.now?.());
+  return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };
 }

@@ -31,9 +31,13 @@ import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
 import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware";
 import { classifyPath, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES } from "../lib/mcp-access";
+import { CATALOG, moduleSwitches } from "../lib/mcp-change";
+import { ACTIONS_PER_DAY, confirmedSince, myDayStartIso } from "../lib/mcp-actions";
+import { summariseCustomer, summariseServiceCases } from "../lib/mcp-round5-read";
+import { WRAPPERS, WRAPPER_MODULE } from "../lib/mcp-change-wrappers";
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, armConfirmedAction, mcpInnerSecret, rememberVerified } from "../lib/mcp-inner";
 import { emitAudit } from "../lib/audit";
-import { confirmPending, proposeWrite, WRITE_PERMISSIONS, type ActionDeps, type WriteKind } from "../lib/mcp-write-actions";
+import { confirmPending, proposeChange, proposeWrite, WRITE_PERMISSIONS, type ActionDeps, type WriteKind } from "../lib/mcp-write-actions";
 import { explainScreen, whereIs } from "../lib/mcp-screens";
 import { annotatedSvg, pickShot, realPageLink, showMeContent, toBase64 } from "../lib/mcp-show-me";
 import { HELP_SHOTS_CAPTURED_AT } from "../lib/howto/help-shots";
@@ -471,7 +475,7 @@ Who created or changed a document, when, and what changed (before -> after): cha
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
 When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
 FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
-ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). Nothing else can be changed: no payments, stock, prices, payroll or deletes.
+ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. HIGH-RISK changes (delete, cancel, void, money, salary, users / access, mass changes) need a second yes: confirm_action returns a second_code; ask again and only then confirm with it. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
 SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the URL bar (the path after the domain, e.g. /procurement/grn) and the visible button / tab / heading labels, then call explain_screen {path, visible_text: [labels]} — the path if you can read it, the labels either way. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly, and if canDo is false tell the person they need to ask their supervisor or admin for the permission. Guides are in English; answer in the person's language.`;
@@ -498,6 +502,8 @@ const ROUND4D_TOOLS = [
 const ROUND4_TOOLS = [
   { name: "po_overdue", title: "Overdue POs and what is still to be received (quick answer)", description: "Open purchase orders past their expected date (supplier, days late, value RM) and everything still waiting to be received (sent, partly received), due this week and by supplier, in ONE call.", inputSchema: NO_ARGS, annotations: RO },
   { name: "supplier_lateness", title: "Which suppliers are late most often (quick answer)", description: "Late deliveries per supplier over a period: POs received after their expected date (count, average days late, on-time %) and open POs past their date, compared with the period before. Default: the last 90 days.", inputSchema: { type: "object", properties: { ...PERIOD_PROPS, days: { type: "number", description: "Instead of period: the last N days (default 90)." } }, additionalProperties: false }, annotations: RO },
+  { name: "service_cases", title: "Service cases (quick answer)", description: "After-sales service cases in ONE call: open by age, status, responsible unit and root cause, the oldest open with links, opened / closed in the last 30 days. Optional customer and status filters.", inputSchema: { type: "object", properties: { customer: { type: "string", description: "Part of the customer name" }, status: { type: "string", enum: ["OPEN", "IN_PROGRESS", "CLOSED", "CANCELLED"] } }, additionalProperties: false }, annotations: RO },
+  { name: "customer_overview", title: "One customer at a glance (quick answer)", description: "A customer by code or name: who they are, delivery hubs, open sales orders (count, value RM, past the customer date), service cases and how many products are on their price list.", inputSchema: { type: "object", properties: { customer: { type: "string", description: "Customer code or name" } }, required: ["customer"], additionalProperties: false }, annotations: RO },
   { name: "uninvoiced_deliveries", title: "Delivered but not invoiced (quick answer)", description: "Delivery orders signed / delivered with no invoice yet: count, value (RM), by age (0-7, 8-30, 31-60, over 60 days), by customer, and the oldest with links.", inputSchema: NO_ARGS, annotations: RO },
   { name: "stock_check", title: "Do we have stock? (quick answer)", description: "One item by code or name: raw material on hand, minimum, quantity on open POs with the next ETA; finished goods in stock, reserved and available.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Item code or part of its name" } }, required: ["query"], additionalProperties: false }, annotations: RO },
   { name: "product_cost", title: "What a product costs to make (quick answer)", description: "A product's BOM cost from the costing module: total, labour and materials (RM), by department, each material line with price and amount, lines not counted, fabric tiers and the standard cost. Money only for people who may see costing in the ERP.", inputSchema: { type: "object", properties: { product: { type: "string", description: "Product code or name" }, tier: { type: "string", description: "Fabric price tier, e.g. Lv2 (default: the first)" } }, required: ["product"], additionalProperties: false }, annotations: RO },
@@ -901,10 +907,10 @@ const TOOLS = [
   },
   {
     name: "confirm_action",
-    title: "Do a confirmed meeting / email",
-    description: "Book the meeting or send the email from propose_meeting / propose_email. ONLY after the person has seen the summary and explicitly said yes. Each confirmationId works once and only for 10 minutes.",
-    inputSchema: { type: "object", properties: { confirmationId: { type: "string" } }, required: ["confirmationId"], additionalProperties: false },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    title: "Do a confirmed action",
+    description: "Do what a propose_* tool prepared (book, send, change). ONLY after the person has seen the summary and explicitly said yes. Each confirmationId works once and only for 10 minutes. A HIGH-RISK change answers first with a second_code: ask the person again, and only on a second yes call confirm_action again with confirmationId and second_code.",
+    inputSchema: { type: "object", properties: { confirmationId: { type: "string" }, second_code: { type: "string", description: "Only for a high-risk change, from the first confirm_action, after the person's second yes" } }, required: ["confirmationId"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   },
   {
     name: "cancel_action",
@@ -951,6 +957,174 @@ const TOOLS = [
     title: "Propose approving a purchase order (needs the person's yes)",
     description: "Prepare the approval of a sent (SUBMITTED) purchase order — the PO page's \"Mark Confirmed\" — for a person who holds the ERP's PO approve permission. Nothing is approved yet: it returns a summary and a confirmationId. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes.",
     inputSchema: { type: "object", properties: { number_or_id: { type: "string", description: "The PO number (or an id from search)" } }, required: ["number_or_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  // ── round 5 (owner 2026-12-13): any write the person may do, via a route catalog; module switches + HIGH switches ──
+  {
+    name: "propose_change",
+    title: "Propose any ERP change (needs the person's yes)",
+    description:
+      "Prepare ONE write the person could make in the ERP themselves: the ERP API method + path + JSON body (find the route with list_endpoints / how_to; read the record first with erp_get). Nothing is changed yet: it reads the record as the person and returns each field before -> after, and a confirmationId. Prefer a named propose_* tool when one fits. Show the summary to the person and ask them to confirm; only call confirm_action after they explicitly say yes. HIGH-RISK changes (delete, cancel, void, money, salary, users / access, mass changes) need a second yes: confirm_action then returns a second_code. Sign-in, passwords, file uploads and the connector's own settings can never be changed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        method: { type: "string", enum: ["POST", "PUT", "PATCH", "DELETE"] },
+        path: { type: "string", description: "ERP API path, e.g. /api/sales-orders/so-123/dates" },
+        body: { type: "object", description: "The JSON body the ERP screen would send (only the fields being changed for PATCH / PUT)" },
+      },
+      required: ["method", "path"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "propose_production_date",
+    title: "Propose production order dates (needs the person's yes)",
+    description: "Change a production order's target end date and / or one department job card's due date (e.g. UPHOLSTERY), for one or up to 20 production orders. Refused like the screen: completed cards, cards already sent to the floor, orders with a delivery order. Returns before -> after and a confirmationId; confirm_action only after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        production_order: { type: "string", description: "Production order number (e.g. SO-2612-001-01) or id" },
+        target_end_date: { type: "string", description: "YYYY-MM-DD" },
+        department: { type: "string", description: "Job card department code, e.g. FAB_CUT, UPHOLSTERY, PACKING" },
+        due_date: { type: "string", description: "YYYY-MM-DD, the job card's new due date" },
+        job_card: { type: "string", description: "Only when the order has two cards in that department: the card's label or id" },
+        changes: { type: "array", description: "Several orders at once: [{production_order, target_end_date?, department?, due_date?, job_card?}]", items: { type: "object" } },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "propose_so_dates",
+    title: "Propose sales order delivery dates (needs the person's yes)",
+    description: "Change a sales order's customer delivery date and / or Hookka expected delivery date, as the SO page does. The summary lists the production orders whose dates move with it. confirm_action only after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number_or_id: { type: "string", description: "SO number or id" },
+        customer_delivery_date: { type: "string", description: "YYYY-MM-DD" },
+        hookka_expected_dd: { type: "string", description: "YYYY-MM-DD" },
+      },
+      required: ["number_or_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "propose_sales_order",
+    title: "Propose a new DRAFT sales order (needs the person's yes)",
+    description: "Create a DRAFT sales order for a customer, priced by the ERP from the customer's price list (as the Create SO page). One sofa per line; no sofas and bedframes on one order. confirm_action only after the person says yes. Confirming the order is a separate step (propose_so_confirm).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        customer: { type: "string", description: "Customer code or name" },
+        hub: { type: "string", description: "Delivery hub short name or code (default: the customer's default hub)" },
+        customer_po: { type: "string" },
+        customer_so: { type: "string" },
+        reference: { type: "string" },
+        customer_delivery_date: { type: "string", description: "YYYY-MM-DD" },
+        hookka_expected_dd: { type: "string", description: "YYYY-MM-DD" },
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { product_code: { type: "string" }, quantity: { type: "number" }, fabric_code: { type: "string" }, size: { type: "string" }, seat_height: { type: "string" }, notes: { type: "string" } },
+            required: ["product_code"],
+          },
+        },
+      },
+      required: ["customer", "items"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "propose_so_confirm",
+    title: "Propose confirming a sales order (needs the person's yes)",
+    description: "Confirm a DRAFT / PENDING sales order, as the SO page's Confirm button: this creates its production orders and job cards. confirm_action only after the person says yes.",
+    inputSchema: { type: "object", properties: { number_or_id: { type: "string" } }, required: ["number_or_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "propose_customer_price",
+    title: "Propose a customer selling price (needs the person's yes)",
+    description: "Set a customer's selling price for one product from a date (a new price row; earlier prices stay in the history). Shows the price in force before -> after. confirm_action only after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        customer: { type: "string", description: "Customer code or name" },
+        product_code: { type: "string" },
+        price: { type: "string", description: "Base price in RM, e.g. 1234.50" },
+        price1: { type: "string", description: "Price 1 in RM (optional)" },
+        effective_from: { type: "string", description: "YYYY-MM-DD (default today)" },
+        notes: { type: "string" },
+      },
+      required: ["customer", "product_code"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "propose_so_prices",
+    title: "Propose sales order line prices (needs the person's yes)",
+    description: "Change line prices on a sales order (blocked once invoiced), with the reason (required). Shows each line's unit price and line total before -> after and the new order total. confirm_action only after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number_or_id: { type: "string" },
+        lines: { type: "array", items: { type: "object", properties: { line: { type: "string", description: "Line number or product code" }, price: { type: "string", description: "New base price in RM" } }, required: ["line", "price"] } },
+        reason: { type: "string" },
+      },
+      required: ["number_or_id", "lines", "reason"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "propose_case_update",
+    title: "Propose service case changes (needs the person's yes)",
+    description: "Change a service case's fields (issue description, notes, root cause, prevention action / status / owner, external ref, responsible unit) and / or its status (OPEN, IN_PROGRESS, CLOSED, CANCELLED — cancelling is high-risk). confirm_action only after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number_or_id: { type: "string" },
+        issue_description: { type: "string" },
+        notes: { type: "string" },
+        root_cause_notes: { type: "string" },
+        prevention_action: { type: "string" },
+        prevention_status: { type: "string", enum: ["PENDING", "IN_PROGRESS", "DONE", "NOT_NEEDED"] },
+        prevention_owner: { type: "string" },
+        external_ref: { type: "string" },
+        responsible_unit: { type: "string", enum: ["PRODUCTION", "QC", "R_AND_D", "OFFICE", "TRANSPORT", ""] },
+        status: { type: "string", enum: ["OPEN", "IN_PROGRESS", "CLOSED", "CANCELLED"] },
+      },
+      required: ["number_or_id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "propose_po_supplier_date",
+    title: "Propose a supplier delivery date on a PO (needs the person's yes)",
+    description: "Record the delivery date a supplier gave for a purchase order, in the next empty slot (Date 1, then revised dates 2-4; a recorded date is never overwritten). confirm_action only after the person says yes.",
+    inputSchema: { type: "object", properties: { number_or_id: { type: "string" }, date: { type: "string", description: "YYYY-MM-DD" } }, required: ["number_or_id", "date"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: "propose_delivery_order",
+    title: "Propose a DRAFT delivery order (needs the person's yes)",
+    description: "Create a DRAFT delivery order for production orders of one sales order, as Pending Delivery does (hub, address and lorry rate come from the order). confirm_action only after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        production_orders: { type: "array", items: { type: "string" }, description: "Production order numbers" },
+        delivery_date: { type: "string", description: "YYYY-MM-DD" },
+        remarks: { type: "string" },
+      },
+      required: ["production_orders"],
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
 ];
@@ -1289,7 +1463,7 @@ async function innerAction(c: Context<Env>, id: McpIdentity, token: string, acti
         "content-type": "application/json",
         accept: "application/json",
       },
-      body: JSON.stringify(route.body),
+      body: route.body === undefined || route.body === null ? undefined : JSON.stringify(route.body),
     }),
     c.env,
     ctx,
@@ -1315,14 +1489,18 @@ function actionDeps(c: Context<Env>, id: McpIdentity, token: string): ActionDeps
     write: (actionId, req) => innerAction(c, id, token, actionId, req),
     can: (resource, action) => hasPermission(c, resource, action),
     audit: async (kind, ref, after) => {
-      await emitAudit(c, { resource: kind === "case_note" ? "service-cases" : "purchase-orders", resourceId: ref, action: "update", after, source: "api" });
+      await emitAudit(c, { resource: kind === "case_note" ? "service-cases" : "purchase-orders", resourceId: ref, action: "update", after, source: "ai-connector" });
     },
+    auditEntry: async (e) => {
+      await emitAudit(c, { resource: e.resource, resourceId: e.resourceId, action: e.action, before: e.before, after: e.after, source: "ai-connector" });
+    },
+    role: id.role,
   };
 }
 
 /** confirm_action, every kind: lib/mcp-write-actions.ts confirmPending (switches → cap → single-use claim → body fence → one write). */
-async function confirmAction(c: Context<Env>, id: McpIdentity, token: string, raw: string): Promise<Step> {
-  const o = await confirmPending(actionDeps(c, id, token), raw);
+async function confirmAction(c: Context<Env>, id: McpIdentity, token: string, raw: string, secondCode?: string): Promise<Step> {
+  const o = await confirmPending(actionDeps(c, id, token), raw, secondCode);
   return { result: text(o.text, !o.ok), status: o.status, target: o.target, note: "" };
 }
 
@@ -1346,6 +1524,32 @@ async function proposeWriteStep(c: Context<Env>, id: McpIdentity, token: string,
   };
 }
 
+/** propose_change / the named change tools (round 5): build, check, read before, store. Nothing is written yet. */
+async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string, tool: string, args: Record<string, unknown>): Promise<Step> {
+  const o = await proposeChange(actionDeps(c, id, token), tool, args);
+  if (!o.ok) return { result: text(o.text, true), status: o.status, target: o.target, note: "" };
+  const high = o.tier === "high";
+  return {
+    result: text(
+      JSON.stringify({
+        confirmationId: o.confirmationId,
+        risk: high ? "HIGH" : "normal",
+        summary: o.summary,
+        warnings: o.warnings ?? [],
+        expiresInMinutes: 10,
+        next: high
+          ? "Nothing has been done yet. This is a HIGH-RISK change: show the summary, say it is high-risk, and ask the person to confirm. Only after they explicitly say yes call confirm_action; it returns a second_code, and you must ask them a second time before calling confirm_action again with it."
+          : "Nothing has been done yet. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes; otherwise call cancel_action.",
+      }),
+    ),
+    status: 200,
+    target: o.target,
+    note: high ? "high" : "",
+  };
+}
+
+const CHANGE_TOOLS = new Set(["propose_change", ...Object.keys(WRAPPERS)]);
+
 // ── round 4c: role-aware tools/list (P1) ────────────────────────────────────
 
 const WRITE_TOOL_KIND: Record<string, { switch: WriteAction; kinds: WriteKind[] }> = {
@@ -1353,7 +1557,7 @@ const WRITE_TOOL_KIND: Record<string, { switch: WriteAction; kinds: WriteKind[] 
   propose_note: { switch: "note", kinds: ["po_note", "case_note"] },
   propose_po_approval: { switch: "po_approval", kinds: ["po_approval"] },
 };
-const ACTION_TOOLS = new Set(["propose_meeting", "propose_email", "confirm_action", "cancel_action", ...Object.keys(WRITE_TOOL_KIND)]);
+const ACTION_TOOLS = new Set(["propose_meeting", "propose_email", "confirm_action", "cancel_action", ...Object.keys(WRITE_TOOL_KIND), ...CHANGE_TOOLS]);
 
 /**
  * Which tools this person can use: read tools by the module gate of the
@@ -1368,7 +1572,8 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
     if (!p) memo.set(k, (p = hasPermission(c, r, a)));
     return p;
   };
-  const [main, switches] = await Promise.all([actionsEnabled(c.var.DB), writeActionSwitches(c.var.DB)]);
+  const [main, switches, modules] = await Promise.all([actionsEnabled(c.var.DB), writeActionSwitches(c.var.DB), moduleSwitches(c.var.DB)]);
+  const anyModule = Object.values(modules).some((m) => m.on);
   const writeOk = async (tool: string): Promise<boolean> => {
     const w = WRITE_TOOL_KIND[tool];
     if (!main || !switches[w.switch]) return false;
@@ -1381,6 +1586,8 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
   };
   const one = async (name: string): Promise<boolean> => {
     if (WRITE_TOOL_KIND[name]) return writeOk(name);
+    if (name === "propose_change") return main && anyModule;
+    if (WRAPPERS[name]) return main && !!modules[WRAPPER_MODULE[name]]?.on;
     if (name === "propose_meeting") return main;
     if (name === "propose_email") return main && (await ask("mail-center", "create"));
     if (name === "confirm_action" || name === "cancel_action") return main;
@@ -1392,7 +1599,10 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
 async function visibleTools(c: Context<Env>): Promise<Record<string, unknown>[]> {
   const ok = await toolAccess(c);
   const flags = await Promise.all(TOOLS.map((t) => ok(t.name)));
-  return TOOLS.filter((_, i) => flags[i]).map((t) => (STRUCTURED_TOOLS.has(t.name) ? { ...t, outputSchema: QUICK_OUTPUT_SCHEMA } : t));
+  return TOOLS.filter((_, i) => flags[i]).map((t) => {
+    const ann = { destructiveHint: false, ...((t as { annotations?: Record<string, unknown> }).annotations ?? { readOnlyHint: true, openWorldHint: false }) };
+    return STRUCTURED_TOOLS.has(t.name) ? { ...t, annotations: ann, outputSchema: QUICK_OUTPUT_SCHEMA } : { ...t, annotations: ann };
+  });
 }
 
 // ── round 3 quick answers, daily brief, export (owner 2026-11-26) ───────────
@@ -1646,6 +1856,41 @@ async function round4Tool(c: Context<Env>, token: string, name: string, args: Re
     const a = P.need(await readValue(c, token, "/api/purchase-orders/stats", undefined), "purchase orders");
     if (!a.ok) return fin("supplier_lateness", a.step);
     return fin(`supplier_lateness:${p.from}..${p.to}`, P.done(summariseSupplierLateness(a.value, p, today)));
+  }
+
+  if (name === "service_cases") {
+    const status = String(args.status ?? "").trim().toUpperCase();
+    const a = P.need(await readValue(c, token, "/api/service-cases", status ? { status } : undefined), "service cases");
+    if (!a.ok) return fin("service_cases", a.step);
+    return fin(`service_cases:${today}`, P.done(summariseServiceCases(listRows(a.value), today, origin, { customer: String(args.customer ?? ""), status })));
+  }
+
+  if (name === "customer_overview") {
+    const q = String(args.customer ?? "").trim().slice(0, 80);
+    if (!q) return { result: text("Give the customer's code or name.", true), status: 400, target: "customer_overview", note: "" };
+    const found = P.need(await readValue(c, token, "/api/customers", { search: q }), "customers");
+    if (!found.ok) return fin("customer_overview", found.step);
+    const all = listRows(found.value);
+    const lc = q.toLowerCase();
+    const exact = all.filter((r) => String(r.code ?? "").toLowerCase() === lc || String(r.name ?? "").toLowerCase() === lc);
+    const hit = exact.length === 1 ? exact[0] : all.length === 1 ? all[0] : null;
+    if (!hit) {
+      const msg = all.length ? `"${q}" matches ${all.length} customers: ${all.slice(0, 8).map((r) => `${String(r.code ?? "")} ${String(r.name ?? "")}`).join(", ")}. Say which.` : `No customer matches "${q}".`;
+      return { result: text(msg, !all.length), status: all.length ? 200 : 404, target: `customer_overview:${q}`, note: "" };
+    }
+    const cid = String(hit.id ?? "");
+    const [one, sos, cases, prices] = await Promise.all([
+      readValue(c, token, `/api/customers/${encodeURIComponent(cid)}`, undefined),
+      readValue(c, token, "/api/sales-orders", { customerId: cid, limit: 500 }),
+      readValue(c, token, "/api/service-cases", { customerId: cid }),
+      readValue(c, token, "/api/customer-products", { customerId: cid }),
+    ]);
+    const cust = (P.opt(one, "customer") as Record<string, unknown> | null) ?? hit;
+    const so = P.opt(sos, "sales orders");
+    const cs = P.opt(cases, "service cases");
+    const pr = P.opt(prices, "customer prices");
+    const custObj = (cust && typeof cust === "object" && "data" in cust ? (cust as { data: Record<string, unknown> }).data : cust) as Record<string, unknown>;
+    return fin(`customer_overview:${cid}`, P.done(summariseCustomer(custObj, so ? listRows(so) : [], cs ? listRows(cs) : [], pr ? listRows(pr) : null, today, origin)));
   }
 
   if (name === "uninvoiced_deliveries") {
@@ -2161,8 +2406,11 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       const sw = actions ? await writeActionSwitches(c.var.DB) : null;
       const on = sw ? ["meetings", "email", ...(sw.mail_reply ? ["Mail Center replies"] : []), ...(sw.note ? ["notes on POs / service cases"] : []), ...(sw.po_approval ? ["PO approval"] : [])] : [];
       const used = await countRecentCalls(c.var.DB, id.userId);
-      const limits = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY, dayResets: "midnight Malaysia time", usedToday: used.today, leftToday: Math.max(0, RATE_PER_DAY - used.today), maxReplyCharacters: MAX_RESULT_CHARS, allPagesMaxRows: ALL_PAGES_MAX_ROWS };
-      result = text(JSON.stringify({ name: id.name, role: id.role, readableModules: mods.length, readOnly: !actions, actions: actions ? `${on.join(", ")}, each after the person confirms` : "switched off", limits }));
+      const modSw = actions ? await moduleSwitches(c.var.DB) : {};
+      const changeModules = Object.entries(modSw).filter(([, v]) => v.on).map(([m, v]) => (v.high ? `${m} (incl. high-risk)` : m));
+      const actionsUsed = actions ? await confirmedSince(c.var.DB, id.userId, myDayStartIso()).catch(() => 0) : 0;
+      const limits = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY, dayResets: "midnight Malaysia time", usedToday: used.today, leftToday: Math.max(0, RATE_PER_DAY - used.today), maxReplyCharacters: MAX_RESULT_CHARS, allPagesMaxRows: ALL_PAGES_MAX_ROWS, actionsPerDay: ACTIONS_PER_DAY, actionsLeftToday: Math.max(0, ACTIONS_PER_DAY - actionsUsed), proposalExpiresMinutes: 10 };
+      result = text(JSON.stringify({ name: id.name, role: id.role, readableModules: mods.length, readOnly: !actions, actions: actions ? `${on.join(", ")}, each after the person confirms` : "switched off", changeModules: actions ? (changeModules.length ? changeModules : "none switched on") : "switched off", limits }));
     } else if (name === "list_modules") {
       const mods: { prefix: string; module: string }[] = [];
       for (const m of moduleCatalog()) if (await canAny(c, m.resources)) mods.push({ prefix: m.prefix, module: m.resources[0] });
@@ -2182,7 +2430,8 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
           .filter((p) => !p.includes("*"))
           .filter((p) => classifyPath(p.replace(/:[^/]+/g, "x")).ok)
           .sort();
-        result = text(JSON.stringify({ prefix: d.path, endpoints: paths.slice(0, 200) }));
+        const writes = CATALOG.filter((r) => r.tier !== "never" && (r.path === d.path || r.path.startsWith(d.path + "/"))).map((r) => ({ method: r.method, path: r.path, risk: r.tier, fields: r.bodyKeys.slice(0, 30) }));
+        result = text(JSON.stringify({ prefix: d.path, endpoints: paths.slice(0, 200), ...(writes.length ? { changes: writes.slice(0, 120), changesNote: "Write routes for propose_change (only when the admin switched the module on; the person's own permission decides)." } : {}) }));
       }
     } else if (name === "get_pdf" && (args.type === "delivery-order" || args.type === "invoice" || args.type === "sales-order" || args.type === "purchase-order")) {
       const kind = String(args.type) as DocPdfKind;
@@ -2357,6 +2606,12 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       result = r.result;
       status = r.status;
       target = r.target;
+    } else if (CHANGE_TOOLS.has(name)) {
+      const r = await proposeChangeStep(c, id, token, name, args);
+      result = r.result;
+      status = r.status;
+      target = r.target;
+      note = r.note;
     } else if (WRITE_TOOL_KIND[name]) {
       const kind: WriteKind = name === "propose_note" ? (args.target_type === "service_case" ? "case_note" : "po_note") : WRITE_TOOL_KIND[name].kinds[0];
       if (name === "propose_note" && args.target_type !== "service_case" && args.target_type !== "purchase_order") {
@@ -2370,7 +2625,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         target = r.target;
       }
     } else if (name === "confirm_action") {
-      const r = await confirmAction(c, id, token, String(args.confirmationId ?? ""));
+      const r = await confirmAction(c, id, token, String(args.confirmationId ?? ""), args.second_code === undefined ? undefined : String(args.second_code));
       result = r.result;
       status = r.status;
       target = r.target;

@@ -30,7 +30,7 @@ function fakeDb() {
           return stmt;
         },
         async run() {
-          if (q.startsWith("CREATE")) return {};
+          if (q.startsWith("CREATE") || q.startsWith("ALTER")) return {};
           if (q.startsWith("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <=")) {
             for (const r of rows.values()) if (!r.used_at && r.expires_at <= args[0]) r.payload_json = "{}";
             return {};
@@ -134,8 +134,8 @@ test("write fence: only the allowlisted routes, only once, only for the armed to
   // never armed
   assert.equal(inner.takeConfirmedAction("mcpa_x", "t1", "POST", "/api/mail-center/compose", now), false);
   // a path outside the allowlist cannot even be armed
-  inner.armConfirmedAction("mcpa_bad", "t1", "POST", "/api/sales-orders", now);
-  assert.equal(inner.takeConfirmedAction("mcpa_bad", "t1", "POST", "/api/sales-orders", now), false);
+  inner.armConfirmedAction("mcpa_bad", "t1", "POST", "/api/auth/login", now);
+  assert.equal(inner.takeConfirmedAction("mcpa_bad", "t1", "POST", "/api/auth/login", now), false);
   inner.armConfirmedAction("mcpa_del", "t1", "DELETE", "/api/mail-center/compose", now);
   assert.equal(inner.takeConfirmedAction("mcpa_del", "t1", "DELETE", "/api/mail-center/compose", now), false);
   // armed for email: wrong token / wrong path refuse — and burn the arm
@@ -365,7 +365,7 @@ test("wiring: proposals and confirmations are fenced, logged, and the tools say 
   const fence = ca.indexOf("if (!actionBodyAllowed(act.kind, req.body)) {");
   const run = ca.indexOf("out = await deps.write(cid, { method: req.method, path: req.path, body: req.body });");
   assert.ok(sw > 0 && cap > sw && own > cap && claim > own && fence > claim && run > fence);
-  assert.match(mcp, /async function confirmAction\([^)]*\): Promise<Step> \{\n\s+const o = await confirmPending\(actionDeps\(c, id, token\), raw\);/);
+  assert.match(mcp, /async function confirmAction\([^)]*\): Promise<Step> \{\n\s+const o = await confirmPending\(actionDeps\(c, id, token\), raw, secondCode\);/);
   // the inner write is armed for exactly that route, then sent with both inner headers
   const ia = mcp.slice(mcp.indexOf("async function innerAction("), mcp.indexOf("function actionDeps("));
   assert.match(ia, /armConfirmedAction\(actionId, id\.tokenId, route\.method, route\.path\);/);

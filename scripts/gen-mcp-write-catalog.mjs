@@ -1,0 +1,322 @@
+#!/usr/bin/env node
+// ---------------------------------------------------------------------------
+// gen-mcp-write-catalog.mjs — every write route (POST / PUT / PATCH / DELETE)
+// the AI connector may call, generated from the source (owner 2026-12-13:
+// "every write function usable through MCP, as the employee, with exactly
+// their permissions").
+//
+// Reads the same mount table as gen-api-docs.mjs (src/api/worker.ts imports +
+// app.route) and each route file's top-level handlers, and for every write
+// records: method, full path, module, the permission(s) the handler checks,
+// the body keys it reads, the GET that shows the record before the change, whether the
+// route writes its own audit row, and a risk tier:
+//   normal — one confirm, the module's switch
+//   high   — delete / cancel / void / reverse, money, salary, users / roles /
+//            access, mass send: a second confirm and the module's HIGH switch
+//   never  — not callable by the AI at all (auth, the connector's own admin,
+//            internal / public / worker-token routes, file uploads), with a reason
+// Hand decisions live in src/api/lib/mcp-write-overrides.json (tier + reason
+// per route); this script applies them last.
+//
+// Usage:  node scripts/gen-mcp-write-catalog.mjs          # writes the catalog
+//         node scripts/gen-mcp-write-catalog.mjs --check  # exit 1 if stale
+//         node scripts/gen-mcp-write-catalog.mjs --csv    # catalog as CSV on stdout
+// ---------------------------------------------------------------------------
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const WORKER = join(ROOT, "src/api/worker.ts");
+const ROUTES_DIR = join(ROOT, "src/api/routes");
+const OUT = join(ROOT, "src/api/lib/mcp-write-catalog.json");
+const OVERRIDES = join(ROOT, "src/api/lib/mcp-write-overrides.json");
+const AUDIT_ROUTES = join(ROOT, "src/api/lib/entity-audit-routes.ts");
+
+const worker = readFileSync(WORKER, "utf8").replace(/\r\n/g, "\n");
+const authMw = readFileSync(join(ROOT, "src/api/lib/auth-middleware.ts"), "utf8").replace(/\r\n/g, "\n");
+
+const imports = new Map();
+for (const m of worker.matchAll(/^import\s+([^;]+?)\s+from\s+"\.\/routes\/([^"]+)"/gm)) {
+  const clause = m[1].trim();
+  const file = m[2];
+  const named = clause.match(/\{([^}]*)\}/);
+  if (named) {
+    for (const part of named[1].split(",")) {
+      const [orig, alias] = part.trim().split(/\s+as\s+/);
+      if (orig) imports.set((alias ?? orig).trim(), { file, exportName: orig.trim() });
+    }
+  }
+  const def = clause.replace(/\{[^}]*\}/, "").replace(/,/g, "").trim();
+  if (def) imports.set(def, { file, exportName: "default" });
+}
+
+const lines = worker.split("\n");
+const authLine = lines.findIndex((l) => /^app\.use\("\/api\/\*",\s*authMiddleware\)/.test(l));
+const mounts = [];
+lines.forEach((l, i) => {
+  const m = l.match(/^app\.route\(\s*"([^"]+)"\s*,\s*(\w+)\s*\)/);
+  if (!m) return;
+  const imp = imports.get(m[2]) ?? null;
+  mounts.push({ prefix: m[1], file: imp?.file ?? null, exportName: imp?.exportName ?? null, beforeGate: authLine >= 0 && i < authLine });
+});
+
+function resolveRouteFile(rel) {
+  if (!rel) return null;
+  for (const cand of [`${rel}.ts`, join(rel, "index.ts")]) {
+    const p = join(ROUTES_DIR, cand);
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+function localBindingFor(src, exportName) {
+  if (!exportName || exportName === "default") {
+    const d = src.match(/^export\s+default\s+(\w+)\s*;/m);
+    return d ? d[1] : "app";
+  }
+  if (new RegExp(`^export\\s+const\\s+${exportName}\\b`, "m").test(src)) return exportName;
+  for (const m of src.matchAll(/^export\s*\{([^}]*)\}/gm)) {
+    for (const part of m[1].split(",")) {
+      const [orig, alias] = part.trim().split(/\s+as\s+/);
+      if ((alias ?? orig)?.trim() === exportName) return orig.trim();
+    }
+  }
+  return exportName;
+}
+
+const stringList = (name) => {
+  const m = authMw.match(new RegExp(`${name}\\s*=\\s*\\[([\\s\\S]*?)\\n\\];`));
+  return m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+};
+const PUBLIC_PATHS = stringList("PUBLIC_PATHS");
+const PUBLIC_PREFIXES = stringList("PUBLIC_PREFIXES");
+
+const auditSrc = existsSync(AUDIT_ROUTES) ? readFileSync(AUDIT_ROUTES, "utf8") : "";
+const WATCHED = [...auditSrc.matchAll(/app\.use\(\s*[`"]([^`"]+)[`"]\s*,\s*watchWrites\(\s*\[([^\]]*)\]/g)].map((m) => ({
+  path: m[1],
+  methods: [...m[2].matchAll(/"(\w+)"/g)].map((x) => x[1]),
+}));
+for (const m of auditSrc.matchAll(/for \(const p of \[([^\]]+)\]\) \{\s*\n\s*app\.use\(`([^`]+)`\s*,\s*watchWrites\(\[([^\]]*)\]/g)) {
+  for (const p of [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])) {
+    WATCHED.push({ path: m[2].replace("${p}", p), methods: [...m[3].matchAll(/"(\w+)"/g)].map((x) => x[1]) });
+  }
+}
+
+const join2 = (prefix, path) => {
+  const p = (prefix.replace(/\/$/, "") + (path === "/" ? "" : path)).replace(/\/{2,}/g, "/");
+  return p || "/";
+};
+
+/** The handler's own text: from its registration to the next top-level registration. */
+function handlerTexts(src, binding) {
+  const re = new RegExp(`^${binding}\\.(get|post|put|patch|delete|all)\\(\\s*"([^"]*)"`, "gm");
+  const hits = [...src.matchAll(re)];
+  return hits.map((m, i) => ({
+    method: m[1].toUpperCase(),
+    path: m[2],
+    line: src.slice(0, m.index).split("\n").length,
+    text: src.slice(m.index, i + 1 < hits.length ? hits[i + 1].index : src.length),
+  }));
+}
+
+/** Permissions the handler checks itself ("res:act", "a:b|c:d" = any of; "gate:<helper>" = a role helper the route runs). */
+function permissionsIn(text, consts) {
+  const out = [];
+  const val = (tok) => {
+    const t = tok.trim();
+    const q = t.match(/^"([^"]+)"$/);
+    if (q) return q[1];
+    return consts.get(t) ?? null;
+  };
+  for (const m of text.matchAll(/require(Any)?Permission\(\s*c\s*,\s*([^)]*)\)/g)) {
+    const toks = m[2].split(",").map(val).filter(Boolean);
+    if (m[1]) {
+      const pairs = [];
+      for (let i = 0; i + 1 < toks.length; i += 2) pairs.push(`${toks[i]}:${toks[i + 1]}`);
+      if (pairs.length) out.push(pairs.join("|"));
+    } else if (toks.length >= 2) out.push(`${toks[0]}:${toks[1]}`);
+  }
+  for (const m of text.matchAll(/\b(requireSuperAdmin|requireFinance|requireCostingRead|requireReadOrDashboardTab|requireRole|requireAdmin|requireHr\w*|requireOwner\w*)\(/g)) out.push(`gate:${m[1]}`);
+  return [...new Set(out)];
+}
+
+/** Body keys the handler reads: `body.x`, `body["x"]`, destructuring of the parsed body. */
+function bodyKeysIn(text) {
+  const vars = new Set();
+  for (const m of text.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?c\.req\.json/g)) vars.add(m[1]);
+  for (const m of text.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?(?:readJson|parseBody|safeJson)\(/g)) vars.add(m[1]);
+  const keys = new Set();
+  for (const v of vars) {
+    for (const m of text.matchAll(new RegExp(`\\b${v}(?:\\?)?\\.(\\w+)`, "g"))) keys.add(m[1]);
+    for (const m of text.matchAll(new RegExp(`\\b${v}\\[\\s*"(\\w+)"\\s*\\]`, "g"))) keys.add(m[1]);
+    for (const m of text.matchAll(new RegExp(`const\\s*\\{([^}]*)\\}\\s*=\\s*${v}\\b`, "g"))) {
+      for (const part of m[1].split(",")) {
+        const k = part.trim().split(/[:=\s]/)[0].replace(/^\.\.\./, "");
+        if (/^\w+$/.test(k)) keys.add(k);
+      }
+    }
+  }
+  for (const m of text.matchAll(/const\s*\{([^}]*)\}\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?c\.req\.json/g)) {
+    for (const part of m[1].split(",")) {
+      const k = part.trim().split(/[:=\s]/)[0];
+      if (/^\w+$/.test(k)) keys.add(k);
+    }
+  }
+  const JS = new Set(["length", "map", "filter", "trim", "toString", "slice", "some", "every", "forEach", "includes", "find", "push", "join", "split", "toUpperCase", "toLowerCase", "valueOf", "hasOwnProperty"]);
+  const readsWhole = vars.size > 0 && [...vars].some((v) => new RegExp(`\\(\\s*c\\s*,\\s*${v}\\s*[,)]|\\.\\.\\.${v}\\b`).test(text));
+  const GATE = /^(require\w*|hasPermission|emitAudit|ensure\w*|getOrgId|orgOf|userOf|actorOf|json|text|resolveActor)$/;
+  const handsContext = [...text.matchAll(/\b(\w+)\(\s*c\s*[,)]/g)].some((m) => !GATE.test(m[1]));
+  return { keys: [...keys].filter((k) => !JS.has(k)).sort(), readsBody: vars.size > 0 || /c\.req\.json/.test(text), passesBodyOn: readsWhole || (vars.size === 0 && handsContext) };
+}
+
+const segs = (p) => p.split("/").filter(Boolean);
+const isParam = (s) => s.startsWith(":");
+
+/** A GET that shows the document this write changes: the same path, else the nearest parent with the same params. */
+function beforeReader(path, gets) {
+  const s = segs(path);
+  for (let n = s.length; n >= 2; n--) {
+    const cand = "/" + s.slice(0, n).join("/");
+    if (!isParam(s[n - 1])) continue;
+    if (gets.has(cand)) return cand;
+  }
+  return null;
+}
+
+const MONEY = /^(payments?|receipts?|refunds?|invoices?|credit-notes?|debit-notes?|accounting|bank|banking|journal|gl|ledger|cost-ledger|payroll|payslips?|pay-rules|salary|salaries|commissions?|petty-cash|e-invoice|einvoice|trade-finance|supplier-payments|customer-payments|purchase-invoices|deposits?)$/;
+const ACCESS = /^(users?|roles?|permissions?|rbac|access|auth|sessions?|api-keys|admin|impersonat\w*|org|orgs|tenants?|settings)$/;
+const HIGH_WORD = /(^|[-/])(delete|cancel|uncancel|void|unvoid|reverse|reversal|revert|rollback|reset|purge|remove|unpost|reopen|write-?off|refund|override|unlock|bulk|batch|mass|broadcast|notify-all|send-all|resend-all|import|regenerate|rebuild|backfill|recompute|recalc\w*|resync|sync|cascade|post|unpost|salary|pay)([-/]|$)/i;
+
+function tierFor(entry, auth) {
+  const s = segs(entry.path);
+  const mod = s[1] ?? "";
+  if (/^\/api\/(mcp|mcp-admin|mcp-proactive)(\/|$)/.test(entry.path)) return { tier: "never", reason: "the AI connector's own settings and sign-in — the AI may never change its own access" };
+  if (/^\/api\/(worker|worker-auth)(\/|$)/.test(entry.path)) return { tier: "never", reason: "worker phone app (worker PIN token), not an office login" };
+  if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
+  if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
+  if (auth !== "gated" || /^\/api\/(public|push|webhooks?)(\/|$)/.test(entry.path)) return { tier: "never", reason: "no-login / device / webhook route, not an employee action" };
+  if (/(upload|photos?|attachments?|files?|images?|avatar|logo|signature)([-/]|$)/i.test(entry.path) && entry.method !== "DELETE") return { tier: "never", reason: "file upload (binary body) — files are a separate track" };
+  if (!entry.permissions.length) return { tier: "high", reason: "no permission check found in the route (any signed-in user can call it in the ERP)" };
+  if (!entry.readsBody && !entry.bodyPassedOn && entry.method !== "DELETE" && entry.method !== "POST") return { tier: "high", reason: "no body; action route" };
+  if (entry.method === "DELETE") return { tier: "high", reason: "delete" };
+  if (MONEY.test(mod)) return { tier: "high", reason: "money / payroll" };
+  if (ACCESS.test(mod)) return { tier: "high", reason: "users / roles / access / settings" };
+  if (/salary|payslip|payroll|commission/i.test(entry.path)) return { tier: "high", reason: "salary / payroll" };
+  const tail = s.slice(2).filter((x) => !isParam(x)).join("/");
+  if (tail && HIGH_WORD.test(tail)) return { tier: "high", reason: `action: ${tail}` };
+  return { tier: "normal", reason: "" };
+}
+
+function authTier(prefix, beforeGate, fullPath) {
+  if (beforeGate) return "public";
+  if (PUBLIC_PREFIXES.some((p) => (fullPath + "/").startsWith(p))) return "public";
+  if (PUBLIC_PATHS.includes(fullPath)) return "public";
+  return "gated";
+}
+
+const entries = [];
+const allGets = new Set();
+const perFile = [];
+/** A route file's own handlers, then the sub-routers it mounts with `<binding>.route("<p>", <ident>)`. */
+function collect(mt, file, depth) {
+  const src = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  const binding = localBindingFor(src, mt.exportName);
+  const consts = new Map([...src.matchAll(/^const\s+(\w+)\s*(?::[^=]+)?=\s*"([^"]+)"\s*;/gm)].map((m) => [m[1], m[2]]));
+  const fileGate = [...src.matchAll(/^\w+\.use\(\s*"\*"[\s\S]{0,600}?\n\}\);/gm)].map((m) => permissionsIn(m[0], consts)).flat();
+  const hs = handlerTexts(src, binding).map((h) => ({ ...h, consts, fileGate }));
+  for (const h of hs) if (h.method === "GET") allGets.add(join2(mt.prefix, h.path));
+  perFile.push({ mt, file, hs });
+  if (depth > 3) return;
+  const local = new Map();
+  for (const m of src.matchAll(/^import\s+(\w+)\s+from\s+"(\.\/[^"]+)"/gm)) local.set(m[1], m[2]);
+  for (const m of src.matchAll(new RegExp(`^${binding}\\.route\\(\\s*"([^"]+)"\\s*,\\s*(\\w+)\\s*\\)`, "gm"))) {
+    const rel = local.get(m[2]);
+    if (!rel) continue;
+    const base = dirname(file);
+    const sub = [`${join(base, rel)}.ts`, join(base, rel, "index.ts")].find((x) => existsSync(x));
+    if (sub) collect({ ...mt, prefix: join2(mt.prefix, m[1]), exportName: "default" }, sub, depth + 1);
+  }
+}
+for (const mt of mounts) {
+  const file = resolveRouteFile(mt.file);
+  if (file) collect(mt, file, 0);
+}
+{
+  const direct = handlerTexts(worker, "app");
+  perFile.push({ mt: { prefix: "", beforeGate: false }, file: WORKER, hs: direct });
+}
+for (const { mt, file, hs } of perFile) {
+  for (const h of hs) {
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(h.method)) continue;
+    const path = join2(mt.prefix, h.path);
+    const b = bodyKeysIn(h.text);
+    const watched = WATCHED.some((w) => w.path === path && w.methods.includes(h.method));
+    const ownAudit = /emitAudit\(|buildAuditStatement\(|writeAudit\(|recordAudit\(/.test(h.text);
+    const auditBefore = ownAudit && /before\s*:/.test(h.text);
+    const e = {
+      method: h.method,
+      path,
+      module: segs(path)[1] ?? "",
+      file: `${file.slice(ROOT.length + 1).replaceAll("\\", "/")}:${h.line}`,
+      permissions: [...new Set([...(h.fileGate ?? []), ...permissionsIn(h.text, h.consts ?? new Map())])],
+      bodyKeys: b.keys,
+      readsBody: b.readsBody,
+      bodyPassedOn: b.passesBodyOn,
+      beforePath: h.method === "POST" && !segs(path).some(isParam) ? null : beforeReader(path, allGets),
+      audit: watched ? "watched (before+after)" : ownAudit ? (auditBefore ? "route (before+after)" : "route (after only)") : "none",
+    };
+    const auth = authTier(mt.prefix, mt.beforeGate, path);
+    Object.assign(e, tierFor(e, auth));
+    entries.push(e);
+  }
+}
+
+const overrides0 = existsSync(OVERRIDES) ? JSON.parse(readFileSync(OVERRIDES, "utf8")) : {};
+for (const x of overrides0.extra ?? []) {
+  entries.push({ method: x.method, path: x.path, module: segs(x.path)[1] ?? "", file: x.file, permissions: x.permissions ?? [], bodyKeys: x.bodyKeys ?? [], readsBody: true, bodyPassedOn: false, beforePath: x.beforePath ?? null, audit: x.audit ?? "none", tier: x.tier, reason: x.reason ?? "", reviewed: true });
+}
+const overrides = existsSync(OVERRIDES) ? JSON.parse(readFileSync(OVERRIDES, "utf8")) : { routes: {} };
+for (const e of entries) {
+  const o = overrides.routes?.[`${e.method} ${e.path}`];
+  if (o) {
+    if (o.tier) e.tier = o.tier;
+    if (o.reason !== undefined) e.reason = o.reason;
+    if (Array.isArray(o.bodyKeys)) e.bodyKeys = o.bodyKeys;
+    if (o.beforePath !== undefined) e.beforePath = o.beforePath;
+    e.reviewed = true;
+  }
+}
+entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.method < b.method ? -1 : 1));
+
+const count = (f) => entries.filter(f).length;
+const catalog = {
+  generatedBy: "scripts/gen-mcp-write-catalog.mjs",
+  totals: {
+    routes: entries.length,
+    normal: count((e) => e.tier === "normal"),
+    high: count((e) => e.tier === "high"),
+    never: count((e) => e.tier === "never"),
+    noOwnAudit: count((e) => e.audit === "none"),
+    afterOnlyAudit: count((e) => e.audit === "route (after only)"),
+    noBeforeReader: count((e) => e.tier !== "never" && e.method !== "POST" && !e.beforePath),
+  },
+  routes: entries,
+};
+const json = JSON.stringify(catalog, null, 1) + "\n";
+
+if (process.argv.includes("--csv")) {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  console.log(["method", "path", "module", "tier", "reason", "permissions", "bodyKeys", "beforePath", "audit", "file"].join(","));
+  for (const e of entries) console.log([e.method, e.path, e.module, e.tier, e.reason, e.permissions.join(" "), e.bodyKeys.join(" "), e.beforePath ?? "", e.audit, e.file].map(q).join(","));
+} else if (process.argv.includes("--check")) {
+  const cur = existsSync(OUT) ? readFileSync(OUT, "utf8").replace(/\r\n/g, "\n") : "";
+  if (cur !== json) {
+    console.error("src/api/lib/mcp-write-catalog.json is stale — run: node scripts/gen-mcp-write-catalog.mjs");
+    process.exit(1);
+  }
+  console.log(`catalog up to date: ${entries.length} write routes`);
+} else {
+  writeFileSync(OUT, json);
+  console.log(JSON.stringify(catalog.totals));
+}

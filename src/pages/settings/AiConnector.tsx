@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
 import { AiBriefSettings } from "./AiBriefSettings";
+import { AiConnectorModules, type ChangeModule, type ModuleSwitchMap } from "./AiConnectorModules";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -23,6 +24,8 @@ type Overview = {
   connectorUrl: string;
   actionsEnabled?: boolean;
   writeActions?: WriteActions;
+  changeModules?: ChangeModule[];
+  moduleSwitches?: ModuleSwitchMap;
   limits?: Limits;
   latency?: { last24h: Latency[]; previous7d: Latency[] };
   stats: { allowed: number; connectedPeople: number; connectedApps: Record<string, number>; callsToday: number; refusedToday: number };
@@ -477,7 +480,7 @@ export default function AiConnectorPage() {
             <div className="min-w-0 flex-1 basis-[420px] space-y-1">
               <h2 className="text-base font-bold">Allow AI actions (meetings, email)</h2>
               <p className="text-[13px] text-[#55534E]">
-                When on, a connected AI can book a meeting or send an email for the person — it shows them each one first and does it only after they confirm. Up to 30 a day per person, as that person, logged below. This is also the main switch for the write actions below. Never payments, stock, prices, payroll or deletes.
+                When on, a connected AI can book a meeting or send an email for the person — it shows them each one first and does it only after they confirm. Up to 30 a day per person, as that person, logged below. This is also the main switch for the write actions below. These named actions stay as they are; everything else is switched per module below.
               </p>
             </div>
             <label className="flex items-center gap-3 text-sm font-semibold">
@@ -500,7 +503,7 @@ export default function AiConnectorPage() {
             <div className="space-y-1">
               <h2 className="text-base font-bold">AI write actions</h2>
               <p className="text-[13px] text-[#55534E]">
-                Each is off until you turn it on, and works only while “Allow AI actions” above is on. The person always sees the exact change first and confirms it; the ERP&apos;s own permission and checks decide, and it is logged here and in the ERP&apos;s audit trail. Never payments, stock, prices, payroll or deletes.
+                Each is off until you turn it on, and works only while “Allow AI actions” above is on. The person always sees the exact change first and confirms it; the ERP&apos;s own permission and checks decide, and it is logged here and in the ERP&apos;s audit trail. These named actions stay as they are; everything else is switched per module below.
               </p>
             </div>
             {WRITE_ACTION_ROWS.map((r) => {
@@ -529,6 +532,19 @@ export default function AiConnectorPage() {
               );
             })}
           </section>
+
+          <AiConnectorModules
+            modules={ov.changeModules ?? []}
+            switches={ov.moduleSwitches ?? {}}
+            mainOn={!!ov.actionsEnabled}
+            busy={busy}
+            onSet={(module, high, enabled) =>
+              act(
+                () => api("/api/mcp-admin/admin/module-switches", { method: "POST", body: JSON.stringify({ module, high, enabled }) }),
+                `${module}${high ? " high-risk" : ""}: ${enabled ? "on" : "off"}`,
+              )
+            }
+          />
 
           <section id="approve" className="overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-4">

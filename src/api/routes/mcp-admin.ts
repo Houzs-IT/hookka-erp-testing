@@ -20,6 +20,7 @@ import { appLabel, ensureMcpTables, hasMcpAccess, issueTokens, randomToken, revo
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
 import { mcpAppRoutes, runToolAs } from "./mcp";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
+import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
 import { LEAK_CHECK_CLIENT_ID, latencyByTool, RATE_PER_DAY, RATE_PER_MINUTE } from "../lib/mcp-limits";
 
 const LIMITS = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY };
@@ -95,6 +96,8 @@ app.get("/me", async (c) => {
       isSuperAdmin: role(c) === "SUPER_ADMIN",
       actionsEnabled: await actionsEnabled(db),
       writeActions: await writeActionSwitches(db),
+      changeModules: catalogModules().map((m) => ({ ...m })),
+      moduleSwitches: await moduleSwitches(db),
       limits: LIMITS,
       connectorUrl: `${new URL(c.req.url).origin}/api/mcp`,
       connections: (toks.results ?? []).map(tokenRow),
@@ -245,6 +248,8 @@ app.get("/admin/overview", async (c) => {
       connectorUrl: `${new URL(c.req.url).origin}/api/mcp`,
       actionsEnabled: actionsOn,
       writeActions: await writeActionSwitches(db),
+      changeModules: catalogModules().map((m) => ({ ...m })),
+      moduleSwitches: await moduleSwitches(db),
       limits: LIMITS,
       latency: {
         last24h: latencyByTool(timingRows.filter((r) => r.at >= dayAgo)),
@@ -391,6 +396,22 @@ app.post("/admin/write-actions", async (c) => {
   await setWriteActionSwitch(c.var.DB, action, body.enabled, uid(c));
   await emitAudit(c, { resource: "ai-connector", resourceId: `action:${action}`, action: "update", after: { [action]: body.enabled } });
   return c.json({ success: true, data: { writeActions: await writeActionSwitches(c.var.DB) } });
+});
+
+/** Round 5: one switch per ERP module for AI changes, and one more for its high-risk changes. Both default OFF. */
+app.post("/admin/module-switches", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { module?: unknown; high?: unknown; enabled?: unknown };
+  const mods = catalogModules();
+  const mod = mods.find((m) => m.module === body.module);
+  if (!mod) return c.json({ success: false, error: "module must be one of the listed ERP modules" }, 400);
+  if (typeof body.enabled !== "boolean") return c.json({ success: false, error: "enabled (true / false) required" }, 400);
+  const high = body.high === true;
+  if (high && !mod.high) return c.json({ success: false, error: `${mod.module} has no high-risk changes` }, 400);
+  await setModuleSwitch(c.var.DB, mod.module, high, body.enabled, uid(c));
+  await emitAudit(c, { resource: "ai-connector", resourceId: `module${high ? "-high" : ""}:${mod.module}`, action: "update", after: { [`${mod.module}${high ? " (high-risk)" : ""}`]: body.enabled } });
+  return c.json({ success: true, data: { moduleSwitches: await moduleSwitches(c.var.DB) } });
 });
 
 // ── leak check (Super Admin) ────────────────────────────────────────────────
