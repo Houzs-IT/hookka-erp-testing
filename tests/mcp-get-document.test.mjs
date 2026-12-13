@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  pickDocument, documentDigest, pdfResource, refsFromFileRows, refsFromLineFiles, refsFromDataUrls,
-  dedupeRefs, fileContent, decodeDataUrl, DOCUMENT_KINDS, FILE_SOURCES, fileList, fileRefId, parseFileRefId, findFile,
+  pickDocument, documentDigest, refsFromFileRows, refsFromLineFiles, refsFromDataUrls,
+  dedupeRefs, decodeDataUrl, DOCUMENT_KINDS, FILE_SOURCES, fileList, fileRefId, parseFileRefId, findFile,
 } from "../src/api/lib/mcp-document.ts";
 
 const search = { success: true, data: { groups: [
@@ -21,13 +21,6 @@ test("get_document: the exact number wins, case and spaces ignored; a near match
 test("get_document: digest keeps header scalars and lines, drops data URLs and huge text", () => {
   const d = documentDigest({ success: true, data: { soNo: "SO-1", totalSen: 100, signature: "data:image/png;base64,AAAA", note: "x".repeat(3000), items: [{ code: "A", qty: 1, nested: { a: 1 } }] } });
   assert.deepEqual(d, { soNo: "SO-1", totalSen: 100, items: [{ code: "A", qty: 1 }] });
-});
-
-test("get_document: the PDF is an embedded application/pdf resource (base64 of %PDF-)", () => {
-  const r = pdfResource("https://x/y.pdf", new TextEncoder().encode("%PDF-1.7 test"));
-  assert.equal(r.type, "resource");
-  assert.equal(r.resource.mimeType, "application/pdf");
-  assert.ok(r.resource.blob.startsWith("JVBERi0"));
 });
 
 test("files: stored rows, line files (own only), data-URL photos, dedupe", () => {
@@ -68,13 +61,7 @@ test("get_file re-reads the owning record as the person before any file, and ser
   assert.match(block, /if \(!read\.ok\) return/);
   assert.match(block, /findFile\(/);
   const doc = src.slice(src.indexOf("async function getDocumentTool"), src.indexOf("function structured("));
-  assert.doesNotMatch(doc, /fileBytes\(|fileContent\(/, "get_document never sends file bytes");
-});
-
-test("files: an image goes back as MCP image content, anything else (PDF, Excel, video) as an embedded resource", () => {
-  const bytes = new Uint8Array([1, 2, 3]);
-  assert.deepEqual(fileContent("u", "image/jpeg", bytes), { type: "image", data: "AQID", mimeType: "image/jpeg" });
-  assert.deepEqual(fileContent("u", "video/mp4", bytes), { type: "resource", resource: { uri: "u", mimeType: "video/mp4", blob: "AQID" } });
+  assert.doesNotMatch(doc, /fileBytes\(/, "get_document never sends uploaded file bytes");
 });
 
 test("files: a sales order returns its customer PO original (Scan PO uploads are file_assets type SO); a DO its POD", () => {
