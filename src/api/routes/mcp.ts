@@ -113,8 +113,9 @@ import {
   type ReportPeriod,
 } from "../lib/mcp-round4";
 import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
-import { decodeDataUrl, dedupeRefs, documentDigest, EMBED_MAX_BYTES, FILE_EMBED_MAX_BYTES, FILE_SOURCES, fileContent, fileList, findFile, type FileRef, parseFileRefId, pdfResource, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
-import { renderPurchaseOrderPdf, renderServerPdf, uploadExportAndSign, uploadPdfAndSign, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
+import { decodeDataUrl, dedupeRefs, documentDigest, FILE_SOURCES, fileList, findFile, type FileRef, parseFileRefId, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
+import { renderPurchaseOrderPdf, renderServerPdf, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
+import { base64, FILE_MAX_BYTES, filePart, fileUri, partArg, type FileInput, type ResourceItem } from "../lib/mcp-file-parts";
 import type { OrgRegistryRow } from "../../lib/generate-purchase-order-pdf";
 import { buildJobCardStickerPdf } from "../lib/jobcard-sticker-pdf";
 import { FG_STICKER_DEPTS, jobCardStickersFor, oemMark, planFgStickers, planFibreStickers, planStickers, readOemMarks, resolveStickerScope, STICKER_MAX, type StickerRead, type StickerVariants } from "../lib/mcp-stickers";
@@ -460,17 +461,20 @@ ANSWER FAST — use a quick answer first, it is one call and already summarised:
 - Who is on leave or absent today (HR only): attendance_today. "What do I need to look at today?": daily_brief. Missing data to fill in (BOMs, costs, delivery dates, departments, supplier bindings): data_gaps.
 - Round 4: overdue POs / still to receive: po_overdue. Late suppliers: supplier_lateness {period}. Delivered not invoiced (with age): uninvoiced_deliveries. "Do we have stock of X?": stock_check {query}. What a product costs to make: product_cost {product}. Output by department / worker: production_output {period}. Lowest-efficiency workers and departments (+ labour cost): worker_efficiency {period}. Raw-material stock, shortages and price changes: raw_material_summary {period}. Gross profit: gross_profit {period, by: product | customer | invoice}. How long a product takes to make: production_lead_time {product, period}. Delivery schedule incl. next week and overdue: deliveries_due {range: today | week | next_week}. The company management report: company_report {period: month | quarter | year, month}.
 - period (every period tool): today | week | month | last_month | quarter | year, or from + to (YYYY-MM-DD); the answer compares with the period before.
-- A list as an Excel file: export_excel {list, search, status, from, to, fields} (15-minute download link).
+- A list as an Excel file: export_excel {list, search, status, from, to, fields} (the .xlsx itself, attached).
 - A document by number or a customer / product name: search {query}, then fetch {id} for the full record.
 Only when no quick answer fits: list_modules → list_endpoints → erp_get. With erp_get pass "fields" (only the keys you need) and query filters (from/to YYYY-MM-DD, page/limit, search) to keep replies small. For a whole paged list pass all_pages: true (one question, up to ${ALL_PAGES_MAX_ROWS} rows). Each person may ask ${RATE_PER_MINUTE} questions a minute and ${RATE_PER_DAY} a day (resets at midnight Malaysia time); whoami shows how many are left.
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
-When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as a 15-minute download link). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers. Give the person the link.
+When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
+FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
 ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). Nothing else can be changed: no payments, stock, prices, payroll or deletes.
 If a call says "not available to your role", tell the user they do not have permission for that data.
-HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture is behind its 15-minute link) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
+HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
 SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the URL bar (the path after the domain, e.g. /procurement/grn) and the visible button / tab / heading labels, then call explain_screen {path, visible_text: [labels]} — the path if you can read it, the labels either way. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly, and if canDo is false tell the person they need to ask their supervisor or admin for the permission. Guides are in English; answer in the person's language.`;
+
+const PART_PARAM = { type: "integer", minimum: 1, description: "Which part of a file over 10 MB (1..N, default 1); the reply says how many parts there are" };
 
 // ── round 4 tool list (owner 2026-11-26) ────────────────────────────────────
 const RO = { readOnlyHint: true, openWorldHint: false };
@@ -562,7 +566,7 @@ const HOWTO_TOOLS = [
   {
     name: "show_me",
     title: "Show me where to click (screenshot)",
-    description: "A screenshot of the ERP page (plain WebP) with the red-box coordinates of the button to press, a 15-minute link to the annotated picture (red box, arrow and caption drawn on) and the live-page link that outlines the button. Give a page path and button label, or a how_to guide id and step number. The screenshot uses test data: names and numbers differ, the layout is the same.",
+    description: "A screenshot of the ERP page (plain WebP) with the red-box coordinates of the button to press, the annotated picture itself as an attached SVG file (red box, arrow and caption drawn on) and the live-page link that outlines the button. Give a page path and button label, or a how_to guide id and step number. The screenshot uses test data: names and numbers differ, the layout is the same.",
     inputSchema: { type: "object", properties: { path: { type: "string" }, label: { type: "string", description: "The button / tab label" }, guide_id: { type: "string" }, step: { type: "number", description: "Step number in the guide (1-based)" }, company: { type: "string" } }, additionalProperties: false },
     annotations: RO,
   },
@@ -641,12 +645,13 @@ const TOOLS = [
   {
     name: "get_pdf",
     title: "Get a document's PDF",
-    description: "The PDF of a sales order, purchase order, delivery order or invoice — the same file the ERP's Download PDF button makes — as a download link valid for 15 minutes. Get the document's id first (erp_get / search).",
+    description: "The PDF of a sales order, purchase order, delivery order or invoice — the same file the ERP's Download PDF button makes. Returns the file itself, never a link; big files come in parts (part=1..N, at most 10 MB each, whole PDFs by pages). Get the document's id first (erp_get / search).",
     inputSchema: {
       type: "object",
       properties: {
         type: { type: "string", enum: ["delivery-order", "invoice", "sales-order", "purchase-order"] },
         id: { type: "string", description: "The document's id from the ERP" },
+        part: PART_PARAM,
       },
       required: ["type", "id"],
       additionalProperties: false,
@@ -656,7 +661,7 @@ const TOOLS = [
   {
     name: "get_document",
     title: "Get a document by its number (data + PDF)",
-    description: "Give any document number (sales order, delivery order, invoice, purchase order, production order, GRN, purchase invoice, credit note, delivery return, payment voucher...) or a product code / customer / supplier name. Returns the document's key data, its PDF where the ERP makes one (attached), and a list of its uploaded files and originals (customer PO scan, POD photos, supplier invoices, after-sales photos, payment proofs) with a fileId each; get one with get_file. Production order = its job-card stickers PDF. Only documents this person may open.",
+    description: "Give any document number (sales order, delivery order, invoice, purchase order, production order, GRN, purchase invoice, credit note, delivery return, payment voucher...) or a product code / customer / supplier name. Returns the document's key data, its PDF where the ERP makes one (attached as the file itself, never a link; a PDF over 10 MB comes as part 1 and get_pdf / get_sticker_pdf give the rest), and a list of its uploaded files and originals (customer PO scan, POD photos, supplier invoices, after-sales photos, payment proofs) with a fileId each; get one with get_file. Production order = its job-card stickers PDF. Only documents this person may open.",
     inputSchema: {
       type: "object",
       properties: {
@@ -671,19 +676,20 @@ const TOOLS = [
   {
     name: "get_file",
     title: "One uploaded file of a document",
-    description: "One file from get_document's files list, by its fileId: an image comes back as an image, anything else (PDF, Excel, Word, video) as an attached file, with a download link. Over 15 MB: link only. Only files on records this person may open.",
-    inputSchema: { type: "object", properties: { id: { type: "string", description: "A fileId from get_document's files list" } }, required: ["id"], additionalProperties: false },
+    description: "One file from get_document's files list, by its fileId. Returns the file itself, never a link: an image as an image, anything else (PDF, Excel, Word, video) as an attached file. Big files come in parts (part=1..N, at most 10 MB each): a PDF as whole PDFs by pages, anything else as pieces to join in order. Over 100 MB it is not sent. Only files on records this person may open.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "A fileId from get_document's files list" }, part: PART_PARAM }, required: ["id"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: "get_sticker_pdf",
     title: "Production stickers as a PDF (job card, FG, Fibre)",
-    description: `The stickers the Production page prints, as a PDF, for a production order, one job card, or every production order of a sales order (e.g. SO-2611-011): the same fields, the same QR, one page per sticker. Job-card stickers: 100x150mm for Fabric Cutting / Fabric Sewing, 50x75mm for the other departments. department PACKING (or UPHOLSTERY / FG): the FG packing stickers, 100x150mm, one per box — only once the Production page has printed them (that print creates the FG units; this tool never does). department FIBRE: the Fibre stickers, 100x150mm. Download link valid 15 minutes; at most ${STICKER_MAX} stickers.`,
+    description: `The stickers the Production page prints, as a PDF, for a production order, one job card, or every production order of a sales order (e.g. SO-2611-011): the same fields, the same QR, one page per sticker. Job-card stickers: 100x150mm for Fabric Cutting / Fabric Sewing, 50x75mm for the other departments. department PACKING (or UPHOLSTERY / FG): the FG packing stickers, 100x150mm, one per box — only once the Production page has printed them (that print creates the FG units; this tool never does). department FIBRE: the Fibre stickers, 100x150mm. Returns the PDF file itself, never a link; big files come in parts (part=1..N, at most 10 MB each, whole PDFs by pages); at most ${STICKER_MAX} stickers.`,
     inputSchema: {
       type: "object",
       properties: {
         code: { type: "string", description: "Production order number (e.g. SO-2612-001-01), its id, a job card id, or a sales order number (e.g. SO-2611-011: every production order of it)" },
         department: { type: "string", description: "PACKING (FG stickers), FIBRE (Fibre stickers), or one job-card department, e.g. FAB_CUT, FAB_SEW, WOOD_CUT, FRAMING, WEBBING, FOAM. Omit for every job-card department of the order." },
+        part: PART_PARAM,
       },
       required: ["code"],
       additionalProperties: false,
@@ -693,7 +699,7 @@ const TOOLS = [
   {
     name: "erp_link",
     title: "Link to a document (for its PDF)",
-    description: "A link that opens a sales order, purchase order, delivery order or invoice in the ERP, where the person can download its PDF. Get the document's id first (erp_get / search). The person must be logged in and allowed to see it.",
+    description: "A link that opens a sales order, purchase order, delivery order or invoice page in the ERP (a page, not a file; for the PDF itself use get_pdf). Get the document's id first (erp_get / search). The person must be logged in and allowed to see it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -795,7 +801,7 @@ const TOOLS = [
   {
     name: "export_excel",
     title: "Export a list to Excel",
-    description: "A real .xlsx of one ERP list, read as the person (their permissions and hidden fields apply), up to 5,000 rows, money in RM. Returns a 15-minute download link, the row count and whether it was cut at the cap.",
+    description: "A real .xlsx of one ERP list, read as the person (their permissions and hidden fields apply), up to 5,000 rows, money in RM. Returns the .xlsx file itself (never a link; over 10 MB in parts, part=1..N), the row count and whether it was cut at the cap.",
     inputSchema: {
       type: "object",
       properties: {
@@ -805,6 +811,7 @@ const TOOLS = [
         from: { type: "string", description: "YYYY-MM-DD, on the list's document date" },
         to: { type: "string", description: "YYYY-MM-DD" },
         fields: { type: "array", items: { type: "string" }, description: "Only these columns (keys or column titles)" },
+        part: PART_PARAM,
       },
       required: ["list"],
       additionalProperties: false,
@@ -1746,13 +1753,26 @@ async function round4Tool(c: Context<Env>, token: string, name: string, args: Re
   return null;
 }
 
-/** export_excel: page through one allowlisted list as the person, build the .xlsx, store it like get_pdf. */
-async function exportExcel(c: Context<Env>, id: McpIdentity, token: string, args: Record<string, unknown>): Promise<Step> {
+const BAD_PART = "part is a whole number from 1.";
+
+/** One file as the reply (owner 2026-12-13): the facts as JSON plus the file itself or its part, never a link. */
+async function fileStep(input: FileInput, facts: Record<string, unknown>, target: string, note: string, head = ""): Promise<Step> {
+  const sent = await filePart(input);
+  if (!sent.ok) return { result: text(sent.message, true), status: sent.status, target, note: `${note} file refused`.trim() };
+  return { result: { content: [{ type: "text", text: head + JSON.stringify({ ...facts, ...sent.meta }) }, sent.item] }, status: 200, target, note: `${note} ${sent.note}`.trim() };
+}
+
+const argText = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** export_excel: page through one allowlisted list as the person, build the .xlsx, send the file itself. */
+async function exportExcel(c: Context<Env>, token: string, args: Record<string, unknown>): Promise<Step> {
   const listName = String(args.list ?? "");
   const spec = EXPORT_LISTS[listName];
   let target = `export:${listName}`;
   const fail = (message: string, status: number, note = ""): Step => ({ result: text(message, true), status, target, note });
   if (!spec) return fail(`Choose a list: ${Object.keys(EXPORT_LISTS).join(", ")}.`, 400);
+  const part = partArg(args.part);
+  if (part === null) return fail(BAD_PART, 400, "bad part");
   const first = await readValue(c, token, spec.api, { ...(spec.query ?? {}), ...(spec.paginated ? { page: 1, limit: EXPORT_PAGE_SIZE } : {}) });
   if (!first.ok) return fail(first.status === 403 ? `You don't have access to ${spec.label.toLowerCase()}.` : first.message, first.status, first.note);
   const hidden = new Set(first.removed);
@@ -1787,28 +1807,24 @@ async function exportExcel(c: Context<Env>, id: McpIdentity, token: string, args
   if (!cols.length) return fail("None of the requested fields exist in this list.", 400);
   const filename = exportFileName(listName, myToday());
   const bytes = buildXlsx(spec.label, f.rows, cols);
-  const url = await uploadExportAndSign(c.env, id.orgId || "hookka", filename, bytes, XLSX_CONTENT_TYPE, ".xlsx");
   target = `${target} rows=${f.rows.length}${truncated ? " truncated" : ""}`;
-  return {
-    result: text(
-      (hidden.size ? `Fields hidden for this person: ${[...hidden].join(", ")}.\n` : "") +
-        JSON.stringify({
-          list: listName,
-          filename,
-          downloadUrl: url,
-          expiresInMinutes: 15,
-          rows: f.rows.length,
-          truncated,
-          ...(truncated ? { truncatedNote: `Only the newest ${EXPORT_MAX_ROWS} rows were read; filters were applied to those.` } : {}),
-          ...(f.dateKey ? { dateFilteredOn: f.dateKey } : {}),
-          columns: cols.length,
-          note: "Give the person this link; it downloads the Excel file and stops working after 15 minutes. Money columns are RM.",
-        }),
-    ),
-    status: 200,
+  const same = Object.fromEntries(Object.entries({ list: listName, search: argText(args.search), status: argText(args.status), from: argText(args.from), to: argText(args.to), fields: fields.length ? fields : "" }).filter(([, v]) => v !== ""));
+  const callFor = (k: number) => `export_excel ${JSON.stringify({ ...same, part: k })}`;
+  return fileStep(
+    { bytes, fileName: filename, mimeType: XLSX_CONTENT_TYPE, uriKind: "export", uriId: listName, part, callFor },
+    {
+      list: listName,
+      rows: f.rows.length,
+      truncated,
+      ...(truncated ? { truncatedNote: `Only the newest ${EXPORT_MAX_ROWS} rows were read; filters were applied to those.` } : {}),
+      ...(f.dateKey ? { dateFilteredOn: f.dateKey } : {}),
+      columns: cols.length,
+      howTo: "The attached file is the Excel file itself. Money columns are RM.",
+    },
     target,
-    note: [...hidden].join(","),
-  };
+    [...hidden].join(","),
+    hidden.size ? `Fields hidden for this person: ${[...hidden].join(", ")}.\n` : "",
+  );
 }
 
 type DocPdfKind = PdfKind | "purchase-order";
@@ -1853,7 +1869,7 @@ const SEARCH_KIND_PDF: Record<string, DocPdfKind | "stickers"> = {
   production_order: "stickers",
 };
 
-/** get_document: any document number -> its key data + its PDF embedded in the reply (and a 15-minute link). */
+/** get_document: any document number -> its key data + its PDF itself in the reply (never a link). */
 async function innerJson(c: Context<Env>, token: string, path: string): Promise<unknown> {
   const r = await innerGet(c, token, path);
   if (r.status >= 400) return null;
@@ -1888,44 +1904,35 @@ async function fileBytes(c: Context<Env>, token: string, f: FileRef): Promise<Ui
   return r.status === 200 ? new Uint8Array(await r.arrayBuffer()) : null;
 }
 
-async function fileLink(c: Context<Env>, token: string, orgId: string, f: FileRef, bytes: Uint8Array | null): Promise<string | null> {
-  if (f.fileId) {
-    const r = await innerGet(c, token, `/api/files/${encodeURIComponent(f.fileId)}/download`);
-    return r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
-  }
-  if (!bytes) return null;
-  const ext = f.name.includes(".") ? f.name.slice(f.name.lastIndexOf(".")) : "";
-  return uploadExportAndSign(c.env, orgId, f.name, bytes, f.mimeType, ext);
-}
-
 /** get_file: one uploaded file, after re-reading its record as the person and finding it in that record's list. */
-async function getFileTool(c: Context<Env>, token: string, orgId: string, rawId: unknown): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
+async function getFileTool(c: Context<Env>, token: string, rawId: unknown, rawPart: unknown): Promise<Step> {
   const ref = parseFileRefId(rawId);
   const target = `file:${String(rawId ?? "")}`.slice(0, 200);
   if (!ref) return { result: text("Give a fileId from get_document's files list.", true), status: 400, target, note: "" };
+  const part = partArg(rawPart);
+  if (part === null) return { result: text(BAD_PART, true), status: 400, target, note: "bad part" };
   const api = FETCH_API[ref.kind];
   if (!api) return { result: text("That file id does not name a record the connector can open.", true), status: 400, target, note: "" };
   const read = await readValue(c, token, `${api}/${encodeURIComponent(ref.recordId)}`, undefined);
   if (!read.ok) return { result: text(read.message, true), status: read.status, target, note: read.note };
   const f = findFile(await documentFiles(c, token, ref.kind, ref.recordId, read.value), ref.key);
   if (!f) return { result: text("That file is not (or no longer) on this record.", true), status: 404, target, note: "not on record" };
-  const tooBig = f.size > FILE_EMBED_MAX_BYTES;
-  const bytes = tooBig && !f.dataUrl ? null : await fileBytes(c, token, f);
-  const url = await fileLink(c, token, orgId, f, bytes);
-  if (!tooBig && !bytes) return { result: text("The file could not be read just now.", true), status: 502, target, note: "read failed" };
-  const info = { name: f.name, mimeType: f.mimeType, sizeKB: Math.round(f.size / 1024), downloadUrl: url ?? undefined, attached: !!bytes && !tooBig, note: tooBig ? `Over ${FILE_EMBED_MAX_BYTES / 1048576} MB: use the download link.` : undefined };
-  const content: ToolResult["content"] = [{ type: "text", text: JSON.stringify(info) }];
-  if (bytes && !tooBig) content.push(fileContent(url ?? "", f.mimeType, bytes));
-  return { result: { content }, status: 200, target, note: `${info.sizeKB}KB` };
+  if (f.size > FILE_MAX_BYTES) return { result: text(`${f.name} is ${(f.size / 1048576).toFixed(1)} MB, over the ${FILE_MAX_BYTES / 1048576} MB the connector can send. It is not sent.`, true), status: 413, target, note: "too big" };
+  const bytes = await fileBytes(c, token, f);
+  if (!bytes) return { result: text("The file could not be read just now.", true), status: 502, target, note: "read failed" };
+  const callFor = (k: number) => `get_file {id: "${String(rawId)}", part: ${k}}`;
+  return fileStep({ bytes, fileName: f.name, mimeType: f.mimeType, uriKind: ref.kind, uriId: ref.recordId, part, callFor }, {}, target, "");
 }
 
 /** get_sticker_pdf: job-card, FG (packing) or Fibre stickers of a production order, job card or sales order, read as the person. */
-async function stickerPdfTool(c: Context<Env>, token: string, orgId: string, args: Record<string, unknown>): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
+async function stickerPdfTool(c: Context<Env>, token: string, args: Record<string, unknown>): Promise<Step> {
   const code = String(args.code ?? "").trim();
   const dept = typeof args.department === "string" && /^[A-Za-z_]{2,20}$/.test(args.department) ? args.department.toUpperCase() : null;
   const target = `stickers:${code}${dept ? `:${dept}` : ""}`.slice(0, 200);
   const fail = (message: string, status: number) => ({ result: text(message, true), status, target, note: "" });
   if (!/^[A-Za-z0-9._-]{1,80}$/.test(code)) return fail("Give the production order number, a job card id, or a sales order number.", 400);
+  const part = partArg(args.part);
+  if (part === null) return fail(BAD_PART, 400);
   const read: StickerRead = async (path, query) => {
     const r = await readValue(c, token, path, query);
     return r.ok ? { ok: true, value: r.value } : { ok: false, status: r.status, message: r.message };
@@ -1939,10 +1946,9 @@ async function stickerPdfTool(c: Context<Env>, token: string, orgId: string, arg
     return v.ok ? ((v.value as { data?: StickerVariants }).data ?? null) : null;
   };
   const origin = canonicalizeOrigin(originOf(c));
-  const send = async (bytes: Uint8Array, filename: string, count: number, extra: Record<string, unknown>) => {
-    const url = await uploadPdfAndSign(c.env, orgId, filename, bytes);
-    return { result: text(JSON.stringify({ filename, downloadUrl: url, stickers: count, ...extra, expiresInMinutes: 15 })), status: 200, target, note: `${count} stickers` };
-  };
+  const callFor = (k: number) => `get_sticker_pdf {code: "${code}"${dept ? `, department: "${dept}"` : ""}, part: ${k}}`;
+  const send = (bytes: Uint8Array, filename: string, count: number, extra: Record<string, unknown>): Promise<Step> =>
+    fileStep({ bytes, fileName: filename, mimeType: "application/pdf", uriKind: "stickers", uriId: code, part, callFor }, { stickers: count, ...extra }, target, `${count} stickers`);
 
   if (want && FG_STICKER_DEPTS.has(want)) {
     const plan = await planFgStickers(read, scope, await variantsRead());
@@ -1980,7 +1986,7 @@ async function stickerPdfTool(c: Context<Env>, token: string, orgId: string, arg
   });
 }
 
-async function getDocumentTool(c: Context<Env>, token: string, orgId: string, number: string, withFiles: boolean): Promise<{ result: ToolResult; status: number; target: string; note: string }> {
+async function getDocumentTool(c: Context<Env>, token: string, number: string, withFiles: boolean): Promise<Step> {
   const target = `document:${number}`.slice(0, 200);
   if (!/^[A-Za-z0-9./_ -]{2,60}$/.test(number)) return { result: text("Give a document number, e.g. SO-2611-011.", true), status: 400, target, note: "" };
   const found = await readValue(c, token, "/api/search", { q: number, limit: 8 });
@@ -2013,10 +2019,12 @@ async function getDocumentTool(c: Context<Env>, token: string, orgId: string, nu
   const out: Record<string, unknown> = { type: hit.kind, number: hit.label, page: hit.url, data };
   const content: ToolResult["content"] = [];
   if (pdf?.ok) {
-    const url = await uploadPdfAndSign(c.env, orgId, pdf.filename, pdf.bytes);
-    out.pdf = { filename: pdf.filename, attached: pdf.bytes.byteLength <= EMBED_MAX_BYTES, downloadUrl: url, expiresInMinutes: 15 };
-    if (pdf.bytes.byteLength <= EMBED_MAX_BYTES) content.push(pdfResource(url, pdf.bytes));
-    else out.pdfNote = `The PDF is ${Math.round(pdf.bytes.byteLength / 1048576)} MB, too big to attach; use the download link.`;
+    const callFor = (k: number) => (how === "stickers" ? `get_sticker_pdf {code: "${hit.id}", part: ${k}}` : `get_pdf {type: "${how}", id: "${hit.id}", part: ${k}}`);
+    const sent = await filePart({ bytes: pdf.bytes, fileName: pdf.filename, mimeType: "application/pdf", uriKind: hit.kind, uriId: hit.id, part: 1, callFor });
+    if (sent.ok) {
+      out.pdf = sent.meta;
+      content.push(sent.item);
+    } else out.pdfNote = sent.message;
   } else {
     out.pdfNote = pdf ? `No PDF: ${pdf.message}` : "This kind of document has no PDF from the AI connector yet; open the page and press Print / PDF.";
   }
@@ -2096,16 +2104,11 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         } else {
           const webp = new Uint8Array(await img.arrayBuffer());
           const webpBase64 = toBase64(webp);
-          // The annotated SVG lives only behind the 15-minute link: Claude does
-          // not accept SVG image content (BUG-2026-11-27-596).
+          // The annotated SVG goes as an attached file, not an image item: Claude does
+          // not accept SVG image content (BUG-2026-11-27-596); owner 2026-12-13: files, never links.
           const svg = new TextEncoder().encode(annotatedSvg(`data:image/webp;base64,${webpBase64}`, pick.box, pick.caption));
-          let imageLink: string | null = null;
-          try {
-            imageLink = await uploadExportAndSign(c.env, id.orgId || "hookka", "show-me.svg", svg, "image/svg+xml", ".svg");
-          } catch {
-            imageLink = null;
-          }
-          result = { content: showMeContent({ webpBase64, pick, imageLink, realPage, capturedAt: HELP_SHOTS_CAPTURED_AT }) };
+          const annotated: ResourceItem = { type: "resource", resource: { uri: fileUri("show_me", pick.shot.page, `${pick.box.label}.svg`), mimeType: "image/svg+xml", blob: base64(svg) } };
+          result = { content: showMeContent({ webpBase64, pick, annotated, realPage, capturedAt: HELP_SHOTS_CAPTURED_AT }) };
         }
       }
     } else if (HELP_TOOLS.has(name)) {
@@ -2126,7 +2129,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         target = scrubQuestion(String(args.question ?? args.topic ?? args.text ?? args.thing ?? args.path ?? args.module ?? args.term ?? args.role ?? (Array.isArray(args.visible_text) ? args.visible_text.slice(0, 8).join(" | ") : "")));
       }
     } else if (name === "export_excel") {
-      const r = await exportExcel(c, id, token, args);
+      const r = await exportExcel(c, token, args);
       result = r.result;
       status = r.status;
       note = r.note;
@@ -2165,28 +2168,35 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       const kind = String(args.type) as DocPdfKind;
       const docId = String(args.id ?? "").trim();
       target = `pdf:${kind}:${docId}`;
-      const pdf = await docPdf(c, token, kind, docId);
-      if (!pdf.ok) {
+      const part = partArg(args.part);
+      const pdf = part === null ? null : await docPdf(c, token, kind, docId);
+      if (part === null || !pdf) {
+        result = text(BAD_PART, true);
+        status = 400;
+      } else if (!pdf.ok) {
         result = text(pdf.message, true);
         status = pdf.status;
       } else {
-        const url = await uploadPdfAndSign(c.env, id.orgId || "hookka", pdf.filename, pdf.bytes);
-        result = text(JSON.stringify({ filename: pdf.filename, downloadUrl: url, expiresInMinutes: 15, note: "Give the person this link; it downloads the PDF and stops working after 15 minutes." }));
+        const callFor = (k: number) => `get_pdf {type: "${kind}", id: "${docId}", part: ${k}}`;
+        const r = await fileStep({ bytes: pdf.bytes, fileName: pdf.filename, mimeType: "application/pdf", uriKind: kind, uriId: docId, part, callFor }, { howTo: "The attached file is the PDF itself (the same file the ERP's Download PDF button makes)." }, target, "");
+        result = r.result;
+        status = r.status;
+        note = r.note;
       }
     } else if (name === "get_file") {
-      const r = await getFileTool(c, token, id.orgId || "hookka", args.id);
+      const r = await getFileTool(c, token, args.id, args.part);
       result = r.result;
       status = r.status;
       target = r.target;
       note = r.note;
     } else if (name === "get_document") {
-      const r = await getDocumentTool(c, token, id.orgId || "hookka", String(args.number ?? "").trim(), args.attachments !== false);
+      const r = await getDocumentTool(c, token, String(args.number ?? "").trim(), args.attachments !== false);
       result = r.result;
       status = r.status;
       target = r.target;
       note = r.note;
     } else if (name === "get_sticker_pdf") {
-      const r = await stickerPdfTool(c, token, id.orgId || "hookka", args);
+      const r = await stickerPdfTool(c, token, args);
       result = r.result;
       status = r.status;
       target = r.target;

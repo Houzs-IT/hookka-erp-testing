@@ -5,8 +5,8 @@
 // Same generator as the ERP's own "Download PDF" button (unified-do-invoice-pdf,
 // pdf-lib, Workers-pure), fed the same two responses the page feeds it
 // (GET /:id and /:id/print-extras, read in-process AS THE PERSON) — so the file
-// is the one they would download. Uploaded to private storage and returned as a
-// signed link that expires after PDF_LINK_TTL_S.
+// is the one they would download. The connector sends the bytes themselves in
+// its reply (lib/mcp-file-parts.ts; owner 2026-12-13: files, never links).
 //
 // Delivery orders, invoices and (2026-11-26) sales orders — the SO page's
 // Download PDF already renders through this same pdf-lib generator
@@ -25,13 +25,8 @@ import { HOOKKA_LOGO_PNG_BASE64 } from "./hookka-logo-base64";
 import { workerCjkFontLoader } from "./worker-cjk-font";
 import { isCancelledStatus } from "../../lib/pdf-cancelled-stamp";
 import { doInputFromOrder, invoiceInputFromInvoice, salesOrderInputFromOrder } from "../../lib/unified-doc-download";
-import { putFile, signedDownloadUrl } from "./supabase-storage";
 import { pdfFileName } from "../../lib/pdf-preview";
 import { generatePurchaseOrderPdf, letterheadForPurchaseOrg, type OrgRegistryRow, type PurchaseOrderWithLetterhead } from "../../lib/generate-purchase-order-pdf";
-
-export const PDF_LINK_TTL_S = 15 * 60;
-export const PDF_BUCKET = "hookka-files";
-export const PDF_PREFIX = "mcp-exports";
 
 export type PdfKind = "delivery-order" | "invoice" | "sales-order";
 export const SERVER_PDF_KINDS: Record<PdfKind, { api: string; label: string }> = {
@@ -88,22 +83,4 @@ export function renderPurchaseOrderPdf(
   return { bytes: new Uint8Array(doc.output("arraybuffer")), filename: pdfFileName(po.poNo as string, po.supplierName as string, "PO") };
 }
 
-/** Upload under the person's org and return a short-lived signed link. */
-export async function uploadPdfAndSign(env: unknown, orgId: string, filename: string, bytes: Uint8Array): Promise<string> {
-  return uploadExportAndSign(env, orgId, filename, bytes, "application/pdf", ".pdf");
-}
-
 export const XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
-/** Any connector export (PDF, and since round 3 the export_excel .xlsx): same place, same 15-minute link. */
-export async function uploadExportAndSign(env: unknown, orgId: string, filename: string, bytes: Uint8Array, contentType: string, ext: string): Promise<string> {
-  if (!/^[A-Za-z0-9_-]+$/.test(orgId)) throw new Error("Invalid org");
-  const rand = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((b) => b.toString(16).padStart(2, "0")).join("");
-  const safe = filename.replace(/[^A-Za-z0-9._ -]+/g, "").replace(/\s+/g, "_").slice(0, 120) || `document${ext}`;
-  const key = `${PDF_PREFIX}/${orgId}/${rand}-${safe.endsWith(ext) ? safe : safe + ext}`;
-  const storageEnv = env as Parameters<typeof putFile>[0];
-  await putFile(storageEnv, PDF_BUCKET, key, bytes, contentType);
-  const url = await signedDownloadUrl(storageEnv, PDF_BUCKET, key, PDF_LINK_TTL_S);
-  if (!url) throw new Error("File storage is not configured, so a download link cannot be made.");
-  return url;
-}

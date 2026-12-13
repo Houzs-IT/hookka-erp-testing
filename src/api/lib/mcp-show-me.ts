@@ -10,12 +10,14 @@
 // What the tool returns (BUG-2026-11-27-596): the PLAIN WebP screenshot as the
 // image item (Claude does not accept SVG image content; Houzs hit the same
 // and switched), the red-box coordinates in the text so the answer can say
-// where to look, and a 15-minute link to the annotated SVG (the screenshot
-// with the box, an arrow and a caption drawn on it).
+// where to look, and the annotated SVG itself (the screenshot with the box,
+// an arrow and a caption drawn on it) as an attached file, never a link
+// (owner 2026-12-13).
 // ---------------------------------------------------------------------------
 import { HELP_SHOTS, HELP_SHOTS_VIEWPORT, type HelpShot, type HelpShotBox } from "./howto/help-shots";
 import { GUIDES, normaliseLabelText, pageLink } from "./mcp-howto";
 import { screenForPath } from "./mcp-screens";
+import type { ResourceItem } from "./mcp-file-parts";
 
 export const TEST_DATA_NOTE = "This screenshot uses test data, so names and numbers differ from yours, but the layout and the buttons are the same.";
 
@@ -107,16 +109,17 @@ export function redBoxOf(box: HelpShotBox) {
 /**
  * The MCP content for a show_me answer: the plain WebP screenshot (base64,
  * image/webp — never SVG) and one text item with the caption, the button, the
- * red-box coordinates, the 15-minute annotated link and the live-page link.
+ * red-box coordinates and the live-page link, then the annotated SVG as an
+ * attached file (an embedded resource, never an image item) when there is one.
  */
 export function showMeContent(args: {
   webpBase64: string;
   pick: ShowMePick;
-  imageLink: string | null;
+  annotated: ResourceItem | null;
   realPage: string | null;
   capturedAt: string;
-}): Array<{ type: "image"; data: string; mimeType: "image/webp" } | { type: "text"; text: string }> {
-  const { pick, imageLink } = args;
+}): Array<{ type: "image"; data: string; mimeType: "image/webp" } | { type: "text"; text: string } | ResourceItem> {
+  const { pick, annotated } = args;
   return [
     { type: "image", data: args.webpBase64, mimeType: "image/webp" },
     {
@@ -125,13 +128,13 @@ export function showMeContent(args: {
         caption: pick.caption,
         press: pick.box.label,
         redBox: redBoxOf(pick.box),
-        redBoxNote: `The button to press is inside the red box at x ${pick.box.x}, y ${pick.box.y} (${pick.box.w} × ${pick.box.h} px) on the screenshot. The annotated picture (box, arrow and caption drawn on) is at imageLink.`,
-        imageLink,
-        imageLinkExpires: imageLink ? "15 minutes" : undefined,
+        redBoxNote: `The button to press is inside the red box at x ${pick.box.x}, y ${pick.box.y} (${pick.box.w} × ${pick.box.h} px) on the screenshot.${annotated ? " The annotated picture (box, arrow and caption drawn on) is attached as an SVG file." : ""}`,
+        annotatedPicture: annotated ? "attached (SVG file)" : undefined,
         realPage: args.realPage,
         note: TEST_DATA_NOTE,
         capturedAt: args.capturedAt,
       }),
     },
+    ...(annotated ? [annotated] : []),
   ];
 }

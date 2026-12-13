@@ -1,6 +1,6 @@
 # Hookka ERP MCP connector — plan
 
-> **Last verified: 2026-11-27** — round 4d (morning brief email, urgent alerts, `data_gaps`) on `feat/mcp-4d` (§3f). Before that: v1 live (#1610); actions with confirmation, document flow and the SO PDF (§3b); round 3 quick answers, daily brief, Excel export, rate limit (§3c); round 4 Hookka K1–K12 + `company_report` (§3d); round 4b write actions + 4c platform quality on `feat/mcp-4bc` (§3e).
+> **Last verified: 2026-12-13** — every file the connector hands out (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me's annotated picture) is the file itself in the reply, never a link; over 10 MB in parts (§ Files, below). Before that, 2026-11-27: round 4d (morning brief email, urgent alerts, `data_gaps`) on `feat/mcp-4d` (§3f). Before that: v1 live (#1610); actions with confirmation, document flow and the SO PDF (§3b); round 3 quick answers, daily brief, Excel export, rate limit (§3c); round 4 Hookka K1–K12 + `company_report` (§3d); round 4b write actions + 4c platform quality on `feat/mcp-4bc` (§3e).
 
 Owner 2026-11-25: 「我的全套系统都要有mcp」, staff (non-IT) should ask Claude / ChatGPT
 questions about the ERP the way the owner asks in this session; 「按员工自己的权限」 —
@@ -112,9 +112,22 @@ production order gives its job-card stickers), and a LIST of its uploaded files 
 (name, type, size, fileId) - never their bytes (owner correction 2026-12-12: obtainable, not all
 at once). `get_file {id}` returns one: the id names the owning record, which is re-read as the
 person and its file list rebuilt; only a file on that list is served, through its own route
-(images as MCP `image` content, anything else as an embedded resource, over 15 MB link only).
+(images as MCP `image` content, anything else as an embedded resource, over 10 MB in parts).
 Sources: file_assets of the record's types and its lines' own files, DO POD photos, data-URL
 photos / signatures on the record (`lib/mcp-document.ts`).
+
+**Files, never links (owner 2026-12-13, same as Houzs PR 6513):** every tool that hands out a
+file returns the file itself in the reply (`lib/mcp-file-parts.ts` `filePart`): an image as an MCP
+`image` item, anything else as a `resource {uri: hookka-file://<kind>/<id>/<name>, mimeType, blob}`
+(the uri is a name, not something anyone can open). One reply carries at most 10 MiB of file;
+bigger files take `part` (1..N) and the reply says `{fileName, mimeType, size, parts, part}` plus
+the call for the next part. A PDF is cut by pages into whole PDFs (pdf-lib), named
+`<name> (pages a-b of N).pdf`; anything else (or a PDF pdf-lib cannot read) into 10 MiB byte
+ranges `<name>.part<k>of<N>` to join in order (`copy /b`). Over 100 MiB nothing is sent; the reply
+names the file and its size. No temporary copy is stored any more (the `mcp-exports/` uploads and
+their 15-minute signed links are gone). Each part is a fresh read as the person (get_file has no
+Range support on `/api/files/:id/stream`, so it reads the file and slices). `erp_link` stays: it
+is a link to the record's page, not to a file. Tests: `tests/mcp-file-parts.test.mjs`.
 
 **Untested live:** confirm against the real IT Hub and the real mail provider (only mocks /
 unit tests so far); the SO PDF from a real order on prod.
@@ -153,9 +166,8 @@ Decisions worth knowing:
   role can read.
 - **export_excel**: SheetJS `xlsx` (already a dependency, already in the Worker bundle via
   `lib/assistant-exports.ts`); `…Sen` columns → "(RM)" ÷ 100 with `#,##0.00`; nested lines
-  are left out; filters run on the fetched rows (newest 5,000 when truncated). Stored like
-  `get_pdf`: `hookka-files/mcp-exports/<org>/`, 15-minute signed link
-  (`uploadExportAndSign`). Logged in `mcp_calls` as `export:<list> rows=N [truncated]`.
+  are left out; filters run on the fetched rows (newest 5,000 when truncated). The .xlsx
+  itself goes back in the reply (no stored copy, no link; over 10 MB in parts). Logged in `mcp_calls` as `export:<list> rows=N [truncated]`.
 - **Rate limit** (`lib/mcp-limits.ts`): `tools/call` only, 60 / minute and 3,000 / Malaysia
   day per person, one indexed count on `mcp_calls (user_id, created_at)` (the index
   `mcp_calls_user_idx` already self-applies in `ensureMcpTables`, so no new migration).
@@ -459,8 +471,8 @@ press; the `?highlight=` link stays alongside it.
 - **Storage:** in the repo under `public/help/shots/` (served as static assets), not R2 —
   uploading to R2 needs credentials from a terminal; the set stays under 8 MB (test-enforced).
 - **`show_me {path?, label?, guide_id?, step?, company?}`** (`src/api/lib/mcp-show-me.ts`):
-  returns an MCP `image` item — an SVG embedding the screenshot with a red rectangle, an arrow
-  and a caption — plus text with a 15-minute link to the same SVG (R2 `mcp-exports/`, like PDFs),
+  returns the plain WebP screenshot as the MCP `image` item, the red-box coordinates in the text,
+  and the annotated SVG (red rectangle, arrow, caption) attached as a `resource` file, never a link,
   the real-page `?highlight=` link and the note that the screenshot uses test data.
   `how_to` / `where_is` / `explain_screen` answers mention it.
 - **Freshness:** `tests/mcp-help-shots.test.mjs` (no Playwright in CI) fails with

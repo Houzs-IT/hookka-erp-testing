@@ -5,8 +5,8 @@
 // same inner GET + module gate + field redaction as erp_get (routes/mcp.ts
 // readValue), turned into a real .xlsx: header row, sensible column widths,
 // money in RM (a `…Sen` key becomes "<label> (RM)" divided by 100), at most
-// EXPORT_MAX_ROWS rows. Stored like get_pdf (hookka-files/mcp-exports/<org>/,
-// 15-minute signed link — lib/mcp-pdf.ts uploadExportAndSign).
+// EXPORT_MAX_ROWS rows. Sent as the .xlsx itself in the reply, over 10 MB in
+// parts (lib/mcp-file-parts.ts; owner 2026-12-13: files, never links).
 //
 // Writer: SheetJS `xlsx`, already a dependency and already in the Worker
 // bundle (lib/assistant-exports.ts → delivery-orders), pure JS, Workers-safe

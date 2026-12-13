@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // mcp-document.ts — pure helpers for get_document (owner 2026-12-12: "send me
 // SO-2611-011" returns the document's data AND the PDF file itself, attached
-// to the reply as an MCP embedded resource, plus the 15-minute link for
-// clients that cannot show an attachment).
+// to the reply as an MCP embedded resource; owner 2026-12-13: never a link,
+// big files in parts, lib/mcp-file-parts.ts).
 // ---------------------------------------------------------------------------
 
 /** Search kinds get_document opens: documents, plus records that carry files (products, customers, suppliers). */
@@ -14,9 +14,6 @@ export const DOCUMENT_KINDS: ReadonlySet<string> = new Set([
   // Records with files of their own (owner 2026-12-12: product photos, a customer's signed consent).
   "product", "customer", "supplier",
 ]);
-
-/** Attach PDFs up to this size; above it the reply carries only the link. */
-export const EMBED_MAX_BYTES = 8 * 1024 * 1024;
 
 export type DocumentHit = { kind: string; id: string; label: string; url: string };
 
@@ -68,17 +65,6 @@ export function documentDigest(body: unknown): Record<string, unknown> | null {
   return out;
 }
 
-function base64(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
-/** The PDF as an MCP embedded resource (application/pdf blob); `uri` = its download link. */
-export function pdfResource(uri: string, bytes: Uint8Array): { type: "resource"; resource: { uri: string; mimeType: string; blob: string } } {
-  return { type: "resource", resource: { uri, mimeType: "application/pdf", blob: base64(bytes) } };
-}
-
 /** Where a document's uploaded files live: file_assets types (+ its line files for a flow document). */
 export const FILE_SOURCES: Record<string, { types: string[]; flow?: string; pod?: boolean }> = {
   sales_order: { types: ["SO"] },
@@ -99,9 +85,6 @@ export const FILE_SOURCES: Record<string, { types: string[]; flow?: string; pod?
 
 /** One uploaded file of a document: a stored file (by id) or an inline data URL. */
 export type FileRef = { name: string; mimeType: string; size: number; fileId?: string; dataUrl?: string };
-
-/** One file on demand (get_file): above this it goes out as a link only. */
-export const FILE_EMBED_MAX_BYTES = 15 * 1024 * 1024;
 
 const fileKey = (f: FileRef): string => (f.fileId ? `f${f.fileId}` : `d${f.name}`);
 
@@ -190,11 +173,4 @@ export function dedupeRefs(refs: FileRef[]): FileRef[] {
     seen.add(k);
     return true;
   });
-}
-
-/** An attached file as an MCP content item: images as `image`, anything else as an embedded resource. */
-export function fileContent(uri: string, mimeType: string, bytes: Uint8Array):
-  | { type: "image"; data: string; mimeType: string }
-  | { type: "resource"; resource: { uri: string; mimeType: string; blob: string } } {
-  return mimeType.startsWith("image/") ? { type: "image", data: base64(bytes), mimeType } : { type: "resource", resource: { uri, mimeType, blob: base64(bytes) } };
 }
