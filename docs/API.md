@@ -1,7 +1,7 @@
 # API — generated reference
 
 > **GENERATED FILE — do not hand-edit.** Regenerate with `node scripts/gen-api-docs.mjs`.
-> **Last generated: 2026-12-12** from `src/api/worker.ts` + `src/api/routes/*.ts`.
+> **Last generated: 2026-12-13** from `src/api/worker.ts` + `src/api/routes/*.ts`.
 
 The backend is a single [Hono](https://hono.dev) app in `src/api/worker.ts`, served
 as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
@@ -59,8 +59,8 @@ offsets pointing past the end of their own file.
 |---|---|---|---|
 | `/api/public/meetings` | `src/api/routes/meetings.ts` | `GET /links/:code` <sub>:376</sub><br>`GET /links/:code/slots` <sub>:384</sub><br>`GET /links/:code/day` <sub>:395</sub><br>`POST /links/:code/book` <sub>:405</sub><br>`GET /bookings/:token` <sub>:417</sub><br>`POST /bookings/:token/cancel` <sub>:425</sub> | **public** (mounted before the gate) |
 | `/api/push` | `src/api/routes/push.ts` | `GET /vapid-public-key` <sub>:107</sub><br>`POST /subscribe` <sub>:120</sub><br>`POST /unsubscribe` <sub>:180</sub><br>`POST /clock-reminder` <sub>:210</sub> | **public** (mounted before the gate) |
-| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:234</sub><br>`GET /oauth/authorize` <sub>:323</sub><br>`POST /oauth/approve` <sub>:368</sub><br>`POST /oauth/token` <sub>:399</sub><br>`POST /` <sub>:2480</sub><br>`GET /` <sub>:2519</sub><br>`DELETE /` <sub>:2520</sub> | **public** (mounted before the gate) |
-| `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:199</sub><br>`GET /oauth-protected-resource/*` <sub>:200</sub><br>`GET /oauth-authorization-server` <sub>:201</sub><br>`GET /oauth-authorization-server/*` <sub>:202</sub> | **public** (mounted before the gate) |
+| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:235</sub><br>`GET /oauth/authorize` <sub>:324</sub><br>`POST /oauth/approve` <sub>:369</sub><br>`POST /oauth/token` <sub>:400</sub><br>`POST /` <sub>:2490</sub><br>`GET /` <sub>:2529</sub><br>`DELETE /` <sub>:2530</sub> | **public** (mounted before the gate) |
+| `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:200</sub><br>`GET /oauth-protected-resource/*` <sub>:201</sub><br>`GET /oauth-authorization-server` <sub>:202</sub><br>`GET /oauth-authorization-server/*` <sub>:203</sub> | **public** (mounted before the gate) |
 | `/api/internal/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `POST /tick` <sub>:213</sub> | **public** (mounted before the gate) |
 | `/api/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `GET /unsubscribe` <sub>:266</sub><br>`POST /unsubscribe` <sub>:276</sub> | **public** (mounted before the gate) |
 | `/api/customers` | `src/api/routes/customers.ts` | `GET /` <sub>:363</sub><br>`POST /` <sub>:401</sub><br>`GET /:id` <sub>:514</sub><br>`POST /_backfill-snapshot-names` <sub>:543</sub><br>`PUT /:id` <sub>:566</sub><br>`DELETE /:id` <sub>:850</sub> | gated |
