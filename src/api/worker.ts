@@ -1493,6 +1493,11 @@ import mailCenter from "./routes/mail-center";
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
 import { announcementsAdmin, announcementsWorker } from "./routes/announcements";
+import { registerEntityAudit } from "./lib/entity-audit-routes";
+
+// Audit trail (owner 2026-12-13): who / when / what changed around the watched
+// writes. Must sit after auth + tenant and before the routes it watches.
+registerEntityAudit(app);
 
 app.route("/api/customers", customers);
 app.route("/api/mail-center", mailCenter);

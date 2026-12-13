@@ -76,10 +76,16 @@ const DEFAULT_IGNORED = new Set([
 // Convert "totalBudgetSen" → "Total Budget Sen" — caller can override
 // via fieldLabels for prettier names like "Total Budget" or "Total (RM)".
 function humanizeKey(key: string): string {
-  return key
-    .replace(/([A-Z])/g, " $1")
+  // A child row's field arrives as "<row label>.<field>" (e.g. "FAB_CUT.status",
+  // "Line SO-2611-011-01.quantity"): keep the label as written, humanize the field.
+  const dot = key.lastIndexOf(".");
+  const head = dot > 0 ? key.slice(0, dot) : "";
+  const field = (dot > 0 ? key.slice(dot + 1) : key)
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase())
     .trim();
+  return head ? `${head} · ${field}` : field;
 }
 
 function formatDefault(value: unknown): string {

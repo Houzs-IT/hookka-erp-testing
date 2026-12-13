@@ -1,4 +1,5 @@
 # Hookka ERP — Work Tracker
+> **Last verified: 2026-12-13**: audit trail (who / when / what changed, old -> new, for production orders + job cards + worker scans, delivery orders incl. driver QR, attendance, payslips, salary history and pay rules; History on the DO page; AI Connector `change_history`; owner 2026-12-13, same as Houzs PR 6515) added (branch `feat/audit-trail`, PR to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-13**: AI Connector files, never links (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me: the file itself in the reply, 10 MB parts, PDF by pages, 100 MB refusal; owner 2026-12-13, same as Houzs PR 6513) added (branch `feat/mcp-files-no-links`, PR to `main`, not merged, not deployed); nothing else re-checked.
 > **Last verified: 2026-12-11**: mobile final polish (Meetings / Finance / header / sheet touch targets, notifications in the drawer, tablet rail and hamburger, Finance Back) added (branch `feat/mobile-final-polish`, to `main`, not pushed); nothing else re-checked.
 > **Last verified: 2026-12-08**: mobile follow-up batch (M6 notification links, M7 meeting upload retry, M8 Employees Back-to-close, M9 Service Order loading, M11 supplier address, M13 hit areas, M16 comments, M17 Delivery Return / Copy hidden) added (branch `fix/mobile-followup-batch`, from `upstream/main` c35f9c99e, uncommitted, owner reviews first); nothing else re-checked.
@@ -353,6 +354,12 @@ shipped/parked). Re-read this + `MEMORY.md` at the start of each session and bef
 reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
+
+## 🔵 Audit trail: who, when, what changed (owner 2026-12-13 「every action shows who, when, and what changed (before / after)」, feat/audit-trail)
+- Ask: who created / who changed, when, changed fields old -> new for SO, production orders, DO, PO, GRN, job cards (incl. worker scans / stage completions), attendance, payroll (payslips, salary / rate changes). Capture at the server; one generic table; record the real operator for login-as / shared accounts; History in the UI where cheap; MCP `change_history` by document number with the reader's own permission.
+- Built: one generic before/after watcher (`src/api/lib/entity-audit.ts`, hooks in `entity-audit-routes.ts`) writing the existing `audit_events` table (no migration). Route-level `emitAudit` updates now keep changed fields only.
+- Login-as: Hookka has none (no impersonation route exists). Shared accounts: not verified (no production read access from this session).
+- Status: PR open, not merged, not deployed.
 
 ## ✅ Department efficiency + Lim's KPI use Overall (owner 2026-12-09 「department 用overall的 然后lim的KPI 也是用overall的」, fix/dept-efficiency-overall)
 - Department Performance (desktop card + day rows, mobile cards) now headlines Overall (helpers / 杂工 included); the production-only figure moves to the small line underneath.

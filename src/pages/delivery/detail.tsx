@@ -10,6 +10,7 @@ import { useCachedJson, invalidateCache, invalidateCachePrefix, isUnknownOutcome
 import { RecordLoadError } from "@/components/ui/record-load-error";
 import { LockBanner } from "@/components/ui/lock-banner";
 import { DocumentChainMap } from "@/components/ui/document-chain-map";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ObjectPageHeader } from "@/components/ui/object-page-header";
 import {
   User,
@@ -1234,6 +1235,20 @@ export default function DeliveryDetailPage() {
           <DocumentChainMap soId={anchor} currentDocNo={order.doNo} />
         ) : null;
       })()}
+
+      {/* Who changed this DO, when, and what (status, driver, lines, POD, driver QR scans). */}
+      <AuditHistoryPanel
+        resource="delivery-orders"
+        resourceId={order.id}
+        fieldLabels={{
+          status: "Status",
+          driverName: "Driver",
+          driverId: "Driver ID",
+          deliveryDate: "Delivery Date",
+          podPhotoCount: "POD Photos",
+          remarks: "Remarks",
+        }}
+      />
 
       {/* POD Capture Dialog */}
       <PODDialog

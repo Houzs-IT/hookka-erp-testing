@@ -5866,20 +5866,9 @@ export async function applyDeliveryOrderUpdate(
 
     const updated = await fetchOrderWithItems(c.var.DB, id);
 
-    // Audit emit (P3.4) — status transitions on a DO are forensic events
-    // (e.g. "who marked DO-XXX delivered"). The SO cascade already writes
-    // so_status_changes for the upstream SO; this gives the DO itself a
-    // first-class trail. Snapshot before/after status only — full row
-    // snapshots can balloon the audit table once POD blobs land.
-    if (existing.status !== nextStatus) {
-      await emitAudit(c, {
-        resource: "delivery-orders",
-        resourceId: id,
-        action: "update",
-        before: { status: existing.status },
-        after: { status: nextStatus },
-      });
-    }
+    // The DO's own trail (status and every other changed field, old -> new) is
+    // written around this PUT by lib/entity-audit-routes.ts, so it is not
+    // emitted here as well.
 
     // HK-0212: the overdue card counts dispatched sets by DO status; drop the
     // feed's 60s KV copy so the next read sees this change (or says it is stale).

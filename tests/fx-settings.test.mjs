@@ -198,7 +198,9 @@ test("the FX accounts: active accounts that take postings, audited", async () =>
   assert.equal(r.status, 200);
   const s = JSON.parse(store.kv);
   assert.equal(s.lossAccount, "905-0000");
-  assert.deepEqual(store.audits.at(-1).before, { gainAccount: "530-0000", lossAccount: "530-0000" });
+  // An update journals the changed fields only, old -> new (audit trail, owner 2026-12-13).
+  assert.deepEqual(store.audits.at(-1).before, { lossAccount: "530-0000" });
+  assert.deepEqual(store.audits.at(-1).after, { lossAccount: "905-0000" });
 });
 
 test("only Finance or a Super Admin changes it; anyone who reads the books sees it", async () => {
