@@ -88,6 +88,7 @@ import {
   type PurchasingView,
 } from "../lib/mcp-quick";
 import { pickPurchaseAnchor, shapePurchaseFlow } from "../lib/mcp-flow";
+import { runChangeHistory } from "../lib/mcp-change-history";
 import {
   floorDeptNames,
   labourByDept,
@@ -466,6 +467,7 @@ ANSWER FAST — use a quick answer first, it is one call and already summarised:
 Only when no quick answer fits: list_modules → list_endpoints → erp_get. With erp_get pass "fields" (only the keys you need) and query filters (from/to YYYY-MM-DD, page/limit, search) to keep replies small. For a whole paged list pass all_pages: true (one question, up to ${ALL_PAGES_MAX_ROWS} rows). Each person may ask ${RATE_PER_MINUTE} questions a minute and ${RATE_PER_DAY} a day (resets at midnight Malaysia time); whoami shows how many are left.
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
+Who created or changed a document, when, and what changed (before -> after): change_history {number} (sales, production, delivery and purchase orders, GRNs, invoices, purchase invoices; an employee number gives their record / salary, attendance and payslip changes).
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
 When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
 FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
@@ -845,6 +847,22 @@ const TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
+    name: "change_history",
+    title: "Who changed a document, when, and what (its change history)",
+    description:
+      "The change history of one document by its number: every recorded action with WHEN (Malaysia time), WHO (the user, the worker on the worker app, or the driver's QR link) and WHAT changed (field: from -> to), newest first. Sales orders (with their status timeline), production orders (with their job cards and worker scans), delivery orders (status, driver, lines, POD photos, driver QR scans), purchase orders, GRNs, invoices and purchase invoices; an employee number or name gives their record and salary, attendance and payslip changes. The document is opened as the signed-in person first: no permission to the document, no history.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number: { type: "string", description: "The document number, e.g. SO-2611-011, or an id from search such as delivery_order:<id>" },
+        limit: { type: "integer", description: "How many entries, newest first (default 100, at most 500)." },
+      },
+      required: ["number"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
     name: "propose_meeting",
     title: "Propose a meeting (needs the person's yes)",
     description: "Prepare a meeting booking in Meetings as the signed-in person. Nothing is booked yet: it checks everything a real booking checks and returns a summary and a confirmationId. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes.",
@@ -1006,6 +1024,8 @@ type ReadValue =
  */
 type FixedRead = { path: string; resources: string[] };
 const MAIL_THREADS_READ: FixedRead = { path: "/api/mail-center/threads", resources: ["mail-center"] };
+/** change_history only: a document's journal, gated on that document's own resource (the route checks it again). */
+const AUDIT_EVENTS_PATH = "/api/audit-events";
 
 /** Read one endpoint as the person: gated, then redacted. Shared by erp_get and the quick answers. */
 async function readValue(c: Context<Env>, token: string, rawPath: string, query: Record<string, unknown> | undefined, fixed?: FixedRead): Promise<ReadValue> {
@@ -2312,6 +2332,20 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
           note = [...r.removed].join(",");
         }
       }
+    } else if (name === "change_history") {
+      const o = await runChangeHistory(
+        {
+          read: (p, q) => readValue(c, token, p, q),
+          readHistory: (resource, resourceId, limit) =>
+            readValue(c, token, AUDIT_EVENTS_PATH, { resource, resourceId, limit }, { path: AUDIT_EVENTS_PATH, resources: [resource] }),
+        },
+        String(args.number ?? args.number_or_id ?? "").trim(),
+        args.limit,
+      );
+      result = text(o.text, o.isError);
+      status = o.status;
+      note = o.note;
+      target = o.target;
     } else if (name === "document_flow") {
       const r = await documentFlow(c, token, String(args.number_or_id ?? args.number ?? args.id ?? ""));
       result = r.result;

@@ -29,6 +29,7 @@
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { emitCounter } from "./observability";
+import { changedFields } from "./audit-diff";
 
 export type AuditAction =
   | "create"
@@ -56,6 +57,19 @@ export interface AuditEvent {
   before?: unknown;     // pre-state snapshot (null for create/action)
   after?: unknown;      // post-state snapshot (null for delete/action)
   source?: AuditSource; // default 'ui'
+}
+
+/**
+ * An "update" keeps the changed fields only, old -> new (owner 2026-12-13
+ * audit trail): two full snapshots become `{field: old}` / `{field: new}`.
+ * Every other action is stored as given.
+ */
+export function storedSnapshots(event: AuditEvent): { before: unknown; after: unknown } {
+  const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  if (event.action === "update" && isObj(event.before) && isObj(event.after)) {
+    return changedFields(event.before, event.after);
+  }
+  return { before: event.before, after: event.after };
 }
 
 /**
@@ -100,8 +114,9 @@ export async function buildAuditStatement(
     const ua = (c.req.header("user-agent") ?? "").slice(0, 256) || null;
 
     const id = `aud-${crypto.randomUUID().slice(0, 12)}`;
-    const beforeJson = event.before == null ? null : JSON.stringify(event.before);
-    const afterJson = event.after == null ? null : JSON.stringify(event.after);
+    const snap = storedSnapshots(event);
+    const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
+    const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
     const source: AuditSource = event.source ?? "ui";
 
     // Sub-SELECT against users for the snapshot of actor displayName. If
@@ -184,8 +199,9 @@ export async function emitAudit(
     const ua = (c.req.header("user-agent") ?? "").slice(0, 256) || null;
 
     const id = `aud-${crypto.randomUUID().slice(0, 12)}`;
-    const beforeJson = event.before == null ? null : JSON.stringify(event.before);
-    const afterJson = event.after == null ? null : JSON.stringify(event.after);
+    const snap = storedSnapshots(event);
+    const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
+    const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
     const source: AuditSource = event.source ?? "ui";
 
     await c.var.DB

@@ -55,6 +55,7 @@ export const TOOL_NEEDS: Record<string, ToolNeed> = {
   // round 4d: any one of its lists is enough (each part the person cannot read is left out).
   data_gaps: { any: ["/api/products", "/api/product-costing/x", "/api/sales-orders", "/api/workers", "/api/suppliers"] },
   document_flow: { any: [...DOC_APIS, "/api/production-orders"] },
+  change_history: { any: [...DOC_APIS, "/api/production-orders", "/api/grn", "/api/purchase-invoices", "/api/workers"] },
   get_pdf: { any: DOC_APIS },
   get_sticker_pdf: { all: ["/api/production-orders"] },
   erp_link: { any: DOC_APIS },
