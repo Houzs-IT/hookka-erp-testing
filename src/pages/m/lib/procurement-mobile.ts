@@ -1059,6 +1059,8 @@ export type PiLine = {
    * have to guess the line from a material code two lines may share.
    */
   poItemId?: string | null;
+  /** SST for this line, sen (desktop's per-line SST). */
+  taxSen?: number;
   /** Client-only React key (lineUid); not part of any request body. */
   uid?: string;
   /** Import ceiling (availableQty), when the line came from a GRN / PO. */
@@ -1068,6 +1070,35 @@ export type PiLine = {
 /** Qty × unit price (sen), desktop lineGrossSen. */
 export function piLineSen(l: { qty: number; unitPriceSen: number }): number {
   return Math.round((Number(l.qty) || 0) * roundUnitPriceSen(Number(l.unitPriceSen) || 0));
+}
+
+/**
+ * pi/create.tsx totals, as SAVED: the invoice discount is spread over the named lines by gross, and an SST override
+ * above zero replaces the per-line SST, spread by net amount with the last line taking the rounding. All sen.
+ * Returns one discount / tax per line passed in (unnamed lines are not saved, so they get 0).
+ */
+export function piCreateTotals(lines: PiLine[], invoiceDiscountSen = 0, sstOverrideSen = 0) {
+  const named = lines.map((l) => l.materialName.trim() !== "");
+  const gross = lines.map((l, i) => (named[i] ? piLineSen(l) : 0));
+  const discounts = allocateDiscountSen(gross, invoiceDiscountSen);
+  const net = gross.map((g, i) => g - discounts[i]);
+  const sum = (a: number[]) => a.reduce((t, v) => t + v, 0);
+  const grossSen = sum(gross);
+  const discountSen = sum(discounts);
+  const netSen = grossSen - discountSen;
+  const lastNamed = named.lastIndexOf(true);
+  let allocated = 0;
+  const taxes = lines.map((l, i) => {
+    if (!named[i]) return 0;
+    if (!(sstOverrideSen > 0)) return Math.max(0, Math.round(l.taxSen ?? 0));
+    if (netSen <= 0) return 0;
+    if (i === lastNamed) return Math.max(0, sstOverrideSen - allocated);
+    const t = Math.round((sstOverrideSen * net[i]) / netSen);
+    allocated += t;
+    return t;
+  });
+  const taxSen = sum(taxes);
+  return { grossSen, discountSen, taxSen, totalSen: netSen + taxSen, discounts, taxes };
 }
 
 /** pi/create.tsx handleSave, in its order. */
@@ -1189,7 +1220,7 @@ export function mergeImport(
   };
 }
 
-/** pi/create.tsx handleSave payload (no per-line tax / discount entry on mobile → 0). */
+/** pi/create.tsx handleSave payload. */
 export function piCreateBody(h: {
   supplierId: string;
   supplierName: string;
@@ -1201,8 +1232,11 @@ export function piCreateBody(h: {
   purchaseOrderId: string | null;
   grnId: string | null;
   lines: PiLine[];
+  invoiceDiscountSen?: number;
+  sstOverrideSen?: number;
 }): Record<string, unknown> {
   const valid = h.lines.filter((l) => l.materialName.trim() !== "");
+  const totals = piCreateTotals(valid, h.invoiceDiscountSen, h.sstOverrideSen);
   const body: Record<string, unknown> = {
     supplierId: h.supplierId,
     supplierName: h.supplierName,
@@ -1212,14 +1246,14 @@ export function piCreateBody(h: {
     purchaseOrgCode: h.purchaseOrgCode,
     supplierInvoiceNo: h.supplierInvoiceNo.trim() || null,
     supplierDoNo: h.supplierDoNo.trim() || null,
-    items: valid.map((l) => ({
+    items: valid.map((l, i) => ({
       materialCode: l.materialCode.trim() || null,
       materialName: l.materialName.trim(),
       supplierSku: l.supplierSku.trim() || null,
       qty: Number(l.qty) || 0,
       unitPriceSen: roundUnitPriceSen(Number(l.unitPriceSen) || 0),
-      taxSen: 0,
-      discountSen: 0,
+      taxSen: totals.taxes[i],
+      discountSen: totals.discounts[i],
       lineType: "STOCKED",
       grnItemId: l.grnItemId ?? null,
       // BUG-2026-12-01-710: only a line that really came off a PO says so
