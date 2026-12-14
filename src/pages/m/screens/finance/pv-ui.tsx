@@ -4,6 +4,7 @@
 // hand-edited one are the same form. The rules (which accounts a field may use, what blocks a save) are lib/pv-mobile's.
 import { useMemo, useState } from "react";
 import { accrualAccounts, bankAccounts, lineAccounts, newPvLine, pvFormTotalSen, type CoaAccount, type PvForm } from "../../lib/pv-mobile";
+import { REFERENCE_MAX } from "../../../../lib/doc-reference";
 import type { ScanLineMeta } from "../../lib/scan-pv";
 import { moneyFieldToSen } from "../../../../lib/money-field";
 import { FinSearch, FinSheet } from "./fin-kit";
@@ -75,6 +76,7 @@ export function PvFormFields({ form, setForm, coa, meta, tried = false }: { form
     <>
       <PageText l="Payee" req v={form.payee} on={(v) => patch({ payee: v })} bad={tried && !form.payee.trim()} />
       <PageText l="Date" type="date" mode="none" v={form.date} on={(v) => patch({ date: v })} bad={tried && !/^\d{4}-\d{2}-\d{2}$/.test(form.date)} />
+      <PageText l="Reference (TT / cheque no.)" v={form.reference} on={(v) => patch({ reference: v })} ph="e.g. TT ref, cheque no" maxLength={REFERENCE_MAX} />
       <PageText l="Description" v={form.description} on={(v) => patch({ description: v })} />
       <PageText l="Bill number" v={form.billNo} on={(v) => patch({ billNo: v })} />
       <PageText l="Bill date" type="date" mode="none" v={form.billDate} on={(v) => patch({ billDate: v })} />

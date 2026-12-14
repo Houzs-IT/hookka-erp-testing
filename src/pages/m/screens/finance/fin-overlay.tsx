@@ -85,13 +85,13 @@ export function PageBanner({ icon: Icon, t, bg, fg }: { icon: LucideIcon; t: Rea
   );
 }
 
-export function PageText({ l, v, on, req, bad, err, type = "text", mode, ph }: {
-  l: string; v: string; on: (v: string) => void; req?: boolean; bad?: boolean; err?: string; type?: string; mode?: "text" | "decimal" | "none"; ph?: string;
+export function PageText({ l, v, on, req, bad, err, type = "text", mode, ph, maxLength }: {
+  l: string; v: string; on: (v: string) => void; req?: boolean; bad?: boolean; err?: string; type?: string; mode?: "text" | "decimal" | "none"; ph?: string; maxLength?: number;
 }) {
   return (
     <label style={{ display: "block" }}>
       <span style={labelS}>{l}{req ? <Req /> : null}</span>
-      <input type={type} inputMode={mode} value={v} onChange={(e) => on(e.target.value)} placeholder={ph}
+      <input maxLength={maxLength} type={type} inputMode={mode} value={v} onChange={(e) => on(e.target.value)} placeholder={ph}
         style={{ width: "100%", boxSizing: "border-box", height: 46, padding: "0 13px", borderRadius: 12, border: "none", background: "#FFFFFF", boxShadow: fieldSh(bad), fontFamily: "inherit", fontSize: 16, color: F.ink, outline: "none" }} />
       {err ? <span style={{ display: "block", marginTop: 5, fontSize: 11.5, color: F.neg }}>{err}</span> : null}
     </label>

@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { pvRemindLink } from "../src/api/lib/pv-remind.ts";
 try { register("tsx/esm", pathToFileURL("./")); } catch { /* native strip */ }
 
 const links = await import(
@@ -453,4 +454,14 @@ test("Phase 6 D6-H4: a phone opening a desktop url keeps its record, list or das
   assert.equal(to("/dashboard", ""), "/m");
   assert.equal(to("/finance/forecast", ""), "/m");
   assert.equal(to("/dashboard", "?tab=../x"), "/m");
+});
+
+test("BUG-2026-12-14-834: a voucher approval reminder opens that voucher, tapped or opened by link", () => {
+  const { toMobilePath, phoneTargetForDesktopPath } = links;
+  assert.equal(toMobilePath(pvRemindLink("pv-abc123")), "/m/finance/vouchers/pv-abc123");
+  assert.equal(phoneTargetForDesktopPath("/accounting", "?tab=payments&pv=pv-abc123"), "/m/finance/vouchers/pv-abc123");
+  assert.equal(toMobilePath("/accounting?tab=payments&pv=a%2F..%2Fb"), "/m/finance/vouchers/a%2F..%2Fb", "the id stays one segment");
+  for (const link of ["/accounting", "/accounting?tab=payments", "/accounting?tab=receipts&pv=x", "/accounting?tab=payments&pv=..", "//evil/accounting?tab=payments&pv=x"]) {
+    assert.equal(toMobilePath(link), null, link);
+  }
 });
