@@ -134,53 +134,56 @@ export function fmtShortDate(iso: string): string {
   return `${d.getDate()} ${mm}`;
 }
 
+export type FabCutGroupOrder<J extends { departmentCode: string }> = {
+  id: string;
+  companySOId?: string;
+  salesOrderId?: string;
+  companyCOId?: string;
+  consignmentOrderId?: string;
+  itemCategory?: string;
+  productCode?: string;
+  fabricCode?: string;
+  jobCards?: J[];
+};
+
+// A SOFA set's FAB_CUT is ONE merged JC on the anchor PO; the
+// siblings have zero FC JCs of their own. For an order with no FC card, walk
+// same-(SO|CO)/same-baseModel/same-fabric siblings and return the anchor's FC
+// cards ([] when it has its own or none is found). Consignment-Order POs use
+// companyCOId / consignmentOrderId (not companySOId / salesOrderId), so both
+// pairs are in the order key — without this, every sibling-of-anchor row in a
+// CO group rendered blank even though fabric was already cut.
+export function sharedFabCutCards<J extends { departmentCode: string }>(
+  order: FabCutGroupOrder<J>,
+  allOrders: FabCutGroupOrder<J>[],
+): J[] {
+  if ((order.jobCards ?? []).some((j) => j.departmentCode === "FAB_CUT")) return [];
+  const groupId = (o: FabCutGroupOrder<J>) =>
+    o.companySOId || o.salesOrderId || o.companyCOId || o.consignmentOrderId || "";
+  const myGroupId = groupId(order);
+  if (!myGroupId) return [];
+  const isSofa = order.itemCategory === "SOFA";
+  const myBase = (order.productCode || "").split("-")[0];
+  const myFabric = order.fabricCode || "";
+  for (const sib of allOrders) {
+    if (sib.id === order.id || groupId(sib) !== myGroupId) continue;
+    if (isSofa) {
+      if ((sib.fabricCode || "") !== myFabric) continue;
+      if ((sib.productCode || "").split("-")[0] !== myBase) continue;
+    }
+    const sibFc = (sib.jobCards ?? []).filter((j) => j.departmentCode === "FAB_CUT");
+    if (sibFc.length > 0) return sibFc;
+  }
+  return [];
+}
+
 export function cellFor(
   order: ProductionOrder,
   deptCode: string,
   allOrders?: ProductionOrder[],
 ): Cell {
   let cards = order.jobCards.filter((j) => j.departmentCode === deptCode);
-  // Option C — for FAB_CUT, the merged JC may live on the anchor PO of a
-  // SOFA cross-PO group; this PO is a sibling and has zero FC JCs of its
-  // own. Walk same-(SO|CO)/same-baseModel/same-fabric siblings and
-  // surface the anchor's FC so the Overview cell isn't blank.
-  // Consignment-Order POs use companyCOId / consignmentOrderId (not
-  // companySOId / salesOrderId), so include both pairs in the order key
-  // — without this, every sibling-of-anchor row in a CO group rendered
-  // blank even though fabric was already cut.
-  if (deptCode === "FAB_CUT" && cards.length === 0 && allOrders) {
-    const myGroupId =
-      order.companySOId ||
-      order.salesOrderId ||
-      order.companyCOId ||
-      order.consignmentOrderId ||
-      "";
-    if (myGroupId) {
-      const isSofa = order.itemCategory === "SOFA";
-      const myBase = (order.productCode || "").split("-")[0];
-      const myFabric = order.fabricCode || "";
-      for (const sib of allOrders) {
-        if (sib.id === order.id) continue;
-        const sibGroupId =
-          sib.companySOId ||
-          sib.salesOrderId ||
-          sib.companyCOId ||
-          sib.consignmentOrderId ||
-          "";
-        if (sibGroupId !== myGroupId) continue;
-        if (isSofa) {
-          if ((sib.fabricCode || "") !== myFabric) continue;
-          const sibBase = (sib.productCode || "").split("-")[0];
-          if (sibBase !== myBase) continue;
-        }
-        const sibFc = sib.jobCards.filter((j) => j.departmentCode === "FAB_CUT");
-        if (sibFc.length > 0) {
-          cards = sibFc;
-          break;
-        }
-      }
-    }
-  }
+  if (deptCode === "FAB_CUT" && cards.length === 0 && allOrders) cards = sharedFabCutCards(order, allOrders);
   if (cards.length === 0) {
     return {
       state: "empty",

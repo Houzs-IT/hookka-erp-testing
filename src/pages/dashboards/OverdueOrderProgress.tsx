@@ -19,6 +19,11 @@ export interface OrderLineProgress {
   deliveryStatus?: string;
   startDate?: string | null;
   jobCards?: { departmentCode: string; status: string; completedDate: string | null }[];
+  // A sofa set module borrows the set's Fab Cut card (sharedFabCutCards).
+  companySOId?: string;
+  salesOrderId?: string;
+  itemCategory?: string;
+  fabricCode?: string;
 }
 
 interface SalesOrderDetailResponse {
@@ -60,7 +65,7 @@ function DaysHere({ days }: { days: number | null }) {
   );
 }
 
-function LineRow({ line, today }: { line: OrderLineProgress; today: string }) {
+function LineRow({ line, today, soLines }: { line: OrderLineProgress; today: string; soLines: OrderLineProgress[] }) {
   const progressPercent = Math.max(0, Math.min(100, Math.round(line.progress || 0)));
   return (
     <li className="grid gap-x-4 gap-y-1.5 py-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1.4fr)_auto_minmax(0,1fr)] sm:items-center">
@@ -72,7 +77,7 @@ function LineRow({ line, today }: { line: OrderLineProgress; today: string }) {
       </div>
       <div className="flex min-w-0 items-center gap-2">
         <span className="w-28 shrink-0 truncate text-[#4B5563] sm:w-auto sm:max-w-[9rem]">{describeWhere(line)}</span>
-        <DaysHere days={daysAtDept(line, today)} />
+        <DaysHere days={daysAtDept(line, today, soLines)} />
         <div
           className="h-2 min-w-[3rem] flex-1 rounded-full bg-[#E2DDD8]"
           role="progressbar"
@@ -102,7 +107,7 @@ export function OverdueOrderProgress({ soId, soNo }: { soId: string; soNo: strin
     if (data?.success) {
       return lines.length === 0
         ? <p className="py-2 text-[#6B7280]">{allLines.length === 0 ? "No production orders yet for this sales order." : "Every production order here is dispatched or cancelled."}</p>
-        : <ul className="divide-y divide-[#EFEBE5]">{lines.map((line) => <LineRow key={line.id} line={line} today={todayYmdMY()} />)}</ul>;
+        : <ul className="divide-y divide-[#EFEBE5]">{lines.map((line) => <LineRow key={line.id} line={line} today={todayYmdMY()} soLines={allLines} />)}</ul>;
     }
     if (loading) return <p className="py-2 text-[#6B7280]">Loading progress…</p>;
     return <p className="py-2 text-[#9A3A2D]">Progress could not be loaded.{error ? ` ${error}` : ""}</p>;

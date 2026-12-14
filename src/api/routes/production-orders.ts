@@ -86,7 +86,8 @@ import {
   poListCacheVersion,
   bumpPoListCacheVersion,
 } from "../lib/po-list-cache";
-import { DEPT_ORDER, loadLeadTimeSettings } from "../lib/lead-times";
+import { loadLeadTimeSettings } from "../lib/lead-times";
+import { refreshCurrentDepartment } from "../lib/po-current-department";
 import {
   validateFabricCodes,
   unknownFabricCodeError,
@@ -2403,40 +2404,11 @@ app.post("/:id/scan-complete", async (c) => {
     await consumeRmForScannedJc(db, target.po.id, mergedJc);
   }
 
-  // PO progress rollup. currentDepartment is derived inline; status,
-  // progress, completedDate flow through recomputePoStatusAndProgress
-  // below so the same rules apply on every JC mutation site.
-  const poJcsRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(target.po.id)
-    .all<JobCardRow>();
-  const poJcs = poJcsRes.results ?? [];
-  // Frontier = earliest department in the chain (DEPT_ORDER) that still has a
-  // not-yet-done job card. A plain `find` of the first IN_PROGRESS/WAITING JC
-  // reads rows in arbitrary DB order (no ORDER BY) and could report a dept
-  // that doesn't reflect the order's true position in the chain — the same
-  // bug as the PATCH path above. Rank incomplete JCs by DEPT_ORDER index.
-  const scanDeptRank = (code: string | null | undefined): number => {
-    const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-    return idx >= 0 ? idx : DEPT_ORDER.length;
-  };
-  const scanFrontier = poJcs
-    .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-    .reduce<JobCardRow | null>((earliest, j) => {
-      if (!earliest) return j;
-      return scanDeptRank(j.departmentCode) < scanDeptRank(earliest.departmentCode)
-        ? j
-        : earliest;
-    }, null);
-  const newCurrentDept = scanFrontier?.departmentCode || "PACKING";
-
-  await db
-    .prepare(
-      `UPDATE production_orders SET currentDepartment = ?, updated_at = ?
-        WHERE id = ?`,
-    )
-    .bind(newCurrentDept, nowIso, target.po.id)
-    .run();
+  // PO progress rollup. currentDepartment is refreshed here (with a SOFA
+  // set's siblings, HK-0218); status, progress, completedDate flow through
+  // recomputePoStatusAndProgress below so the same rules apply on every JC
+  // mutation site.
+  await refreshCurrentDepartment(db, target.po.id, nowIso);
 
   let scanRecomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
   // RETRY the rollup. The JC is already persisted COMPLETED above, so if this
@@ -2772,30 +2744,7 @@ app.post("/:id/scan-complete-dept", async (c) => {
   }
 
   // ---- PO rollup + SO/CO cascade — run ONCE (mirror /scan-complete) ---------
-  const poJcsRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(poId)
-    .all<JobCardRow>();
-  const poJcs = poJcsRes.results ?? [];
-  const deptRank = (code: string | null | undefined): number => {
-    const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-    return idx >= 0 ? idx : DEPT_ORDER.length;
-  };
-  const frontier = poJcs
-    .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-    .reduce<JobCardRow | null>((earliest, j) => {
-      if (!earliest) return j;
-      return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-        ? j
-        : earliest;
-    }, null);
-  const newCurrentDept = frontier?.departmentCode || "PACKING";
-  await db
-    .prepare(
-      `UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id = ?`,
-    )
-    .bind(newCurrentDept, nowIso, poId)
-    .run();
+  await refreshCurrentDepartment(db, poId, nowIso);
 
   let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null = null;
   try {
@@ -3267,30 +3216,7 @@ app.post("/:id/scan-complete-shared", async (c) => {
   }
 
   // --- PO rollup + SO/CO cascade (mirror scan-complete-dept tail) ---
-  const poJcsRes = await db
-    .prepare("SELECT * FROM job_cards WHERE productionOrderId = ?")
-    .bind(poId)
-    .all<JobCardRow>();
-  const poJcs = poJcsRes.results ?? [];
-  const deptRank = (code: string | null | undefined): number => {
-    const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-    return idx >= 0 ? idx : DEPT_ORDER.length;
-  };
-  const frontier = poJcs
-    .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-    .reduce<JobCardRow | null>((earliest, j) => {
-      if (!earliest) return j;
-      return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-        ? j
-        : earliest;
-    }, null);
-  const newCurrentDept = frontier?.departmentCode || "PACKING";
-  await db
-    .prepare(
-      `UPDATE production_orders SET currentDepartment = ?, updated_at = ? WHERE id = ?`,
-    )
-    .bind(newCurrentDept, nowIso, poId)
-    .run();
+  await refreshCurrentDepartment(db, poId, nowIso);
 
   let recomputed: Awaited<ReturnType<typeof recomputePoStatusAndProgress>> | null =
     null;
