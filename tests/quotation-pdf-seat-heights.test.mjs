@@ -31,7 +31,7 @@ const allText = (doc) =>
   Array.from({ length: doc.getNumberOfPages() }, (_, i) => doc.internal.pages[i + 1].join("\n"))
     .join("\n").replace(/\\([()])/g, "$1");
 
-test("a priced height that is not in Maintenance Sizes still gets a column", () => {
+test("with no Maintenance Sizes list, a priced height outside the fallback still gets a column", () => {
   const p = sofa("5576-1S", [
     { height: '28"', priceSen: 80000, tier: "PRICE_2" },
     { height: "41", priceSen: 99100, tier: "PRICE_2" },

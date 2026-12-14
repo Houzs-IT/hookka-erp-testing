@@ -119,13 +119,19 @@ function sortHeights(list: string[]): string[] {
 }
 
 /**
- * The sofa seat-height columns for one PDF: the Maintenance Sizes list read
- * NOW, plus any height the customer is actually priced at that isn't in that
- * list (appended, sorted). A priced height missing from Maintenance used to be
- * dropped silently — a charged price the customer never saw (BUG-634).
+ * The sofa seat-height columns for one PDF: the Maintenance Sizes list read NOW.
+ *
+ * A price stored at a size that is no longer in that list is left out: SO and
+ * CO writes reject such a sizeLabel (sofa-size-validation.ts), so no screen can
+ * order it.
+ * With no list, nothing is enforced, so priced heights outside the fallback
+ * set are appended (BUG-634).
  */
 export function seatHeightColumns(products: QuotationProductRow[]): string[] {
-  const configured = sofaSeatHeights(getVariantsConfigSync());
+  const cfg = getVariantsConfigSync();
+  const configured = sofaSeatHeights(cfg);
+  const listed = Array.isArray(cfg?.sofaSizes) && cfg.sofaSizes.some((s) => normHeight(s) !== "");
+  if (listed) return configured;
   const known = new Set(configured);
   const extra = new Set<string>();
   for (const p of products) {
