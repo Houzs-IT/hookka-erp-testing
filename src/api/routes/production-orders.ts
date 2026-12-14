@@ -3403,7 +3403,8 @@ app.get("/board", async (c) => {
         .prepare(
           `SELECT id, poNo, status, productCode, productName, customerName,
                   companySOId, salesOrderId, consignmentOrderId, quantity,
-                  targetEndDate, currentDepartment, created_at
+                  targetEndDate, currentDepartment, customerPOId, customerReference,
+                  fabricCode, sizeLabel, created_at
              FROM production_orders
             WHERE orgId = ?
               AND status NOT IN ('COMPLETED','CANCELLED')
@@ -3423,14 +3424,20 @@ app.get("/board", async (c) => {
           quantity: number | null;
           targetEndDate: string | null;
           currentDepartment: string | null;
+          customerPOId: string | null;
+          customerReference: string | null;
+          fabricCode: string | null;
+          sizeLabel: string | null;
         }>();
       const rows = (res.results ?? []).map((r) => ({
         ...r,
         salesOrderId: r.salesOrderId ?? "",
         consignmentOrderId: r.consignmentOrderId ?? "",
         customerSO: "",
+        customerPOId: r.customerPOId ?? "",
+        customerReference: r.customerReference ?? "",
       }));
-      // Fill customerSO exactly like the list payload does.
+      // Fill customerSO / customer PO / reference exactly like the list payload does.
       await attachCustomerSO(db, rows);
       const items = rows.map((r) => ({
         id: r.id,
@@ -3444,10 +3451,17 @@ app.get("/board", async (c) => {
         quantity: r.quantity ?? 0,
         targetEndDate: r.targetEndDate ?? "",
         currentDepartment: r.currentDepartment ?? "",
+        // Phone search only (desktop matches the same four).
+        customerPOId: r.customerPOId ?? "",
+        customerReference: r.customerReference ?? "",
+        fabricCode: r.fabricCode ?? "",
+        sizeLabel: r.sizeLabel ?? "",
       }));
       return { items };
     },
-    "",
+    // Cache key names the row shape: snapshot freshness only watches data, so a
+    // new field would not reach a stored blob until some order was edited.
+    "v2",
     c,
     { staleWhileRevalidate: true },
   );

@@ -25,6 +25,7 @@ import { ListCardShell } from "../components/ListCardShell";
 import { M, M_ACCENT, titleCaseStatus } from "../theme";
 import { resolveStatus, STATUS_MAPS, str, num, dateOnly } from "../config/helpers";
 import { useDebounced } from "../lib/use-debounced";
+import { matchesProductionSearch } from "../lib/production-search";
 import { CHIP_ROW, CHIP_ROW_CLASS, CHIP_COUNT, chip as chipStyle } from "../lib/control-styles";
 import { CARD_LABEL } from "../lib/list-card-styles";
 import {
@@ -50,6 +51,10 @@ export type PO = {
   quantity?: number;
   targetEndDate?: string;
   currentDepartment?: string;
+  customerPOId?: string;
+  customerReference?: string;
+  fabricCode?: string;
+  sizeLabel?: string;
 };
 type Resp = { success?: boolean; data?: PO[] };
 type OverdueResp = {
@@ -75,22 +80,6 @@ function stageIndexOf(po: PO): number {
 function isLive(po: PO): boolean {
   const s = str(po, "status");
   return s !== "COMPLETED" && s !== "CANCELLED";
-}
-
-function matches(po: PO, q: string): boolean {
-  if (!q) return true;
-  return [
-    str(po, "poNo"),
-    str(po, "companySOId"),
-    str(po, "customerSO"),
-    str(po, "productCode"),
-    str(po, "productName"),
-    str(po, "customerName"),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase()
-    .includes(q);
 }
 
 export function ProductionScreen() {
@@ -121,7 +110,7 @@ export function ProductionScreen() {
   const q = dquery.trim().toLowerCase();
   const liveAll = useMemo(() => all.filter(isLive), [all]);
   // Live + searched (ignores the dept chip / overdue / status filters).
-  const live = useMemo(() => liveAll.filter((po) => matches(po, q)), [liveAll, q]);
+  const live = useMemo(() => liveAll.filter((po) => matchesProductionSearch(po, q)), [liveAll, q]);
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: live.length };
     for (const po of live) {
