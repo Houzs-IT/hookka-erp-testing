@@ -6,17 +6,13 @@
 // ---------------------------------------------------------------------------
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 
-/** Once invoiced the price is on a customer document; change it there. */
-const PRICE_FROZEN_STATUSES = new Set(["INVOICED", "CLOSED", "CANCELLED"]);
+// HK-0221: INVOICED stays open; production revenue reads SO line prices.
+const PRICE_FROZEN_STATUSES = new Set(["CLOSED", "CANCELLED"]);
 
-export function soPriceEditBlock(status: string, hasInvoice: boolean): string | null {
-  if (PRICE_FROZEN_STATUSES.has(status)) {
-    return `This order is ${status} — prices can no longer be changed.`;
-  }
-  if (hasInvoice) {
-    return "An invoice already exists for this order — change the price on the invoice instead.";
-  }
-  return null;
+export function soPriceEditBlock(status: string): string | null {
+  return PRICE_FROZEN_STATUSES.has(status)
+    ? `This order is ${status} — prices can no longer be changed.`
+    : null;
 }
 
 export interface StoredPriceItem {

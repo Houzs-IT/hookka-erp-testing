@@ -3105,6 +3105,7 @@ app.get("/:id", async (c) => {
   // runs; cheap (single index lookup on production_orders).
   const lockReason = await checkSalesOrderLocked(c.var.DB, id);
   const datesLockReason = await soDatesLockReason(c.var.DB, id, so.status);
+  const pricesLockReason = soPriceEditBlock(so.status) ?? "";
 
   // ---- Document-chain linkage (real records, not fabricated) -------------
   // The Document Relationship diagram needs the ACTUAL downstream documents
@@ -3287,6 +3288,7 @@ app.get("/:id", async (c) => {
     data: rowToSO(so, itemsRes.results ?? []),
     lockReason,
     datesLockReason,
+    pricesLockReason,
     linkedPOs: (posRes.results ?? []).map((p) => ({
       // HK-0125 additions (read-only): grouping fields for `cellFor`'s SOFA
       // Fabric Cut sibling lookup, the scheduled production target, and the
@@ -6150,7 +6152,7 @@ app.patch("/:id/fabric", async (c) => {
 // PATCH /api/sales-orders/:id/prices — HK-0156. Change line base prices only,
 // after the full Edit page has locked (production started or past
 // IN_PRODUCTION). No item / qty / spec change, so production is untouched.
-// Open until the order is invoiced (see lib/so-price-edit.ts).
+// HK-0221: also open after invoicing; an issued invoice is never re-priced here.
 //
 // Body: { items: [{ id, basePriceSen }], reason?: string }
 // ---------------------------------------------------------------------------
@@ -6170,17 +6172,7 @@ app.patch("/:id/prices", async (c) => {
     if (!so) {
       return c.json({ success: false, error: "Sales order not found" }, 404);
     }
-    const invoice = await c.var.DB
-      .prepare(
-        `SELECT id FROM invoices
-          WHERE (salesOrderId = ? OR companySOId = ?
-                 OR deliveryOrderId IN (SELECT id FROM delivery_orders WHERE salesOrderId = ?))
-            AND status <> 'CANCELLED'
-          LIMIT 1`,
-      )
-      .bind(so.id, so.companySOId ?? "", so.id)
-      .first<{ id: string }>();
-    const blocked = soPriceEditBlock(so.status, !!invoice);
+    const blocked = soPriceEditBlock(so.status);
     if (blocked) return c.json({ success: false, error: blocked }, 409);
 
     const itemsRes = await c.var.DB

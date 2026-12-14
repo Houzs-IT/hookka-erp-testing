@@ -601,6 +601,7 @@ export default function SalesOrderDetailPage() {
     data?: SalesOrder;
     lockReason?: string | null;
     datesLockReason?: string;
+    pricesLockReason?: string;
     linkedPOs?: LinkedPO[];
     statusHistory?: StatusChange[];
     priceOverrides?: PriceOverrideRecord[];
@@ -828,15 +829,14 @@ export default function SalesOrderDetailPage() {
   // does not apply; the PUT still refuses once production has started.
   const [poModalOpen, setPoModalOpen] = useState(false);
 
-  // Price-only edit (HK-0156) — must match soPriceEditBlock in lib/so-price-edit.ts.
+  // Price-only edit (HK-0156): the server decides (soPriceEditBlock, HK-0221).
   const [pricesModalOpen, setPricesModalOpen] = useState(false);
   // Fabric swap (HK-0211) — must match PATCH /:id/fabric; the server checks the rest.
   const [fabricModalOpen, setFabricModalOpen] = useState(false);
-  const hasLiveInvoice = (orderResp?.success ? orderResp.linkedInvoices ?? [] : []).some(
-    (i) => (i.status || "").toUpperCase() !== "CANCELLED",
-  );
-  const canEditPrices =
-    !!order && !hasLiveInvoice && !["INVOICED", "CLOSED", "CANCELLED"].includes(order.status);
+  const liveInvoiceNos = (orderResp?.success ? orderResp.linkedInvoices ?? [] : [])
+    .filter((i) => (i.status || "").toUpperCase() !== "CANCELLED")
+    .map((i) => i.invoiceNo);
+  const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
 
   const customerLockReason = shippedDo
     ? `Customer locked: DO ${shippedDo.doNo} already ${shippedDo.status}.`
@@ -1764,6 +1764,7 @@ export default function SalesOrderDetailPage() {
           open={pricesModalOpen}
           endpoint={`/api/sales-orders/${order.id}/prices`}
           lines={order.items}
+          issuedInvoiceNos={liveInvoiceNos}
           onClose={() => setPricesModalOpen(false)}
           onSaved={(changed) => {
             setPricesModalOpen(false);
