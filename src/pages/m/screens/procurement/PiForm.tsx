@@ -21,7 +21,7 @@ import { Sheet } from "../../components";
 import { M } from "../../theme";
 import { money } from "../../config/helpers";
 import {
-  grnDeepLinkLines, grnImportCandidates, importLines, importRows, isForeign, lineFromBinding, lineUid, materialPickerRows, mergeImport, n, piCreateBody,
+  grnDeepLinkLines, grnImportCandidates, importLines, importRows, isForeign, lineFromBinding, lineUid, materialPickerRows, mergeImport, n, piCreateBody, piCreateTotals,
   piCreateError, piEditBody, piEditError, piEditLines, piEditNeedsConfirm, piEditTotals, piLineSen, piMismatchError, poDeepLinkLines,
   poImportCandidates, rows, s, statusOf, supplierLabel, todayIso,
   type PiEditLine, type PiLine, type RawRow,
@@ -79,6 +79,8 @@ export function PiForm({
   const [supplierDoNo, setSupplierDoNo] = useState("");
   const [remarks, setRemarks] = useState("");
   const [lines, setLines] = useState<PiLine[]>([]);
+  const [invoiceDiscountSen, setInvoiceDiscountSen] = useState(0);
+  const [sstOverrideSen, setSstOverrideSen] = useState(0);
   const [sourceGrnId, setSourceGrnId] = useState<string | null>(null);
   const [sourcePoId, setSourcePoId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +100,8 @@ export function PiForm({
       setInvoiceDate(todayIso());
       setSupplierInvoiceNo("");
       setSupplierDoNo("");
+      setInvoiceDiscountSen(0);
+      setSstOverrideSen(0);
       if (source?.kind === "po") {
         const po = source.doc;
         setSupplierId(s(po, "supplierId"));
@@ -175,6 +179,8 @@ export function PiForm({
       purchaseOrderId: sourcePoId,
       grnId: sourceGrnId,
       lines,
+      invoiceDiscountSen,
+      sstOverrideSen,
     });
     const r = await idem.withKey((key) => send("/api/purchase-invoices", "POST", body, { "Idempotency-Key": key }));
     setBusy(false);
@@ -189,6 +195,7 @@ export function PiForm({
   };
 
   const total = lines.reduce((a, l) => a + piLineSen(l), 0);
+  const totals = piCreateTotals(lines, invoiceDiscountSen, sstOverrideSen);
   const orgOptions = orgs.length ? orgs : [{ code: "HOOKKA", name: "HOOKKA" }];
   const canAdd = !sourceGrnId;
   const canImportGrn = hasPermission("grn", "read") && !sourceGrnId;
@@ -283,6 +290,10 @@ export function PiForm({
                     <span style={{ flex: "none", fontSize: 12, color: M.ink }}>Unit price (RM)</span>
                     <RateBox sen={l.unitPriceSen} onChange={(sen) => setLines((p) => p.map((x, j) => (j === i ? { ...x, unitPriceSen: sen } : x)))} ariaLabel="Unit price (RM)" />
                   </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+                    <span style={{ flex: "none", fontSize: 12, color: M.ink }}>SST (RM)</span>
+                    <MoneyBox sen={l.taxSen ?? 0} onChange={(sen) => setLines((p) => p.map((x, j) => (j === i ? { ...x, taxSen: Math.max(0, sen) } : x)))} ariaLabel="SST (RM)" />
+                  </div>
                 </FormLineCard>
               );
             })}
@@ -293,6 +304,26 @@ export function PiForm({
             </div>
           ) : null}
         </div>
+
+        <FormLineCard>
+          <div style={{ display: "grid", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <span style={{ fontSize: 12, color: M.ink }}>Invoice discount (RM)</span>
+              <MoneyBox sen={invoiceDiscountSen} onChange={(sen) => setInvoiceDiscountSen(Math.max(0, sen))} ariaLabel="Invoice discount (RM)" />
+            </div>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <span style={{ fontSize: 12, color: M.ink }}>SST override (RM)</span>
+              <MoneyBox sen={sstOverrideSen} onChange={(sen) => setSstOverrideSen(Math.max(0, sen))} ariaLabel="SST override (RM)" />
+            </div>
+            <div style={{ fontSize: 11.5, color: M.ink }}>Leave the override at 0 to use the SST on each line.</div>
+            {[["Gross", money(totals.grossSen)], ["Discount", `(${money(totals.discountSen)})`], ["SST", money(totals.taxSen)], ["Total", money(totals.totalSen)]].map(([k, v]) => (
+              <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: k === "Total" ? 15 : 12.5, fontWeight: k === "Total" ? 800 : 500, color: M.raisin, fontVariantNumeric: "tabular-nums" }}>
+                <span>{k}</span>
+                <span>{v}</span>
+              </div>
+            ))}
+          </div>
+        </FormLineCard>
       </FullScreenForm>
 
       <ImportSheet
