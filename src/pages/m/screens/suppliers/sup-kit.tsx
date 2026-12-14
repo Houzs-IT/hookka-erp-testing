@@ -59,7 +59,7 @@ export function TopBar({ title, menu, onBack, backLabel = "Back", right, numeric
   const showMenu = !!menu && drawer !== null;
   const btn: CSSProperties = { width: 44, height: 44, marginLeft: -10, background: "none", border: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", flex: "none", cursor: "pointer", color: C.ink };
   return (
-    <header style={{ display: "flex", alignItems: "center", gap: 6, height: 56, padding: "0 14px 0 12px", boxSizing: "border-box" }}>
+    <header className="m-safe-area-header" style={{ display: "flex", alignItems: "center", gap: 6, height: 56, paddingInline: "12px 14px" }}>
       {showMenu ? (
         <button type="button" onClick={drawer!.open} aria-label="Open menu" style={btn}><Menu size={22} strokeWidth={1.9} /></button>
       ) : onBack ? (

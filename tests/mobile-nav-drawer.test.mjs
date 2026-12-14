@@ -21,6 +21,21 @@ const layout = read("MobileLayout.tsx");
 const more = read("screens/More.tsx");
 const home = read("screens/Home.tsx");
 
+test("custom Finance, Supplier and Outsource headers reserve the device inset above the row", () => {
+  const css = read("theme-vars.css");
+  assert.match(css, /\.m-safe-area-header\s*\{[^}]*box-sizing: content-box;[^}]*padding-top: var\(--m-safe-top, env\(safe-area-inset-top, 0px\)\);/);
+  for (const [file, height] of [
+    ["finance/fin-kit.tsx", 52],
+    ["suppliers/sup-kit.tsx", 56],
+    ["outsource/os-kit.tsx", 56],
+  ]) {
+    const tag = read(`screens/${file}`).match(/<header className="m-safe-area-header"[^>]*>/)?.[0];
+    assert.ok(tag, file);
+    assert.ok(tag.includes(`height: ${height}`), file);
+    assert.doesNotMatch(tag, /padding(?:Top)?:|boxSizing:/, file);
+  }
+});
+
 test("bottom nav is exactly 5 flat tabs: Home | Sales | Products | Delivery | Procurement", () => {
   assert.deepEqual(TABS.map((t) => t.label), ["Home", "Sales", "Products", "Delivery", "Procurement"]);
   assert.deepEqual(TABS.map((t) => t.path), ["/m", "/m/sales", "/m/products", "/m/delivery", "/m/procurement"]);

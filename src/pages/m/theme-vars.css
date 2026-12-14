@@ -11,6 +11,12 @@
  * raisin-dark surfaces.
  * ========================================================================= */
 
+.m-safe-area-header {
+  /* Keep the specified row height below the status bar. */
+  box-sizing: content-box;
+  padding-top: var(--m-safe-top, env(safe-area-inset-top, 0px));
+}
+
 /* Body bg matches theme so pull-to-refresh / overscroll show the right tint. */
 body[data-theme] {
   background-color: var(--m-paper);
