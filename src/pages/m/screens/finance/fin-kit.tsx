@@ -304,14 +304,14 @@ export function FinStack({ parts, h = 10, mt = 10 }: { parts: StackPart[]; h?: n
 
 export type HeroTile = { k: string; v: string; s?: string; dot?: string; vc?: string };
 /** The hero: gold rail, uppercase key + tag, big value, line, optional stack + tiles. */
-export function FinHero({ k, tag, v, vc, s, stack, tiles, cols = 2 }: { k: string; tag?: string; v: string; vc?: string; s?: ReactNode; stack?: StackPart[]; tiles?: HeroTile[]; cols?: number }) {
+export function FinHero({ k, tag, tagTone, v, vc, s, stack, tiles, cols = 2 }: { k: string; tag?: string; tagTone?: [string, string]; v: string; vc?: string; s?: ReactNode; stack?: StackPart[]; tiles?: HeroTile[]; cols?: number }) {
   const tfs = cols >= 3 ? 11.5 : 13.5;
   return (
     <section style={{ position: "relative", overflow: "hidden", borderRadius: 22, padding: 16, ...GLASS, color: F.ink, boxShadow: CARD_SH }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: ".8px", color: F.gold, textTransform: "uppercase" }}>{k}</span>
         <span style={{ flex: 1 }} />
-        {tag ? <span style={{ height: 20, display: "inline-flex", alignItems: "center", padding: "0 8px", borderRadius: 999, background: F.cream, color: F.gold, fontSize: 10.5, fontWeight: 700 }}>{tag}</span> : null}
+        {tag ? <span style={{ height: 20, display: "inline-flex", alignItems: "center", padding: "0 8px", borderRadius: 999, background: tagTone?.[1] ?? F.cream, color: tagTone?.[0] ?? F.gold, fontSize: 10.5, fontWeight: 700 }}>{tag}</span> : null}
       </div>
       <div style={{ marginTop: 6, fontSize: 24, fontWeight: 800, letterSpacing: "-.4px", lineHeight: 1.15, color: vc ?? F.ink, ...NUM }}>{v}</div>
       {s ? <div style={{ marginTop: 4, fontSize: 12.5, color: F.body }}>{s}</div> : null}

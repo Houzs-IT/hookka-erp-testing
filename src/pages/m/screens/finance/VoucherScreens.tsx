@@ -328,6 +328,7 @@ export function VoucherDetailScreen({ id }: { id: string }) {
   const canUpdate = hasPermission("accounting", "update");
   const kv = (l: string, v: string, i: number): Row => ({ key: l, l, w: 500, lc: F.muted, fs: 12.5, v: v || "—", vfs: 12.5, vw: 600, bt: i ? undefined : "none" });
   const details: Row[] = [
+    ["Reference", s(r.reference)],
     ["Description", s(r.description)],
     ["Voucher date", s(r.date).slice(0, 10)],
     ["Bill number", pvBillNo(r)],
@@ -376,7 +377,7 @@ export function VoucherDetailScreen({ id }: { id: string }) {
       actions={!primaryAct && menu.length ? [{ icon: Ellipsis, aria: "More actions", onTap: () => setMoreOpen(true) }] : undefined}
       dock={!!primaryAct}
     >
-      <FinHero k={`${kindLabel(r)} voucher`} tag={PV_CHIP_LABEL[chip]} v={rm(n(r.totalSen))} s={`${payeeOf(r)} · ${numberOf(r)}`} />
+      <FinHero k={`${kindLabel(r)} voucher`} tag={PV_CHIP_LABEL[chip]} tagTone={PVST[chip]} v={rm(n(r.totalSen))} s={`${payeeOf(r)} · ${numberOf(r)}`} />
       {reject && chip === "DRAFT" ? <FinBanner tone="bad" icon={Undo2} t="Rejected to draft:" s={reject} /> : null}
       {kind !== "EXPENSE" ? <FinBanner tone="info" icon={Monitor} t="Edit on desktop." s={`Changes to ${kindLabel(r).toLowerCase()} vouchers are made on desktop. You can still prepare, check and approve here.`} /> : null}
       {chip === "APPROVED" && accrued(r) && !(r.settledAt ?? r.settled_at) ? <FinBanner tone="warn" icon={Clock} t="Accrued, not settled." s="Settle it once it's paid from a bank or cash account." /> : null}

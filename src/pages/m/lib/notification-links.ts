@@ -105,6 +105,11 @@ export function toMobilePath(link: unknown): string | null {
     return MOBILE_SEGMENTS.has(segment) ? path : null;
   }
 
+  // A voucher approval reminder (pv-remind.ts) is `/accounting?tab=payments&pv=<id>`: open that voucher. The voucher
+  // screen keeps its own `accounting:read` check. Other /accounting links have no phone rule and stay unmapped.
+  const pv = path === "/accounting" && query.get("tab") === "payments" ? query.get("pv") : null;
+  if (pv && pv !== "." && pv !== "..") return `/m/finance/vouchers/${encodeURIComponent(pv)}`;
+
   // HK-0155: a one-order notice carries ?po=<production order id>; open that
   // order's stage screen, not the whole list.
   const po = underPrefix(path, "/production") ? query.get("po") : null;
