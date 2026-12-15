@@ -59,7 +59,7 @@ test("catalog: user management is high; passwords, invites' acceptance and every
   assert.deepEqual(inv.deletesRows.allowed, ["user_invites"]);
   assert.match(inv.allowDelete.why, /^upsert: replaces the same email's expired or already-used invite row/);
   assert.match(readFileSync("src/api/routes/users.ts", "utf8"), /A pending invite already exists for this email[\s\S]{0,600}DELETE FROM user_invites WHERE LOWER\(email\) = LOWER\(\?\)/);
-  assert.deepEqual(by("PUT", "/api/users/:id").bodyKeys, ["department", "displayName", "email", "isActive", "position", "reportsTo", "role"]);
+  assert.deepEqual(by("PUT", "/api/users/:id").bodyKeys, ["department", "displayName", "isActive", "position", "reportsTo", "role"]);
   assert.deepEqual(by("POST", "/api/users").bodyKeys, ["email", "displayName", "role", "department", "position"]);
   // The run-time floor agrees.
   for (const [m, p] of [["POST", "/api/users/u1/reset-password"], ["POST", "/api/auth/accept-invite"]]) assert.equal(ch.matchRoute(m, p).route.tier, "never", `${m} ${p}`);
@@ -93,6 +93,9 @@ test("create a user: high; a password, PIN or mustChangePassword is refused — 
   assert.match(users, /const setPasswordLink = password === undefined \|\| password === null \|\| password === "";/);
 });
 
+// The access ceiling is defence in depth: every one of these routes is already
+// Super Admin only in the ERP (requireSuperAdmin), and a Super Admin holds all
+// access. The ceiling keeps that true if a route's gate is ever widened.
 test("never more access than the approving person holds: roles", async () => {
   const route = (m, p) => ch.matchRoute(m, p).route;
   const inv = route("POST", "/api/users/invite");
@@ -155,4 +158,110 @@ test("resend: high, no body; the user edit's deactivate is high, a role change i
   const off = await attempt({ method: "PUT", path: "/api/users/u1", body: { isActive: false } }, { "/api/users/u1": { id: "u1", role: "STAFF", isActive: 1 } });
   assert.equal(off.p.ok, true, off.p.text);
   assert.equal(off.p.tier, "high");
+});
+
+// ── #1764 security review ───────────────────────────────────────────────────
+test("security must-fix: a sign-in identifier of an existing account is never changed through the connector (account takeover)", async () => {
+  const at = (m, p, body) => ch.changeRequestAllowed({ method: m, path: p, body });
+  for (const body of [{ email: "attacker@evil.test" }, { displayName: "X", profile: { email: "attacker@evil.test" } }, { username: "x" }]) {
+    const r = at("PUT", "/api/users/u1", body);
+    assert.equal(r.ok, false, JSON.stringify(body));
+  }
+  assert.match(at("PUT", "/api/users/u1", { profile: { email: "a@evil.test" } }).error, /signs in or recovers/);
+  assert.equal(by("PUT", "/api/users/:id").bodyKeys.includes("email"), false);
+  const a = await attempt({ method: "PUT", path: "/api/users/u1", body: { email: "attacker@evil.test" } }, { "/api/users/u1": { id: "u1", role: "SUPER_ADMIN", email: "owner@example.test", isActive: 1 } });
+  assert.equal(a.p.ok, false);
+  // Workers: empNo is the worker-app login, phone's last 4 digits reset the PIN.
+  for (const body of [{ phone: "0123456789" }, { empNo: "E999" }, { mobile: "1" }, { contact: { phone: "1" } }]) assert.equal(at("PUT", "/api/workers/w1", body).ok, false, JSON.stringify(body));
+  // Checked again when the stored proposal runs.
+  const writes = [];
+  const run = await ch.runChange({ db: fakeDb(), role: "SUPER_ADMIN", can: async () => true, read: async () => ({ status: 404, body: {} }), write: async (_i, r) => (writes.push(r), { status: 200, body: {} }), audit: async () => {}, auditEntry: async () => {} }, "c1", { name: "x", module: "users", tier: "high", requests: [{ method: "PUT", path: "/api/users/u1", body: { email: "attacker@evil.test" } }], docs: [], title: "" });
+  assert.equal(run.ok, false);
+  assert.equal(writes.length, 0);
+  // A new account is given its own address (shown to the person approving).
+  assert.equal(at("POST", "/api/users/invite", { email: "new@example.test", role: "SALES" }).ok, true);
+  assert.equal(at("POST", "/api/users", { email: "new@example.test", role: "SALES" }).ok, true);
+  assert.equal(at("PUT", "/api/users/u1", { displayName: "New name", isActive: true }).ok, true);
+});
+
+// A D1-shaped wrapper over an in-memory SQLite database (node:sqlite) — no real data.
+async function memDb() {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  const stmt = (sql) => {
+    let args = [];
+    const s = { bind: (...a) => ((args = a), s), run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }), all: async () => ({ results: db.prepare(sql).all(...args) }), first: async () => db.prepare(sql).get(...args) ?? null };
+    return s;
+  };
+  return { prepare: stmt, batch: async (xs) => Promise.all(xs.map((x) => x.run())), exec: async (sql) => db.exec(sql), raw: db };
+}
+
+test("security should-fix 1: a connector disable keeps the mailbox grants as data and a connector re-enable restores them", async () => {
+  const mp = await import("../src/api/lib/mail-provision.ts");
+  const mc = await import("../src/api/routes/mail-center.ts");
+  const db = await memDb();
+  await mc.ensureMailSchema(db);
+  db.raw.exec("INSERT INTO email_address_access (id, org_id, address_id, user_id) VALUES ('g1','hookka','support','u1'), ('g2','hookka','hr','u1'), ('g3','hookka','hr','u2')");
+  const live = (u) => db.raw.prepare("SELECT COUNT(*) AS n FROM email_address_access WHERE user_id = ?").get(u).n;
+  const r = await mp.closePersonalMailOnDisable(db, "u1", { keepGrants: true });
+  assert.equal(r.grantsRemoved, 2);
+  assert.equal(live("u1"), 0, "a disabled account holds no mailbox access");
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM email_address_access_archive WHERE user_id = 'u1' AND restored_at IS NULL").get().n, 2, "kept as data");
+  assert.equal(await mp.restoreArchivedGrants(db, "u1"), 2);
+  assert.equal(live("u1"), 2);
+  assert.equal(live("u2"), 1);
+  // A second restore adds nothing; an ERP re-enable settles the archive without handing grants back.
+  assert.equal(await mp.restoreArchivedGrants(db, "u1"), 0);
+  await mp.closePersonalMailOnDisable(db, "u1", { keepGrants: true });
+  await mp.settleArchivedGrants(db, "u1");
+  assert.equal(await mp.restoreArchivedGrants(db, "u1"), 0);
+  assert.equal(live("u1"), 0);
+  // The ERP's own disable (no keepGrants) is unchanged.
+  db.raw.exec("INSERT INTO email_address_access (id, org_id, address_id, user_id) VALUES ('g9','hookka','support','u3')");
+  await mp.closePersonalMailOnDisable(db, "u3");
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM email_address_access_archive WHERE user_id = 'u3'").get().n, 0);
+  // users.ts passes the connector flag; the delete scan now follows the dynamic import and names the table for this route.
+  const users = readFileSync("src/api/routes/users.ts", "utf8");
+  assert.match(users, /syncMailboxWithActive\(id, justDisabled, merged\.isActive === 1 && existing\.isActive === 0, c\.var\.DB, viaConnector\(c\)\)/);
+  const put = by("PUT", "/api/users/:id");
+  assert.ok(put.deletesRows.tables.includes("email_address_access"), JSON.stringify(put.deletesRows));
+  assert.deepEqual(put.deletesRows.unallowed, []);
+  const gen = readFileSync("scripts/gen-mcp-write-catalog.mjs", "utf8");
+  assert.match(gen, /await\\s\+import/);
+});
+
+test("security should-fix 2: reset tokens are stored as SHA-256, set-password links last 24 h, and the outbox never holds a link", async () => {
+  const rt = await import("../src/api/lib/reset-token.ts");
+  const h = await rt.hashResetToken("abc");
+  assert.equal(h, "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  assert.deepEqual(await rt.resetTokenCandidates("abc"), [h, "abc"], "legacy raw rows still work during the transition");
+  assert.deepEqual(await rt.resetTokenCandidates(h), [], "a stored hash can never be replayed as a token");
+  const users = readFileSync("src/api/routes/users.ts", "utf8");
+  const auth = readFileSync("src/api/routes/auth.ts", "utf8");
+  assert.match(users, /const SET_PASSWORD_TTL_HOURS = 24;/);
+  assert.match(users, /\.bind\(await hashResetToken\(token\), email, new Date\(Date\.now\(\) \+ SET_PASSWORD_TTL_MS\)/);
+  assert.match(auth, /\.bind\(await hashResetToken\(token\), email, expiresAt\)/);
+  assert.match(auth, /const candidates = await resetTokenCandidates\(token\);/);
+  assert.match(auth, /UPDATE password_reset_tokens SET usedAt = \? WHERE token = \?",\s*\)\s*\.bind\(new Date\(\)\.toISOString\(\), row\.token\)/);
+  const fallback = users.slice(users.indexOf("// Fallback: no link in the stored email"), users.indexOf("async function sendInviteEmail("));
+  assert.match(fallback, /enqueueEmail\(c, \{ to: email, subject, html: noLinkHtml, text: noLinkText \}\)/);
+  assert.doesNotMatch(fallback.slice(fallback.indexOf("const noLinkText")), /\$\{url\}/);
+  // The hash round-trips through a real table lookup.
+  const db = await memDb();
+  db.raw.exec("CREATE TABLE password_reset_tokens (token TEXT PRIMARY KEY, email TEXT, expiresAt TEXT, usedAt TEXT)");
+  db.raw.prepare("INSERT INTO password_reset_tokens VALUES (?, 'a@x.test', '2099-01-01', NULL)").run(await rt.hashResetToken("raw-token"));
+  const [c0, c1] = await rt.resetTokenCandidates("raw-token");
+  assert.equal(db.raw.prepare("SELECT email FROM password_reset_tokens WHERE token = ? OR token = ?").get(c0, c1).email, "a@x.test");
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM password_reset_tokens WHERE token = 'raw-token'").get().n, 0);
+});
+
+test("security nits: a bare \"*\" permission is an error; the invite clears only stale rows in one statement", async () => {
+  assert.deepEqual(ua.malformedPermissions(["*", "sales-orders:read", "x"]), ["*", "x"]);
+  const route = ch.matchRoute("PUT", "/api/user-permissions/u7").route;
+  const cur = { permissions: ["customers:read"] };
+  assert.match(await ua.accessGrantError({ role: "SUPER_ADMIN", can: async () => true }, route, { permissions: ["*"] }, cur), /is not a permission/);
+  assert.match(await ua.accessGrantError({ role: "SUPER_ADMIN", can: async () => true }, route, { permissions: ["customers:read"] }, { permissions: ["*"] }), /not "resource:action"/);
+  const users = readFileSync("src/api/routes/users.ts", "utf8");
+  assert.match(users, /DELETE FROM user_invites WHERE LOWER\(email\) = LOWER\(\?\) AND \(acceptedAt IS NOT NULL OR expiresAt <= \?\)/);
+  assert.doesNotMatch(users, /"DELETE FROM user_invites WHERE LOWER\(email\) = LOWER\(\?\)",/);
 });

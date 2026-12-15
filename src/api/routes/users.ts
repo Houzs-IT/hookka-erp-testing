@@ -23,7 +23,8 @@ import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
-import { emitAudit } from "../lib/audit";
+import { emitAudit, viaConnector } from "../lib/audit";
+import { hashResetToken } from "../lib/reset-token";
 import {
   provisionPersonalMailbox,
   preProvisionInviteMailbox,
@@ -536,7 +537,9 @@ app.put("/:id", async (c) => {
     }
     // Mail Center (Houzs parity row 25): disabling closes their mailbox and
     // removes their grants; re-enabling reopens their own mailbox only.
-    await syncMailboxWithActive(id, justDisabled, merged.isActive === 1 && existing.isActive === 0, c.var.DB);
+    // Through the AI connector the grants are kept as data and come back on a
+    // connector re-enable (#1764 review: deactivate yes, delete never).
+    await syncMailboxWithActive(id, justDisabled, merged.isActive === 1 && existing.isActive === 0, c.var.DB, viaConnector(c));
 
     const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
       .bind(id)
@@ -587,15 +590,18 @@ async function syncMailboxWithActive(
   disabled: boolean,
   reenabled: boolean,
   db: D1Database,
+  keepGrants = false,
 ): Promise<void> {
   if (!disabled && !reenabled) return;
   try {
-    const { closePersonalMailOnDisable, reopenPersonalMailbox } = await import("../lib/mail-provision");
+    const { closePersonalMailOnDisable, reopenPersonalMailbox, restoreArchivedGrants, settleArchivedGrants } = await import("../lib/mail-provision");
     if (disabled) {
-      const r = await closePersonalMailOnDisable(db, userId);
+      const r = await closePersonalMailOnDisable(db, userId, { keepGrants });
       console.log(`[users] ${userId} disabled: closed ${r.closed.length} mailbox(es), removed ${r.grantsRemoved} grant(s)`);
     } else {
       await reopenPersonalMailbox(db, userId);
+      if (keepGrants) await restoreArchivedGrants(db, userId);
+      else await settleArchivedGrants(db, userId);
     }
   } catch (e) {
     console.error(`[users] mailbox ${disabled ? "close" : "reopen"} failed for ${userId}:`, e);
@@ -765,15 +771,17 @@ function randomSecret(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-const SET_PASSWORD_TTL_HOURS = INVITE_TTL_HOURS;
+const SET_PASSWORD_TTL_HOURS = 24;
 const SET_PASSWORD_TTL_MS = SET_PASSWORD_TTL_HOURS * 60 * 60 * 1000;
 const escHtml = (s: string): string =>
   s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] as string);
 
 /**
  * Email a new account its set-password link: a password_reset_tokens row (the
- * same table and /reset-password page as "forgot password"), valid for
- * SET_PASSWORD_TTL_HOURS. Sent directly, with the outbox as the fallback.
+ * same table and /reset-password page as "forgot password"; the table keeps
+ * only the token's SHA-256), valid for SET_PASSWORD_TTL_HOURS. Sent directly;
+ * if that fails, the outbox gets a note WITHOUT the link (the person uses
+ * "Forgot password"), so no working link is ever stored.
  */
 async function sendSetPasswordLink(
   c: Parameters<typeof enqueueEmail>[0] & { var: { DB: D1Database } },
@@ -784,7 +792,7 @@ async function sendSetPasswordLink(
   await c.var.DB.prepare(
     "INSERT INTO password_reset_tokens (token, email, expiresAt) VALUES (?, ?, ?)",
   )
-    .bind(token, email, new Date(Date.now() + SET_PASSWORD_TTL_MS).toISOString())
+    .bind(await hashResetToken(token), email, new Date(Date.now() + SET_PASSWORD_TTL_MS).toISOString())
     .run();
   const env = c.env as { RESEND_API_KEY?: string; BREVO_API_KEY?: string; RESEND_FROM_EMAIL?: string; APP_URL?: string };
   const appUrl = (env.APP_URL || "https://erp.hookka.com").replace(/\/$/, "");
@@ -803,8 +811,16 @@ async function sendSetPasswordLink(
     const direct = await sendMail(env, from, { to: email, subject, html, text });
     if (direct.ok) return { ok: true };
   }
+  // Fallback: no link in the stored email — "Forgot password" issues a fresh one.
+  const forgotUrl = `${appUrl}/forgot-password`;
+  const noLinkText =
+    `Hi ${name},\n\nAn account was created for you on Hookka Manufacturing ERP (${email}).\n\n` +
+    `To set your password, open ${forgotUrl} and enter this email address.\n\n— Hookka Manufacturing ERP`;
+  const noLinkHtml =
+    `<p>Hi ${escHtml(name)},</p><p>An account was created for you on Hookka Manufacturing ERP (<strong>${escHtml(email)}</strong>).</p>` +
+    `<p>To set your password, open <a href="${forgotUrl}">${forgotUrl}</a> and enter this email address.</p>`;
   try {
-    await enqueueEmail(c, { to: email, subject, html, text });
+    await enqueueEmail(c, { to: email, subject, html: noLinkHtml, text: noLinkText });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "the email could not be sent" };
@@ -938,11 +954,13 @@ app.post("/invite", async (c) => {
     }
 
     // Purge any stale (expired or accepted) row on the same email so the
-    // UNIQUE(email) constraint doesn't fight us.
+    // UNIQUE(email) constraint doesn't fight us. One conditional statement
+    // (#1764 review): a pending invite written by a concurrent request is
+    // never removed — the INSERT then fails on UNIQUE(email) instead.
     await c.var.DB.prepare(
-      "DELETE FROM user_invites WHERE LOWER(email) = LOWER(?)",
+      "DELETE FROM user_invites WHERE LOWER(email) = LOWER(?) AND (acceptedAt IS NOT NULL OR expiresAt <= ?)",
     )
-      .bind(trimmedEmail)
+      .bind(trimmedEmail, nowIso)
       .run();
 
     const userId = (c as unknown as { get: (k: string) => unknown }).get(

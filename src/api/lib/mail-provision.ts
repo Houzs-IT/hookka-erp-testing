@@ -275,8 +275,15 @@ export async function preProvisionInviteMailbox(
 export async function closePersonalMailOnDisable(
   db: D1Database,
   userId: string,
+  opts: { keepGrants?: boolean } = {},
 ): Promise<{ closed: string[]; grantsRemoved: number }> {
   await ensureMailSchema(db);
+  // A disable through the AI connector (#1764 review): the owner allows a
+  // deactivate but never a delete, so the grants are kept as data first —
+  // copied to email_address_access_archive — and put back when the connector
+  // re-enables the account (restoreArchivedGrants). The live table loses them
+  // exactly as before, so a disabled account holds no mailbox access.
+  if (opts.keepGrants) await archiveGrants(db, userId);
   const owned = await db
     .prepare(
       `SELECT address FROM email_addresses WHERE assigned_user_id = ? AND active = 1`,
@@ -299,6 +306,63 @@ export async function closePersonalMailOnDisable(
       (grants as unknown as { meta?: { changes?: number } }).meta?.changes ?? 0,
     ),
   };
+}
+
+const ARCHIVE_DDL = `CREATE TABLE IF NOT EXISTS email_address_access_archive (
+   id TEXT PRIMARY KEY,
+   org_id TEXT NOT NULL DEFAULT 'hookka',
+   address_id TEXT NOT NULL,
+   user_id TEXT NOT NULL,
+   created_at TEXT,
+   created_by TEXT,
+   archived_at TEXT NOT NULL,
+   restored_at TEXT
+ )`;
+
+/** Copy a user's mailbox grants to the archive (kept as data; never deleted from there). */
+export async function archiveGrants(db: D1Database, userId: string): Promise<void> {
+  await db.prepare(ARCHIVE_DDL).run();
+  await db
+    .prepare(
+      `INSERT INTO email_address_access_archive (id, org_id, address_id, user_id, created_at, created_by, archived_at)
+       SELECT id, org_id, address_id, user_id, created_at, created_by, ? FROM email_address_access WHERE user_id = ?
+       ON CONFLICT (id) DO UPDATE SET archived_at = excluded.archived_at, restored_at = NULL`,
+    )
+    .bind(new Date().toISOString(), userId)
+    .run();
+}
+
+/** Put back the grants a connector disable archived (marked restored, never deleted). */
+export async function restoreArchivedGrants(db: D1Database, userId: string): Promise<number> {
+  await ensureMailSchema(db);
+  await db.prepare(ARCHIVE_DDL).run();
+  const res = await db
+    .prepare(
+      `INSERT INTO email_address_access (id, org_id, address_id, user_id, created_at, created_by)
+       SELECT id, org_id, address_id, user_id, created_at, created_by FROM email_address_access_archive
+        WHERE user_id = ? AND restored_at IS NULL
+       ON CONFLICT DO NOTHING`,
+    )
+    .bind(userId)
+    .run();
+  await db
+    .prepare("UPDATE email_address_access_archive SET restored_at = ? WHERE user_id = ? AND restored_at IS NULL")
+    .bind(new Date().toISOString(), userId)
+    .run();
+  return Number((res as unknown as { meta?: { changes?: number } }).meta?.changes ?? 0);
+}
+
+/**
+ * A re-enable in the ERP itself does not hand grants back (the design above);
+ * mark any archived ones as settled so a later connector re-enable never
+ * restores stale access. Kept as data.
+ */
+export async function settleArchivedGrants(db: D1Database, userId: string): Promise<void> {
+  await db.prepare(ARCHIVE_DDL).run();
+  await db
+    .prepare("UPDATE email_address_access_archive SET restored_at = ? WHERE user_id = ? AND restored_at IS NULL")
+    .bind(`not restored (re-enabled in the ERP) ${new Date().toISOString()}`, userId)
+    .run();
 }
 
 /**

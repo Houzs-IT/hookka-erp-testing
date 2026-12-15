@@ -122,7 +122,13 @@
    "bodyKeys": [
     "approvedHours"
    ],
-   "reason": "time adjustment approval (approvedHours may be less than requested)"
+   "reason": "time adjustment approval (approvedHours may be less than requested)",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
   },
   "POST /api/working-hour-entries/nonprod-requests/:id/reject": {
    "bodyKeys": [
@@ -682,6 +688,57 @@
      "permissions"
     ],
     "why": "taking a permission away from an account is an access change, not a deleted record; the summary lists it"
+   }
+  },
+  "PUT /api/users/:id": {
+   "tier": "high",
+   "reason": "edit a user account (role, active, profile; Super Admin only). The sign-in email is never changed through the AI connector (account takeover)",
+   "bodyKeys": [
+    "department",
+    "displayName",
+    "isActive",
+    "position",
+    "reportsTo",
+    "role"
+   ],
+   "allowDelete": {
+    "tables": [
+     "user_sessions",
+     "email_address_access"
+    ],
+    "why": "internal recompute: a role change or disable signs the account out (user_sessions); a disable through the connector archives the account's mailbox grants first (email_address_access_archive) and a connector re-enable puts them back"
+   }
+  },
+  "POST /api/departments": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
+  },
+  "PUT /api/departments/:id": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
+  },
+  "POST /api/fabric-tracking": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
+  },
+  "PUT /api/fabric-tracking/:id": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
    }
   }
  },

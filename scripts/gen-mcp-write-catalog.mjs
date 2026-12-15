@@ -282,6 +282,25 @@ function functionsOf(file) {
       if (orig) out.imports.set((alias ?? orig).trim(), { file: target, name: orig.trim() });
     }
   }
+  // Dynamic imports (#1764 review: users.ts reached closePersonalMailOnDisable through
+  // `const { … } = await import("../lib/mail-provision")`, which the scan missed):
+  // `const { a, b: c } = await import("./x")` and `(await import("./x")).a(`.
+  const resolve = (spec) => {
+    const base = join(dirname(file), spec.replace(/\.(ts|js)$/, ""));
+    return [`${base}.ts`, join(base, "index.ts")].find((x) => existsSync(x));
+  };
+  for (const m of src.matchAll(/\{([^{}]*)\}\s*=\s*await\s+import\(\s*["'`](\.{1,2}\/[^"'`]+)["'`]\s*\)/g)) {
+    const target = resolve(m[2]);
+    if (!target) continue;
+    for (const part of m[1].split(",")) {
+      const [orig, alias] = part.trim().split(/\s*:\s*/);
+      if (orig && /^\w+$/.test(orig) && !out.imports.has((alias ?? orig).trim())) out.imports.set((alias ?? orig).trim(), { file: target, name: orig.trim() });
+    }
+  }
+  for (const m of src.matchAll(/\(\s*await\s+import\(\s*["'`](\.{1,2}\/[^"'`]+)["'`]\s*\)\s*\)\.(\w+)/g)) {
+    const target = resolve(m[1]);
+    if (target && !out.imports.has(m[2])) out.imports.set(m[2], { file: target, name: m[2] });
+  }
   return out;
 }
 /**

@@ -39,6 +39,11 @@ export function expandPermissions(list: Iterable<unknown>): Set<string> {
   return out;
 }
 
+/** Entries that are not "resource:action" (e.g. a bare "*"): an error, never an empty set. */
+export function malformedPermissions(list: Iterable<unknown>): string[] {
+  return [...list].map((p) => String(p)).filter((p) => !/^[\w*.-]+:[\w*.-]+$/.test(p));
+}
+
 /** The role a create / invite gives (the routes default to STAFF), or the new role of an edit; null = no role in the call. */
 export function roleGranted(route: RouteLike, body: unknown): string | null {
   if (!ROLE_ROUTES.has(key(route)) || !isPlain(body)) return null;
@@ -83,6 +88,12 @@ export async function accessGrantError(deps: GrantDeps, route: RouteLike, body: 
   }
   if (key(route) === PERMISSIONS_ROUTE) {
     if (!current || !Array.isArray(current.permissions)) return "The account's permissions now could not be read, so the change cannot be checked — do it in the ERP.";
+    const sent = isPlain(body) && Array.isArray(body.permissions) ? body.permissions : null;
+    if (!sent) return `"permissions" must be the account's whole list of "resource:action" entries.`;
+    const badSent = malformedPermissions(sent);
+    if (badSent.length) return `${listed(badSent)} is not a permission ("resource:action") — the AI connector cannot tell what it would give.`;
+    const badNow = malformedPermissions(current.permissions);
+    if (badNow.length) return `The account's permissions now hold ${listed(badNow)}, which is not "resource:action", so the change cannot be checked — do it in the ERP.`;
     const { added } = permissionDiff(current.permissions, body);
     if (!FULL_ACCESS.has(me)) {
       const miss = await lacking(deps, added);

@@ -549,6 +549,43 @@ export function childDropError(current: Obj | null, body: unknown): string | nul
   return null;
 }
 
+/**
+ * Sign-in identifiers of an EXISTING account (#1764 security review): changing
+ * one and then using "forgot password" / "reset PIN" hands the account to
+ * whoever owns the new value — an account takeover. Never through the AI
+ * connector, at any depth; change them in the ERP. A new account (invite,
+ * create) is given its own address — that is shown to the person approving.
+ *   users    email (password login, Google sign-in, forgot-password)
+ *   workers  empNo (worker app login), phone / mobile (reset-PIN proof: last 4 digits)
+ */
+const LOGIN_ID_KEYS: Record<string, RegExp> = {
+  users: /^(email|e_mail|loginEmail|login_email|username|userName|login)$/i,
+  workers: /^(empNo|emp_no|employeeNo|phone|mobile|phoneNumber|phone_number)$/i,
+};
+export function loginIdentifierError(r: { method: string; path: string; module: string }, body: unknown): string | null {
+  const re = LOGIN_ID_KEYS[r.module];
+  if (!re || (r.method === "POST" && !r.path.includes(":"))) return null;
+  const walk = (v: unknown, depth: number, where: string): string | null => {
+    if (depth > 12) return null;
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        const e = walk(v[i], depth + 1, `${where}[${i}]`);
+        if (e) return e;
+      }
+      return null;
+    }
+    if (!isPlain(v)) return null;
+    for (const [k, val] of Object.entries(v)) {
+      const at = where ? `${where}.${k}` : k;
+      if (re.test(k)) return `"${at}" is how this account signs in or recovers its password / PIN — changing it through the AI connector could hand the account to someone else, so it is never done here. Change it in the ERP.`;
+      const e = walk(val, depth + 1, at);
+      if (e) return e;
+    }
+    return null;
+  };
+  return walk(body, 0, "");
+}
+
 /** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
   const hit = matchRoute(req.method, req.path);
@@ -575,6 +612,8 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   const server = new Set(req.serverKeys ?? []);
   const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
   if (deep) return { ok: false, error: deep };
+  const login = loginIdentifierError(r, req.body);
+  if (login) return { ok: false, error: login };
   for (const k of Object.keys(req.body as Obj)) {
     if (server.has(k) && allowed.has(k)) continue;
     if (!allowed.has(k)) {
