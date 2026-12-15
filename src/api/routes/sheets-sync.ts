@@ -38,7 +38,7 @@ import {
   reconcileCompletedAt,
 } from "../lib/job-card-completed-at";
 import { tryGetOrgId, DEFAULT_ORG_ID } from "../lib/tenant";
-import { DEPT_ORDER } from "../lib/lead-times";
+import { refreshCurrentDepartment } from "../lib/po-current-department";
 import {
   backfillAllJobCards,
   buildWebhookHmacPayload,
@@ -255,28 +255,10 @@ app.post("/apps-script-webhook", async (c) => {
       ).length;
       const progress = Math.round((completed / list.length) * 100);
       const allDone = completed === list.length;
-      // Frontier = earliest department in the chain (DEPT_ORDER) that still
-      // has a not-yet-done job card. A plain `find` of the first incomplete JC
-      // reads rows in arbitrary DB order (no ORDER BY), so the reported dept
-      // need not reflect the order's true chain position — same fix as the
-      // PATCH + scan paths in production-orders.ts.
-      const deptRank = (code: string | null | undefined): number => {
-        const idx = DEPT_ORDER.indexOf((code ?? "") as (typeof DEPT_ORDER)[number]);
-        return idx >= 0 ? idx : DEPT_ORDER.length;
-      };
-      const frontier = list
-        .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-        .reduce<(typeof list)[number] | null>((earliest, j) => {
-          if (!earliest) return j;
-          return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-            ? j
-            : earliest;
-        }, null);
-      const currentDept = frontier?.departmentCode || "PACKING";
       const today = todayYmdMY();
       await db
         .prepare(
-          `UPDATE production_orders SET progress = ?, currentDepartment = ?,
+          `UPDATE production_orders SET progress = ?,
               status = CASE WHEN ? = 1 THEN 'COMPLETED'
                             WHEN ? > 0 THEN 'IN_PROGRESS'
                             ELSE status END,
@@ -286,7 +268,6 @@ app.post("/apps-script-webhook", async (c) => {
         )
         .bind(
           progress,
-          currentDept,
           allDone ? 1 : 0,
           completed,
           allDone ? 1 : 0,
@@ -295,6 +276,7 @@ app.post("/apps-script-webhook", async (c) => {
           jc.productionOrderId,
         )
         .run();
+      await refreshCurrentDepartment(db, jc.productionOrderId, new Date().toISOString());
     }
   } catch (err) {
     // Progress recompute is supplementary bookkeeping — never void the

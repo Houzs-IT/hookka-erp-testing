@@ -63,9 +63,9 @@ import {
   loadLeadTimes,
   leadDaysFor,
   addDays,
-  DEPT_ORDER,
   type LeadTimeMap,
 } from "../../lib/lead-times";
+import { refreshCurrentDepartment } from "../../lib/po-current-department";
 // HB-only completion gate (commit 9086352 + this commit). When a BEDFRAME PO
 // carries specialOrder "Headboard Only", the SO/CO line really is HB-only —
 // any DIVAN job_cards are either (a) filtered out at PO creation by the
@@ -4556,12 +4556,6 @@ export async function applyPoUpdate(
     .all<JobCardRow>();
   const allJcRows = jcRes.results ?? [];
 
-  // currentDepartment is the only PO scalar derived inline — it doesn't
-  // belong in recomputePoStatusAndProgress (that helper is shared with
-  // the backfill endpoint where currentDepartment isn't on the rewrite
-  // surface). status / progress / completedDate are derived off the JC
-  // view by the helper.
-  let updatedCurrentDept = existing.currentDepartment ?? "";
   // BUG-2026-04-27-020: track when this PATCH rolls a UPHOLSTERY JC out of
   // a DONE state so the SO-rollback companion to cascadeUpholsteryToSO
   // fires after the JC + PO UPDATEs commit. Set inside the body.jobCardId
@@ -5137,35 +5131,6 @@ export async function applyPoUpdate(
         }
       }
     }
-
-    // currentDepartment is the production frontier: the EARLIEST department
-    // in the chain (DEPT_ORDER) that still has a not-yet-done job card. The
-    // old code did a plain `find` of the first IN_PROGRESS/WAITING JC in raw
-    // DB order — `SELECT * FROM job_cards` has no ORDER BY, so the row order
-    // is arbitrary (rowid/insertion), and the reported dept could jump around
-    // and not reflect how far down the chain the order actually is (e.g. a
-    // line whose true frontier is WEBBING showing PACKING, or vice versa).
-    // Ranking the incomplete JCs by DEPT_ORDER index makes currentDepartment
-    // monotonically advance down the chain. Falls back to PACKING when every
-    // JC is done (the recompute below flips status to COMPLETED in that case).
-    // PO.status / progress / completedDate are recomputed by
-    // recomputePoStatusAndProgress() below — no longer derived here.
-    const refreshedJcs = allJcRows.map((j) => (j.id === updated.id ? updated : j));
-    const deptRank = (code: string | null | undefined): number => {
-      const idx = DEPT_ORDER.indexOf(
-        (code ?? "") as (typeof DEPT_ORDER)[number],
-      );
-      return idx >= 0 ? idx : DEPT_ORDER.length; // unknown depts sort last
-    };
-    const frontier = refreshedJcs
-      .filter((j) => j.status !== "COMPLETED" && j.status !== "TRANSFERRED")
-      .reduce<JobCardRow | null>((earliest, j) => {
-        if (!earliest) return j;
-        return deptRank(j.departmentCode) < deptRank(earliest.departmentCode)
-          ? j
-          : earliest;
-      }, null);
-    updatedCurrentDept = frontier?.departmentCode ?? "PACKING";
   }
 
   // PO-level scalar fields.
@@ -5182,20 +5147,18 @@ export async function applyPoUpdate(
         : 0
       : existing.stockedIn;
 
-  // Write the operator-supplied scalar fields (currentDepartment, target
-  // dates, racking, stocked-in flag). status / progress / completedDate
-  // are NOT touched here — those are derived by
-  // recomputePoStatusAndProgress() below off the fresh JC view, which is
-  // the single source of truth for the roll-up.
+  // Write the operator-supplied scalar fields (target dates, racking,
+  // stocked-in flag). status / progress / completedDate are NOT touched
+  // here — those are derived by recomputePoStatusAndProgress() below off
+  // the fresh JC view, which is the single source of truth for the roll-up.
   await db
     .prepare(
       `UPDATE production_orders SET
-         currentDepartment = ?, targetEndDate = ?, rackingNumber = ?,
+         targetEndDate = ?, rackingNumber = ?,
          stockedIn = ?, updated_at = ?
        WHERE id = ?`,
     )
     .bind(
-      updatedCurrentDept,
       newTargetEnd,
       newRackingNumber,
       newStockedIn,
@@ -5203,6 +5166,8 @@ export async function applyPoUpdate(
       id,
     )
     .run();
+
+  if (body.jobCardId) await refreshCurrentDepartment(db, id, nowIso);
 
   // Roll-up: derive PO.status + PO.progress + PO.completedDate off the
   // post-UPDATE JC view. Skips ON_HOLD / CANCELLED. Only writes when
