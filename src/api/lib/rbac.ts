@@ -255,7 +255,7 @@ export async function requirePermission(
     );
     set = new Set(LEGACY_ROLE_DEFAULTS[role] ?? []);
   }
-  if (!permitted(set, resource, action)) {
+  if (!allows(role, set, resource, action)) {
     return c.json(
       {
         success: false,
@@ -307,6 +307,18 @@ export async function hasPermission(
     // is a cosmetic problem; showing one is the thing being prevented.
     return false;
   }
+  return allows(role, set, resource, action);
+}
+
+/**
+ * The one permission test behind requirePermission and hasPermission. A READ
+ * goes through readGranted (HK-04 review): a resource in READ_ONLY_NEVER_READS
+ * is never read by a READ_ONLY-kind account and needs an explicit grant from
+ * anyone else, whatever wildcard or seeded row the set holds. Every other
+ * action: the normal wildcard match.
+ */
+function allows(role: string, set: PermSet, resource: string, action: string): boolean {
+  if (action === "read") return readGranted(role, set, resource);
   return permitted(set, resource, action);
 }
 

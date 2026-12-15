@@ -51,6 +51,8 @@ import {
   claimTotpStep,
   claimPendingTotpToken,
   verifyStepUpPassword,
+  grantRecoveryReenroll,
+  claimRecoveryReenroll,
   isSetupSessionToken,
   newSessionToken,
 } from "../lib/totp-guard";
@@ -414,6 +416,18 @@ app.post("/login-verify", async (c) => {
   await consumePendingTotpToken(c.var.DB, userId);
   await clearTotpAttempts(c.var.DB, userId);
 
+  // Signed in with a RECOVERY code (lost phone): open the short self-service
+  // window to set up a new authenticator (HK-08 re-review — no lockout).
+  let reenroll = false;
+  if (factor.method === "recovery") {
+    try {
+      await grantRecoveryReenroll(c.var.DB, userId);
+      reenroll = true;
+    } catch (err) {
+      console.warn("[auth-totp/login-verify] re-enroll grant failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
+
   // Sprint 2 task 5 — audit successful login-verify. Pairs with the .fail
   // entry above for clean brute-force timeline reconstruction.
   await emitAudit(c, {
@@ -436,6 +450,7 @@ app.post("/login-verify", async (c) => {
         displayName: user.displayName ?? "",
       },
       csrfToken,
+      ...(reenroll ? { recoveryReenroll: true } : {}),
     },
   });
 });
@@ -480,9 +495,12 @@ app.post("/setup-start", async (c) => {
     .first<UserRow>();
   if (!user) return c.json({ success: false, error: "User not found" }, 404);
 
-  // Already enrolled? Force the rotation path so the old secret doesn't
-  // silently survive. Matches /enroll's defensive behaviour.
-  if (user.totpEnrolledAt) {
+  // Already enrolled? Only right after a recovery-code sign-in (lost phone):
+  // then the person may bind a new authenticator (HK-08 re-review). Otherwise
+  // force the rotation path so the old secret doesn't silently survive.
+  if (user.totpEnrolledAt && (await claimRecoveryReenroll(c.var.DB, userId))) {
+    await emitAudit(c, { resource: "auth-totp", resourceId: userId, action: "totp.recovery-reenroll" }).catch(() => undefined);
+  } else if (user.totpEnrolledAt) {
     return c.json(
       {
         success: false,
@@ -682,13 +700,8 @@ app.post("/disable", async (c) => {
       400,
     );
   }
-  // HK-08 review: turning 2FA off also needs the CURRENT authenticator code.
-  if (!body.code) {
-    return c.json(
-      { success: false, error: "Enter the code from your authenticator app." },
-      400,
-    );
-  }
+  // HK-08 review: turning 2FA off also needs the CURRENT authenticator code
+  // (or a recovery code / a fresh recovery sign-in — checked below).
 
   const user = await c.var.DB.prepare(
     "SELECT * FROM users WHERE id = ?",
@@ -701,11 +714,16 @@ app.post("/disable", async (c) => {
   if (!ok) {
     return c.json({ success: false, error: "Invalid password" }, 401);
   }
+  let disableMethod = "none";
   if (user.totpEnrolledAt) {
     const throttled = await totpThrottle(c, userId);
     if (throttled) return throttled;
-    const factor = await verifySecondFactor(c.var.DB, user, body.code, { allowRecovery: false });
-    if (!factor.ok) {
+    // The current code, or (HK-08 re-review: no lockout) a recovery code, or
+    // the self-service window opened by a recovery-code sign-in.
+    const factor = await verifySecondFactor(c.var.DB, user, body.code ?? "", { allowRecovery: true });
+    if (factor.ok) disableMethod = factor.method ?? "totp";
+    else if (await claimRecoveryReenroll(c.var.DB, userId)) disableMethod = "recovery-sign-in";
+    else {
       await emitAudit(c, { resource: "auth-totp", resourceId: userId, action: "totp.disable.fail" }).catch(() => undefined);
       return c.json({ success: false, error: "Wrong code, try again" }, 403);
     }
@@ -724,6 +742,7 @@ app.post("/disable", async (c) => {
     resource: "auth-totp",
     resourceId: userId,
     action: "totp.disable",
+    after: { method: disableMethod },
   });
 
   return c.json({ success: true });

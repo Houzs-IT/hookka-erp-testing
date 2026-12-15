@@ -175,6 +175,9 @@ export default function Setup2FAPage() {
           Add two-factor sign-in
         </h1>
         <p className="text-sm mb-6" style={{ color: "rgba(244,239,227,0.65)" }}>
+          {(location.state as { reenroll?: boolean } | null)?.reenroll
+            ? "You signed in with a recovery code. Set up your new phone now — this is available for 15 minutes. "
+            : ""}
           Scan the box below with Google Authenticator, 1Password, Authy, or
           any other authenticator app. Then type the 6-digit code it shows.
         </p>

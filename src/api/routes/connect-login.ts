@@ -26,6 +26,7 @@ import {
   clearTotpAttempts,
   verifySecondFactor,
   claimPendingTotpToken,
+  totpSeverity,
 } from "../lib/totp-guard";
 import { emitAudit } from "../lib/audit";
 
@@ -41,6 +42,9 @@ type UserRow = {
   totpSecret: string | null;
   totpEnrolledAt: string | null;
   totpRecoveryHashes: string | null;
+  createdAt?: string | null;
+  privilegedSince?: string | null;
+  privileged_since?: string | null;
 };
 
 function sameKey(a: string, b: string): boolean {
@@ -143,6 +147,13 @@ app.post("/verify-login", async (c) => {
   if (user.totpEnrolledAt) {
     const pendingToken = await issuePendingTotpToken(c.var.DB, user.id);
     return c.json({ twoStep: true, challenge: `${user.id}~${pendingToken}` });
+  }
+  // HK-08 review: a privileged account that MUST set 2FA up (lib/totp-guard.ts
+  // totpSeverity "hard") gets no Connect sign-in on its password alone — the
+  // same rule Hookka's own /login enforces with a setup-only session.
+  if (totpSeverity(user) === "hard") {
+    await emitAudit(c, { resource: "connect-login", resourceId: user.id, action: "connect.login.fail", after: { reason: "2fa_setup_required" } });
+    return c.json({ success: false, error: "Finish two-factor sign-in setup in Hookka first, then sign in here.", setupRequired: true }, 403);
   }
   await clearLoginRateLimit(c, rlKey);
   await emitAudit(c, { resource: "connect-login", resourceId: user.id, action: "connect.login.ok", after: { method: "password" } });

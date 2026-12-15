@@ -291,6 +291,21 @@ type LeaveRecord = {
 // Efficiency Overview etc.) can share the same "8h 30m" canonical
 // display without re-implementing.
 
+// Pay, tax and bank fields. The server hides them from anyone without payroll
+// access and refuses to change them for that person (HK-04 re-review), so the
+// form leaves them out of the request when they were never loaded.
+const WORKER_PAY_KEYS = [
+  "basicSalarySen", "dailyRateSen", "otMultiplier", "efficiencyAllowanceSen",
+  "efficiencyThresholdPct", "leadershipAllowanceSen", "taxResidency", "taxCategory",
+  "taxChildReliefSen", "epfEnabled", "socsoEnabled", "eisEnabled", "pcbEnabled",
+  "paymentMethod", "bankName", "bankAccount",
+] as const;
+function withoutPayKeys<T extends object>(o: T): T {
+  const out: Record<string, unknown> = { ...(o as Record<string, unknown>) };
+  for (const k of WORKER_PAY_KEYS) delete out[k];
+  return out as T;
+}
+
 function todayStr(): string {
   return todayYmdMY();
 }
@@ -2711,10 +2726,14 @@ function EmployeeMasterTab({
     try {
       // Categories only meaningful for Operator Leaders — strip on the way
       // out for everyone else so we never persist stale values.
-      const payload =
+      const base =
         form.position === "Operator Leader"
           ? form
           : { ...form, categories: [] };
+      // Pay hidden from this person (no worker came back with a salary) →
+      // create without pay; payroll fills it in later.
+      const payHidden = workers.length > 0 && workers.every((w) => w.basicSalarySen === undefined);
+      const payload = payHidden ? withoutPayKeys(base) : base;
       const res = await fetch("/api/workers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2840,9 +2859,11 @@ function EmployeeMasterTab({
     // the prompt writes the dated worker_salary_history row afterwards. A raise
     // can be back- or post-dated, and payroll resolves it as of the period.
     const originalWorker = workers.find((w) => w.id === draft.id);
+    // No pay fields came back for this person → they cannot see or set pay.
+    const payHidden = !!originalWorker && originalWorker.basicSalarySen === undefined;
     const newSalarySen = draft.basicSalarySen;
     const salaryChanged =
-      !!originalWorker && newSalarySen !== originalWorker.basicSalarySen;
+      !payHidden && !!originalWorker && newSalarySen !== originalWorker.basicSalarySen;
     const keptSalarySen = salaryChanged
       ? originalWorker!.basicSalarySen
       : draft.basicSalarySen;
@@ -2851,13 +2872,14 @@ function EmployeeMasterTab({
     // departmentCodes. Sending only the array would leave the primary stale.
     // Categories belong to Operator Leaders only — cleared otherwise, so
     // demoting a leader cannot leave a stale line filter on their record.
-    const payload = {
+    const fullPayload = {
       ...draft,
       departmentCode: draft.departmentCodes[0] ?? "",
       resignedAt,
       basicSalarySen: keptSalarySen,
       categories: positionHasCategory(draft.position) ? draft.categories : [],
     };
+    const payload = payHidden ? withoutPayKeys(fullPayload) : fullPayload;
     // Worker master data drives payroll, statutory and OT — a stale-cache
     // silent overwrite would mis-pay people, so the write is read back and
     // confirmed rather than trusted (verifiedSave, 2026-05-27).

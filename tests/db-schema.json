@@ -3581,6 +3581,7 @@
     "totp_enrolled_at",
     "totp_last_step",
     "totp_recovery_hashes",
+    "totp_reenroll_until",
     "totp_secret"
   ],
   "whe_dept_category_snapshot": [

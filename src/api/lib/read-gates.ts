@@ -47,6 +47,8 @@ export const READ_ONLY_NEVER_READS: ReadonlySet<string> = new Set([
   "forecasts",
   // Purchasing prices
   "purchase-invoices",
+  // What a product costs to make (owner: Super Admin, Admin, Finance, R&D only)
+  "product-costing",
   // Payroll / HR
   "payroll",
   "payslips",

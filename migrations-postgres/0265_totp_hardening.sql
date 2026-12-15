@@ -12,6 +12,9 @@
 -- (src/api/lib/totp-guard.ts). Down: none needed (additive only).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS privileged_since TEXT;
+-- totp_reenroll_until: after a recovery-code sign-in, until when the person
+-- may set up a new authenticator / turn 2FA off themselves (single-use).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_reenroll_until TEXT;
 CREATE TABLE IF NOT EXISTS totp_attempts (
   user_id TEXT PRIMARY KEY,
   window_start TEXT NOT NULL,

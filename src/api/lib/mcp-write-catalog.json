@@ -3007,7 +3007,7 @@
    "method": "POST",
    "path": "/api/auth/totp/disable",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:671",
+   "file": "src/api/routes/auth-totp.ts:689",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3024,7 +3024,7 @@
    "method": "POST",
    "path": "/api/auth/totp/dismiss-prompt",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:649",
+   "file": "src/api/routes/auth-totp.ts:667",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -3038,7 +3038,7 @@
    "method": "POST",
    "path": "/api/auth/totp/enroll",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:166",
+   "file": "src/api/routes/auth-totp.ts:168",
    "permissions": [],
    "bodyKeys": [
     "password"
@@ -3054,7 +3054,7 @@
    "method": "POST",
    "path": "/api/auth/totp/login-verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:284",
+   "file": "src/api/routes/auth-totp.ts:286",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3087,7 +3087,7 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-confirm",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:548",
+   "file": "src/api/routes/auth-totp.ts:566",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3116,7 +3116,7 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-start",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:469",
+   "file": "src/api/routes/auth-totp.ts:484",
    "permissions": [],
    "bodyKeys": [
     "password"
@@ -3132,7 +3132,7 @@
    "method": "POST",
    "path": "/api/auth/totp/verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:224",
+   "file": "src/api/routes/auth-totp.ts:226",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3627,7 +3627,7 @@
    "method": "POST",
    "path": "/api/connect/verify-login",
    "module": "connect",
-   "file": "src/api/routes/connect-login.ts:58",
+   "file": "src/api/routes/connect-login.ts:62",
    "permissions": [],
    "bodyKeys": [
     "challenge",
@@ -9265,7 +9265,7 @@
    "method": "DELETE",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2905",
+   "file": "src/api/routes/mcp.ts:2910",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9279,7 +9279,7 @@
    "method": "POST",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2865",
+   "file": "src/api/routes/mcp.ts:2870",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9564,7 +9564,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/approve",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:377",
+   "file": "src/api/routes/mcp.ts:382",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9578,7 +9578,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/register",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:243",
+   "file": "src/api/routes/mcp.ts:248",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9592,7 +9592,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/token",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:408",
+   "file": "src/api/routes/mcp.ts:413",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -16050,7 +16050,7 @@
    "method": "POST",
    "path": "/api/workers",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:324",
+   "file": "src/api/routes/workers.ts:361",
    "permissions": [
     "workers:create"
    ],
@@ -16079,7 +16079,7 @@
     "workingHoursPerDay"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
    "deletesRows": {
@@ -16111,7 +16111,7 @@
    "method": "DELETE",
    "path": "/api/workers/:id",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:976",
+   "file": "src/api/routes/workers.ts:1017",
    "permissions": [
     "workers:delete"
    ],
@@ -16127,7 +16127,7 @@
    "method": "PUT",
    "path": "/api/workers/:id",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:527",
+   "file": "src/api/routes/workers.ts:566",
    "permissions": [
     "workers:update"
    ],
@@ -16172,7 +16172,7 @@
     "x"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -16207,9 +16207,10 @@
    "method": "POST",
    "path": "/api/workers/:id/salary-history",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1312",
+   "file": "src/api/routes/workers.ts:1357",
    "permissions": [
-    "workers:update"
+    "workers:update",
+    "payroll:update"
    ],
    "bodyKeys": [],
    "readsBody": true,
@@ -16242,9 +16243,10 @@
    "method": "DELETE",
    "path": "/api/workers/:id/salary-history/:rowId",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1408",
+   "file": "src/api/routes/workers.ts:1459",
    "permissions": [
-    "workers:update"
+    "workers:update",
+    "payroll:update"
    ],
    "bodyKeys": [],
    "readsBody": false,
@@ -16258,7 +16260,7 @@
    "method": "POST",
    "path": "/api/workers/:id/set-pin",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1101",
+   "file": "src/api/routes/workers.ts:1142",
    "permissions": [
     "workers:update"
    ],
@@ -16286,7 +16288,7 @@
    "method": "POST",
    "path": "/api/workers/bulk-generate-pins",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1177",
+   "file": "src/api/routes/workers.ts:1218",
    "permissions": [
     "workers:update"
    ],

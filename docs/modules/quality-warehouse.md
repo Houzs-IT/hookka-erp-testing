@@ -101,7 +101,7 @@ is enforced by hand in the handler, not by the middleware.
 | `authMiddleware` | `src/api/lib/auth-middleware.ts` | Auth gate + double-submit CSRF |
 | `PUBLIC_PREFIXES` | `src/api/lib/auth-middleware.ts:66` | Prefix allow-list that bypasses the gate |
 | `requirePermission` | `src/api/lib/rbac.ts:212` | Per-resource:action RBAC (ADMIN/SUPER_ADMIN bypass; an account's own list from `user_permissions` before its role; fails CLOSED on a thrown lookup) |
-| `requireSuperAdmin` | `src/api/lib/rbac.ts:312` | Hard SUPER_ADMIN-only gate for account mgmt |
+| `requireSuperAdmin` | `src/api/lib/rbac.ts:325` | Hard SUPER_ADMIN-only gate for account mgmt |
 
 ## Gotchas
 - **`public-rack-qr.ts` / `public-rack-write.ts` / `public-do-qr.ts` are auth-BYPASSED** via `PUBLIC_PREFIXES`

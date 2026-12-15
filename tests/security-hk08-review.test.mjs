@@ -123,6 +123,13 @@ function makeDb(users, { attemptsBroken = false } = {}) {
           u.totpRecoveryHashes = next;
           return { id: uid };
         }
+        if (/^UPDATE users SET totp_reenroll_until = NULL/i.test(s)) {
+          const [uid, now] = b;
+          const u = find(uid);
+          if (!u || !u.totp_reenroll_until || !(u.totp_reenroll_until > now)) return null;
+          u.totp_reenroll_until = null;
+          return { id: uid };
+        }
         if (/^DELETE FROM totp_pending_logins WHERE token_hash = \? AND user_id = \?/i.test(s)) {
           const row = pendings.get(b[0]);
           if (!row || row.user_id !== b[1]) return null;
@@ -165,7 +172,8 @@ function makeDb(users, { attemptsBroken = false } = {}) {
         } else if (/DELETE FROM totp_pending_logins WHERE user_id/i.test(s)) {
           for (const [k, v] of [...pendings]) if (v.user_id === b[0]) pendings.delete(k);
         } else if (/DELETE FROM totp_attempts/i.test(s)) attempts.delete(b[0]);
-        else if (/INSERT INTO audit_events/i.test(s)) audits.push({ resourceId: b[5], action: b[6] });
+        else if (/INSERT INTO audit_events/i.test(s)) audits.push({ resourceId: b[5], action: b[6], after: b[8] });
+        else if (/^UPDATE users SET totp_reenroll_until = \?/i.test(s)) find(b[1]).totp_reenroll_until = b[0];
         else if (/^UPDATE users SET totpSecret = \?, totpEnrolledAt = NULL/i.test(s)) {
           Object.assign(find(b[1]), { totpSecret: b[0], totpEnrolledAt: null });
           userUpdates.push(["setup-start", b[1]]);
@@ -431,7 +439,7 @@ test("S6: turning 2FA off needs the current code, not just the password", async 
   const m = makeDb(users);
   const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
   const call = (body) => app.request("/api/auth/totp/disable", json(body), {}, ctx);
-  assert.equal((await call({ password: PASSWORD })).status, 400);
+  assert.equal((await call({ password: PASSWORD })).status, 403, "no code, no recovery sign-in → refused");
   assert.equal((await call({ password: PASSWORD, code: "000000" })).status, 403);
   assert.ok(users[0].totpEnrolledAt, "still on");
   assert.equal((await call({ password: PASSWORD, code: await nowCode(users[0].totpSecret) })).status, 200);
@@ -518,4 +526,129 @@ test("M3: a promotion into a privileged role records privileged_since", () => {
     src,
     /if \(roleChanged && isPrivilegedRole\(merged\.role\) && !isPrivilegedRole\(existing\.role\)\) \{\s*await markPrivilegedSince\(c\.var\.DB, id\);/,
   );
+});
+
+// ---- Re-review (2026-12-16 #2) --------------------------------------------
+
+test("re-review 1: the MCP authorize page treats a setup-only session as signed out", () => {
+  const src = readFileSync(new URL("../src/api/routes/mcp.ts", import.meta.url), "utf8");
+  const fn = src.slice(src.indexOf("async function sessionUser("), src.indexOf("// ── OAuth: register"));
+  const guard = fn.indexOf("if (isSetupSessionToken(token)) return null;");
+  assert.ok(guard > 0, "sessionUser refuses a setup-only session");
+  assert.ok(guard < fn.indexOf("FROM user_sessions"), "before the session lookup");
+});
+
+test("re-review 1: no other route mounted before authMiddleware resolves the session cookie itself", () => {
+  const worker = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
+  const gate = worker.indexOf('app.use("/api/*", authMiddleware);');
+  assert.ok(gate > 0);
+  const before = worker.slice(0, gate);
+  // Map imported identifiers → route files.
+  const imports = new Map();
+  for (const m of worker.matchAll(/import\s+(\w+)(?:,\s*\{[^}]*\})?\s+from\s+"\.\/routes\/([\w-]+)"/g)) imports.set(m[1], m[2]);
+  for (const m of worker.matchAll(/import\s+\{([^}]*)\}\s+from\s+"\.\/routes\/([\w-]+)"/g)) {
+    for (const part of m[1].split(",")) {
+      const name = part.trim().split(/\s+as\s+/).pop();
+      if (name) imports.set(name, m[2]);
+    }
+  }
+  const offenders = [];
+  for (const m of before.matchAll(/app\.route\("[^"]+",\s*(\w+)\)/g)) {
+    const file = imports.get(m[1]);
+    if (!file) continue;
+    const src = readFileSync(new URL(`../src/api/routes/${file}.ts`, import.meta.url), "utf8");
+    if (/readCookie\([^)]*SESSION_COOKIE/.test(src) && !/isSetupSessionToken\(/.test(src)) offenders.push(file);
+  }
+  assert.deepEqual(offenders, [], "a pre-auth route reading the session cookie must refuse setup-only sessions");
+});
+
+test("re-review 2: Connect sign-in refuses a privileged account that must set 2FA up", async () => {
+  const users = [zzUser({ createdAt: "2026-12-15T01:00:00.000Z" })];
+  const m = makeDb(users);
+  const env = { CONNECT_LOGIN_KEY: "zztest-connect-key-not-real" };
+  const res = await at("2026-12-16T09:00:00.000Z", () =>
+    mount(connectRoute, "/api/connect", m.db).request(
+      "/api/connect/verify-login",
+      json({ email: users[0].email, password: PASSWORD }, { authorization: `Bearer ${env.CONNECT_LOGIN_KEY}` }),
+      env,
+      ctx,
+    ),
+  );
+  assert.equal(res.status, 403);
+  const body = await res.json();
+  assert.equal(body.setupRequired, true);
+  assert.equal(body.ok, undefined, "no Connect identity on the password alone");
+  // A grace-period account (created before the rollout) still signs in.
+  const old = [zzUser({ id: "zz-old", email: "zztest-old@hookka.example" })];
+  const m2 = makeDb(old);
+  const ok = await at("2026-12-16T09:00:00.000Z", () =>
+    mount(connectRoute, "/api/connect", m2.db).request(
+      "/api/connect/verify-login",
+      json({ email: old[0].email, password: PASSWORD }, { authorization: `Bearer ${env.CONNECT_LOGIN_KEY}` }),
+      env,
+      ctx,
+    ),
+  );
+  assert.equal(ok.status, 200);
+});
+
+test("re-review 5: a recovery-code sign-in lets the person set up a new phone, once", async () => {
+  const users = [await enrolledUser()];
+  const m = makeDb(users);
+  const t = await pendingLib.issuePendingTotpToken(m.db, "zz-user");
+  const signIn = await verify(m, { userId: "zz-user", code: "ZZRECOVERY01", pendingToken: t });
+  assert.equal(signIn.status, 200);
+  assert.equal((await signIn.json()).data.recoveryReenroll, true);
+  assert.equal(JSON.parse(users[0].totpRecoveryHashes).length, 0, "that was the last recovery code");
+
+  const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+  const start = await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx);
+  assert.equal(start.status, 200, "re-enroll allowed right after the recovery sign-in");
+  assert.ok(m.audits.some((a) => a.action === "totp.recovery-reenroll"));
+  const { secret } = await start.json();
+  const done = await app.request("/api/auth/totp/setup-confirm", json({ code: await nowCode(secret), password: PASSWORD }), {}, ctx);
+  assert.equal(done.status, 200);
+  assert.equal((await done.json()).recoveryCodes.length, 8, "fresh recovery codes");
+  // Single-use: no second rotation from the same sign-in.
+  const again = await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx);
+  assert.equal(again.status, 409);
+});
+
+test("re-review 5: turning 2FA off works with password + a recovery code, or right after a recovery sign-in", async () => {
+  {
+    const users = [await enrolledUser()];
+    const m = makeDb(users);
+    const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+    const r = await app.request("/api/auth/totp/disable", json({ password: PASSWORD, code: "ZZRECOVERY01" }), {}, ctx);
+    assert.equal(r.status, 200);
+    assert.equal(users[0].totpEnrolledAt, null);
+    assert.ok(m.audits.some((a) => a.action === "totp.disable" && /recovery/.test(String(a.after))));
+  }
+  {
+    const users = [await enrolledUser({ totp_reenroll_until: "2099-01-01T00:00:00.000Z" })];
+    const m = makeDb(users);
+    const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+    const r = await app.request("/api/auth/totp/disable", json({ password: PASSWORD }), {}, ctx);
+    assert.equal(r.status, 200, "the recovery sign-in window stands in for a code");
+    assert.ok(m.audits.some((a) => a.action === "totp.disable" && /recovery-sign-in/.test(String(a.after))));
+  }
+  {
+    const users = [await enrolledUser()];
+    const m = makeDb(users);
+    const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+    const r = await app.request("/api/auth/totp/disable", json({ password: "zztest-wrong", code: "ZZRECOVERY01" }), {}, ctx);
+    assert.equal(r.status, 401, "the password is still required");
+    assert.ok(users[0].totpEnrolledAt);
+  }
+});
+
+test("re-review 6: the break-glass doc clears every totp column and writes an audit row, with no secret", () => {
+  const doc = readFileSync(new URL("../docs/BREAK-GLASS-2FA.md", import.meta.url), "utf8");
+  for (const col of ["totp_secret", "totp_enrolled_at", "totp_recovery_hashes", "totp_last_step", "totp_reenroll_until"]) {
+    assert.match(doc, new RegExp(`${col}\\s*= NULL`), col);
+  }
+  assert.match(doc, /INSERT INTO audit_events/);
+  assert.match(doc, /'totp\.admin-reset'/);
+  assert.match(doc, /WHERE id = '<USER_ID>'/);
+  assert.doesNotMatch(doc, /otpauth:\/\/|[A-Z2-7]{32}/, "no secret in the doc");
 });

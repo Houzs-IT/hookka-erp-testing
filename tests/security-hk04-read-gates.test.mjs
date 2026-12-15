@@ -374,3 +374,144 @@ test("HK-04 review: R&D labour hours need rd-projects; the cost only with produc
   const rnd = await callWith(db(), "rd-projects.ts", "/api/rd-projects", "/zz-p/labour-hours", "R_AND_D");
   assert.equal(typeof (await rnd.json()).data[0].autoCostSen, "number", "R&D (product costing) sees the cost");
 });
+
+// ---------------------------------------------------------------------------
+// HK-04 re-review (2026-12-16 #2): READ_ONLY_NEVER_READS is enforced centrally
+// in requirePermission / hasPermission, not only in requireAnyRead.
+// ---------------------------------------------------------------------------
+import { readdirSync, readFileSync as readSrc } from "node:fs";
+
+const { READ_ONLY_NEVER_READS } = await import("../src/api/lib/read-gates.ts");
+
+function routeFiles(dir = "src/api/routes", out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = `${dir}/${e.name}`;
+    if (e.isDirectory()) routeFiles(p, out);
+    else if (p.endsWith(".ts")) out.push(p);
+  }
+  return out;
+}
+
+/** Every (file, resource) whose route calls requirePermission(c, NEVER, "read"). */
+function neverReadGates() {
+  const found = [];
+  for (const f of routeFiles()) {
+    for (const m of readSrc(f, "utf8").matchAll(/requirePermission\(\s*c\s*,\s*"([\w-]+)"\s*,\s*"read"\s*\)/g)) {
+      if (READ_ONLY_NEVER_READS.has(m[1])) found.push([f, m[1]]);
+    }
+  }
+  return found;
+}
+
+async function gateWith(db, role, resource, fnName = "requirePermission") {
+  const rbac = await import("../src/api/lib/rbac.ts");
+  const app = new Hono();
+  app.get("/x", async (c) => {
+    c.set("DB", db);
+    c.set("userRole", role);
+    if (fnName === "hasPermission") return c.json({ ok: await rbac.hasPermission(c, resource, "read") });
+    const denied = await rbac.requirePermission(c, resource, "read");
+    return denied ?? c.json({ ok: true });
+  });
+  return app.request("/x", {}, {}, ctx);
+}
+
+test("HK-04 re-review: every route that gates on a NEVER resource refuses READ_ONLY-kind accounts", async () => {
+  const gates = neverReadGates();
+  assert.ok(gates.length >= 15, `found ${gates.length} gates — the scan must see the real routes`);
+  const resources = [...new Set(gates.map(([, r]) => r))];
+  let n = 0;
+  for (const resource of resources) {
+    for (const [db, role] of [
+      [emptyDb(), "READ_ONLY"],
+      [grantsDb([[resource, "read"], [resource, "*"]]), "STAFF"],
+      [grantsDb([["*", "read"]]), `ZZTEST_WILD_${n++}`],
+    ]) {
+      const res = await gateWith(db, role, resource);
+      assert.equal(res.status, 403, `${role} must not read ${resource} (${gates.filter(([, r]) => r === resource).map(([f]) => f).join(", ")})`);
+      const has = await (await gateWith(db, role, resource, "hasPermission")).json();
+      assert.equal(has.ok, false, `hasPermission: ${role} / ${resource}`);
+    }
+  }
+});
+
+test("HK-04 re-review: an explicit grant still reads a NEVER resource", async () => {
+  const res = await gateWith(grantsDb([["payroll", "read"]]), "ZZTEST_PAYROLL_EXPLICIT", "payroll");
+  assert.equal(res.status, 200);
+  const hr = await gateWith(emptyDb(), "HR", "payroll");
+  assert.equal(hr.status, 200, "HR (code role, payroll:*) still reads payroll");
+});
+
+for (const [file, mount] of [
+  ["payroll.ts", "/api/payroll"],
+  ["payments.ts", "/api/payments"],
+  ["payslips.ts", "/api/payslips"],
+  ["attendance.ts", "/api/attendance"],
+  ["cost-ledger.ts", "/api/cost-ledger"],
+]) {
+  test(`HK-04 re-review: READ_ONLY gets 403 on GET ${mount}`, async () => {
+    const res = await callWith(emptyDb(), file, mount, "", "READ_ONLY");
+    assert.equal(res.status, 403);
+  });
+}
+
+test("HK-04 re-review: salary history and effective salary need payroll", async () => {
+  const db = () => rowsDb([["workers", "read"]], /FROM worker_salary_history|FROM workers/i, []);
+  const a = await callWith(db(), "workers.ts", "/api/workers", "/zz-w/salary-history", "ZZTEST_WORKERS_RO_A");
+  assert.equal(a.status, 403);
+  const b = await callWith(db(), "workers.ts", "/api/workers", "/salary/effective?period=2026-12", "ZZTEST_WORKERS_RO_B");
+  assert.equal(b.status, 403);
+  const hr = await callWith(db(), "workers.ts", "/api/workers", "/zz-w/salary-history", "HR");
+  assert.equal(hr.status, 200);
+});
+
+async function sendWith(db, routeFile, mount, path, role, method, body) {
+  const { default: routes } = await import(`../src/api/routes/${routeFile}`);
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("DB", db);
+    c.set("orgId", "zztest-org");
+    c.set("userRole", role);
+    await next();
+  });
+  app.route(mount, routes);
+  return app.request(`${mount}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, {}, ctx);
+}
+
+test("HK-04 re-review: writing pay fields needs payroll:update; workers:update alone is refused", async () => {
+  const w = { id: "zz-w", empNo: "ZZ1", name: "ZZTEST Worker", status: "ACTIVE", basicSalarySen: 250000, bankAccount: "0000-ZZTEST", workingHoursPerDay: 8, workingDaysPerMonth: 26 };
+  const grants = [["workers", "read"], ["workers", "update"], ["workers", "create"]];
+  for (const body of [{ basicSalarySen: 1 }, { bankAccount: "9999-ZZTEST" }, { dailyRateSen: 1 }]) {
+    const put = await sendWith(rowsDb(grants, /FROM workers/i, [w]), "workers.ts", "/api/workers", "/zz-w", `ZZTEST_WU_${Object.keys(body)[0]}`, "PUT", body);
+    assert.equal(put.status, 403, `PUT ${Object.keys(body)[0]}`);
+    assert.equal((await put.json()).missingPermission, "payroll:update");
+  }
+  const post = await sendWith(rowsDb(grants, /FROM workers/i, []), "workers.ts", "/api/workers", "", "ZZTEST_WU_POST", "POST", { name: "ZZTEST New", empNo: "ZZ2", basicSalarySen: 1 });
+  assert.equal(post.status, 403);
+  const hist = await sendWith(rowsDb(grants, /FROM workers/i, [w]), "workers.ts", "/api/workers", "/zz-w/salary-history", "ZZTEST_WU_HIST", "POST", { effectiveFrom: "2026-12-01", basicSalarySen: 1 });
+  assert.equal(hist.status, 403);
+});
+
+test("HK-04 re-review: worker write responses hide pay from callers without payroll", async () => {
+  const w = { id: "zz-w", empNo: "ZZ1", name: "ZZTEST Worker", status: "ACTIVE", basicSalarySen: 250000, bankAccount: "0000-ZZTEST", workingHoursPerDay: 8, workingDaysPerMonth: 26 };
+  const grants = [["workers", "read"], ["workers", "update"], ["workers", "delete"]];
+  const put = await sendWith(rowsDb(grants, /FROM workers/i, [w]), "workers.ts", "/api/workers", "/zz-w", "ZZTEST_WU_RESP", "PUT", { position: "ZZTEST Lead" });
+  const text = await put.text();
+  assert.doesNotMatch(text, /250000|0000-ZZTEST/, `PUT response leaks pay: ${text.slice(0, 200)}`);
+  const del = await sendWith(rowsDb(grants, /FROM workers/i, [w]), "workers.ts", "/api/workers", "/zz-w", "ZZTEST_WU_DEL", "DELETE", {});
+  assert.doesNotMatch(await del.text(), /250000|0000-ZZTEST/, "DELETE response leaks pay");
+});
+
+test("HK-04 re-review: READ_ONLY no longer sees R&D labour cost (product-costing is a NEVER resource)", async () => {
+  const lh = { id: "zz-lh", projectId: "zz-p", teamMemberId: "zz-m", workDate: "2026-12-01", hours: 8, notes: "", createdAt: "2026-12-01", memberName: "ZZTEST", employmentType: "FULL_TIME", hourlyRateSen: 2000, monthlyFixedCostSen: 0 };
+  const res = await callWith(rowsDb([], /FROM rd_labour_hours/i, [lh]), "rd-projects.ts", "/api/rd-projects", "/zz-p/labour-hours", "READ_ONLY");
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).data[0].autoCostSen, null);
+});
+
+test("HK-04 re-review: an edit that sends pay back unchanged is not a pay change", async () => {
+  const w = { id: "zz-w", empNo: "ZZ1", name: "ZZTEST Worker", status: "ACTIVE", basicSalarySen: 250000, bankAccount: "0000-ZZTEST", workingHoursPerDay: 8, workingDaysPerMonth: 26 };
+  const grants = [["workers", "read"], ["workers", "update"]];
+  const res = await sendWith(rowsDb(grants, /FROM workers/i, [w]), "workers.ts", "/api/workers", "/zz-w", "ZZTEST_WU_SAME", "PUT", { position: "ZZTEST Lead", basicSalarySen: 250000, bankAccount: "0000-ZZTEST" });
+  assert.notEqual(res.status, 403, await res.clone().text());
+});

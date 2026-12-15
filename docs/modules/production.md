@@ -89,7 +89,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `gateFanOutSequence` / `GET /sequence-unlocks` | `production-orders.ts:2663 / 496` | Fan-out scan gate (thin wrapper, passes the worker) / weekly unlock report |
 | `runGroupedInOrder` | `src/api/lib/ordered-batch.ts` | bulk-patch: sequential per PO, POs concurrent (the remedy completes upstream first) |
 | `validateUnlockReason` / `UNLOCK_REASON_OPTIONS` | `src/api/lib/sequence-unlock-reasons.ts` | Server validation + the shared reason vocabulary (desktop + phone) |
-| `requireAdmin` | `src/api/lib/rbac.ts:368` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
+| `requireAdmin` | `src/api/lib/rbac.ts:381` | SUPER_ADMIN / ADMIN only — the nine bulk status writers in `import-completion/*` |
 | `fetchFilteredPOs` | `production-orders/_helpers.ts:1603` | Board list query |
 | `ensurePendingMigrations` | `production-orders/_helpers.ts:98` | Runtime column self-apply |
 | `app.post("/:id/scan-complete[-dept/-shared]")` | `production-orders.ts:1862 / 2460 / 2787` | Dept scan complete (3 dept/auth variants) |

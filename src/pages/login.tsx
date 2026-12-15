@@ -216,6 +216,9 @@ type LoginResponse =
         // treated as "no prompt" — backward-compat for any older response.
         totpPromptRequired?: boolean;
         severity?: "soft" | "info" | "hard";
+        // Signed in with a recovery code (lost phone): offer a new
+        // authenticator right away (HK-08 re-review — self-service recovery).
+        recoveryReenroll?: boolean;
       };
     }
   // 2FA step-1 shape: success WITHOUT a `data` blob — the password was right
@@ -426,6 +429,11 @@ export default function LoginPage() {
       // routes the blob to localStorage (persistent) or sessionStorage
       // (cleared on browser close) to mirror the cookie's persistence.
       setAuth({ user: data.user, rememberMe });
+
+      if (data.recoveryReenroll) {
+        navigate("/setup-2fa", { replace: true, state: { severity: "soft", reenroll: true } });
+        return;
+      }
 
       // 2026-05-27 — Soft 2FA prompt. The server flags SUPER_ADMIN logins
       // that haven't enrolled yet with a severity. We branch BEFORE the

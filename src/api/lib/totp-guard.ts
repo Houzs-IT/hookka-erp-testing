@@ -108,6 +108,7 @@ export function ensureTotpGuardSchema(db: Db): Promise<void> {
       runSelfApply(db, "totp-guard", [
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS privileged_since TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_reenroll_until TEXT",
         `CREATE TABLE IF NOT EXISTS totp_attempts (
            user_id TEXT PRIMARY KEY,
            window_start TEXT NOT NULL,
@@ -299,4 +300,37 @@ export async function markPrivilegedSince(db: Db, userId: string, nowMs: number 
     .prepare("UPDATE users SET privileged_since = ? WHERE id = ?")
     .bind(new Date(nowMs).toISOString(), userId)
     .run();
+}
+
+// ----- 5. Self-service recovery (HK-08 re-review) ---------------------------
+//
+// A person who signs in with a RECOVERY code (phone lost) gets a short window
+// in which they may set up a new authenticator or turn 2FA off themselves,
+// with their password — without needing another recovery code. Otherwise the
+// last Super Admin who uses up their codes would lock everyone out (Reset 2FA
+// cannot target yourself). The grant is single-use and audited by the caller.
+
+/** How long after a recovery-code sign-in the person may re-enroll. */
+export const RECOVERY_REENROLL_MS = 15 * 60 * 1000;
+
+export async function grantRecoveryReenroll(db: Db, userId: string, nowMs: number = Date.now()): Promise<void> {
+  await ensureTotpGuardSchema(db);
+  await db
+    .prepare("UPDATE users SET totp_reenroll_until = ? WHERE id = ?")
+    .bind(new Date(nowMs + RECOVERY_REENROLL_MS).toISOString(), userId)
+    .run();
+}
+
+/** Burn the grant atomically; true only if it was live. */
+export async function claimRecoveryReenroll(db: Db, userId: string, nowMs: number = Date.now()): Promise<boolean> {
+  await ensureTotpGuardSchema(db);
+  const row = await db
+    .prepare(
+      `UPDATE users SET totp_reenroll_until = NULL
+        WHERE id = ? AND totp_reenroll_until IS NOT NULL AND totp_reenroll_until > ?
+        RETURNING id`,
+    )
+    .bind(userId, new Date(nowMs).toISOString())
+    .first();
+  return !!row;
 }
