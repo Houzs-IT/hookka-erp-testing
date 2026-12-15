@@ -1,0 +1,809 @@
+{
+ "about": "Hand decisions for scripts/gen-mcp-write-catalog.mjs. routes: '<METHOD> <path>' -> {tier, reason, bodyKeys?, beforePath?}. extra: routes registered in a way the scanner cannot read (template-literal paths, register functions). kvKeys: each settings key of PUT /api/kv-config/:key that an ERP screen writes, catalogued on its own (the generic :key route is never callable). value: object (default) | boolean | list (item: ymd | text | object with idField; a list can only grow: taking an item out is a delete). Deletes are never callable whatever this file says (the generator and mcp-change.ts isDeleteRoute).",
+ "extra": [
+  {
+   "method": "POST",
+   "path": "/api/service-cases/:id/approval/approve",
+   "file": "src/api/routes/service-case-approvals.ts:86",
+   "permissions": [
+    "service-cases:approve"
+   ],
+   "bodyKeys": [
+    "note"
+   ],
+   "beforePath": "/api/service-cases/:id",
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/service-cases/:id/approval/reject",
+   "file": "src/api/routes/service-case-approvals.ts:86",
+   "permissions": [
+    "service-cases:approve"
+   ],
+   "bodyKeys": [
+    "note"
+   ],
+   "beforePath": "/api/service-cases/:id",
+   "audit": "none",
+   "tier": "high",
+   "reason": "reject"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mail-center/threads/:id/replying",
+   "file": "src/api/routes/mail-reply-guard.ts:24",
+   "permissions": [
+    "mail-center:create"
+   ],
+   "bodyKeys": [],
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "a typing-presence signal for the Mail Center screen, not a change"
+  }
+ ],
+ "routes": {
+  "POST /api/production-orders/packing-rack-tokens": {
+   "tier": "high",
+   "reason": "mints the rack QR links that let anyone with the link write rack numbers"
+  },
+  "POST /api/mail-center/inbound": {
+   "tier": "never",
+   "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
+  },
+  "POST /api/qc-pending/trigger": {
+   "tier": "never",
+   "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
+  },
+  "POST /api/it-support/hub-events": {
+   "tier": "never",
+   "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"
+  },
+  "POST /api/assistant/chat": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "DELETE /api/assistant/conversations/:id": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "PATCH /api/assistant/conversations/:id": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "PUT /api/assistant/conversations/:id": {
+   "tier": "never",
+   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+  },
+  "POST /api/meetings/meetings": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "PATCH /api/meetings/meetings/:id": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/meetings/links": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "PATCH /api/meetings/links/:id": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/meetings/meet-link": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/meetings/notifications/read": {
+   "tier": "normal",
+   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+  },
+  "POST /api/it-support/tickets": {
+   "tier": "normal",
+   "reason": "person-scoped: a ticket the person raises or replies to"
+  },
+  "POST /api/it-support/tickets/:code/replies": {
+   "tier": "normal",
+   "reason": "person-scoped: a ticket the person raises or replies to"
+  },
+  "POST /api/it-support/tickets/:code/confirm": {
+   "tier": "normal",
+   "reason": "person-scoped: a ticket the person raises or replies to"
+  },
+  "PUT /api/kv-config/:key": {
+   "tier": "never",
+   "reason": "the generic settings store also holds the AI connector's own switches, so only the named settings keys (PUT /api/kv-config/<key>) are callable"
+  },
+  "POST /api/working-hour-entries/nonprod-requests/:id/approve": {
+   "bodyKeys": [
+    "approvedHours"
+   ],
+   "reason": "time adjustment approval (approvedHours may be less than requested)"
+  },
+  "POST /api/working-hour-entries/nonprod-requests/:id/reject": {
+   "bodyKeys": [
+    "reason"
+   ],
+   "reason": "time adjustment rejection (reason required)"
+  },
+  "POST /api/worker-penalties/:id/reject": {
+   "bodyKeys": [
+    "reason"
+   ]
+  },
+  "PATCH /api/files/:id/cover": {
+   "tier": "normal",
+   "reason": "sets an existing file as the cover photo (no file is sent)"
+  },
+  "POST /api/customer-crm/send-quote": {
+   "tier": "never",
+   "reason": "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)"
+  },
+  "POST /api/agents/kill-all": {
+   "tier": "never",
+   "reason": "agent console control (stops every background agent at once): run it in the ERP"
+  },
+  "POST /api/agents/pause": {
+   "tier": "never",
+   "reason": "agent console control (stops every background agent at once): run it in the ERP"
+  },
+  "POST /api/planning/proposals/approve": {
+   "tier": "high",
+   "reason": "bulk: applies a whole planning proposal batch"
+  },
+  "POST /api/delivery-agent/proposals/approve": {
+   "tier": "high",
+   "reason": "bulk: applies a whole delivery proposal batch"
+  },
+  "PUT /api/sales-orders/:id": {
+   "tier": "high",
+   "reason": "a whole sales order edit: rewrites its own lines; the production orders / job cards / FG units of a changed line are rebuilt by the ERP (a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/consignment-orders/:id": {
+   "tier": "high",
+   "reason": "a whole consignment order edit: rewrites its own lines; the production orders / job cards / FG units of a changed line are rebuilt by the ERP (a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/delivery-orders/:id": {
+   "tier": "high",
+   "reason": "a whole delivery order edit: rewrites its own lines; POD photos used on this DO and the rack slots its stock leaves are cleared by the ERP (a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/workers": {
+   "tier": "high",
+   "reason": "a new worker: the ERP rebuilds the unlocked month's DRAFT payslip and piece records for them",
+   "allowDelete": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/workers/:id": {
+   "tier": "high",
+   "reason": "worker details, salary and bank (money): the ERP rebuilds the unlocked month's DRAFT payslip and piece records, and signs a deactivated worker's phone out",
+   "allowDelete": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips",
+     "worker_tokens"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/worker-penalties": {
+   "tier": "high",
+   "reason": "a new worker penalty with its own lines (payroll)",
+   "allowDelete": {
+    "tables": [
+     "worker_penalty_lines"
+    ],
+    "why": "lines of the new record it creates: a fresh id, so there is nothing to drop"
+   }
+  },
+  "POST /api/accounting/payment-vouchers/:id/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "payment_voucher_lines"
+    ],
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/payment-vouchers",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
+   }
+  },
+  "POST /api/accounting/official-receipts/:id/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "official_receipt_lines"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/accounting/other-party-payments/:paymentNo/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "other_party_payments"
+    ],
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/other-party-payments",
+     "pick": {
+      "paymentNo": ":paymentNo"
+     },
+     "sub": "lines",
+     "body": "allocations",
+     "key": [
+      "billId"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "bodyKeys": [
+    "bankAccount",
+    "date",
+    "reference",
+    "allocations"
+   ]
+  },
+  "POST /api/supplier-payments/:paymentNo/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/supplier-payments/:paymentNo/void": {
+   "tier": "high",
+   "reason": "void / lifecycle of a payment (money): the ERP recomputes its trade-finance repayment allocations; the payment itself stays",
+   "allowDelete": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/supplier-payments/:paymentNo/lifecycle": {
+   "tier": "high",
+   "reason": "void / lifecycle of a payment (money): the ERP recomputes its trade-finance repayment allocations; the payment itself stays",
+   "allowDelete": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/payment-vouchers/:id/lifecycle": {
+   "tier": "high",
+   "reason": "void / lifecycle of a payment (money): the ERP recomputes its trade-finance repayment allocations; the payment itself stays",
+   "allowDelete": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/purchase-credit-notes/:id/void": {
+   "tier": "high",
+   "reason": "void a purchase credit note (money): the ERP takes back the knock-off rows it made; the credit note stays, VOID",
+   "allowDelete": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/payment-vouchers/:id/confirm-bank": {
+   "tier": "high",
+   "reason": "confirm a PV against the bank (money): the ERP rewrites the voucher's own supplier payment rows",
+   "allowDelete": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/grn/:id/cancel": {
+   "tier": "high",
+   "reason": "cancel a GRN (stock): the ERP takes back the raw-material batches it received; the GRN stays, CANCELLED",
+   "allowDelete": {
+    "tables": [
+     "rm_batches"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/credit-notes": {
+   "tier": "high",
+   "reason": "a new credit note with its own allocations (money)",
+   "allowDelete": {
+    "tables": [
+     "credit_note_allocations"
+    ],
+    "why": "lines of the new record it creates: a fresh id, so there is nothing to drop"
+   }
+  },
+  "POST /api/accounting/coa/rename": {
+   "tier": "high",
+   "reason": "rename an account code (money): the ERP moves the account row to its new code",
+   "allowDelete": {
+    "tables": [
+     "chart_of_accounts"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/bank-reco/import-session": {
+   "tier": "never",
+   "reason": "a bank statement import replaces the month's unmatched bank lines with the lines sent: any line left out is deleted, and the ERP has no read-back to check them, so the AI connector never calls it"
+  },
+  "POST /api/working-hour-entries/bulk": {
+   "tier": "high",
+   "reason": "working hours for a day in bulk (payroll): rewrites that day's own entries",
+   "allowDelete": {
+    "tables": [
+     "working_hour_entries"
+    ],
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/working-hour-entries?workerId={workerId}&from={date}&to={date}",
+     "body": "entries",
+     "key": [
+      "departmentCode",
+      "category"
+     ],
+     "upper": [
+      "category"
+     ]
+    }
+   },
+   "bodyKeys": [
+    "workerId",
+    "date",
+    "entries"
+   ]
+  },
+  "POST /api/workers/:id/salary-history": {
+   "tier": "high",
+   "reason": "a worker's salary history (payroll): rewrites the worker's own history rows",
+   "allowDelete": {
+    "tables": [
+     "worker_salary_history"
+    ],
+    "why": "upsert: replaces the one history row with the same effectiveFrom by the row sent (an edit of that row, never a drop)"
+   }
+  },
+  "POST /api/payroll-hour-deductions": {
+   "tier": "high",
+   "reason": "payroll hour deductions (payroll): the ERP recomputes the period's deduction rows",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/payroll-hour-deductions/auto-from-punch": {
+   "tier": "high",
+   "reason": "payroll hour deductions (payroll): the ERP recomputes the period's deduction rows",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/payroll-hour-deductions/settle-period": {
+   "tier": "high",
+   "reason": "payroll hour deductions (payroll): the ERP recomputes the period's deduction rows",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/payslips": {
+   "tier": "high",
+   "reason": "generate payslips (payroll): the ERP rebuilds the period's DRAFT payslips and piece records; approved payslips are never touched",
+   "allowDelete": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/delivery-orders/packing-list-first": {
+   "tier": "high",
+   "reason": "packing-list-first dispatch: creates DRAFT delivery orders; if a step fails, the ERP deletes only the DOs this same call created (rollback)",
+   "allowDelete": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_orders"
+    ],
+    "why": "rollback of its own create"
+   }
+  },
+  "POST /api/consignment-notes/:id/return": {
+   "tier": "high",
+   "reason": "a consignment return (stock goes back): marks lines RETURNED, deletes nothing"
+  },
+  "POST /api/grn": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "PUT /api/grn/:id": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "POST /api/purchase-invoices": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "PUT /api/purchase-invoices/:id": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "POST /api/purchase-returns": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "PATCH /api/production-orders/:id": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "PUT /api/production-orders/:id": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "POST /api/warehouse": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "PUT /api/warehouse/:id": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "POST /api/planning/proposals/generate": {
+   "tier": "normal",
+   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
+   "allowDelete": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/agents/run-now": {
+   "tier": "normal",
+   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
+   "allowDelete": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/dashboard/finance/valuation": {
+   "tier": "high",
+   "reason": "the finance dashboard's stock valuation (money); clearing it (null / 0) is refused",
+   "noClear": [
+    "valuationRm"
+   ],
+   "allowDelete": {
+    "tables": [
+     "kv_config"
+    ],
+    "why": "the ERP clears the stored value when it is set to empty — refused through the AI connector (noClear)"
+   }
+  },
+  "POST /api/announcements": {
+   "allowDelete": {
+    "tables": [
+     "push_subscriptions"
+    ],
+    "why": "internal recompute: push endpoints the browser reports gone are cleared while the announcement is sent"
+   }
+  },
+  "PATCH /api/consignment-orders/:id/hub": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/customer": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/dates": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/fabric": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/hub": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/prices": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "POST /api/pay-rules": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: writeOwnerSeed (lib/pay-rules-store.ts) wipes worker_payslips_snapshot and worker_history_snapshot by a table name from a literal list"
+   }
+  }
+ },
+ "kvKeys": {
+  "public_holidays": {
+   "tier": "normal",
+   "label": "Public holidays (Employees page): add a date",
+   "value": {
+    "type": "list",
+    "item": "ymd"
+   }
+  },
+  "org-departments": {
+   "tier": "normal",
+   "label": "Department names (Settings > Users): add a department",
+   "value": {
+    "type": "list",
+    "item": "text"
+   }
+  },
+  "settings-company-hookka": {
+   "tier": "high",
+   "label": "Company details: Hookka",
+   "bodyKeys": [
+    "companyName",
+    "registrationNo",
+    "address",
+    "phone",
+    "email",
+    "website",
+    "bankName",
+    "bankAccountNo"
+   ],
+   "reason": "company profile and bank details (printed on every invoice / PV)"
+  },
+  "settings-company-ohana": {
+   "tier": "high",
+   "label": "Company details: Ohana",
+   "bodyKeys": [
+    "companyName",
+    "registrationNo",
+    "address",
+    "phone",
+    "email",
+    "website",
+    "bankName",
+    "bankAccountNo"
+   ],
+   "reason": "company profile and bank details (printed on every invoice / PV)"
+  },
+  "settings-numbering": {
+   "tier": "normal",
+   "label": "Document numbering rules",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "id"
+   }
+  },
+  "settings-departments": {
+   "tier": "normal",
+   "label": "Department settings (hours, workers)",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "code"
+   }
+  },
+  "settings-work-calendar": {
+   "tier": "normal",
+   "label": "Work calendar",
+   "bodyKeys": [
+    "workingDays",
+    "startTime",
+    "endTime",
+    "lunchBreakHours",
+    "efficiencyFactor"
+   ]
+  },
+  "settings-lead-times": {
+   "tier": "normal",
+   "label": "Department lead times",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "departmentCode"
+   }
+  },
+  "settings-surcharges": {
+   "tier": "high",
+   "reason": "money: special surcharge amounts",
+   "label": "Special surcharges",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "id"
+   }
+  },
+  "settings-system": {
+   "tier": "high",
+   "reason": "system settings (session time-out, concurrent sessions)",
+   "label": "System settings",
+   "bodyKeys": [
+    "currency",
+    "currencySymbol",
+    "dateFormat",
+    "timezone",
+    "timezoneAbbr",
+    "utcOffset",
+    "language",
+    "sessionTimeoutHours",
+    "maxConcurrentSessions",
+    "fiscalYearStartMonth",
+    "fiscalYearEndMonth",
+    "systemVersion"
+   ]
+  },
+  "daily-report-config": {
+   "tier": "normal",
+   "label": "Daily report settings (grace days)"
+  },
+  "outsource_issue.enforce": {
+   "tier": "high",
+   "reason": "turns a business control (outsource issue enforcement) on or off",
+   "label": "Outsource issue enforcement on / off",
+   "value": {
+    "type": "boolean"
+   }
+  },
+  "gst_rate_pct": {
+   "tier": "high",
+   "reason": "money: the GST / SST rate",
+   "label": "GST rate %",
+   "bodyKeys": [
+    "pct"
+   ]
+  },
+  "coa_stock_map": {
+   "tier": "high",
+   "reason": "money: stock-group account mapping",
+   "label": "Stock-group account mapping",
+   "bodyKeys": [
+    "rmDefault",
+    "rm",
+    "wip",
+    "fg"
+   ]
+  },
+  "finance_print_footer": {
+   "tier": "normal",
+   "label": "Payment voucher print footer",
+   "bodyKeys": [
+    "pv"
+   ]
+  },
+  "variants-config": {
+   "tier": "high",
+   "reason": "money: option surcharges in the master Maintenance",
+   "label": "Products > Maintenance (options and surcharges)"
+  },
+  ":key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}": {
+   "tier": "high",
+   "reason": "money: a customer's own option surcharges",
+   "label": "Customers > Maintenance (a customer's options and surcharges)"
+  }
+ }
+}

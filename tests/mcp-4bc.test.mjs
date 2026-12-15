@@ -31,7 +31,7 @@ function fakeDb() {
           return stmt;
         },
         async run() {
-          if (q.startsWith("CREATE")) return {};
+          if (q.startsWith("CREATE") || q.startsWith("ALTER")) return {};
           if (q.startsWith("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <=")) return {};
           if (q.startsWith("INSERT INTO mcp_pending_actions")) {
             const [id, token_id, user_id, kind, payload_json, summary, created_at, expires_at] = args;
@@ -281,10 +281,12 @@ test("4b: the write fence — patterned allowlist, body keys per kind, nothing e
     ],
   );
   assert.ok(inner.isAllowlisted("PUT", "/api/purchase-orders/po-1"));
+  // Round 5 (owner 2026-12-13): the fence is the generated route catalog — any catalogued write the
+  // person could make, never sign-in / the connector itself / uploads (tests/mcp-change.test.mjs).
+  // Owner 2026-12-15: and never a delete (tests/mcp-write-coverage.test.mjs).
   assert.ok(!inner.isAllowlisted("DELETE", "/api/purchase-orders/po-1"));
-  assert.ok(!inner.isAllowlisted("PUT", "/api/purchase-orders/po-1/supplier-date"));
-  assert.ok(!inner.isAllowlisted("PUT", "/api/sales-orders/so-1"));
-  assert.ok(!inner.isAllowlisted("POST", "/api/stock-adjustments"));
+  assert.ok(!inner.isAllowlisted("PUT", "/api/purchase-orders/po-1/supplier-date"), "supplier-date is POST only");
+  assert.ok(!inner.isAllowlisted("POST", "/api/mcp-admin/admin/actions"));
   assert.ok(!inner.isAllowlisted("PUT", "/api/purchase-orders/../payments"));
   assert.equal(inner.allowlistedAction("po_note", "a/b"), null);
   // a PO note may carry notes only — never items, prices, supplier or status
@@ -298,9 +300,9 @@ test("4b: the write fence — patterned allowlist, body keys per kind, nothing e
   assert.ok(!inner.actionBodyAllowed("case_note", { actionLog: [], status: "CLOSED" }));
   assert.ok(!inner.actionBodyAllowed("mail_reply", { text: "hi", force: true }));
   assert.ok(!inner.actionBodyAllowed("payment", { amount: 1 }));
-  // arming a PUT to a path outside the list does nothing
-  inner.armConfirmedAction("mcpa_p", "t1", "PUT", "/api/sales-orders/so-1", 1000);
-  assert.equal(inner.takeConfirmedAction("mcpa_p", "t1", "PUT", "/api/sales-orders/so-1", 1001), false);
+  // arming a route outside the fence (sign-in: tier never) does nothing
+  inner.armConfirmedAction("mcpa_p", "t1", "POST", "/api/auth/login", 1000);
+  assert.equal(inner.takeConfirmedAction("mcpa_p", "t1", "POST", "/api/auth/login", 1001), false);
   inner.armConfirmedAction("mcpa_q", "t1", "PUT", "/api/service-cases/sc-1", 1000);
   assert.equal(inner.takeConfirmedAction("mcpa_q", "t1", "PUT", "/api/service-cases/sc-1", 1001), true);
 });
@@ -356,7 +358,7 @@ test("4c P3 + P5: structured output parsed from the text, links and RM", () => {
   assert.equal(vis.QUICK_OUTPUT_SCHEMA.type, "object");
   for (const t of vis.STRUCTURED_TOOLS) assert.ok(vis.TOOL_PAGES[t], `page for ${t}`);
   const mcp = read("src/api/routes/mcp.ts");
-  assert.match(mcp, /STRUCTURED_TOOLS\.has\(t\.name\) \? \{ \.\.\.t, outputSchema: QUICK_OUTPUT_SCHEMA \}/);
+  assert.match(mcp, /STRUCTURED_TOOLS\.has\(t\.name\) \? \{ \.\.\.t, annotations: ann, outputSchema: QUICK_OUTPUT_SCHEMA \}/);
   assert.match(mcp, /if \(STRUCTURED_TOOLS\.has\(name\) && !result\.isError\) result = structured\(name, result, originOf\(c\)\);/);
 });
 

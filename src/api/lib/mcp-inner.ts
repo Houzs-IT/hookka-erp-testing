@@ -7,6 +7,8 @@
 // connector's module gate and field redaction. The secret is random per
 // isolate and never leaves it.
 // ---------------------------------------------------------------------------
+import { isCatalogWrite } from "./mcp-change";
+
 export const MCP_INNER_HEADER = "x-hookka-mcp-inner";
 
 let secret: string | null = null;
@@ -101,7 +103,7 @@ export function allowlistedAction(kind: string, ref = ""): { method: "POST" | "P
 }
 
 export function isAllowlisted(method: string, path: string): boolean {
-  return ALLOW_RE.some((a) => a.method === method.toUpperCase() && a.re.test(path));
+  return ALLOW_RE.some((a) => a.method === method.toUpperCase() && a.re.test(path)) || isCatalogWrite(method, path);
 }
 
 /** The keys each kind's body may carry (exactly what the ERP's own screen sends for that action). */
@@ -137,6 +139,32 @@ export function armConfirmedAction(actionId: string, tokenId: string, method: st
   if (!actionId || !isAllowlisted(method, path)) return;
   for (const [k, v] of armed) if (v.exp <= now) armed.delete(k);
   armed.set(actionId, { tokenId, method: method.toUpperCase(), path, exp: now + ARM_TTL_MS });
+}
+
+// ── the person's own Approve in Hookka (routes/mcp-admin.ts) ───────────────
+// That write runs in the person's normal session (cookie + CSRF), not with an
+// AI token. It is armed here for that user + method + path, one shot, so
+// auth-middleware.ts can mark it as an AI-connector write (audit source, the
+// settings merge in kv-config.ts). A missing or wrong header changes nothing
+// else: the session still decides what the person may do.
+export const MCP_APPROVED_HEADER = "x-hookka-mcp-approved";
+const approvedArms = new Map<string, { userId: string; method: string; path: string; exp: number }>();
+
+export function armApprovedWrite(userId: string, method: string, path: string, now = Date.now()): string {
+  for (const [k, v] of approvedArms) if (v.exp <= now) approvedArms.delete(k);
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const nonce = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  approvedArms.set(nonce, { userId, method: method.toUpperCase(), path: path.split("?")[0], exp: now + ARM_TTL_MS });
+  return nonce;
+}
+
+export function takeApprovedWrite(nonce: string | undefined | null, userId: string, method: string, path: string, now = Date.now()): boolean {
+  if (!nonce) return false;
+  const e = approvedArms.get(nonce);
+  if (!e) return false;
+  approvedArms.delete(nonce);
+  return e.exp > now && e.userId === userId && e.method === method.toUpperCase() && e.path === path;
 }
 
 /** auth-middleware.ts: true once, for the armed action's own token + method + path. */

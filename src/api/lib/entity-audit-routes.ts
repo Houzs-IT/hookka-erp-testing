@@ -13,6 +13,8 @@
 //   payslips            worker id     the worker's payslip for the period
 //   workers             worker id     effective-dated salary rows
 //   payroll             "pay-rules"   pay rule versions
+//   service-cases       case id       the case row (fields and status)
+//   customer-products   cp id         the customer's price rows for that product
 // ---------------------------------------------------------------------------
 import type { Context, Hono } from "hono";
 import type { Env } from "../worker";
@@ -111,6 +113,29 @@ export function deliveryOrderWatch(d: DB, doId: string): Watch {
       if (pod.length) out.push({ key: "pod", group: doId, label: null, fields: { podPhotoCount: Number(pod[0].n ?? 0) } });
       return out;
     },
+  };
+}
+
+// ── service cases, customer selling prices (AI Connector round 5: these routes wrote no audit) ──
+
+export function serviceCaseWatch(d: DB, caseId: string): Watch {
+  return {
+    resource: "service-cases",
+    load: async () => (await rows(d, "SELECT * FROM service_cases WHERE id = ?", caseId)).map((r) => ({ key: "case", group: caseId, label: null, fields: r })),
+  };
+}
+
+export function customerPriceWatch(d: DB, cpId: string): Watch {
+  return {
+    resource: "customer-products",
+    load: async () =>
+      (await rows(d, "SELECT * FROM customer_product_prices WHERE customerProductId = ?", cpId)).map((r) => ({
+        key: `price:${str(r.id)}`,
+        group: cpId,
+        label: `Price from ${str(pick(r, "effectiveFrom", "effective_from"))}`,
+        fields: r,
+        createFields: ["effectiveFrom", "basePriceSen", "price1Sen", "notes"],
+      })),
   };
 }
 
@@ -299,6 +324,11 @@ export function registerEntityAudit(app: Hono<Env>): void {
     const r = await db(c).prepare("SELECT workerId, date FROM payroll_hour_deductions WHERE id = ?").bind(c.req.param("id") ?? "").first<Obj>();
     return r ? { watches: [attendanceWatch(db(c), str(pick(r, "workerId", "worker_id")), [str(r.date)])] } : null;
   }));
+
+  // Service case fields + status, customer selling price history.
+  app.use("/api/service-cases/:id", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")] }))));
+  app.use("/api/service-cases/:id/status", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")], action: "status" }))));
+  app.use("/api/customer-products/:cpId/prices", watchWrites(["POST"], plan((c) => ({ watches: [customerPriceWatch(db(c), c.req.param("cpId") ?? "")], action: "price" }))));
 
   // Payroll: generate / regenerate and status flips, per worker's payslip.
   app.use("/api/payslips", watchWrites(["POST", "PUT"], async (c) => {

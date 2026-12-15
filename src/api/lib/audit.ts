@@ -48,7 +48,17 @@ export type AuditAction =
   | "role-change"
   | string; // open-ended for module-specific actions
 
-export type AuditSource = "ui" | "api" | "scan" | "admin" | "cron" | "system";
+/** A write that came in through the AI connector: an MCP token (mcpTokenId), or the person's in-app Approve of one (mcpApprovedWrite) — both set by auth-middleware.ts. */
+export function viaConnector(c: { get?: unknown }): boolean {
+  try {
+    const get = (c as { get: (k: string) => unknown }).get.bind(c);
+    return !!get("mcpTokenId") || get("mcpApprovedWrite") === true;
+  } catch {
+    return false;
+  }
+}
+
+export type AuditSource = "ui" | "api" | "scan" | "admin" | "cron" | "system" | "ai-connector";
 
 export interface AuditEvent {
   resource: string;     // "sales-orders" | "invoices" | "job-cards" | ...
@@ -117,7 +127,7 @@ export async function buildAuditStatement(
     const snap = storedSnapshots(event);
     const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
     const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
-    const source: AuditSource = event.source ?? "ui";
+    const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
 
     // Sub-SELECT against users for the snapshot of actor displayName. If
     // the lookup misses (deleted user, race) we fall back to NULL — the
@@ -202,7 +212,7 @@ export async function emitAudit(
     const snap = storedSnapshots(event);
     const beforeJson = snap.before == null ? null : JSON.stringify(snap.before);
     const afterJson = snap.after == null ? null : JSON.stringify(snap.after);
-    const source: AuditSource = event.source ?? "ui";
+    const source: AuditSource = event.source ?? (viaConnector(c) ? "ai-connector" : "ui");
 
     await c.var.DB
       .prepare(

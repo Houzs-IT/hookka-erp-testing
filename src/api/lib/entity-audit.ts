@@ -13,6 +13,7 @@
 // business write. Reads that throw leave that watch out; the insert is
 // best-effort and logged.
 // ---------------------------------------------------------------------------
+import { viaConnector } from "./audit";
 import type { Context, MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { resolveWorkerToken } from "../routes/worker-auth";
@@ -116,7 +117,7 @@ export async function runWatched(c: Context<Env>, plan: WatchPlan, next: () => P
     changes.push(...diffTracked(w.resource, b, a, plan.action ?? "update"));
   });
   if (!changes.length) return changes;
-  const work = resolveActor(c, plan.publicActor).then((actor) => writeChanges(c, changes, actor, plan.source ?? "ui"));
+  const work = resolveActor(c, plan.publicActor).then((actor) => writeChanges(c, changes, actor, plan.source ?? (viaConnector(c) ? "ai-connector" : "ui")));
   let ctx: { waitUntil(p: Promise<unknown>): void } | null = null;
   try {
     ctx = c.executionCtx as unknown as { waitUntil(p: Promise<unknown>): void };

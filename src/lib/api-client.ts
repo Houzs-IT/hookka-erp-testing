@@ -48,7 +48,10 @@ const API_TIMEOUT_MS = 30_000;
 // The Cash Flow forecast and the Forecast Balance Sheet, when built afresh, read
 // a dozen agings (measured 55–105 s on prod 2026-11-23); their copy is kept on
 // the server, so only a first build waits that long (owner 「看没有forecast了？」).
-export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast)$/;
+// An in-app Approve of an AI change runs the ERP's own write (a PO, a sales
+// order with its production orders) — cutting it off at 30 s would leave the
+// person unsure whether it ran (review 2026-12-15).
+export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/approvals\/[^/]+\/approve)$/;
 
 function pathOf(url: string): string {
   try {

@@ -18,8 +18,14 @@ import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { ensureNotificationsUserColumn } from "./it-support";
 import { appLabel, ensureMcpTables, hasMcpAccess, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
-import { mcpAppRoutes, runToolAs } from "./mcp";
+import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
+import { hasPermission } from "../lib/rbac";
+import { approvalsFor, rejectApproval } from "../lib/mcp-actions";
+import { approveInApp } from "../lib/mcp-write-actions";
+import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
+import { changeLines, type ChangePayload } from "../lib/mcp-change";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
+import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
 import { LEAK_CHECK_CLIENT_ID, latencyByTool, RATE_PER_DAY, RATE_PER_MINUTE } from "../lib/mcp-limits";
 
 const LIMITS = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY };
@@ -95,6 +101,8 @@ app.get("/me", async (c) => {
       isSuperAdmin: role(c) === "SUPER_ADMIN",
       actionsEnabled: await actionsEnabled(db),
       writeActions: await writeActionSwitches(db),
+      changeModules: catalogModules().map((m) => ({ ...m })),
+      moduleSwitches: await moduleSwitches(db),
       limits: LIMITS,
       connectorUrl: `${new URL(c.req.url).origin}/api/mcp`,
       connections: (toks.results ?? []).map(tokenRow),
@@ -148,6 +156,101 @@ app.post("/me/revoke", async (c) => {
   const nRevoked = await revokeToken(c.var.DB, tokenId, uid(c));
   if (nRevoked) await emitAudit(c, { resource: "ai-connector", resourceId: tokenId, action: "delete", after: { disconnectedBy: "self" } });
   return c.json({ success: true, data: { revoked: nRevoked } });
+});
+
+// ── AI changes waiting for MY approval (owner 2026-12-15) ───────────────────
+// A HIGH-RISK change an AI app prepared and the person said yes to in chat
+// waits here for their own Approve, in their normal Hookka session. An AI
+// connector token can never reach these (auth-middleware lets an hkmcp_ token
+// make only armed catalog writes, and /api/mcp-admin is never in the catalog);
+// the handlers refuse one again anyway.
+
+const viaAiToken = (c: Context<Env>): boolean => !!(c as unknown as { get: (k: string) => unknown }).get("mcpTokenId");
+
+/** The person's own request headers, so the change runs exactly as if they made it in the ERP (session, CSRF). */
+function asMeHeaders(c: Context<Env>): Record<string, string> {
+  const h: Record<string, string> = { accept: "application/json", "content-type": "application/json" };
+  for (const k of ["cookie", "authorization", "x-csrf-token"]) {
+    const v = c.req.header(k);
+    if (v) h[k] = v;
+  }
+  return h;
+}
+
+async function asMe(c: Context<Env>, method: string, path: string, body?: unknown, query?: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+  let ctx: unknown;
+  try {
+    ctx = c.executionCtx;
+  } catch {
+    ctx = undefined;
+  }
+  const headers = asMeHeaders(c);
+  // A write: armed for this user + method + path, so the ERP logs it as approved from the AI connector.
+  if (method !== "GET") headers[MCP_APPROVED_HEADER] = armApprovedWrite(uid(c), method, path);
+  const qs = query && Object.keys(query).length ? `?${new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString()}` : "";
+  const res = await mcpAppFetch(
+    new Request(new URL(c.req.url).origin + path + qs, { method, headers, body: body === undefined || body === null || method === "GET" ? undefined : JSON.stringify(body) }),
+    c.env,
+    ctx,
+  );
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+app.get("/me/approvals", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  const now = Date.now();
+  const rows = await approvalsFor(c.var.DB, uid(c), now);
+  const data = rows.map((r) => {
+    const p = (r.payload ?? {}) as Partial<ChangePayload>;
+    const state = r.cancelledAt ? "rejected" : r.usedAt ? (r.resultStatus !== null && r.resultStatus >= 200 && r.resultStatus < 300 ? "approved" : "failed") : Date.parse(r.expiresAt) <= now ? "expired" : "waiting";
+    return {
+      id: r.id,
+      state,
+      title: typeof p.title === "string" ? p.title : r.summary.split("\n")[0],
+      // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
+      lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
+      notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
+      calls: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
+      requests: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
+      summary: r.summary,
+      waitingSince: r.awaitingSince,
+      expiresAt: r.expiresAt,
+      result: state === "approved" || state === "failed" ? r.resultNote : "",
+    };
+  });
+  return c.json({ success: true, data: { approvals: data } });
+});
+
+app.post("/me/approvals/:id/approve", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can approve this, in Hookka itself." }, 403);
+  const db = c.var.DB;
+  const id = c.req.param("id");
+  const me = uid(c);
+  const who = await db.prepare("SELECT displayName, email FROM users WHERE id = ?").bind(me).first<Record<string, unknown>>().catch(() => null);
+  const o = await approveInApp(
+    {
+      db,
+      userId: me,
+      userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
+      read: (path, query) => asMe(c, "GET", path, undefined, query),
+      write: (_actionId, req) => asMe(c, req.method, req.path, req.body),
+      can: (r, a) => hasPermission(c, r, a),
+      role: role(c),
+      auditEntry: async (e) => {
+        await emitAudit(c, { resource: e.resource, resourceId: e.resourceId, action: e.action, before: e.before, after: { ...e.after, approvedInApp: true }, source: "ai-connector" });
+      },
+    },
+    id,
+  );
+  if (o.status >= 500) console.error("[mcp-admin] in-app approval failed:", o.text.slice(0, 300));
+  return o.ok ? c.json({ success: true, data: { message: o.text } }) : c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
+});
+
+app.post("/me/approvals/:id/reject", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can reject this, in Hookka itself." }, 403);
+  const ok = await rejectApproval(c.var.DB, c.req.param("id"), uid(c));
+  if (!ok) return c.json({ success: false, error: "This change is no longer waiting." }, 404);
+  return c.json({ success: true, data: { message: "Rejected. Nothing was changed." } });
 });
 
 // ── Super Admin ─────────────────────────────────────────────────────────────
@@ -245,6 +348,8 @@ app.get("/admin/overview", async (c) => {
       connectorUrl: `${new URL(c.req.url).origin}/api/mcp`,
       actionsEnabled: actionsOn,
       writeActions: await writeActionSwitches(db),
+      changeModules: catalogModules().map((m) => ({ ...m })),
+      moduleSwitches: await moduleSwitches(db),
       limits: LIMITS,
       latency: {
         last24h: latencyByTool(timingRows.filter((r) => r.at >= dayAgo)),
@@ -391,6 +496,22 @@ app.post("/admin/write-actions", async (c) => {
   await setWriteActionSwitch(c.var.DB, action, body.enabled, uid(c));
   await emitAudit(c, { resource: "ai-connector", resourceId: `action:${action}`, action: "update", after: { [action]: body.enabled } });
   return c.json({ success: true, data: { writeActions: await writeActionSwitches(c.var.DB) } });
+});
+
+/** Round 5: one switch per ERP module for AI changes, and one more for its high-risk changes. Both default OFF. */
+app.post("/admin/module-switches", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { module?: unknown; high?: unknown; enabled?: unknown };
+  const mods = catalogModules();
+  const mod = mods.find((m) => m.module === body.module);
+  if (!mod) return c.json({ success: false, error: "module must be one of the listed ERP modules" }, 400);
+  if (typeof body.enabled !== "boolean") return c.json({ success: false, error: "enabled (true / false) required" }, 400);
+  const high = body.high === true;
+  if (high && !mod.high) return c.json({ success: false, error: `${mod.module} has no high-risk changes` }, 400);
+  await setModuleSwitch(c.var.DB, mod.module, high, body.enabled, uid(c));
+  await emitAudit(c, { resource: "ai-connector", resourceId: `module${high ? "-high" : ""}:${mod.module}`, action: "update", after: { [`${mod.module}${high ? " (high-risk)" : ""}`]: body.enabled } });
+  return c.json({ success: true, data: { moduleSwitches: await moduleSwitches(c.var.DB) } });
 });
 
 // ── leak check (Super Admin) ────────────────────────────────────────────────

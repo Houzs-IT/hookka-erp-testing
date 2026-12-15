@@ -30,7 +30,7 @@ function fakeDb() {
           return stmt;
         },
         async run() {
-          if (q.startsWith("CREATE")) return {};
+          if (q.startsWith("CREATE") || q.startsWith("ALTER")) return {};
           if (q.startsWith("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <=")) {
             for (const r of rows.values()) if (!r.used_at && r.expires_at <= args[0]) r.payload_json = "{}";
             return {};
@@ -134,8 +134,8 @@ test("write fence: only the allowlisted routes, only once, only for the armed to
   // never armed
   assert.equal(inner.takeConfirmedAction("mcpa_x", "t1", "POST", "/api/mail-center/compose", now), false);
   // a path outside the allowlist cannot even be armed
-  inner.armConfirmedAction("mcpa_bad", "t1", "POST", "/api/sales-orders", now);
-  assert.equal(inner.takeConfirmedAction("mcpa_bad", "t1", "POST", "/api/sales-orders", now), false);
+  inner.armConfirmedAction("mcpa_bad", "t1", "POST", "/api/auth/login", now);
+  assert.equal(inner.takeConfirmedAction("mcpa_bad", "t1", "POST", "/api/auth/login", now), false);
   inner.armConfirmedAction("mcpa_del", "t1", "DELETE", "/api/mail-center/compose", now);
   assert.equal(inner.takeConfirmedAction("mcpa_del", "t1", "DELETE", "/api/mail-center/compose", now), false);
   // armed for email: wrong token / wrong path refuse — and burn the arm
