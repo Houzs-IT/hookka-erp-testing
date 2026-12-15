@@ -356,6 +356,11 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Worker announcements: date always shown; finished orders leave order notices (owner 2026-12-15 「没有annoucement的date 小小个？这些如果complete了不能remove掉？」 + 「是的」 to per-department removal, feat/worker-ann-date-autoclear)
+- Date: worker home shows each announcement's date in the badge row, visible even when folded (was only at the bottom of an opened notice, 10px).
+- Order notices (URGENT / OVERDUE …): on the worker GET, an order drops out of a worker's notice once that worker's department has finished all its cards on it (COMPLETED / TRANSFERRED / CANCELLED); fallback when the worker's departments have no card on the order = whole production order COMPLETED / CANCELLED. All orders done for that worker → notice hidden for them. Title count follows ("9 orders" → "8 orders"). Office Announcements list + archive keep the notice as sent.
+- Status: PR open.
+
 ## 🔵 Audit trail: who, when, what changed (owner 2026-12-13 「every action shows who, when, and what changed (before / after)」, feat/audit-trail)
 - Ask: who created / who changed, when, changed fields old -> new for SO, production orders, DO, PO, GRN, job cards (incl. worker scans / stage completions), attendance, payroll (payslips, salary / rate changes). Capture at the server; one generic table; record the real operator for login-as / shared accounts; History in the UI where cheap; MCP `change_history` by document number with the reader's own permission.
 - Built: one generic before/after watcher (`src/api/lib/entity-audit.ts`, hooks in `entity-audit-routes.ts`) writing the existing `audit_events` table (no migration). Route-level `emitAudit` updates now keep changed fields only.

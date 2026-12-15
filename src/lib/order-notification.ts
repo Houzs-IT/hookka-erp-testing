@@ -132,3 +132,42 @@ export function buildOrderNotice(o: {
     body: lines.join("\n"),
   };
 }
+
+/**
+ * Drop finished orders from an order notice (owner 2026-12-15: "这些如果
+ * complete了不能remove掉？"). The stored notice is static text written on the
+ * day it was sent, so the worker GET prunes it on read instead: every
+ * paragraph whose FIRST line names a done order loses its 4-line order block
+ * (Order No. / Model / Required Date / Current Status — see buildOrderNotice),
+ * and the "N orders" count in a multi-order title drops to what is left.
+ * Works on each translation too: the order number is copied verbatim into
+ * every language and the block keeps its 4 lines.
+ *
+ * The caller hides the whole notice when no order is left; this only handles
+ * the partly-done case.
+ */
+export function pruneOrderNotice(
+  n: { title: string; body: string },
+  doneOrderNos: string[],
+  total: number,
+): { title: string; body: string } {
+  const done = doneOrderNos.filter(Boolean);
+  if (done.length === 0) return n;
+  const paras = n.body.split("\n\n");
+  const kept: string[] = [];
+  for (const p of paras) {
+    const lines = p.split("\n");
+    if (done.some((no) => lines[0]?.includes(no))) {
+      const rest = lines.slice(4).join("\n");
+      if (rest.trim()) kept.push(rest);
+    } else {
+      kept.push(p);
+    }
+  }
+  const left = Math.max(0, total - done.length);
+  const title =
+    total > 1 && left < total
+      ? n.title.replace(String(total), String(left))
+      : n.title;
+  return { title, body: kept.join("\n\n") };
+}

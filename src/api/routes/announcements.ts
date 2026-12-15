@@ -46,6 +46,7 @@ import {
   mytDayStartIso,
   orderNoticeCategory,
   orderNoticeLink,
+  pruneOrderNotice,
   readOrderPriority,
   type OrderPriority,
 } from "../../lib/order-notification";
@@ -1165,6 +1166,104 @@ function workerCanSee(
   return false;
 }
 
+// Order notices (URGENT / OVERDUE …) list production orders by id in
+// `order_id` (comma-joined). Owner 2026-12-15: an order leaves a worker's
+// notice once THAT WORKER'S department has finished its cards on it — Fab Sew
+// stops seeing it when Fab Sew is done, Packing still sees it until Packing is
+// done. When every order in the notice is finished for this worker, the notice
+// is hidden for them. Fallback when the worker's departments have no card on
+// the order (office staff, a product with no Foam step …): the order leaves
+// only when the whole production order is COMPLETED / CANCELLED.
+// Worker home only: the office list and the archive keep the notice exactly as
+// sent. An order id that no longer exists is left in (unknown is not "done").
+const ORDER_DONE = new Set(["COMPLETED", "CANCELLED"]);
+const CARD_DONE = new Set(["COMPLETED", "TRANSFERRED", "CANCELLED"]);
+async function pruneFinishedOrderNotices(
+  db: D1Database,
+  rows: ReturnType<typeof toPublic>[],
+  myDeptCodes: Set<string>,
+): Promise<ReturnType<typeof toPublic>[]> {
+  const idsOf = (r: ReturnType<typeof toPublic>) =>
+    r.priority && r.orderId
+      ? String(r.orderId).split(",").map((s) => s.trim()).filter(Boolean)
+      : [];
+  const allIds = [...new Set(rows.flatMap(idsOf))];
+  if (allIds.length === 0) return rows;
+  const byId = new Map<string, { poNo: string; done: boolean }>();
+  try {
+    const marks = allIds.map(() => "?").join(",");
+    const [poRes, jcRes] = await Promise.all([
+      db
+        .prepare(`SELECT id, poNo, status FROM production_orders WHERE id IN (${marks})`)
+        .bind(...allIds)
+        .all<{ id: string; poNo?: string; pono?: string; po_no?: string; status?: string }>(),
+      myDeptCodes.size
+        ? db
+            .prepare(
+              `SELECT productionOrderId, departmentCode, status FROM job_cards WHERE productionOrderId IN (${marks})`,
+            )
+            .bind(...allIds)
+            .all<{
+              productionOrderId?: string; productionorderid?: string; production_order_id?: string;
+              departmentCode?: string; departmentcode?: string; department_code?: string;
+              status?: string;
+            }>()
+        : Promise.resolve({ results: [] as never[] }),
+    ]);
+    // Per order: does this worker's department have cards, and are they all done?
+    const mine = new Map<string, { any: boolean; open: boolean }>();
+    for (const j of jcRes.results ?? []) {
+      const po = String(j.productionOrderId ?? j.productionorderid ?? j.production_order_id ?? "");
+      const dept = String(j.departmentCode ?? j.departmentcode ?? j.department_code ?? "").toUpperCase();
+      if (!po || !myDeptCodes.has(dept)) continue;
+      const m = mine.get(po) ?? { any: false, open: false };
+      m.any = true;
+      if (!CARD_DONE.has(String(j.status ?? "").toUpperCase())) m.open = true;
+      mine.set(po, m);
+    }
+    for (const o of poRes.results ?? []) {
+      const id = String(o.id);
+      const m = mine.get(id);
+      const poDone = ORDER_DONE.has(String(o.status ?? "").toUpperCase());
+      byId.set(id, {
+        poNo: String(o.poNo ?? o.pono ?? o.po_no ?? ""),
+        done: poDone || (!!m && m.any && !m.open),
+      });
+    }
+  } catch {
+    return rows; // never let the cleanup break the worker home
+  }
+  const out: ReturnType<typeof toPublic>[] = [];
+  for (const r of rows) {
+    const ids = idsOf(r);
+    if (ids.length === 0) {
+      out.push(r);
+      continue;
+    }
+    const doneNos = ids
+      .map((i) => byId.get(i))
+      .filter((o): o is { poNo: string; done: boolean } => !!o && o.done)
+      .map((o) => o.poNo);
+    if (doneNos.length === 0) {
+      out.push(r);
+      continue;
+    }
+    if (doneNos.length >= ids.length) continue; // every order finished → hide
+    const base = pruneOrderNotice({ title: r.title, body: r.body ?? "" }, doneNos, ids.length);
+    let translations = r.translations;
+    if (translations) {
+      const next = { ...translations };
+      for (const k of Object.keys(next) as (keyof typeof next)[]) {
+        const t = next[k];
+        if (t) next[k] = pruneOrderNotice({ title: t.title ?? "", body: t.body ?? "" }, doneNos, ids.length);
+      }
+      translations = next;
+    }
+    out.push({ ...r, title: base.title, body: base.body, translations });
+  }
+  return out;
+}
+
 worker.get("/", async (c) => {
   await ensureAnnouncementsTable(c.var.DB);
   const workerId = workerIdOf(c);
@@ -1250,7 +1349,7 @@ worker.get("/", async (c) => {
   }
   return c.json({
     success: true,
-    data: active.map(toPublic),
+    data: await pruneFinishedOrderNotices(c.var.DB, active.map(toPublic), myDeptCodes),
     // Server-driven popup gate: the phone seeds its ack set from this, falling
     // back to its localStorage cache only when this field is absent (offline).
     ackedIds,
