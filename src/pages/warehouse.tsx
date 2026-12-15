@@ -8,6 +8,8 @@ import { useToast } from "@/components/ui/toast";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { getQRCodeDataURL, rackScanUrl, itemQrValue } from "@/lib/qr-utils";
 import { fetchRackQrToken, fetchRackQrTokens } from "@/lib/rack-qr-tokens";
+import { getCurrentUser } from "@/lib/auth";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   Warehouse, Grid3X3, Package, MapPin, LayoutGrid,
   ArrowDownToLine, ArrowUpFromLine, History, X, ArrowRightLeft,
@@ -173,6 +175,7 @@ export default function WarehousePage() {
   const itemQrGuard = useFormDiscardGuard({ itemQrName, itemQrCode }, { open: showItemQrForm, onClose: () => setShowItemQrForm(false) });
   const createRackGuard = useFormDiscardGuard({ newRackName, newRackPosition }, { open: showCreateRack, busy: creatingRack, onClose: () => setShowCreateRack(false) });
   const { toast } = useToast();
+  const { confirm } = useConfirm();
 
   // Small helper to assert a fetch succeeded before trusting its JSON body.
   // Warehouse mutations chain 2-3 calls (rack assign → movement log → PO
@@ -441,6 +444,28 @@ export default function WarehousePage() {
   // hi-res data URL, open a blank window, write a self-contained sticker, then
   // print() after a short settle delay (runs from a click gesture, so no
   // pop-up-blocker trip).
+  // HK-02 review: Super Admin can replace a rack's QR token (a leaked QR photo).
+  // The old printed QR stops working at once; print the new one.
+  const handleRotateRackQr = async (slot: RackLocation) => {
+    if (
+      !(await confirm({
+        title: "Replace rack QR",
+        message: `Replace the QR code of ${slot.rack}? The QR already stuck on the rack will stop working; print and stick the new one.`,
+        confirmLabel: "Replace QR",
+        tone: "danger",
+      }))
+    )
+      return;
+    const res = await fetch(`/api/warehouse/racks/${encodeURIComponent(slot.id)}/rotate-qr-token`, { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!res.ok || !json.success) {
+      toast.error(json.error ?? "Could not replace the rack QR");
+      return;
+    }
+    toast.success("Rack QR replaced — print the new one");
+    await handlePrintRackQr(slot);
+  };
+
   const handlePrintRackQr = async (slot: RackLocation) => {
     // HK-02: the QR encodes the rack's unguessable public token, not its id.
     const token = await fetchRackQrToken(slot.id).catch(() => null);
@@ -1029,6 +1054,16 @@ ${tilesHtml}
               >
                 <QrCode className="h-4 w-4" /> Print Rack QR
               </Button>
+              {getCurrentUser()?.role === "SUPER_ADMIN" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleRotateRackQr(selectedSlot)}
+                  title="Replace this rack's QR code (the old one stops working)"
+                >
+                  Replace QR
+                </Button>
+              )}
               <div className="flex gap-2">
                 <Button
                   variant="destructive"

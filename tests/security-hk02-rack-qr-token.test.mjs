@@ -14,8 +14,11 @@
 //      customer name + PO of every item in the rack).
 //   2. POST /<rack id>/stock-in → 404 and writes nothing.
 //   3. GET /<minted token> → 200 for the right rack.
-//   4. The mint endpoint is permission-gated (warehouse:read) and a role
-//      without warehouse is refused.
+//   4. The mint endpoint is permission-gated (warehouse:update since the
+//      2026-12-16 review — a token is a stock-in credential) and a read-only
+//      role is refused.
+//   5. (review) The public rack summary carries no customer name / customer PO.
+//   6. (review) Super Admin can rotate a rack's token; the old QR stops working.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -56,6 +59,12 @@ function makeDb() {
         return stmt;
       },
       async first() {
+        if (/UPDATE rack_locations SET qr_token = \? WHERE id = \? RETURNING id/i.test(s)) {
+          const r = racks.get(bound[1]);
+          if (!r) return null;
+          r.qr_token = bound[0];
+          return { id: r.id };
+        }
         if (/FROM rack_locations WHERE id = \? LIMIT 1/i.test(s)) {
           const r = racks.get(bound[0]);
           return r ? { id: r.id, rack: r.rack } : null;
@@ -157,7 +166,57 @@ test("HK-02: a minted token opens the right rack; a random 64-hex token does not
   assert.equal(wrong.status, 404);
 });
 
-test("HK-02: the token mint endpoint needs warehouse:read", async () => {
+test("HK-02 review: the public rack summary carries no customer name or customer PO", async () => {
+  const db = makeDb();
+  const { getOrCreateRackQrToken } = await import("../src/api/lib/rack-qr-token.ts");
+  const token = await getOrCreateRackQrToken(db, RACK_ID);
+  const app = await publicApp(db);
+  const res = await app.request(`/api/public/rack-qr/${token}`);
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  const j = JSON.parse(text);
+  assert.equal(j.items[0].description, "ZZTEST Divan", "the item itself still shows");
+  assert.equal(j.items[0].salesOrderNo, "ZZTEST-SO-1");
+  assert.ok(!text.includes("ZZTEST Customer"), "no customer name on the public page");
+  assert.ok(!text.includes("ZZTEST-CPO-9"), "no customer PO on the public page");
+  assert.equal("customerName" in j.items[0], false);
+  assert.equal("customerPO" in j.items[0], false);
+});
+
+test("HK-02 review: Super Admin can rotate a rack's token; the old QR stops working", async () => {
+  const db = makeDb();
+  const { getOrCreateRackQrToken } = await import("../src/api/lib/rack-qr-token.ts");
+  const oldToken = await getOrCreateRackQrToken(db, RACK_ID);
+  const { default: warehouse } = await import("../src/api/routes/warehouse.ts");
+  const mk = (role) => {
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      c.set("DB", db);
+      c.set("userRole", role);
+      c.set("userId", "zz-user");
+      await next();
+    });
+    app.route("/api/warehouse", warehouse);
+    return app;
+  };
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const path = `/api/warehouse/racks/${encodeURIComponent(RACK_ID)}/rotate-qr-token`;
+  const office = await mk("OFFICE").request(path, { method: "POST" }, {}, ctx);
+  assert.equal(office.status, 403, "warehouse:* is not enough — Super Admin only");
+  assert.equal(db._racks.get(RACK_ID).qr_token, oldToken);
+
+  const sa = await mk("SUPER_ADMIN").request(path, { method: "POST" }, {}, ctx);
+  assert.equal(sa.status, 200);
+  const { token } = await sa.json();
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.notEqual(token, oldToken);
+
+  const pub = await publicApp(db);
+  assert.equal((await pub.request(`/api/public/rack-qr/${oldToken}`)).status, 404, "the old QR is dead");
+  assert.equal((await pub.request(`/api/public/rack-qr/${token}`)).status, 200);
+});
+
+test("HK-02: the token mint endpoint needs warehouse:update", async () => {
   const db = makeDb();
   const { default: warehouse } = await import("../src/api/routes/warehouse.ts");
   const mk = (role) => {
@@ -180,6 +239,9 @@ test("HK-02: the token mint endpoint needs warehouse:read", async () => {
   // HR's code-defined policy has no warehouse resource.
   const hr = await mk("HR").request("/api/warehouse/rack-qr-tokens", init, env, ctx);
   assert.equal(hr.status, 403);
+  // READ_ONLY can see the rack grid but may not mint a stock-in credential.
+  const ro = await mk("READ_ONLY").request("/api/warehouse/rack-qr-tokens", init, env, ctx);
+  assert.equal(ro.status, 403, "warehouse:read is not enough to mint a token");
   // OFFICE holds warehouse:* → gets a token for the rack.
   const office = await mk("OFFICE").request("/api/warehouse/rack-qr-tokens", init, env, ctx);
   assert.equal(office.status, 200);

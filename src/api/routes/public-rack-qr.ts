@@ -404,19 +404,16 @@ app.get("/:token", async (c: Context<Env>) => {
     let items: Array<{
       description: string;
       salesOrderNo: string;
-      customerName: string;
-      customerPO: string;
       stockedInDate: string;
     }> = [];
     try {
-      // Owner 2026-06-25: each item must identify WHAT (description + our SO),
-      // WHOSE (customer name), and the customer's PO. customerName / customerPOId
-      // are snapshot columns on production_orders (set at create), so a plain
-      // join surfaces them with no extra lookup.
+      // Each item shows WHAT (description + our SO). HK-02 review (2026-12-16):
+      // the customer name and the customer's PO are NOT sent on this public,
+      // login-free page — a QR photo would otherwise leak who buys what. Staff
+      // see them in the warehouse screens after signing in.
       const itemsRes = await c.var.DB.prepare(
         `SELECT ri.productName AS description, ri.notes AS notes,
-                ri.stockedInDate AS stockedInDate, po.salesOrderNo AS salesOrderNo,
-                po.customerName AS customerName, po.customerPOId AS customerPO
+                ri.stockedInDate AS stockedInDate, po.salesOrderNo AS salesOrderNo
            FROM rack_items ri
            LEFT JOIN production_orders po ON po.id = ri.productionOrderId
           WHERE ri.rackLocationId = ?
@@ -428,16 +425,12 @@ app.get("/:token", async (c: Context<Env>) => {
           notes: string | null;
           stockedInDate: string | null;
           salesOrderNo: string | null;
-          customerName: string | null;
-          customerPO: string | null;
         }>();
       items = (itemsRes.results ?? []).map((r) => ({
         description: (r.description || "").trim() || "Item",
         salesOrderNo:
           (r.salesOrderNo || "").trim() ||
           (r.notes || "").replace(/^SO\s+/i, "").trim(),
-        customerName: (r.customerName || "").trim(),
-        customerPO: (r.customerPO || "").trim(),
         stockedInDate: (r.stockedInDate || "").trim(),
       }));
     } catch (e) {

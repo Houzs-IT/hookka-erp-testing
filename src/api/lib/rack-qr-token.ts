@@ -95,3 +95,21 @@ export async function getOrCreateRackQrToken(
   const after = await read();
   return after?.qr_token || null;
 }
+
+/**
+ * Replace a rack's public QR token (HK-02 review): the old printed QR stops
+ * working at once, a new one must be printed. For a QR photo that has leaked.
+ * Returns the new token, or null when the rack does not exist.
+ */
+export async function rotateRackQrToken(
+  db: D1Database,
+  rackId: string,
+): Promise<string | null> {
+  await ensureRackQrTokenColumn(db);
+  const token = newRackQrToken();
+  const row = await db
+    .prepare("UPDATE rack_locations SET qr_token = ? WHERE id = ? RETURNING id")
+    .bind(token, rackId)
+    .first<{ id: string }>();
+  return row ? token : null;
+}

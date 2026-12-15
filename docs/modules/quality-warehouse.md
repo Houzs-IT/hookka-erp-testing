@@ -86,7 +86,7 @@ is enforced by hand in the handler, not by the middleware.
 | `POST /` (template create) | `src/api/routes/qc-templates.ts:164` | Checklist template + items |
 | `GET /` (racks list) | `src/api/routes/warehouse.ts:251` | Rack grid + occupancy read |
 | `replaceRackItems` | `src/api/routes/warehouse.ts:207` | Rewrite a rack's `rack_items` set |
-| `POST /movements` | `src/api/routes/warehouse.ts:532` | Stock in/out movement ledger write |
+| `POST /movements` | `src/api/routes/warehouse.ts:553` | Stock in/out movement ledger write |
 | `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:132` | Move-aware idempotent per-piece stock-in |
 | `POST /:token/stock-in` | `src/api/routes/public-rack-qr.ts:638` | Public rack QR stock-in handler (token = the rack's 64-hex `qr_token`, HK-02) |
 | `resolveCard` | `src/api/routes/public-rack-write.ts:80` | Archive-aware token → packing card |

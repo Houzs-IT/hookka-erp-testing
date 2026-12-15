@@ -48,9 +48,7 @@ const isRackQrToken = (v: string) => /^[0-9a-f]{64}$/.test(v);
 type RackContentItem = {
   description: string;
   salesOrderNo: string;
-  // Owner 2026-06-25: each item must show whose goods (customer) + the customer PO.
-  customerName: string;
-  customerPO: string;
+  // HK-02 review: no customer name / customer PO on this public page.
   stockedInDate: string;
 };
 type RackSummary = {
@@ -822,13 +820,6 @@ export default function RackScanPage() {
                         <p className="text-sm font-medium text-[#1F1D1B] break-words">
                           {it.description}
                         </p>
-                        {(it.customerName || it.customerPO) && (
-                          <p className="text-xs text-[#1F1D1B] mt-0.5 break-words">
-                            {it.customerName}
-                            {it.customerName && it.customerPO ? " · " : ""}
-                            {it.customerPO}
-                          </p>
-                        )}
                         {(it.salesOrderNo || it.stockedInDate) && (
                           <p className="text-xs text-gray-500 mt-0.5">
                             {it.salesOrderNo}

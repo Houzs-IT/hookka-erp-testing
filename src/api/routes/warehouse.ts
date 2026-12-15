@@ -14,8 +14,9 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
-import { getOrCreateRackQrToken } from "../lib/rack-qr-token";
+import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { getOrCreateRackQrToken, rotateRackQrToken } from "../lib/rack-qr-token";
+import { emitAudit } from "../lib/audit";
 import { capList } from "../lib/list-cap";
 import { todayYmdMY } from "../../lib/utils";
 
@@ -394,12 +395,13 @@ app.post("/", async (c) => {
 // POST /api/warehouse/rack-qr-tokens — mint (lazily) the unguessable public QR
 // token for each requested rack, for printing. HK-02: the public /r/<token>
 // scan page resolves a rack ONLY by this token (lib/rack-qr-token.ts); the rack
-// id is no longer a credential. Gated on warehouse:read — the same people who
-// can see the rack grid (and so print its QRs).
+// id is no longer a credential. Gated on warehouse:update (HK-02 review): a
+// token is a write credential for the public stock-in page, so only people who
+// may move stock can mint one.
 // body { rackIds: string[] } → { success, tokens: { [rackId]: token } }
 // A rack id that does not exist is simply absent from `tokens`.
 app.post("/rack-qr-tokens", async (c) => {
-  const denied = await requirePermission(c, "warehouse", "read");
+  const denied = await requirePermission(c, "warehouse", "update");
   if (denied) return denied;
   const body = (await c.req.json().catch(() => ({}))) as { rackIds?: unknown };
   const ids = Array.isArray(body.rackIds)
@@ -422,6 +424,25 @@ app.post("/rack-qr-tokens", async (c) => {
     console.error("[POST /api/warehouse/rack-qr-tokens] failed:", err);
     return c.json({ success: false, error: "Could not prepare the rack QR codes" }, 500);
   }
+});
+
+// POST /api/warehouse/racks/:id/rotate-qr-token — Super Admin only (HK-02
+// review). Replaces the rack's public QR token: the printed QR stops working
+// at once and a new one must be printed. For a QR photo that has leaked.
+app.post("/racks/:id/rotate-qr-token", async (c) => {
+  const denied = await requirePermission(c, "warehouse", "update");
+  if (denied) return denied;
+  const su = requireSuperAdmin(c);
+  if (su) return su;
+  const id = c.req.param("id");
+  const token = await rotateRackQrToken(c.var.DB, id);
+  if (!token) return c.json({ success: false, error: "Rack not found" }, 404);
+  await emitAudit(c, {
+    resource: "warehouse",
+    resourceId: id,
+    action: "rack.qr-token.rotate",
+  }).catch(() => undefined);
+  return c.json({ success: true, token });
 });
 
 // POST /api/warehouse/racks — create a NEW (empty) rack location.
