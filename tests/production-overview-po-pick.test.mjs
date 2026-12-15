@@ -21,5 +21,6 @@ test("SO ID, Product, Customer PO and Special Order headers use the tick-list", 
 
 test("Overview print carries the customer PO number", () => {
   assert.ok(src.includes("<th>PO No</th>"));
-  assert.ok(src.includes('<td class="so">${o.customerPOId || ""}</td>'));
+  // Escaped since the HK-06 review (2026-12-16).
+  assert.ok(src.includes('<td class="so">${escapeHtmlShared(o.customerPOId || "")}</td>'));
 });

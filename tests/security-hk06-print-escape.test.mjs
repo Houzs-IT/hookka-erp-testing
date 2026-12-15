@@ -98,3 +98,19 @@ test("HK-06: the other print windows escape their user-entered fields", () => {
   const wh = read("src/pages/warehouse.tsx");
   assert.equal((wh.match(/const esc = escapeHtml;/g) ?? []).length, 3);
 });
+
+test("HK-06 (review M1): the production-schedule overview rows escape every SO / customer field", () => {
+  const prod = read("src/pages/production/index.tsx");
+  const start = prod.indexOf("const rowsHtml = visibleOrders.map((o) => {");
+  const end = prod.indexOf("columnCount = 7", start);
+  assert.ok(start > 0 && end > start, "overview row builder found");
+  const rows = prod.slice(start, end);
+  for (const f of ["poNo", "productCode", "customerName", "customerPOId", "quantity"]) {
+    assert.match(rows, new RegExp(`escapeHtmlShared\\(o\\.${f} \\|\\| ""\\)`), `${f} escaped`);
+    assert.doesNotMatch(rows, new RegExp(`>\\$\\{o\\.${f} \\|\\| ""\\}<`), `${f} never raw`);
+  }
+  assert.match(rows, /details\.map\(\(x\) => escapeHtmlShared\(x\)\)/, "fabric / size details escaped");
+  // No other raw `${o.<field>}` inside an element in the row template.
+  const tpl = rows.slice(rows.indexOf("return `<tr>"));
+  assert.doesNotMatch(tpl, />\$\{o\.[A-Za-z]+/, "no raw order field written into a cell");
+});

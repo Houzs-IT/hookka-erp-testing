@@ -5883,13 +5883,13 @@ export default function ProductionPage({
         if (o.legHeightInches != null) details.push(`LG ${o.legHeightInches}"`);
         if (o.gapInches != null) details.push(`GP ${o.gapInches}"`);
         return `<tr>
-          <td class="so">${o.poNo || ""}</td>
-          <td class="prod"><b>${o.productCode || ""}</b><br/><small>${details.join(" · ")}</small></td>
-          <td>${o.customerName || ""}</td>
-          <td class="so">${o.customerPOId || ""}</td>
-          <td class="num">${o.quantity || ""}</td>
-          <td>${fmt(o.customerDeliveryDate || "")}</td>
-          <td>${fmt(o.hookkaExpectedDD || "")}</td>
+          <td class="so">${escapeHtmlShared(o.poNo || "")}</td>
+          <td class="prod"><b>${escapeHtmlShared(o.productCode || "")}</b><br/><small>${details.map((x) => escapeHtmlShared(x)).join(" · ")}</small></td>
+          <td>${escapeHtmlShared(o.customerName || "")}</td>
+          <td class="so">${escapeHtmlShared(o.customerPOId || "")}</td>
+          <td class="num">${escapeHtmlShared(o.quantity || "")}</td>
+          <td>${escapeHtmlShared(fmt(o.customerDeliveryDate || ""))}</td>
+          <td>${escapeHtmlShared(fmt(o.hookkaExpectedDD || ""))}</td>
           ${cells}
         </tr>`;
       }).join("");
@@ -5904,7 +5904,7 @@ export default function ProductionPage({
               <th class="num">Qty</th>
               <th>Cust DD</th>
               <th>Our DD</th>
-              ${DEPARTMENTS.map((d) => `<th class="m">${d.name}</th>`).join("")}
+              ${DEPARTMENTS.map((d) => `<th class="m">${escapeHtmlShared(d.name)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
