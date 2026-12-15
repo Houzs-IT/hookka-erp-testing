@@ -224,7 +224,7 @@
     "tables": [
      "worker_penalty_lines"
     ],
-    "why": "own lines"
+    "why": "lines of the new record it creates: a fresh id, so there is nothing to drop"
    }
   },
   "POST /api/accounting/payment-vouchers/:id/restate": {
@@ -234,7 +234,19 @@
     "tables": [
      "payment_voucher_lines"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/payment-vouchers",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
    }
   },
   "POST /api/accounting/official-receipts/:id/restate": {
@@ -254,8 +266,26 @@
     "tables": [
      "other_party_payments"
     ],
-    "why": "own lines"
-   }
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/other-party-payments",
+     "pick": {
+      "paymentNo": ":paymentNo"
+     },
+     "sub": "lines",
+     "body": "allocations",
+     "key": [
+      "billId"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "bodyKeys": [
+    "bankAccount",
+    "date",
+    "reference",
+    "allocations"
+   ]
   },
   "POST /api/supplier-payments/:paymentNo/restate": {
    "tier": "high",
@@ -334,7 +364,7 @@
     "tables": [
      "credit_note_allocations"
     ],
-    "why": "own lines"
+    "why": "lines of the new record it creates: a fresh id, so there is nothing to drop"
    }
   },
   "POST /api/accounting/coa/rename": {
@@ -348,14 +378,8 @@
    }
   },
   "POST /api/accounting/bank-reco/import-session": {
-   "tier": "high",
-   "reason": "a bank statement import: replaces the lines of its own import session (money)",
-   "allowDelete": {
-    "tables": [
-     "bank_statement_lines"
-    ],
-    "why": "own lines"
-   }
+   "tier": "never",
+   "reason": "a bank statement import replaces the month's unmatched bank lines with the lines sent: any line left out is deleted, and the ERP has no read-back to check them, so the AI connector never calls it"
   },
   "POST /api/working-hour-entries/bulk": {
    "tier": "high",
@@ -364,8 +388,21 @@
     "tables": [
      "working_hour_entries"
     ],
-    "why": "own lines"
-   }
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/working-hour-entries?workerId={workerId}&from={date}&to={date}",
+     "body": "entries",
+     "key": [
+      "departmentCode",
+      "category"
+     ]
+    }
+   },
+   "bodyKeys": [
+    "workerId",
+    "date",
+    "entries"
+   ]
   },
   "POST /api/workers/:id/salary-history": {
    "tier": "high",
@@ -374,7 +411,7 @@
     "tables": [
      "worker_salary_history"
     ],
-    "why": "own lines"
+    "why": "upsert: replaces the one history row with the same effectiveFrom by the row sent (an edit of that row, never a drop)"
    }
   },
   "POST /api/payroll-hour-deductions": {
@@ -544,6 +581,62 @@
      "push_subscriptions"
     ],
     "why": "internal recompute: push endpoints the browser reports gone are cleared while the announcement is sent"
+   }
+  },
+  "PATCH /api/consignment-orders/:id/hub": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/customer": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/dates": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/fabric": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/hub": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "PATCH /api/sales-orders/:id/prices": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   }
+  },
+  "POST /api/pay-rules": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: writeOwnerSeed (lib/pay-rules-store.ts) wipes worker_payslips_snapshot and worker_history_snapshot by a table name from a literal list"
    }
   }
  },

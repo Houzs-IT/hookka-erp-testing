@@ -150,6 +150,8 @@ const EXCLUSION_REASONS = [
   /^machine-to-machine hook/,
   /^the ERP's own in-app AI assistant chat/,
   /^a typing-presence signal/,
+  /^rewrites its own lines from the body, and the ERP has no read-back/,
+  /^a bank statement import replaces the month's unmatched bank lines/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -396,7 +398,10 @@ async function attempt(tool, args, reads = {}, { high = true } = {}) {
     role: "SUPER_ADMIN",
     now: () => Date.parse("2026-12-15T02:00:00Z"),
     can: async () => true,
-    read: async (p) => (reads[p] !== undefined ? { status: 200, body: { success: true, data: typeof reads[p] === "function" ? reads[p]() : reads[p] } } : { status: 404, body: {} }),
+    read: async (p0, q) => {
+      const p = q ? `${p0}?${new URLSearchParams(q)}` : p0;
+      return reads[p] !== undefined ? { status: 200, body: { success: true, data: typeof reads[p] === "function" ? reads[p]() : reads[p] } } : { status: 404, body: {} };
+    },
     write: async (_id, req) => {
       writes.push(req);
       return { status: 200, body: { success: true } };
@@ -623,7 +628,9 @@ test("re-review should-fix: string lists, nested lines and id-less rows (multise
   assert.match(ch.childDropError({ bomComponents: [{ code: "X", q: 1 }, { code: "X", q: 2 }] }, { bomComponents: [{ code: "X", q: 1 }] }), /code X/);
   assert.equal(ch.childDropError({ bomComponents: [{ code: "X", q: 1 }, { code: "X", q: 2 }] }, { bomComponents: [{ code: "X", q: 3 }, { code: "X", q: 4 }, { code: "Y" }] }), null);
   assert.match(ch.childDropError({ items: [{ q: 1 }, { q: 2 }] }, { items: [{ q: 3 }, { q: 4 }] }), /nothing to tell them apart/);
-  assert.match(ch.childDropError({ id: "x" }, { materials: ["m1"] }), /cannot read back/);
+  // Round 3: a list of plain values the read does not show is not refused for that alone; lines (objects) are.
+  assert.equal(ch.childDropError({ id: "x" }, { materials: ["m1"] }), null);
+  assert.match(ch.childDropError({ id: "x" }, { materials: [{ code: "m1" }] }), /cannot read back/);
 });
 
 test("re-review should-fix: an AI write to a settings object is deep-merged and may never lose a field or an entry", () => {
@@ -643,7 +650,7 @@ test("re-review should-fix: an AI write to a settings object is deep-merged and 
 test("re-review should-fix: valuation can't be emptied and is high; duty / tax / fee / valuation are money", () => {
   const r = ch.matchRoute("PUT", "/api/dashboard/finance/valuation").route;
   assert.equal(r.tier, "high");
-  for (const v of [null, 0, "", "0"]) assert.match(ch.changeRequestAllowed({ method: "PUT", path: "/api/dashboard/finance/valuation", body: { valuationRm: v } }).error ?? "", /cannot be emptied/, JSON.stringify(v));
+  for (const v of [null, 0, "", "0"]) assert.match(ch.changeRequestAllowed({ method: "PUT", path: "/api/dashboard/finance/valuation", body: { valuationRm: v } }).error ?? "", /must be sent with a value/, JSON.stringify(v));
   assert.equal(ch.changeRequestAllowed({ method: "PUT", path: "/api/dashboard/finance/valuation", body: { valuationRm: 12345 } }).ok, true);
   const route = ch.matchRoute("PUT", "/api/service-cases/x").route;
   for (const k of ["customsDuty", "importDuty", "taxRate", "handlingFee", "valuation"]) assert.equal(ch.callTier(route, { [k]: 1 }).tier, "high", k);
@@ -665,15 +672,15 @@ test("re-review: the bookkeeping allowance is per route + table (overrides name 
   assert.equal(ch.enforceCatalogRoute(so).tier, "high");
   assert.equal(ch.enforceCatalogRoute({ ...so, deletesRows: { ...so.deletesRows, tables: [...so.deletesRows.tables, "invoices"], unallowed: [...so.deletesRows.unallowed, "invoices"], replacesOwnLines: false } }).tier, "never");
   const ov = JSON.parse(readFileSync("src/api/lib/mcp-write-overrides.json", "utf8")).routes;
-  for (const [k, o] of Object.entries(ov)) if (o.allowDelete) assert.match(o.allowDelete.why, /^(own lines|internal recompute|rollback of its own create|the ERP clears)/, k);
+  for (const [k, o] of Object.entries(ov)) if (o.allowDelete) assert.match(o.allowDelete.why, /^(own lines|internal recompute|rollback of its own create|the ERP clears|lines of the new record it creates|upsert)/, k);
 });
 
 test("re-review reopen: every feature except delete — high (or normal) with the keep-lines rule; the real deletes stay never", () => {
   const high = [
     ["PUT", "/api/sales-orders/:id"], ["PUT", "/api/consignment-orders/:id"], ["PUT", "/api/delivery-orders/:id"], ["POST", "/api/workers"], ["POST", "/api/worker-penalties"],
-    ["POST", "/api/accounting/payment-vouchers/:id/restate"], ["POST", "/api/accounting/official-receipts/:id/restate"], ["POST", "/api/accounting/other-party-payments/:paymentNo/restate"], ["POST", "/api/supplier-payments/:paymentNo/restate"],
+    ["POST", "/api/accounting/payment-vouchers/:id/restate"], ["POST", "/api/accounting/other-party-payments/:paymentNo/restate"],
     ["POST", "/api/supplier-payments/:paymentNo/void"], ["POST", "/api/supplier-payments/:paymentNo/lifecycle"], ["POST", "/api/accounting/purchase-credit-notes/:id/void"], ["POST", "/api/accounting/payment-vouchers/:id/confirm-bank"],
-    ["POST", "/api/grn/:id/cancel"], ["POST", "/api/credit-notes"], ["POST", "/api/accounting/coa/rename"], ["POST", "/api/accounting/bank-reco/import-session"], ["POST", "/api/working-hour-entries/bulk"],
+    ["POST", "/api/grn/:id/cancel"], ["POST", "/api/credit-notes"], ["POST", "/api/accounting/coa/rename"], ["POST", "/api/working-hour-entries/bulk"],
     ["POST", "/api/workers/:id/salary-history"], ["POST", "/api/payroll-hour-deductions"], ["POST", "/api/payroll-hour-deductions/auto-from-punch"], ["POST", "/api/payroll-hour-deductions/settle-period"], ["POST", "/api/payslips"],
     ["POST", "/api/delivery-orders/packing-list-first"], ["POST", "/api/consignment-notes/:id/return"], ["PUT", "/api/workers/:id"],
   ];
@@ -696,4 +703,107 @@ test("re-review nit: the delete scan ignores comments", () => {
   assert.doesNotMatch(strip("// DELETE FROM wip_items\n/* DELETE FROM x */ const a = 1;"), /DELETE FROM/);
   assert.match(strip('db.prepare("DELETE FROM x WHERE y = ?") // tidy'), /DELETE FROM x/);
   assert.match(strip('fetch("https://example.test/a"); db.prepare("DELETE FROM z")'), /DELETE FROM z/);
+});
+
+// ── Round 3 of the #1753 review ─────────────────────────────────────────────
+test("round 3 must-fix 1: a noClear field must be sent, with a value — {} or no body cannot clear the valuation", async () => {
+  const at = (body) => ch.changeRequestAllowed({ method: "PUT", path: "/api/dashboard/finance/valuation", body });
+  for (const body of [{}, undefined, null, { other: 1 }, [], "x"]) assert.equal(at(body).ok, false, JSON.stringify(body));
+  for (const v of [null, undefined, 0, "", "0", " 0 ", "0.00", "null", false]) assert.match(at({ valuationRm: v }).error ?? "", /must be sent with a value/, JSON.stringify(v));
+  assert.equal(at({ valuationRm: 12345 }).ok, true);
+  // Through the tool too, and at run time (a stored proposal goes through the fence again).
+  for (const body of [{}, undefined]) {
+    const a = await attempt("propose_change", { method: "PUT", path: "/api/dashboard/finance/valuation", ...(body ? { body } : {}) });
+    assert.equal(a.p.ok, false, JSON.stringify(body));
+  }
+  const run = await ch.runChange({ db: fakeDb(), read: async () => ({ status: 200, body: {} }), write: async () => ({ status: 200, body: {} }), can: async () => true, role: "SUPER_ADMIN", audit: async () => {} }, "c1", { name: "x", module: "dashboard", tier: "high", requests: [{ method: "PUT", path: "/api/dashboard/finance/valuation", body: {} }], docs: [], title: "" });
+  assert.equal(run.ok, false);
+});
+
+test("round 3 must-fix 2: the bank statement import is never; an 'own lines' route always checks its lines against a read, :param or not", async () => {
+  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
+  const by = (m, p) => json.routes.find((r) => r.method === m && r.path === p);
+  assert.equal(by("POST", "/api/accounting/bank-reco/import-session").tier, "never");
+  const bank = await attempt("propose_change", { method: "POST", path: "/api/accounting/bank-reco/import-session", body: { accountCode: "1000", month: "2026-11", lines: [] } });
+  assert.equal(bank.p.ok, false);
+  // Every own-lines route has a read-back spec, or it is never (generator) and refused at run time (mcp-change.ts) even if the JSON said high.
+  for (const r of json.routes.filter((x) => /^own lines/i.test(x.allowDelete?.why ?? ""))) {
+    if (!r.allowDelete.ownLines) assert.equal(r.tier, "never", `${r.method} ${r.path}`);
+    else assert.ok(r.allowDelete.ownLines.read && r.allowDelete.ownLines.body && r.allowDelete.ownLines.key.length, `${r.method} ${r.path}`);
+  }
+  for (const [m, p] of [["POST", "/api/accounting/official-receipts/:id/restate"], ["POST", "/api/supplier-payments/:paymentNo/restate"]]) assert.equal(by(m, p).tier, "never", `${m} ${p}`);
+  const noRead = { ...by("POST", "/api/working-hour-entries/bulk"), tier: "high", allowDelete: { tables: ["working_hour_entries"], why: "own lines" } };
+  assert.match(await ch.ownLinesError({ read: async () => ({ status: 200, body: { data: [] } }) }, noRead, {}, { entries: [] }), /no read-back/);
+  // A POST with no :param (the working-hours bulk) is checked like any other.
+  const day = "/api/working-hour-entries?workerId=w1&from=2026-12-10&to=2026-12-10";
+  const reads = { [day]: [{ id: "e1", departmentCode: "SEW", category: "A", hours: 3 }, { id: "e2", departmentCode: "CUT", category: "", hours: 2 }] };
+  const bulk = (entries, extra = {}) => attempt("propose_change", { method: "POST", path: "/api/working-hour-entries/bulk", body: { workerId: "w1", date: "2026-12-10", entries, ...extra } }, reads);
+  for (const entries of [[], [{ departmentCode: "SEW", category: "A", hours: 4 }]]) assert.match((await bulk(entries)).p.text, /would drop/);
+  assert.match((await bulk([], { attendanceId: "a1" })).p.text, /does not take "attendanceId"/);
+  const ok = await bulk([{ departmentCode: "SEW", category: "A", hours: 4 }, { departmentCode: "CUT", category: "", hours: 2 }, { departmentCode: "PACK", category: "", hours: 1 }]);
+  assert.equal(ok.p.ok, true, ok.p.text);
+  assert.equal(ok.p.tier, "high");
+  // A line added in the ERP between the proposal and the Approve: checked again just before the write, nothing written.
+  reads[day] = [...reads[day], { id: "e3", departmentCode: "UPH", category: "B", hours: 1 }];
+  const { tokenId: _t, ...inApp } = ok.deps;
+  await wa.confirmPending(ok.deps, ok.p.confirmationId);
+  const run = await wa.approveInApp(inApp, ok.p.confirmationId);
+  assert.notEqual(run.status, 200);
+  assert.equal(ok.writes.length, 0);
+});
+
+test("round 3 should-fix: the restates that were over-blocked now work against a read — and refuse a dropped or zeroed line", async () => {
+  const opp = { "/api/accounting/other-party-payments": [{ paymentNo: "OP-1", lines: [{ billId: "b1", amountSen: 100 }, { billId: "b2", amountSen: 50 }] }] };
+  const restate = (allocations) => attempt("propose_change", { method: "POST", path: "/api/accounting/other-party-payments/OP-1/restate", body: { date: "2026-12-01", ...(allocations ? { allocations } : {}) } }, opp);
+  assert.match((await restate([{ billId: "b1", amountSen: 100 }])).p.text, /would drop b2/);
+  assert.match((await restate([{ billId: "b1", amountSen: 100 }, { billId: "b2", amountSen: 0 }])).p.text, /would drop b2/);
+  assert.match((await restate(undefined)).p.text, /would drop b1, b2/);
+  assert.equal((await restate([{ billId: "b1", amountSen: 90 }, { billId: "b2", amountSen: 60 }])).p.ok, true);
+  const pv = { "/api/accounting/payment-vouchers": [{ id: "pv1", lines: [{ accountCode: "6000", amountSen: 100 }] }] };
+  const pvr = (lines) => attempt("propose_change", { method: "POST", path: "/api/accounting/payment-vouchers/pv1/restate", body: { date: "2026-12-01", lines } }, pv);
+  assert.match((await pvr([])).p.text, /would drop 6000/);
+  assert.equal((await pvr([{ accountCode: "6000", amountSen: 120, description: "x" }])).p.ok, true);
+  // Not in the read-back (or the read fails): refused.
+  assert.equal((await attempt("propose_change", { method: "POST", path: "/api/accounting/payment-vouchers/pv9/restate", body: { lines: [] } }, pv)).p.ok, false);
+});
+
+test("round 3 should-fix: rows matched by code keep their own sub-lists; a list of plain ids is not refused for that alone", () => {
+  assert.match(keep.linesDropError([{ code: "X", sub: [{ id: "s1" }] }], [{ code: "X", sub: [] }], "items"), /items\[code=X\]\.sub.*drop s1/);
+  assert.match(keep.linesDropError([{ code: "X", sub: [{ id: "s1" }] }], [{ code: "X" }], "items"), /left out/);
+  assert.match(keep.linesDropError([{ code: "X", sub: [{ id: "a" }] }, { code: "X", sub: [{ id: "b" }] }], [{ code: "X", sub: [{ id: "a" }] }, { code: "X", sub: [] }], "items"), /drop b/);
+  assert.equal(keep.linesDropError([{ code: "X", sub: [{ id: "s1" }] }], [{ code: "X", sub: [{ id: "s1" }, { id: "s2" }] }, { code: "Y" }], "items"), null);
+  assert.equal(ch.hasObjArray(["a", "b"]), false);
+  assert.equal(ch.hasObjArray({ x: [{ id: 1 }] }), true);
+  assert.equal(ch.childDropError({}, { lineFgBatches: ["fb-1", "fb-2"] }), null);
+  assert.match(ch.childDropError({ lineFgBatches: ["fb-1", "fb-2"] }, { lineFgBatches: ["fb-1"] }), /drop fb-2/);
+  assert.match(ch.childDropError({}, { items: [{ id: "l1" }] }), /cannot read back/);
+});
+
+test("round 3 should-fix: DELETE FROM ${table} is a delete unless the route's override names \"(dynamic)\"", () => {
+  const gen = readFileSync("scripts/gen-mcp-write-catalog.mjs", "utf8");
+  const dyn = new RegExp(gen.match(/const DEL_DYN = \/(.+)\/i;/)[1], "i");
+  assert.match("db.prepare(`DELETE FROM ${table} WHERE org_id = ?`)", dyn);
+  assert.doesNotMatch("db.prepare(`DELETE FROM wip_items WHERE id = ?`)", dyn);
+  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
+  const ov = JSON.parse(readFileSync("src/api/lib/mcp-write-overrides.json", "utf8")).routes;
+  const dynRoutes = json.routes.filter((r) => r.deletesRows?.tables.includes("(dynamic)"));
+  assert.ok(dynRoutes.length > 0);
+  for (const r of dynRoutes) {
+    const named = ov[`${r.method} ${r.path}`]?.allowDelete?.tables?.includes("(dynamic)");
+    if (!named) assert.equal(r.tier, "never", `${r.method} ${r.path}`);
+    else assert.ok(r.deletesRows.allowed.includes("(dynamic)"), `${r.method} ${r.path}`);
+  }
+  // The run-time floor: an unnamed dynamic delete makes the route never even if the JSON said normal.
+  const so = { ...ch.matchRoute("PATCH", "/api/sales-orders/x/dates").route };
+  assert.equal(ch.enforceCatalogRoute({ ...so, deletesRows: { ...so.deletesRows, unallowed: ["(dynamic)"], replacesOwnLines: false } }).tier, "never");
+});
+
+test("round 3 nit: deactivate statuses (RETIRED, BLOCKED, DISCONTINUED) are high on any route", async () => {
+  const lorry = ch.matchRoute("PUT", "/api/lorries/l1").route;
+  assert.equal(lorry.tier, "normal");
+  for (const v of ["RETIRED", "BLOCKED", "DISCONTINUED", "SUSPENDED"]) assert.equal(ch.callTier(lorry, { status: v }).tier, "high", v);
+  assert.equal(ch.callTier(lorry, { status: "ACTIVE" }).tier, "normal");
+  const a = await attempt("propose_change", { method: "PUT", path: "/api/lorries/l1", body: { status: "RETIRED" } }, { "/api/lorries/l1": { id: "l1", status: "ACTIVE" } });
+  assert.equal(a.p.ok, true, a.p.text);
+  assert.equal(a.p.tier, "high");
 });

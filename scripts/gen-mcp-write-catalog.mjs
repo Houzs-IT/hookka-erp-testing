@@ -293,6 +293,8 @@ const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$/;
 /** Comments are not code: a DELETE FROM in a comment deletes nothing. */
 const stripComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 const DEL_SQL = /\bDELETE\s+FROM\s+["`]?(\w+)/gi;
+/** DELETE FROM ${table}: the table is chosen at run time, so it counts as "(dynamic)" — a delete unless the route's override names "(dynamic)". */
+const DEL_DYN = /\bDELETE\s+FROM\s+["`]?\$\{/i;
 const SOFT_DEL = /\bSET\b[^;`"]{0,200}?\b(deleted_?at|is_?deleted|trashed|trashed_?at)\s*=/i;
 const INS_SQL = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+["`]?(\w+)/gi;
 /** Tables the handler (and what it calls) deletes from / inserts into; soft = it soft-deletes. */
@@ -304,6 +306,7 @@ function deletesIn(text, file) {
   const walk = (t0, f, depth) => {
     const t = stripComments(t0);
     for (const m of t.matchAll(DEL_SQL)) if (!DERIVED_TABLE.test(m[1].toLowerCase())) del.add(m[1].toLowerCase());
+    if (DEL_DYN.test(t)) del.add("(dynamic)");
     for (const m of t.matchAll(INS_SQL)) ins.add(m[1].toLowerCase());
     if (SOFT_DEL.test(t)) soft = true;
     if (depth >= 3) return;
@@ -407,6 +410,7 @@ for (const [key, k] of Object.entries(overrides.kvKeys ?? {})) {
 const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive|dedupe|dedup|merge|clear|rebuild|revoke|scrap|hide)$/i;
 const DELETE_PHRASE = /zero-?out/i;
 const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
+const OWN_LINES_NO_READ_REASON = "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete";
 const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 for (const e of entries) {
   const words = e.path.split("/").filter(Boolean).flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg])).flatMap((w) => w.split(/[-_.]/));
@@ -424,10 +428,12 @@ for (const e of entries) {
     // A PUT / PATCH that deletes only tables it inserts into again rewrites its own lines (a call may never drop one).
     dr.replacesOwnLines = dr.unallowed.length > 0 && (e.method === "PUT" || e.method === "PATCH") && dr.unallowed.every((t) => dr.inserts.includes(t));
     delete dr.inserts;
-    if ((dr.soft && !dr.softAllowed) || (dr.unallowed.length && !dr.replacesOwnLines)) {
+    // "own lines": the route rewrites the record's lines from the body — callable only with a read-back to check that every line is sent again.
+    const ownLinesNoRead = /^own lines/i.test(allow.why ?? "") && dr.allowed.length > 0 && !allow.ownLines;
+    if ((dr.soft && !dr.softAllowed) || (dr.unallowed.length && !dr.replacesOwnLines) || ownLinesNoRead) {
       if (e.tier !== "never") {
         e.tier = "never";
-        e.reason = ROWS_DELETE_REASON;
+        e.reason = ownLinesNoRead && !dr.unallowed.length && !(dr.soft && !dr.softAllowed) ? OWN_LINES_NO_READ_REASON : ROWS_DELETE_REASON;
       }
     } else if (dr.replacesOwnLines && e.tier === "normal") {
       e.tier = "high";

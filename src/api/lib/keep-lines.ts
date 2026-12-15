@@ -14,7 +14,8 @@
 //                     lines stay two; rows with no key field at all cannot be
 //                     told apart, so a change to that list is refused
 //   plain values      a multiset: every value there now stays (["m1","m2"])
-//   nested lists      checked inside each matched row (items[].sub[])
+//   nested lists      checked inside each matched row (items[].sub[]), by id
+//                     or, for rows matched by code, pairwise in order
 // Pure; tests/mcp-write-coverage.test.mjs.
 // ---------------------------------------------------------------------------
 
@@ -93,6 +94,21 @@ export function linesDropError(current: unknown, next: unknown, where = "", opts
         newRows.map((r) => str(r[codeKey])),
       );
       if (gone.length) return `"${at}" would drop a line with ${codeKey} ${list(gone)} — dropping a line is a delete, and the AI connector never deletes.`;
+      // Each line keeps its own sub-lists too: pair the rows that share a code, in order, and check inside each pair.
+      const pool = new Map<string, Obj[]>();
+      for (const r of newRows) {
+        const c = str(r[codeKey]);
+        pool.set(c, [...(pool.get(c) ?? []), r]);
+      }
+      for (const r of noId) {
+        const c = str(r[codeKey]);
+        const s = (pool.get(c) ?? []).shift() as Obj;
+        const here = `${at}[${codeKey}=${c}]`;
+        const lost = Object.keys(r).find((k) => Array.isArray(r[k]) && (r[k] as unknown[]).length > 0 && !(k in s));
+        if (lost) return `"${here}.${lost}" is left out — send that line's ${lost} too (dropping a line is a delete).`;
+        const e = linesDropError(r, s, here, opts, depth + 1);
+        if (e) return e;
+      }
     }
     return null;
   }

@@ -61,9 +61,21 @@ export type CatalogRoute = {
    * them as its own lines (replacesOwnLines).
    */
   deletesRows?: { tables: string[]; soft: boolean; allowed?: string[]; unallowed?: string[]; softAllowed?: boolean; replacesOwnLines: boolean };
-  /** Fields a call may never empty (null / 0 / "" clears the stored value = a delete). */
+  /** Fields a call must send, never empty (absent / null / 0 / "" clears the stored value = a delete). */
   noClear?: string[];
+  /** Tables the route may clear, and why (mcp-write-overrides.json). why "own lines" = it rewrites the lines of the record it is called on. */
+  allowDelete?: { tables: string[]; why: string; soft?: boolean; ownLines?: OwnLinesSpec };
 };
+
+/**
+ * How to read the lines an "own lines" route rewrites (round 3 of the #1753
+ * review): read = GET path (:param from the route, {key} from the body);
+ * rows = where the list is in that reply (default data); pick = the one record
+ * of a list reply ({field: ":param"}); sub = its lines field; body = the body
+ * field that carries the lines; key = the fields that tell lines apart;
+ * positive = a line the ERP skips unless this field is > 0.
+ */
+export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string };
 
 // ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
 // Applied here at run time, on top of the generated catalog, so neither a hand
@@ -414,7 +426,7 @@ export function deepBodyError(body: unknown, module: string, serverKeys: string[
 
 const MONEY_KEY = /sen$|rate|price|cost|amount|salary|wage|payout|fee|commission|discount|credit|outstanding|bank|tax|gst|duty|customs|valuation|allowance|bonus|deduction|penalt|currency|margin|markup|surcharge/i;
 const STATUS_KEY = /^(status|state|action|lifecycle|approvalState|newStatus|toStatus)$/i;
-const UNDO_VALUE = /cancel|void|revers|reopen|inactive|deactiv|unpost|undo|revert|writ\w*-?off/i;
+const UNDO_VALUE = /cancel|void|revers|reopen|inactive|deactiv|unpost|undo|revert|writ\w*-?off|retir|block|discontinu|suspend|terminat|resign|dispos/i;
 
 /**
  * The tier of ONE call (review 2026-12-15): the route's tier, raised to high
@@ -443,6 +455,68 @@ export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why:
   return why.size ? { tier: "high", why: [...why] } : { tier: "normal", why: [] };
 }
 
+/** A list holding at least one object, at any depth (lines, not a list of plain ids). */
+export function hasObjArray(v: unknown, depth = 0): boolean {
+  if (depth > 12) return false;
+  if (Array.isArray(v)) return v.some((x) => isPlain(x) || (Array.isArray(x) && hasObjArray(x, depth + 1)));
+  return isPlain(v) && Object.values(v).some((x) => hasObjArray(x, depth + 1));
+}
+
+/** The route rewrites the lines of the record it is called on (allowDelete why "own lines"), :param or not. */
+export const isOwnLinesRoute = (r: CatalogRoute): boolean => /^own lines/i.test(r.allowDelete?.why ?? "");
+
+/**
+ * An "own lines" route deletes the record's lines and inserts the ones sent
+ * (round 3 of the #1753 review): read what is there NOW and require every
+ * line to be sent again. No read-back = refused. null = fine.
+ */
+export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: CatalogRoute, params: Record<string, string>, body: unknown): Promise<string | null> {
+  if (!isOwnLinesRoute(route)) return null;
+  const sp = route.allowDelete?.ownLines;
+  const name = `${route.method} ${route.path}`;
+  if (!sp) return `${name} rewrites its own lines and has no read-back the AI connector can check them against, so a call could drop a line (a delete) — do it in the ERP.`;
+  const b = isPlain(body) ? body : {};
+  let need = "";
+  const param = (n: string) => {
+    if (!s(params[n])) need = n;
+    return s(params[n]);
+  };
+  const fromBody = (n: string) => {
+    const v = b[n];
+    if (typeof v !== "string" || !v.trim()) need = n;
+    return typeof v === "string" ? v.trim() : "";
+  };
+  const path = sp.read.replace(/:(\w+)/g, (_m, n: string) => encodeURIComponent(param(n))).replace(/\{(\w+)\}/g, (_m, n: string) => encodeURIComponent(fromBody(n)));
+  if (need) return `"${need}" is needed to read the lines there now (so the AI can check that none is dropped) — send it.`;
+  const [rp, qs] = path.split("?");
+  const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
+  if (r.status !== 200) return `the lines there now could not be read (HTTP ${r.status}), so the AI cannot check that none is dropped — do it in the ERP.`;
+  let rows: unknown = sp.rows ? getPath(r.body, sp.rows) : obj(r.body).data;
+  if (sp.pick) {
+    const want = Object.entries(sp.pick).map(([k, v]) => [k, v.replace(/:(\w+)/g, (_m, n: string) => s(params[n]))] as const);
+    rows = Array.isArray(rows) ? rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) : undefined;
+    if (!rows) return `the record was not found in the ERP's read-back, so the AI cannot check that no line is dropped — do it in the ERP.`;
+  }
+  if (sp.sub) rows = obj(rows)[sp.sub];
+  if (!Array.isArray(rows)) return `the lines there now could not be read, so the AI cannot check that none is dropped — do it in the ERP.`;
+  for (const [k, v] of Object.entries(b)) if (k !== sp.body && hasObjArray(v)) return `"${k}" holds lines the AI cannot read back — only "${sp.body}" can be sent here.`;
+  const sent = b[sp.body];
+  if (sent !== undefined && !Array.isArray(sent)) return `"${sp.body}" must be the list of lines.`;
+  const keyOf = (x: unknown) => sp.key.map((k) => s(obj(x)[k]).trim()).join(" / ");
+  const counted = (Array.isArray(sent) ? sent : []).filter((x) => isPlain(x) && (!sp.positive || Number(x[sp.positive]) > 0)).map(keyOf);
+  const pool = new Map<string, number>();
+  for (const k of counted) pool.set(k, (pool.get(k) ?? 0) + 1);
+  const gone: string[] = [];
+  for (const row of rows) {
+    const k = keyOf(row);
+    const n = pool.get(k) ?? 0;
+    if (n > 0) pool.set(k, n - 1);
+    else gone.push(k || "(a line)");
+  }
+  if (gone.length) return `"${sp.body}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} (${sp.key.join(" / ")}) — this call replaces every line, so leaving one out${sp.positive ? ` or sending it with ${sp.positive} 0` : ""} deletes it, and the AI connector never deletes. Send every line there now.`;
+  return null;
+}
+
 /**
  * A whole-list PUT (PO items, a product's BOM, a supplier's materials …) may
  * edit and add lines, never drop one (review 2026-12-15, keep-lines.ts): every
@@ -453,6 +527,7 @@ export function childDropError(current: Obj | null, body: unknown): string | nul
   if (!isPlain(body)) return null;
   for (const [k, v] of Object.entries(body)) {
     if (!hasArray(v)) continue;
+    if ((!current || !(k in current)) && !hasObjArray(v)) continue; // a list of plain ids the read does not show (lineFgBatches): not lines
     if (!current || !(k in current)) return `"${k}" holds lines the AI cannot read back, so it cannot check that none is dropped — change it in the ERP.`;
     const e = linesDropError(current[k], v, k);
     if (e) return e;
@@ -471,16 +546,21 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
     const bad = valueShapeError(r.value, req.body) ?? deepBodyError(req.body, r.module);
     return bad ? { ok: false, error: bad } : { ok: true, route: r };
   }
+  // A field the ERP clears when it is left out / empty must be sent, with a value (round 3: {} or no body cleared the valuation).
+  if (r.noClear?.length) {
+    if (!isPlain(req.body)) return { ok: false, error: `The body must be a JSON object with ${r.noClear.map((k) => `"${k}"`).join(", ")} — the ERP clears the stored value when it is left out.` };
+    for (const k of r.noClear) {
+      const v = (req.body as Obj)[k];
+      if (v === undefined || v === null || v === 0 || v === "" || v === false || (typeof v === "string" && (/^\s*(0+(\.0*)?|null|undefined)?\s*$/i.test(v))))
+        return { ok: false, error: `"${k}" must be sent with a value — left out or empty, the ERP deletes the stored value, and the AI connector never deletes. Do that in the ERP.` };
+    }
+  }
   if (req.body === null || req.body === undefined) return { ok: true, route: r };
   if (typeof req.body !== "object" || Array.isArray(req.body)) return { ok: false, error: "The body must be a JSON object." };
   const allowed = new Set([...r.bodyKeys, ...(req.extraKeys ?? [])]);
   const server = new Set(req.serverKeys ?? []);
   const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
   if (deep) return { ok: false, error: deep };
-  for (const k of r.noClear ?? []) {
-    const v = (req.body as Obj)[k];
-    if (k in (req.body as Obj) && (v === null || v === 0 || v === "" || v === "0")) return { ok: false, error: `"${k}" cannot be emptied through the AI connector — the ERP deletes the stored value when it is empty. Do that in the ERP.` };
-  }
   for (const k of Object.keys(req.body as Obj)) {
     if (server.has(k) && allowed.has(k)) continue;
     if (!allowed.has(k)) {
@@ -617,7 +697,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   let currentDoc: Obj | null = null;
   // Any list in the body of an edit of an existing record (a create has nothing to drop).
   const editsRecord = method !== "POST" || route.path.includes(":");
-  const hasLines = editsRecord && isPlain(body) && Object.values(body).some((v) => hasArray(v));
+  // Lines = a list of objects (a list of plain ids the read cannot show is not refused for that alone). An "own lines" route has its own check below.
+  const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(body) && Object.values(body).some((v) => hasObjArray(v));
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   if (readPath && (shaped || kvKey || keysUnknown || hasLines)) {
     const cur = await deps.read(readPath);
@@ -632,6 +713,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
   const removal = listRemovalError(route.value, current, body);
   if (removal) return { ok: false, status: 403, error: removal };
+  const own = await ownLinesError(deps, route, hit.params, body);
+  if (own) return { ok: false, status: 403, error: own };
   if (hasLines) {
     const dropped = childDropError(currentDoc, body);
     if (dropped) return { ok: false, status: 403, error: dropped };
@@ -714,6 +797,9 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (!fence.ok) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — blocked by the AI connector's write fence: ${fence.error}` });
     const lacks = await missingRoutePermission(deps, fence.route);
     if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${req.path}.` });
+    // An "own lines" route: every line there NOW must still be sent (checked again, just before the write).
+    const own = await ownLinesError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {}, req.body);
+    if (own) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${own}` });
     if (fence.route.value?.type === "list" && fence.route.beforePath) {
       // A list setting can only grow — checked again against what it holds NOW.
       const cur = await deps.read(req.path);

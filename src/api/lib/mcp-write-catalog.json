@@ -3,8 +3,8 @@
  "totals": {
   "routes": 781,
   "normal": 236,
-  "high": 253,
-  "never": 292,
+  "high": 250,
+  "never": 295,
   "neverDelete": 126,
   "neverDeletesRows": 10,
   "noOwnAudit": 472,
@@ -198,21 +198,15 @@
      "bank_statement_lines"
     ],
     "soft": false,
-    "allowed": [
+    "allowed": [],
+    "unallowed": [
      "bank_statement_lines"
     ],
-    "unallowed": [],
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "high",
-   "reason": "a bank statement import: replaces the lines of its own import session (money)",
-   "allowDelete": {
-    "tables": [
-     "bank_statement_lines"
-    ],
-    "why": "own lines"
-   },
+   "tier": "never",
+   "reason": "a bank statement import replaces the month's unmatched bank lines with the lines sent: any line left out is deleted, and the ERP has no read-back to check them, so the AI connector never calls it",
    "reviewed": true
   },
   {
@@ -1129,8 +1123,8 @@
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "high",
-   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "tier": "never",
+   "reason": "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete",
    "allowDelete": {
     "tables": [
      "official_receipt_lines"
@@ -1580,7 +1574,12 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "bankAccount",
+    "date",
+    "reference",
+    "allocations"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -1603,7 +1602,19 @@
     "tables": [
      "other_party_payments"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/other-party-payments",
+     "pick": {
+      "paymentNo": ":paymentNo"
+     },
+     "sub": "lines",
+     "body": "allocations",
+     "key": [
+      "billId"
+     ],
+     "positive": "amountSen"
+    }
    },
    "reviewed": true
   },
@@ -1859,7 +1870,19 @@
     "tables": [
      "payment_voucher_lines"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/payment-vouchers",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
    },
    "reviewed": true
   },
@@ -3908,8 +3931,27 @@
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4040,7 +4082,7 @@
     "tables": [
      "credit_note_allocations"
     ],
-    "why": "own lines"
+    "why": "lines of the new record it creates: a fresh id, so there is nothing to drop"
    },
    "reviewed": true
   },
@@ -10059,8 +10101,27 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: writeOwnerSeed (lib/pay-rules-store.ts) wipes worker_payslips_snapshot and worker_history_snapshot by a table name from a literal list"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -13238,8 +13299,27 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -13257,8 +13337,27 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -13276,8 +13375,27 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -13295,8 +13413,27 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13328,8 +13465,27 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateHubChangeSnapshots (lib/snapshot.ts) wipes the order snapshot caches by a table name chosen at run time — HUB_CHANGE_SNAPSHOT_TABLES, every one a *_snapshot cache"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -14407,8 +14563,8 @@
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "high",
-   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "tier": "never",
+   "reason": "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete",
    "allowDelete": {
     "tables": [
      "supplier_payments"
@@ -15342,7 +15498,7 @@
     "tables": [
      "worker_penalty_lines"
     ],
-    "why": "own lines"
+    "why": "lines of the new record it creates: a fresh id, so there is nothing to drop"
    },
    "reviewed": true
   },
@@ -15833,7 +15989,7 @@
     "tables": [
      "worker_salary_history"
     ],
-    "why": "own lines"
+    "why": "upsert: replaces the one history row with the same effectiveFrom by the row sent (an edit of that row, never a drop)"
    },
    "reviewed": true
   },
@@ -15965,7 +16121,11 @@
    "permissions": [
     "attendance:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "workerId",
+    "date",
+    "entries"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
@@ -15988,7 +16148,15 @@
     "tables": [
      "working_hour_entries"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/working-hour-entries?workerId={workerId}&from={date}&to={date}",
+     "body": "entries",
+     "key": [
+      "departmentCode",
+      "category"
+     ]
+    }
    },
    "reviewed": true
   },
