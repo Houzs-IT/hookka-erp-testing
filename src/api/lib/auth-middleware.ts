@@ -22,6 +22,7 @@
 // middleware).
 // ---------------------------------------------------------------------------
 import type { MiddlewareHandler } from "hono";
+import { sessionLookupKeys, SESSION_HASH_PREFIX } from "./session-token-hash";
 import type { Env } from "../worker";
 import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
 import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
@@ -238,11 +239,12 @@ const LAST_SEEN_STALE_MS = 15 * 60 * 1000;
 async function touchLastSeen(db: D1Database, token: string): Promise<void> {
   const now = Date.now();
   try {
+    const [hashed, legacy] = await sessionLookupKeys(token);
     await db
       .prepare(
-        "UPDATE user_sessions SET last_seen_at = ? WHERE token = ? AND (last_seen_at IS NULL OR last_seen_at < ?)",
+        "UPDATE user_sessions SET last_seen_at = ? WHERE token IN (?, ?) AND (last_seen_at IS NULL OR last_seen_at < ?)",
       )
-      .bind(new Date(now).toISOString(), token, new Date(now - LAST_SEEN_STALE_MS).toISOString())
+      .bind(new Date(now).toISOString(), hashed, legacy, new Date(now - LAST_SEEN_STALE_MS).toISOString())
       .run();
   } catch {
     /* cosmetic — see comment above */
@@ -270,7 +272,11 @@ export async function invalidateSessionCache(
   token: string,
 ): Promise<void> {
   if (!kv || !token) return;
-  const key = await sessionCacheKey(token);
+  // A stored (hashed) row value "h1:<hex>" already IS the digest the cache
+  // key is built from; a raw token is hashed here (session-token-hash.ts).
+  const key = token.startsWith(SESSION_HASH_PREFIX)
+    ? `sess:${token.slice(SESSION_HASH_PREFIX.length)}`
+    : await sessionCacheKey(token);
   await kv.delete(key);
 }
 
@@ -472,10 +478,10 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
                 u.role AS role, u.isActive AS isActive, u.orgId AS orgId
            FROM user_sessions s
            JOIN users u ON u.id = s.userId
-          WHERE s.token = ?
+          WHERE s.token IN (?, ?)
           LIMIT 1`,
       )
-        .bind(token)
+        .bind(...(await sessionLookupKeys(token)))
         .first<SessionJoinRow>();
     } catch (err) {
       // DB unreachable while verifying the session (the adapter already
@@ -548,11 +554,13 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
     // long enough for the write to land without blocking the response.
     c.executionCtx.waitUntil(
       Promise.all([
-        c.var.DB.prepare(
-          "UPDATE user_sessions SET expiresAt = ? WHERE token = ?",
-        )
-          .bind(newExpires, token)
-          .run(),
+        sessionLookupKeys(token).then(([hashed, legacy]) =>
+          c.var.DB.prepare(
+            "UPDATE user_sessions SET expiresAt = ? WHERE token IN (?, ?)",
+          )
+            .bind(newExpires, hashed, legacy)
+            .run(),
+        ),
         invalidateSessionCache(kv, token),
       ]).catch((err) => {
         console.warn("[auth] sliding-refresh failed:", err);

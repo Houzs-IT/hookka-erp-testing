@@ -32,6 +32,7 @@
 // too (they share the user's enrollment lifecycle).
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionRowKey } from "../lib/session-token-hash";
 import type { Env } from "../worker";
 import {
   generateSecret,
@@ -56,8 +57,41 @@ import {
   checkPendingTotpToken,
   consumePendingTotpToken,
 } from "../lib/totp-pending";
+import {
+  sealTotpSecret,
+  openTotpSecret,
+  isSealedTotpSecret,
+  totpEncryptionReady,
+  TotpKeyMissing,
+} from "../lib/totp-secret-crypto";
+import { requireSuperAdmin } from "../lib/rbac";
 
 const app = new Hono<Env>();
+
+/**
+ * Encrypt a new TOTP secret for storage. Without TOTP_ENCRYPTION_KEY a new
+ * enrolment is refused (fail closed): returns a 503 to send instead.
+ */
+async function sealForStorage(
+  c: { env: Env["Bindings"]; json: (b: unknown, s: 503) => Response },
+  userId: string,
+  secret: string,
+): Promise<{ sealed: string } | { res: Response }> {
+  try {
+    return { sealed: await sealTotpSecret(c.env, userId, secret) };
+  } catch (err) {
+    if (err instanceof TotpKeyMissing) {
+      console.warn("[auth-totp] TOTP_ENCRYPTION_KEY missing — refusing a new 2FA setup");
+      return {
+        res: c.json(
+          { success: false, error: "Two-factor setup is temporarily unavailable. Please contact IT." },
+          503,
+        ),
+      };
+    }
+    throw err;
+  }
+}
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TOTP_ISSUER = "Hookka Manufacturing ERP";
@@ -109,13 +143,15 @@ app.post("/enroll", async (c) => {
   const otpauth = enrollUrl(user.email, secret, TOTP_ISSUER);
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauth)}`;
   const { plaintext, hashes } = await generateRecoveryCodes(userId, 8);
+  const sealedEnroll = await sealForStorage(c, userId, secret);
+  if ("res" in sealedEnroll) return sealedEnroll.res;
 
-  // Persist the in-flight secret + recovery hashes. totpEnrolledAt stays null
-  // until /verify confirms the user can produce a real code.
+  // Persist the in-flight secret (encrypted at rest) + recovery hashes.
+  // totpEnrolledAt stays null until /verify confirms a real code.
   await c.var.DB.prepare(
     "UPDATE users SET totpSecret = ?, totpRecoveryHashes = ?, totpEnrolledAt = NULL WHERE id = ?",
   )
-    .bind(secret, JSON.stringify(hashes), userId)
+    .bind(sealedEnroll.sealed, JSON.stringify(hashes), userId)
     .run();
 
   // Sprint 2 task 5 — audit TOTP enrollment kickoff. Snapshot only the fact
@@ -161,7 +197,8 @@ app.post("/verify", async (c) => {
     );
   }
 
-  const ok = await verifyTotp(user.totpSecret, code, 1);
+  const verifySecret = await openTotpSecret(c.env, userId, user.totpSecret);
+  const ok = !!verifySecret && (await verifyTotp(verifySecret, code, 1));
   if (!ok) return c.json({ success: false, error: "code invalid" }, 401);
 
   const nowIso = new Date().toISOString();
@@ -284,7 +321,8 @@ app.post("/login-verify", async (c) => {
   let ok = false;
 
   if (/^\d{6}$/.test(trimmed)) {
-    ok = await verifyTotp(user.totpSecret, trimmed, 1);
+    const loginSecret = await openTotpSecret(c.env, userId, user.totpSecret);
+    ok = !!loginSecret && (await verifyTotp(loginSecret, trimmed, 1));
   } else {
     // Recovery code path. Match against the stored hash list, BURN the hash
     // on success so the same code can't be re-used.
@@ -324,7 +362,7 @@ app.post("/login-verify", async (c) => {
       .prepare(
         "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
       )
-      .bind(sessionToken, userId, now.toISOString(), expires.toISOString()),
+      .bind(await sessionRowKey(sessionToken), userId, now.toISOString(), expires.toISOString()),
     c.var.DB
       .prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?")
       .bind(now.toISOString(), userId),
@@ -433,11 +471,13 @@ app.post("/setup-start", async (c) => {
 
   // Persist the pending secret. totpEnrolledAt stays NULL — /setup-confirm
   // flips it once the user proves they can produce a code.
+  const sealedStart = await sealForStorage(c, userId, secret);
+  if ("res" in sealedStart) return sealedStart.res;
   try {
     await c.var.DB.prepare(
       "UPDATE users SET totpSecret = ?, totpEnrolledAt = NULL WHERE id = ?",
     )
-      .bind(secret, userId)
+      .bind(sealedStart.sealed, userId)
       .run();
   } catch (err) {
     console.warn(
@@ -500,7 +540,8 @@ app.post("/setup-confirm", async (c) => {
     );
   }
 
-  const ok = await verifyTotp(user.totpSecret, code, 1);
+  const confirmSecret = await openTotpSecret(c.env, userId, user.totpSecret);
+  const ok = !!confirmSecret && (await verifyTotp(confirmSecret, code, 1));
   if (!ok) {
     return c.json({ success: false, error: "Wrong code, try again" }, 400);
   }
@@ -609,6 +650,55 @@ app.post("/disable", async (c) => {
   });
 
   return c.json({ success: true });
+});
+
+// ----- POST /api/auth/totp/admin/encrypt-secrets ---------------------------
+// Super Admin only. One-time conversion of legacy PLAINTEXT totp secrets to the
+// encrypted v1: form (lib/totp-secret-crypto.ts). Idempotent: rows already
+// encrypted are skipped, and each row is written only if it still holds the
+// plaintext that was read (compare-and-set), so a concurrent setup is never
+// overwritten. Body { dryRun?: boolean } — dryRun counts without writing.
+// Audited as "totp.secrets-encrypted" with counts only — never a secret.
+app.post("/admin/encrypt-secrets", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { dryRun?: boolean };
+  const dryRun = body.dryRun === true;
+  if (!(await totpEncryptionReady(c.env))) {
+    return c.json({ success: false, error: "TOTP_ENCRYPTION_KEY is not set — nothing was changed." }, 503);
+  }
+  const res = await c.var.DB.prepare(
+    "SELECT id, totpSecret FROM users WHERE totpSecret IS NOT NULL AND totpSecret NOT LIKE 'v1:%'",
+  ).all<{ id: string; totpSecret: string | null }>();
+  const rows = (res.results ?? []).filter((r) => r.totpSecret && !isSealedTotpSecret(r.totpSecret));
+  let legacyRemaining = rows.length;
+  if (!dryRun && rows.length > 0) {
+    // Encrypt in memory, then write in ONE batch. Each statement only lands if
+    // the row still holds the plaintext that was read (compare-and-set), so a
+    // setup or disable that raced this call is never overwritten.
+    const sealed = await Promise.all(rows.map((r) => sealTotpSecret(c.env, r.id, r.totpSecret as string)));
+    await c.var.DB.batch(
+      rows.map((r, i) =>
+        c.var.DB.prepare("UPDATE users SET totpSecret = ? WHERE id = ? AND totpSecret = ?").bind(
+          sealed[i],
+          r.id,
+          r.totpSecret,
+        ),
+      ),
+    );
+    const after = await c.var.DB.prepare(
+      "SELECT id, totpSecret FROM users WHERE totpSecret IS NOT NULL AND totpSecret NOT LIKE 'v1:%'",
+    ).all<{ id: string; totpSecret: string | null }>();
+    legacyRemaining = (after.results ?? []).filter((r) => r.totpSecret && !isSealedTotpSecret(r.totpSecret)).length;
+  }
+  const summary = { dryRun, legacyRows: rows.length, converted: dryRun ? 0 : rows.length - legacyRemaining, legacyRemaining };
+  await emitAudit(c, {
+    resource: "auth-totp",
+    resourceId: "all-users",
+    action: "totp.secrets-encrypted",
+    after: summary,
+  }).catch(() => undefined);
+  return c.json({ success: true, data: summary });
 });
 
 // Re-export hashRecoveryCode for tests that want to seed rows directly.

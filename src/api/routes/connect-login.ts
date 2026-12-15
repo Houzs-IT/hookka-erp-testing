@@ -22,6 +22,7 @@ import { verifyTotp, verifyRecoveryCode } from "../lib/totp";
 import { checkLoginRateLimit, clearLoginRateLimit, clientIp } from "../lib/rate-limit";
 import { checkPendingTotpToken, consumePendingTotpToken, issuePendingTotpToken } from "../lib/totp-pending";
 import { emitAudit } from "../lib/audit";
+import { openTotpSecret } from "../lib/totp-secret-crypto";
 
 const app = new Hono<Env>();
 
@@ -89,7 +90,8 @@ app.post("/verify-login", async (c) => {
 
     let ok = false;
     if (/^\d{6}$/.test(code)) {
-      ok = await verifyTotp(user.totpSecret, code, 1);
+      const secret = await openTotpSecret(c.env, user.id, user.totpSecret);
+      ok = !!secret && (await verifyTotp(secret, code, 1));
     } else {
       const hashes: string[] = user.totpRecoveryHashes ? (JSON.parse(user.totpRecoveryHashes) as string[]) : [];
       const idx = await verifyRecoveryCode(userId, code, hashes);

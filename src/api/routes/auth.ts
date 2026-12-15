@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // D1-backed auth route — login / logout / me / change-password.
 //
-// Session tokens are opaque UUIDs (crypto.randomUUID) stored in user_sessions
+// Session tokens are opaque UUIDs (crypto.randomUUID); user_sessions stores only
+// their SHA-256 ("h1:<hex>", lib/session-token-hash.ts) — the browser holds the token,
 // with a 7-day fixed-at-issue lifetime that's slid forward by 7 days on every
 // authenticated request whose remaining lifetime drops below 24h (Sprint 4).
 // The authMiddleware in src/api/lib/auth-middleware.ts handles both token
@@ -18,6 +19,7 @@
 // /me round-trip, but the token itself never touches localStorage.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionRowKey, sessionLookupKeys } from "../lib/session-token-hash";
 import { permissionsForRole, withDashboardAccess, dashboardTabsForRole } from "../lib/role-policy";
 import { requirePermission } from "../lib/rbac";
 import { getUserOverride } from "../lib/user-permissions";
@@ -305,7 +307,7 @@ app.post("/login", async (c) => {
   await c.var.DB.batch([
     c.var.DB.prepare(
       "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(token, user.id, now.toISOString(), expires.toISOString()),
+    ).bind(await sessionRowKey(token), user.id, now.toISOString(), expires.toISOString()),
     c.var.DB.prepare("UPDATE users SET lastLoginAt = ? WHERE id = ?").bind(
       now.toISOString(),
       user.id,
@@ -473,8 +475,8 @@ app.post("/logout", async (c) => {
   if (token) {
     const { invalidateSessionCache } = await import("../lib/auth-middleware");
     await Promise.all([
-      c.var.DB.prepare("DELETE FROM user_sessions WHERE token = ?")
-        .bind(token)
+      c.var.DB.prepare("DELETE FROM user_sessions WHERE token IN (?, ?)")
+        .bind(...(await sessionLookupKeys(token)))
         .run(),
       invalidateSessionCache(c.env.SESSION_CACHE, token),
     ]);
@@ -1366,7 +1368,7 @@ app.post("/accept-invite", async (c) => {
     ).bind(nowIso, token),
     c.var.DB.prepare(
       "INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)",
-    ).bind(sessionToken, userId, nowIso, sessionExpires),
+    ).bind(await sessionRowKey(sessionToken), userId, nowIso, sessionExpires),
   ]);
 
   // "Signed-in devices" — record browser + IP on the new session (best-effort,

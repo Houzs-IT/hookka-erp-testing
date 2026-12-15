@@ -155,6 +155,11 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // AES-256-GCM key (base64, 32 bytes) for users.totp_secret at rest —
+    // `wrangler pages secret put TOTP_ENCRYPTION_KEY`. Missing: new 2FA setups
+    // are refused (fail closed); existing plaintext secrets keep working.
+    // See src/api/lib/totp-secret-crypto.ts.
+    TOTP_ENCRYPTION_KEY?: string;
   };
   // Per-request variables.  DB is the Supabase-backed D1-compat adapter
   // installed by the middleware below; typed as D1Database so existing route
