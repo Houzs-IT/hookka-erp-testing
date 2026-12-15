@@ -361,19 +361,20 @@ app.post("/login", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
-// computeTotpPrompt — soft-enforcement 2FA policy for SUPER_ADMIN logins.
+// computeTotpPrompt — soft-enforcement 2FA policy for privileged logins.
 //
 // Returns null when no prompt should be shown (non-admin role, already
 // enrolled, dismissed in last 24h, or the lookup failed).
 //
 // Severity ladder:
-//   • "hard" — SUPER_ADMIN created AFTER the cutoff (2026-05-28). No grace
+// (Roles: TOTP_PROMPT_ROLES — SUPER_ADMIN, ADMIN, FINANCE since HK-08.)
+//   • "hard" — account created on/after TOTP_ROLLOUT_START_MS. No grace
 //     period; the FE must navigate to /setup-2fa and refuse to dismiss.
-//   • "soft" — Existing SUPER_ADMIN whose 14-day grace has elapsed AND who
-//     hasn't dismissed the prompt today. FE shows a modal with "Remind me
-//     later".
-//   • "info" — Existing SUPER_ADMIN still inside the 14-day grace window.
-//     FE renders a small banner only; no modal interruption.
+//   • "soft" — existing account, the 14-day grace after the rollout has
+//     elapsed AND it hasn't dismissed the prompt today. FE shows a modal with
+//     "Remind me later".
+//   • "info" — existing account, still inside the 14-day grace window.
+//     No modal interruption.
 //
 // Lock-out safety: this only fires when totpEnrolledAt is NULL (user has
 // not yet set up 2FA). Once they do, the regular TOTP gate above handles
@@ -381,16 +382,25 @@ app.post("/login", async (c) => {
 // prevent the password-only login from succeeding — it only annotates the
 // response with a hint.
 // ---------------------------------------------------------------------------
-// 2026-08-04 KILL SWITCH (BUG-2026-08-04-006). The login-time TOTP verify step
-// was never built on the frontend — there is no page that POSTs
-// { userId, code } to /api/auth/totp/login-verify — so the moment a user
-// enrolls in 2FA the hard gate below returns { totpRequired } with no way to
-// enter a code, and login.tsx crashes ("Cannot read properties of undefined
-// (reading 'user')"). A SUPER_ADMIN (nico) locked himself out exactly this way.
-// Until the verify flow ships, disable BOTH the hard gate AND the soft prompt
-// that lures admins into enrolling. Flip back to true when login-verify exists.
-const TOTP_LOGIN_ENFORCEMENT_ENABLED = false;
-const TOTP_HARD_ENFORCE_CUTOFF_MS = Date.parse("2026-05-28T00:00:00.000Z");
+// 2026-08-04 KILL SWITCH (BUG-2026-08-04-006) — LIFTED 2026-12-15 (HK-08,
+// security audit). The switch went in because the login page had no step to
+// type the code, so an enrolled user was locked out. That step now exists
+// (src/pages/login.tsx → POST /api/auth/totp/login-verify), so the gate is back
+// on: an account that has set up 2FA must enter its code at every sign-in.
+//
+// Rollout for accounts that have NOT set up 2FA (they still sign in with the
+// password alone; nobody is locked out):
+//   • Roles in TOTP_PROMPT_ROLES (SUPER_ADMIN, ADMIN, FINANCE) are asked to set
+//     it up after sign-in. For the first 14 days after TOTP_ROLLOUT_START_MS it
+//     is a hint only ("info"); after that a daily "Set up now / Remind me
+//     later" prompt ("soft").
+//   • An account in those roles CREATED on or after the rollout date must set
+//     it up at its first sign-in ("hard").
+//   • A lost phone: Super Admin → Settings → Users → "Reset 2FA"
+//     (POST /api/users/:id/reset-2fa), then the person sets it up again.
+const TOTP_LOGIN_ENFORCEMENT_ENABLED = true;
+const TOTP_PROMPT_ROLES = new Set(["SUPER_ADMIN", "ADMIN", "FINANCE"]);
+const TOTP_ROLLOUT_START_MS = Date.parse("2026-12-15T00:00:00.000Z");
 const TOTP_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
 const TOTP_DISMISS_COOLOFF_MS = 24 * 60 * 60 * 1000;
 
@@ -398,13 +408,10 @@ async function computeTotpPrompt(
   c: Context<Env>,
   user: UserRow,
 ): Promise<{ severity: "soft" | "info" | "hard" } | null> {
-  // Kill switch (BUG-2026-08-04-006): no soft prompt while 2FA login is
-  // disabled — do not lure anyone into enrolling into a feature that would lock
-  // them out. Re-enable with TOTP_LOGIN_ENFORCEMENT_ENABLED once login-verify ships.
+  // Never prompt while the login gate is off: enrolling would then add nothing.
   if (!TOTP_LOGIN_ENFORCEMENT_ENABLED) return null;
-  // Only SUPER_ADMIN gets the prompt for now. Other roles can opt-in
-  // manually via Settings → Security in a future enhancement.
-  if (user.role !== "SUPER_ADMIN") return null;
+  // The privileged roles (HK-08). Other roles can set it up from /setup-2fa.
+  if (!TOTP_PROMPT_ROLES.has(String(user.role ?? "").toUpperCase())) return null;
   // Already enrolled → no prompt; the TOTP gate handles them.
   if (user.totpEnrolledAt) return null;
 
@@ -413,15 +420,17 @@ async function computeTotpPrompt(
   const createdMs = user.createdAt ? Date.parse(user.createdAt) : 0;
   const now = Date.now();
 
-  // Hard branch — new super admins minted after the cutoff get NO grace.
-  // Forces them to /setup-2fa on first login. Wei Siang's account predates
-  // the cutoff so this branch never fires for him.
-  if (Number.isFinite(createdMs) && createdMs >= TOTP_HARD_ENFORCE_CUTOFF_MS) {
+  // Hard branch — a privileged account created on/after the rollout date gets
+  // NO grace: /setup-2fa at its first sign-in. Accounts that already existed
+  // when the gate came back (HK-08) are never forced, only prompted.
+  if (Number.isFinite(createdMs) && createdMs >= TOTP_ROLLOUT_START_MS) {
     return { severity: "hard" };
   }
 
-  // Within the 14-day grace window → informational banner only.
-  const graceExpiresMs = createdMs + TOTP_GRACE_MS;
+  // Within 14 days of the rollout → informational hint only. (The grace runs
+  // from the rollout, not from account creation: the old May-2026 clock ran
+  // out while the gate was switched off, so it would have given no notice.)
+  const graceExpiresMs = TOTP_ROLLOUT_START_MS + TOTP_GRACE_MS;
   if (Number.isFinite(graceExpiresMs) && graceExpiresMs > now) {
     return { severity: "info" };
   }

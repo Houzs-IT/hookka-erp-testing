@@ -2085,13 +2085,12 @@ you are changing auth behaviour you want L227–417 and nothing else.
   `Math.random` for snowflake positions and it was replaced by a seeded LCG so flakes are
   stable across renders. It decides pixel positions, never a figure. A fabricated-data
   sweep will hit this line — it is a false positive, don't "fix" it.
-- **The 2FA hard gate is a documented dead end (BUG-2026-08-04-006).** The server can
-  answer `{ success:true, totpRequired:true, userId }` with **no `data` blob**; the
-  login-verify step was never built. L346–351 handles that shape explicitly and shows
-  "Two-factor sign-in isn't available yet — ask an admin to reset your 2FA". The gate is
-  currently disabled server-side; this branch exists so a stale worker or a re-enable
-  cannot white-screen login again. The `LoginResponse` union at L207–225 models all three
-  shapes — keep it that way.
+- **2FA code step (HK-08, 2026-12-15).** When the account has 2FA, `/api/auth/login`
+  answers `{ success:true, totpRequired:true, userId, pendingToken }` with **no `data`
+  blob**; the page then shows the code screen (`totpStep`) and POSTs
+  `{ userId, pendingToken, code, rememberMe }` to `/api/auth/totp/login-verify`. Both
+  paths end in `finishLogin`. The BUG-2026-08-04-006 kill switch is lifted; the
+  `LoginResponse` union models all three shapes — keep it that way.
 - **`/dashboard` is deliberately NOT the default landing page** (L281–305). Under the RBAC
   policy `/dashboard` is Management + Super Admin only, so the page asks the SERVER for the
   role's front door via `GET /api/auth/me/permissions` → `body.home`, falling back to

@@ -1,14 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 782,
+  "routes": 783,
   "normal": 233,
   "high": 257,
-  "never": 292,
+  "never": 293,
   "neverDelete": 126,
   "neverDeletesRows": 9,
   "noOwnAudit": 473,
-  "afterOnlyAudit": 149,
+  "afterOnlyAudit": 150,
   "noBeforeReader": 81
  },
  "routes": [
@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1294",
+   "file": "src/api/routes/auth.ts:1303",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -2859,7 +2859,7 @@
    "method": "POST",
    "path": "/api/auth/change-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:692",
+   "file": "src/api/routes/auth.ts:701",
    "permissions": [],
    "bodyKeys": [
     "newPassword",
@@ -2888,7 +2888,7 @@
    "method": "POST",
    "path": "/api/auth/forgot-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:824",
+   "file": "src/api/routes/auth.ts:833",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -2920,7 +2920,7 @@
    "method": "POST",
    "path": "/api/auth/logout",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:467",
+   "file": "src/api/routes/auth.ts:476",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -2946,7 +2946,7 @@
    "method": "POST",
    "path": "/api/auth/reset-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:984",
+   "file": "src/api/routes/auth.ts:993",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -15248,6 +15248,35 @@
   },
   {
    "method": "POST",
+   "path": "/api/users/:id/reset-2fa",
+   "module": "users",
+   "file": "src/api/routes/users.ts:832",
+   "permissions": [
+    "users:update",
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": "/api/users/:id",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "user_sessions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions"
+  },
+  {
+   "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
    "file": "src/api/routes/users.ts:783",
@@ -15297,7 +15326,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:991",
+   "file": "src/api/routes/users.ts:1024",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15338,7 +15367,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1241",
+   "file": "src/api/routes/users.ts:1274",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15355,7 +15384,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1186",
+   "file": "src/api/routes/users.ts:1219",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

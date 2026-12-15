@@ -824,6 +824,39 @@ app.post("/:id/reset-password", async (c) => {
   return c.json({ success: true });
 });
 
+// POST /api/users/:id/reset-2fa — Super Admin clears another user's 2FA
+// (HK-08, 2026-12-15). The recovery path for a lost phone now that the login
+// gate is back on: the person signs in with the password alone and sets 2FA up
+// again. Same gate as reset-password (an account-takeover vector), audited, and
+// the user's sessions are purged.
+app.post("/:id/reset-2fa", async (c) => {
+  const denied = await requirePermission(c, "users", "update");
+  if (denied) return denied;
+  const su = requireSuperAdmin(c);
+  if (su) return su;
+  const id = c.req.param("id");
+  const existing = await c.var.DB.prepare("SELECT id FROM users WHERE id = ?")
+    .bind(id)
+    .first<{ id: string }>();
+  if (!existing) {
+    return c.json({ success: false, error: "User not found" }, 404);
+  }
+  await c.var.DB
+    .prepare(
+      "UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?",
+    )
+    .bind(id)
+    .run();
+  const { purgeUserSessions } = await import("../lib/auth-middleware");
+  await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  await emitAudit(c, {
+    resource: "auth-totp",
+    resourceId: id,
+    action: "totp.admin-reset",
+  });
+  return c.json({ success: true });
+});
+
 // ---------------------------------------------------------------------------
 // Invite routes — admin-side management. The public accept-invite endpoints
 // live in routes/auth.ts because they run without a bearer token.
