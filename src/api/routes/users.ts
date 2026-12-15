@@ -18,6 +18,7 @@ import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { isPrivilegedRole, markPrivilegedSince, verifySecondFactor } from "../lib/totp-guard";
 import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-input";
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
@@ -607,6 +608,11 @@ app.put("/:id", async (c) => {
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
     const roleChanged = existing.role !== merged.role;
+    // HK-08 review: a promotion INTO a privileged role starts the "must set
+    // 2FA up" rule for that account now (lib/totp-guard.ts totpSeverity).
+    if (roleChanged && isPrivilegedRole(merged.role) && !isPrivilegedRole(existing.role)) {
+      await markPrivilegedSince(c.var.DB, id);
+    }
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
       await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
@@ -835,6 +841,34 @@ app.post("/:id/reset-2fa", async (c) => {
   const su = requireSuperAdmin(c);
   if (su) return su;
   const id = c.req.param("id");
+  // HK-08 review: not on yourself — your own 2FA is turned off from your own
+  // account page, with your password and current code.
+  const actorId = (c as unknown as { get: (k: string) => string | undefined }).get("userId");
+  if (!actorId || actorId === id) {
+    return c.json({ success: false, error: "You can't reset your own two-factor sign-in here." }, 400);
+  }
+  // Step-up: the Super Admin's OWN current authenticator code, so a stolen or
+  // left-open admin session cannot strip another account's second factor.
+  const body = (await c.req.json().catch(() => ({}))) as { code?: string };
+  const actor = await c.var.DB.prepare(
+    "SELECT id, totpSecret, totpEnrolledAt, totpRecoveryHashes FROM users WHERE id = ?",
+  )
+    .bind(actorId)
+    .first<{ id: string; totpSecret?: string | null; totpEnrolledAt?: string | null; totpRecoveryHashes?: string | null }>();
+  if (!actor?.totpEnrolledAt || !actor.totpSecret) {
+    return c.json(
+      { success: false, error: "Turn on two-factor sign-in for your own account first.", stepUpRequired: true },
+      403,
+    );
+  }
+  const stepUp = await verifySecondFactor(c.var.DB, actor, String(body.code ?? ""), { allowRecovery: false });
+  if (!stepUp.ok) {
+    await emitAudit(c, { resource: "auth-totp", resourceId: id, action: "totp.admin-reset.fail", after: { reason: "step-up" } }).catch(() => undefined);
+    return c.json(
+      { success: false, error: "Enter the current code from your own authenticator app.", stepUpRequired: true },
+      403,
+    );
+  }
   const existing = await c.var.DB.prepare("SELECT id FROM users WHERE id = ?")
     .bind(id)
     .first<{ id: string }>();

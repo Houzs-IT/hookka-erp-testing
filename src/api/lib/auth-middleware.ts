@@ -21,6 +21,7 @@
 // always passes through (CORS already handled by the top-level cors()
 // middleware).
 // ---------------------------------------------------------------------------
+import { isSetupSessionToken, setupSessionAllows } from "./totp-guard";
 import type { MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
@@ -558,6 +559,22 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
       ]).catch((err) => {
         console.warn("[auth] sliding-refresh failed:", err);
       }),
+    );
+  }
+
+  // HK-08 review (2026-12-16): a SETUP-ONLY session (a privileged account
+  // that must set 2FA up first — see lib/totp-guard.ts) may call nothing but
+  // the 2FA setup, /me and /logout. Everything else is refused here, before a
+  // single route sees the session.
+  if (isSetupSessionToken(token) && !setupSessionAllows(path)) {
+    if (isPublic) return next();
+    return c.json(
+      {
+        success: false,
+        error: "Set up two-factor sign-in first.",
+        setupRequired: true,
+      },
+      403,
     );
   }
 

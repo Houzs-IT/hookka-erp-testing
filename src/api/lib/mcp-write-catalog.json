@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1303",
+   "file": "src/api/routes/auth.ts:1256",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -2859,7 +2859,7 @@
    "method": "POST",
    "path": "/api/auth/change-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:701",
+   "file": "src/api/routes/auth.ts:654",
    "permissions": [],
    "bodyKeys": [
     "newPassword",
@@ -2888,7 +2888,7 @@
    "method": "POST",
    "path": "/api/auth/forgot-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:833",
+   "file": "src/api/routes/auth.ts:786",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -2902,7 +2902,7 @@
    "method": "POST",
    "path": "/api/auth/login",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:154",
+   "file": "src/api/routes/auth.ts:155",
    "permissions": [],
    "bodyKeys": [
     "email",
@@ -2920,7 +2920,7 @@
    "method": "POST",
    "path": "/api/auth/logout",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:476",
+   "file": "src/api/routes/auth.ts:429",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -2946,7 +2946,7 @@
    "method": "POST",
    "path": "/api/auth/reset-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:993",
+   "file": "src/api/routes/auth.ts:946",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -3007,9 +3007,10 @@
    "method": "POST",
    "path": "/api/auth/totp/disable",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:570",
+   "file": "src/api/routes/auth-totp.ts:674",
    "permissions": [],
    "bodyKeys": [
+    "code",
     "password"
    ],
    "readsBody": true,
@@ -3023,7 +3024,7 @@
    "method": "POST",
    "path": "/api/auth/totp/dismiss-prompt",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:548",
+   "file": "src/api/routes/auth-totp.ts:652",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -3037,11 +3038,13 @@
    "method": "POST",
    "path": "/api/auth/totp/enroll",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:85",
+   "file": "src/api/routes/auth-totp.ts:165",
    "permissions": [],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "password"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
@@ -3051,7 +3054,7 @@
    "method": "POST",
    "path": "/api/auth/totp/login-verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:198",
+   "file": "src/api/routes/auth-totp.ts:285",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3065,11 +3068,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "softAllowed": false,
@@ -3082,10 +3087,39 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-confirm",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:477",
+   "file": "src/api/routes/auth-totp.ts:551",
    "permissions": [],
    "bodyKeys": [
-    "code"
+    "code",
+    "password"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "user_sessions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions"
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/totp/setup-start",
+   "module": "auth",
+   "file": "src/api/routes/auth-totp.ts:470",
+   "permissions": [],
+   "bodyKeys": [
+    "password"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -3096,26 +3130,13 @@
   },
   {
    "method": "POST",
-   "path": "/api/auth/totp/setup-start",
-   "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:401",
-   "permissions": [],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
-   "beforePath": null,
-   "audit": "route (after only)",
-   "tier": "never",
-   "reason": "sign-in, passwords and sessions"
-  },
-  {
-   "method": "POST",
    "path": "/api/auth/totp/verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:142",
+   "file": "src/api/routes/auth-totp.ts:225",
    "permissions": [],
    "bodyKeys": [
-    "code"
+    "code",
+    "password"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -3606,7 +3627,7 @@
    "method": "POST",
    "path": "/api/connect/verify-login",
    "module": "connect",
-   "file": "src/api/routes/connect-login.ts:52",
+   "file": "src/api/routes/connect-login.ts:58",
    "permissions": [],
    "bodyKeys": [
     "challenge",
@@ -3620,11 +3641,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "softAllowed": false,
@@ -15161,7 +15184,7 @@
    "method": "POST",
    "path": "/api/users",
    "module": "users",
-   "file": "src/api/routes/users.ts:252",
+   "file": "src/api/routes/users.ts:253",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15186,7 +15209,7 @@
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:706",
+   "file": "src/api/routes/users.ts:712",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15203,7 +15226,7 @@
    "method": "PUT",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:391",
+   "file": "src/api/routes/users.ts:392",
    "permissions": [
     "users:update",
     "users:role-change",
@@ -15250,14 +15273,16 @@
    "method": "POST",
    "path": "/api/users/:id/reset-2fa",
    "module": "users",
-   "file": "src/api/routes/users.ts:832",
+   "file": "src/api/routes/users.ts:838",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "code"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": "/api/users/:id",
    "audit": "route (after only)",
    "deletesRows": {
@@ -15279,7 +15304,7 @@
    "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:783",
+   "file": "src/api/routes/users.ts:789",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15310,7 +15335,7 @@
    "method": "POST",
    "path": "/api/users/backfill-org-from-aliases",
    "module": "users",
-   "file": "src/api/routes/users.ts:164",
+   "file": "src/api/routes/users.ts:165",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -15326,7 +15351,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:1024",
+   "file": "src/api/routes/users.ts:1058",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15367,7 +15392,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1274",
+   "file": "src/api/routes/users.ts:1308",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15384,7 +15409,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1219",
+   "file": "src/api/routes/users.ts:1253",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

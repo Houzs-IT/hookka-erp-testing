@@ -185,7 +185,6 @@ const ItSupport = lazy(() => import('./pages/it-support'))
 const Meetings = lazy(() => import('./pages/meetings').then((m) => ({ default: () => <m.Meetings erpName="Hookka ERP" /> })))
 
 // 2FA setup (any authenticated user — soft-prompt destination from /login).
-const Setup2FA = lazy(() => import('./pages/setup-2fa'))
 
 // Consignment
 const Consignment = lazy(() => import('./pages/consignment'))
@@ -604,7 +603,6 @@ export const DASHBOARD_ROUTES: RouteObject[] = [
   // 2FA setup — any authenticated user (RequireAuth on the parent layout
   // already gates it). The page reads location.state.severity to decide
   // whether to show the "Skip for now" link (omitted when severity = "hard").
-  { path: '/setup-2fa', element: <S><Setup2FA /></S> },
 
   // Consignment
   { path: '/consignment', element: <S><Consignment /></S> },

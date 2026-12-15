@@ -191,6 +191,27 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     window.location.href = `/login?next=${encodeURIComponent(intended)}`;
   }
 
+  // HK-08 review: a SETUP-ONLY session (privileged account that must set 2FA
+  // up first) is refused everything else with 403 { setupRequired }. Send the
+  // person to the setup page instead of leaving them on a page of errors.
+  if (
+    response.status === 403 &&
+    isApiRequest(url) &&
+    window.location.pathname !== "/setup-2fa" &&
+    window.location.pathname !== "/login" &&
+    !onWorkerPortal &&
+    !isWorkerApi
+  ) {
+    try {
+      const body = (await response.clone().json()) as { setupRequired?: boolean };
+      if (body?.setupRequired) {
+        window.location.href = "/setup-2fa?required=1";
+      }
+    } catch {
+      // Not JSON — an ordinary 403.
+    }
+  }
+
   // ---- uploads clear the read cache (O5) ----------------------------------
   // A successful upload / file-store write drops the cached reads it changed,
   // so the new file shows at once instead of after the cache ages out. A

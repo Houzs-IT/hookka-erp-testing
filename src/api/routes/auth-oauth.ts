@@ -35,6 +35,7 @@ import { checkLoginRateLimit, clientIp } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
 import { stampSessionDevice } from "../lib/user-sessions";
 import { CSRF_COOKIE } from "../lib/auth-middleware";
+import { isPrivilegedRole } from "../lib/totp-guard";
 
 const app = new Hono<Env>();
 
@@ -170,6 +171,26 @@ app.get("/google/callback", async (c) => {
   } catch (e) {
     console.error("[oauth/google/callback] find-or-link failed:", e);
     return c.json({ success: false, error: "user link failed" }, 500);
+  }
+
+  // HK-08 review: the same gates as the password login. A disabled account
+  // gets no session; an account with 2FA on, or one that must have it
+  // (SUPER_ADMIN / ADMIN / FINANCE), must sign in with password + code — a
+  // Google sign-in would otherwise skip the second factor entirely.
+  const gate = await c.var.DB
+    .prepare("SELECT role, isActive, totpEnrolledAt FROM users WHERE id = ?")
+    .bind(linked.userId)
+    .first<{ role?: string; isActive?: number | boolean; totpEnrolledAt?: string | null }>();
+  if (!gate || !(gate.isActive === 1 || gate.isActive === true)) {
+    await emitAudit(c, { resource: "auth-oauth", resourceId: linked.userId, action: "oauth.refused", after: { reason: "disabled" } });
+    return c.json({ success: false, error: "This account is disabled." }, 403);
+  }
+  if (gate.totpEnrolledAt || isPrivilegedRole(gate.role)) {
+    await emitAudit(c, { resource: "auth-oauth", resourceId: linked.userId, action: "oauth.refused", after: { reason: "two-factor" } });
+    return c.json(
+      { success: false, error: "This account uses two-factor sign-in. Sign in with your email, password and code." },
+      403,
+    );
   }
 
   // Issue a session — same shape as /api/auth/login.

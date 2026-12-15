@@ -18,9 +18,15 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { verifyPassword } from "../lib/password";
-import { verifyTotp, verifyRecoveryCode } from "../lib/totp";
 import { checkLoginRateLimit, clearLoginRateLimit, clientIp } from "../lib/rate-limit";
 import { checkPendingTotpToken, consumePendingTotpToken, issuePendingTotpToken } from "../lib/totp-pending";
+import {
+  TOTP_MAX_ATTEMPTS,
+  countTotpAttempt,
+  clearTotpAttempts,
+  verifySecondFactor,
+  claimPendingTotpToken,
+} from "../lib/totp-guard";
 import { emitAudit } from "../lib/audit";
 
 const app = new Hono<Env>();
@@ -68,8 +74,6 @@ app.post("/verify-login", async (c) => {
     const [userId, pendingToken] = body.challenge.split("~");
     const code = String(body.code ?? "").trim().toUpperCase();
     if (!userId || !code) return c.json({ success: false, error: "Enter the code from your authenticator app." }, 400);
-    const rlDenied = await checkLoginRateLimit(c, `totp:${userId}`);
-    if (rlDenied) return rlDenied;
     const pending = await checkPendingTotpToken(c.var.DB, userId, pendingToken);
     if (!pending.ok) {
       return c.json(
@@ -83,29 +87,34 @@ app.post("/verify-login", async (c) => {
         401,
       );
     }
+    // HK-08 review: the atomic, fail-closed attempt counter — counted only
+    // after the password step (pending token) is proven.
+    let attempts: number;
+    try {
+      attempts = await countTotpAttempt(c.var.DB, userId);
+    } catch {
+      return c.json({ success: false, error: "Sign-in is busy right now. Try again in a moment." }, 503);
+    }
+    if (attempts > TOTP_MAX_ATTEMPTS) {
+      return c.json({ success: false, error: "Too many attempts. Please wait 15 minutes and try again." }, 429);
+    }
     const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>();
     if (!user || !user.totpEnrolledAt || !user.totpSecret) return c.json({ success: false, error: "Invalid credentials" }, 401);
     if (user.isActive !== 1) return c.json({ success: false, error: "Account disabled" }, 403);
 
-    let ok = false;
-    if (/^\d{6}$/.test(code)) {
-      ok = await verifyTotp(user.totpSecret, code, 1);
-    } else {
-      const hashes: string[] = user.totpRecoveryHashes ? (JSON.parse(user.totpRecoveryHashes) as string[]) : [];
-      const idx = await verifyRecoveryCode(userId, code, hashes);
-      if (idx >= 0) {
-        ok = true;
-        await c.var.DB.prepare("UPDATE users SET totpRecoveryHashes = ? WHERE id = ?")
-          .bind(JSON.stringify(hashes.filter((_, i) => i !== idx)), userId)
-          .run();
-      }
-    }
+    // Replay-proof TOTP / atomic single-use recovery code (lib/totp-guard.ts).
+    const ok = (await verifySecondFactor(c.var.DB, user, code)).ok;
     if (!ok) {
       await emitAudit(c, { resource: "connect-login", resourceId: userId, action: "connect.login.fail", after: { reason: "bad_code" } });
       return c.json({ success: false, error: "That code is not right." }, 401);
     }
+    // One password step, one success: burn THIS challenge atomically, so the
+    // same challenge can never be answered twice (HK-08 review).
+    if (!(await claimPendingTotpToken(c.var.DB, userId, pendingToken))) {
+      return c.json({ success: false, error: "That sign-in attempt timed out. Please enter your password again." }, 401);
+    }
     await consumePendingTotpToken(c.var.DB, userId);
-    await clearLoginRateLimit(c, `totp:${userId}`);
+    await clearTotpAttempts(c.var.DB, userId);
     await emitAudit(c, { resource: "connect-login", resourceId: userId, action: "connect.login.ok", after: { method: "totp" } });
     return c.json(person(user));
   }

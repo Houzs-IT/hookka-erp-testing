@@ -108,7 +108,22 @@ function app(route, mount, db, role) {
 
 const ctx = { waitUntil() {}, passThroughOnException() {} };
 
-async function login(users) {
+/** Pin Date.now — the rollout policy depends on the date. */
+async function at(iso, fn) {
+  const real = Date.now;
+  Date.now = () => Date.parse(iso);
+  try {
+    return await fn();
+  } finally {
+    Date.now = real;
+  }
+}
+
+async function login(users, when = "2026-12-16T09:00:00.000Z") {
+  return at(when, () => loginNow(users));
+}
+
+async function loginNow(users) {
   const { db, sessions } = makeDb(users);
   const res = await app(authRoute, "/api/auth", db).request(
     "/api/auth/login",
@@ -140,7 +155,7 @@ test("HK-08 rollout: a Super Admin WITHOUT 2FA still signs in, and is prompted t
   assert.equal(res.status, 200);
   assert.equal(sessions.length, 1, "password-only sign-in still works — nobody is locked out");
   assert.equal(body.data.totpPromptRequired, true);
-  assert.ok(["info", "soft"].includes(body.data.severity), `existing account is never forced (${body.data.severity})`);
+  assert.equal(body.data.severity, "soft", "an existing account is not forced during the grace");
 });
 
 test("HK-08 rollout: Finance and Admin are prompted too; other roles are not", async () => {
@@ -154,33 +169,23 @@ test("HK-08 rollout: Finance and Admin are prompted too; other roles are not", a
 
 test("HK-08 rollout: a privileged account created after the rollout must set 2FA up at first sign-in", async () => {
   const { body, sessions } = await login([await user({ createdAt: "2026-12-15T01:00:00.000Z" })]);
-  assert.equal(sessions.length, 1);
+  assert.equal(sessions.length, 1, "a session is issued — the setup-only kind (security-hk08-review)");
   assert.equal(body.data.severity, "hard");
+  assert.equal(body.data.setupRequired, true);
 });
 
-test("HK-08: Super Admin can reset a lost 2FA; nobody else can", async () => {
+test("HK-08: only a Super Admin can reach Reset 2FA (the step-up is in security-hk08-review)", async () => {
   const target = await user({ id: "zz-lost", totpSecret: "X", totpEnrolledAt: "2026-12-01T00:00:00.000Z" });
-  {
-    const { db, updates } = makeDb([target]);
-    const res = await app(usersRoute, "/api/users", db, "OFFICE").request(
-      "/api/users/zz-lost/reset-2fa",
-      { method: "POST" },
-      {},
-      ctx,
-    );
-    assert.equal(res.status, 403);
-    assert.equal(updates.length, 0);
-  }
   const { db, updates } = makeDb([target]);
-  const res = await app(usersRoute, "/api/users", db, "SUPER_ADMIN").request(
+  const res = await app(usersRoute, "/api/users", db, "OFFICE").request(
     "/api/users/zz-lost/reset-2fa",
     { method: "POST" },
     {},
     ctx,
   );
-  assert.equal(res.status, 200, await res.text());
-  assert.deepEqual(updates, ["zz-lost"]);
-  assert.equal(target.totpEnrolledAt, null);
+  assert.equal(res.status, 403);
+  assert.equal(updates.length, 0);
+  assert.ok(target.totpEnrolledAt);
 });
 
 test("HK-08: the login page has the code step and sends the pending token", () => {

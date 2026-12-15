@@ -877,7 +877,14 @@ export default function UsersPage() {
       }))
     )
       return;
-    const res = await fetch(`/api/users/${u.id}/reset-2fa`, { method: "POST" });
+    // HK-08 review: step-up — the Super Admin's own current authenticator code.
+    const code = window.prompt("Enter the 6-digit code from YOUR authenticator app to confirm:");
+    if (!code) return;
+    const res = await fetch(`/api/users/${u.id}/reset-2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code.replace(/\s+/g, "") }),
+    });
     const json = (await res.json()) as ApiEnvelope;
     if (json.success) showFlash("ok", `Two-factor sign-in reset for ${u.email}`);
     else showFlash("err", json.error ?? "Failed to reset two-factor sign-in");
@@ -1675,6 +1682,7 @@ export default function UsersPage() {
             >
               <KeyRound className="h-3.5 w-3.5" />
             </Button>
+            {u.id !== currentUser?.id && (
             <Button
               variant="ghost"
               size="sm"
@@ -1686,6 +1694,7 @@ export default function UsersPage() {
             >
               <ShieldOff className="h-3.5 w-3.5" />
             </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"

@@ -2775,7 +2775,7 @@ question cap is checked at `src/api/routes/assistant.ts:591` and **SUPER_ADMIN i
 Only `/login-verify` is public, and that is explicit in the middleware — the sibling
 `/setup-start`, `/setup-confirm` and `/dismiss-prompt` are NOT public, and the middleware
 says so in place (`src/api/lib/auth-middleware.ts:41-44`). Every session-required handler
-resolves its subject from the context via `ctxUserId` (`src/api/routes/auth-totp.ts:76`) and
+resolves its subject from the context via `ctxUserId` (`src/api/routes/auth-totp.ts:89`) and
 never from the body, so there is no cross-user reach. `/login-verify` is throttled at 10
 attempts / 15 min keyed on `totp:<userId>` (`src/api/routes/auth-totp.ts:217-219`), burns a
 recovery-code hash on use (`src/api/routes/auth-totp.ts:293-299`), and audits both the fail

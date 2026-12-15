@@ -3574,10 +3574,12 @@
     "password_hash",
     "photo_file_id",
     "position",
+    "privileged_since",
     "reports_to",
     "role",
     "role_id",
     "totp_enrolled_at",
+    "totp_last_step",
     "totp_recovery_hashes",
     "totp_secret"
   ],
@@ -3919,5 +3921,10 @@
     "supplier_name",
     "total_sen",
     "updated_at"
+  ],
+  "totp_attempts": [
+    "attempts",
+    "user_id",
+    "window_start"
   ]
 }
