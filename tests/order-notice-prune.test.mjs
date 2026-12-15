@@ -59,6 +59,8 @@ test("worker GET prunes order notices; done = COMPLETED/CANCELLED; office list u
   assert.match(src, /const ORDER_DONE = new Set\(\["COMPLETED", "CANCELLED"\]\)/);
   assert.match(src, /data: await pruneFinishedOrderNotices\(c\.var\.DB, active\.map\(toPublic\), myDeptCodes\)/);
   assert.match(src, /const CARD_DONE = new Set\(\["COMPLETED", "TRANSFERRED", "CANCELLED"\]\)/);
+  assert.match(src, /await withCoveringFabCut\(db, id, probe\)/);
+  assert.match(src, /import \{ withCoveringFabCut \} from "\.\/production-orders\/_helpers";/);
   assert.match(src, /done: poDone \|\| \(!!m && m\.any && !m\.open\)/);
   assert.match(src, /if \(doneNos\.length >= ids\.length\) continue;/);
   assert.equal((src.match(/pruneFinishedOrderNotices\(/g) || []).length, 2); // def + worker GET only

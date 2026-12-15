@@ -53,6 +53,8 @@ import {
 import { capList } from "../lib/list-cap";
 import { memoizeSelfApply, runSelfApply } from "../lib/self-apply";
 import { ensureNotificationsUserColumn } from "./it-support";
+import { withCoveringFabCut } from "./production-orders/_helpers";
+import type { SequenceCard } from "../lib/sequence-lock";
 
 // ---- runtime schema self-apply (idempotent, once per isolate) ----
 let _announcementsMig: Promise<void> | null = null;
@@ -1172,7 +1174,8 @@ function workerCanSee(
 // stops seeing it when Fab Sew is done, Packing still sees it until Packing is
 // done. When every order in the notice is finished for this worker, the notice
 // is hidden for them. Fallback when the worker's departments have no card on
-// the order (office staff, a product with no Foam step …): the order leaves
+// the order (office staff, a product with no Foam step …; Fab Cut checks the
+// merged set card first): the order leaves
 // only when the whole production order is COMPLETED / CANCELLED.
 // Worker home only: the office list and the archive keep the notice exactly as
 // sent. An order id that no longer exists is left in (unknown is not "done").
@@ -1212,14 +1215,31 @@ async function pruneFinishedOrderNotices(
     ]);
     // Per order: does this worker's department have cards, and are they all done?
     const mine = new Map<string, { any: boolean; open: boolean }>();
+    const mark = (po: string, status: unknown) => {
+      const m = mine.get(po) ?? { any: false, open: false };
+      m.any = true;
+      if (!CARD_DONE.has(String(status ?? "").toUpperCase())) m.open = true;
+      mine.set(po, m);
+    };
+    const hasOwnFabCut = new Set<string>();
     for (const j of jcRes.results ?? []) {
       const po = String(j.productionOrderId ?? j.productionorderid ?? j.production_order_id ?? "");
       const dept = String(j.departmentCode ?? j.departmentcode ?? j.department_code ?? "").toUpperCase();
       if (!po || !myDeptCodes.has(dept)) continue;
-      const m = mine.get(po) ?? { any: false, open: false };
-      m.any = true;
-      if (!CARD_DONE.has(String(j.status ?? "").toUpperCase())) m.open = true;
-      mine.set(po, m);
+      if (dept === "FAB_CUT") hasOwnFabCut.add(po);
+      mark(po, j.status);
+    }
+    // Fab Cut is merged into ONE card per set + fabric that lives on the set's
+    // first order only (see coveringFabCut), so a Fab Cut worker's sibling
+    // orders carry no Fab Cut card of their own. Judge those by the merged
+    // card that cut their fabric — the same match the sequence lock uses.
+    if (myDeptCodes.has("FAB_CUT")) {
+      for (const id of allIds) {
+        if (hasOwnFabCut.has(id)) continue;
+        const probe = [{ id: "__notice_probe__", departmentCode: "FAB_SEW" }] as SequenceCard[];
+        const withFc = await withCoveringFabCut(db, id, probe);
+        for (const fc of withFc) if (fc.id !== "__notice_probe__") mark(id, fc.status);
+      }
     }
     for (const o of poRes.results ?? []) {
       const id = String(o.id);
