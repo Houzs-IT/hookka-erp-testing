@@ -15,10 +15,11 @@
 //
 // How it runs: on deploy nothing runs by itself (migrations are applied by
 // hand here). The first Mail Center thread list after the deploy, in each
-// isolate, checks the kv_config flag; while it is unset it runs the pass,
-// then sets the flag, so the work happens once for the whole database and
-// every later call is one indexed key read (then nothing, once memoised).
-// A failure leaves the flag unset and the next list retries.
+// isolate, checks the kv_config flag; until it says done it runs the pass
+// (at most 200 pages a call, saving its cursor there), so the work happens
+// once for the whole database and every later call is one indexed key read
+// (then nothing, once memoised). A failure keeps the last saved cursor and
+// the next list retries from it.
 // ---------------------------------------------------------------------------
 import { HIDDEN_LINK, maskLoginLinks } from "./mail-outbox-mask";
 
@@ -47,18 +48,30 @@ export function _resetSnippetBackfillMemoForTests(): void {
   done = false;
 }
 
-export async function maskStoredSnippets(db: Db): Promise<{ ran: boolean; scanned: number; masked: number }> {
-  if (done) return { ran: false, scanned: 0, masked: 0 };
+/**
+ * The progress lives in kv_config under SNIPPET_MASK_FLAG: {"done":false,
+ * "after":"<last id>"} while a pass is under way, {"done":true,...} once it has
+ * reached the end. A call that hits the page cap saves its cursor, so the next
+ * call carries on from there — the cap can never make it rescan for ever.
+ */
+export async function maskStoredSnippets(db: Db, maxPages = MAX_PAGES): Promise<{ ran: boolean; scanned: number; masked: number; done: boolean }> {
+  if (done) return { ran: false, scanned: 0, masked: 0, done: true };
   const flag = await db.prepare("SELECT value FROM kv_config WHERE key = ?").bind(SNIPPET_MASK_FLAG).first<{ value: string }>();
-  if (flag) {
-    done = true;
-    return { ran: false, scanned: 0, masked: 0 };
+  let state: { done?: boolean; after?: string; scanned?: number; masked?: number } = {};
+  try {
+    state = flag ? JSON.parse(flag.value) : {};
+  } catch {
+    state = { done: true }; // unreadable = written by someone; never loop on it
   }
-  let after = "";
+  if (flag && state.done !== false) {
+    done = true;
+    return { ran: false, scanned: 0, masked: 0, done: true };
+  }
+  let after = typeof state.after === "string" ? state.after : "";
   let scanned = 0;
   let masked = 0;
   let finished = false;
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const rows =
       (
         await db
@@ -83,13 +96,19 @@ export async function maskStoredSnippets(db: Db): Promise<{ ran: boolean; scanne
       break;
     }
   }
+  const total = { scanned: (state.scanned ?? 0) + scanned, masked: (state.masked ?? 0) + masked };
+  await db
+    .prepare(
+      `INSERT INTO kv_config (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .bind(SNIPPET_MASK_FLAG, JSON.stringify({ done: finished, after, ...total }), new Date().toISOString())
+    .run();
   if (finished) {
-    await db
-      .prepare(`INSERT INTO kv_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING`)
-      .bind(SNIPPET_MASK_FLAG, JSON.stringify({ scanned, masked }), new Date().toISOString())
-      .run();
     done = true;
-    console.log(`[mail-snippet-backfill] masked ${masked} of ${scanned} candidate thread preview(s)`);
+    console.log(`[mail-snippet-backfill] done: masked ${total.masked} of ${total.scanned} candidate thread preview(s)`);
+  } else {
+    console.log(`[mail-snippet-backfill] page cap reached after id ${after}; the next thread list carries on from there`);
   }
-  return { ran: true, scanned, masked };
+  return { ran: true, scanned, masked, done: finished };
 }

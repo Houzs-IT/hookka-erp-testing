@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1315",
+   "file": "src/api/routes/auth.ts:1294",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -15186,7 +15186,7 @@
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:684",
+   "file": "src/api/routes/users.ts:706",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15250,7 +15250,7 @@
    "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:761",
+   "file": "src/api/routes/users.ts:783",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15297,7 +15297,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:969",
+   "file": "src/api/routes/users.ts:991",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15338,7 +15338,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1219",
+   "file": "src/api/routes/users.ts:1241",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15355,7 +15355,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1164",
+   "file": "src/api/routes/users.ts:1186",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

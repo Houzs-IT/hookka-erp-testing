@@ -339,7 +339,7 @@ const ARCHIVE_DDL = [
 ];
 
 // Once per isolate, not on every request (#1764 follow-up): the same DDL ships
-// as migrations-postgres/0262_mail_access_archive.sql; this guarded init only
+// as migrations-postgres/0263_mail_access_archive.sql; this guarded init only
 // covers a database the migration has not reached yet (migrations are applied
 // by hand here). A failed round leaves the memo unset, so the next call retries.
 let archiveReady: Promise<void> | null = null;

@@ -241,7 +241,7 @@ test("nits: a reset link is claimed in one conditional statement; concurrent inv
   const i = auth.indexOf('"UPDATE password_reset_tokens SET usedAt = ? WHERE token = ? AND usedAt IS NULL"');
   const j = auth.indexOf('"UPDATE users SET passwordHash = ? WHERE id = ?"', auth.indexOf('app.post("/reset-password"'));
   assert.ok(i > 0 && j > i, "claim first, then the password");
-  assert.match(auth.slice(i, j), /changes \?\? 0\) !== 1\)[\s\S]{0,1200}already been used/);
+  assert.match(auth.slice(i, j), /changes \?\? 0\) !== 1\)[\s\S]{0,300}USED_LINK_ERROR/);
   assert.match(auth, /SET usedAt = NULL WHERE token = \? AND usedAt = \?/);
   assert.equal(ui.isUniqueViolation(new Error('duplicate key value violates unique constraint "user_invites_email_key"')), true);
   assert.equal(ui.isUniqueViolation(new Error("UNIQUE constraint failed: user_invites.email")), true);
@@ -400,7 +400,7 @@ test("review nit: the archive DDL runs once per isolate and ships as a migration
   await mp.archivedGrantsPreview(db, "u1");
   assert.ok(first > 0);
   assert.equal(ddl, first, "no DDL after the first call");
-  assert.match(readFileSync("migrations-postgres/0262_mail_access_archive.sql", "utf8"), /CREATE INDEX IF NOT EXISTS ix_email_access_archive_user/);
+  assert.match(readFileSync("migrations-postgres/0263_mail_access_archive.sql", "utf8"), /CREATE INDEX IF NOT EXISTS ix_email_access_archive_user/);
 });
 
 test("review should-fix 2: thread previews are stored masked, cut links included", async () => {
@@ -481,10 +481,73 @@ test("review should-fix 2: the one-off backfill masks old previews only, once, a
   assert.match(src("src/api/routes/mail-center.ts"), /selfApplyForRead\("mail-center\.snippet-mask"/);
 });
 
-test("review nit: a retry of a reset that already went through is a success, not 410", () => {
+test("re-review should-fix: a used reset link is always 410 — no password check, no oracle — and the routes are rate limited", async () => {
   const auth = src("src/api/routes/auth.ts");
-  assert.match(auth, /const RESET_RETRY_WINDOW_MS = 10 \* 60 \* 1000;/);
-  assert.match(auth, /if \(row\.usedAt\) \{\s*if \(await alreadyDoneByThisRequest\(\)\) \{\s*return c\.json\(\{ success: true/);
-  assert.match(auth, /verifyPassword\(newPassword, u\.passwordHash\)/);
+  const start = auth.indexOf('app.post("/reset-password"');
+  const handler = auth.slice(start, auth.indexOf("\napp.", start + 10));
+  assert.doesNotMatch(handler, /verifyPassword/, "the reset handler never checks a password");
+  assert.doesNotMatch(auth, /alreadyDoneByThisRequest|RESET_RETRY_WINDOW_MS/);
+  assert.match(handler, /if \(row\.usedAt\) \{\s*return c\.json\(\s*\{\s*success: false,\s*error: USED_LINK_ERROR,\s*\},\s*410,/);
+  assert.match(auth, /const USED_LINK_ERROR = "This link was already used\. If you just set your password, sign in with it/);
+  const rl = await import("../src/api/lib/api-rate-limit-config.ts");
+  for (const p of ["/api/auth/reset-password", "/api/auth/accept-invite", "/api/auth/forgot-password"]) assert.equal(rl.getRateLimitConfig(p).perMinute, 5, p);
   assert.match(mask.HIDDEN_LINK, /only the person it was sent to/);
+});
+
+test("re-review nits: the failure audit holds an error class, never the DB message; an email UNIQUE race is 409", async () => {
+  const g = seeded({ failOn: /^INSERT INTO email_address_access_archive/, failWith: () => Object.assign(new Error('relation "secret_internal" violates check on value person@example.test'), { code: "23514" }) });
+  const { db, audits } = routeDb(g);
+  assert.equal((await put(usersRoute(db), "u1", { isActive: false })).status, 500);
+  const row = JSON.stringify(audits.find((a) => a.includes("disable-failed")));
+  assert.match(row, /sqlstate:23514/);
+  assert.doesNotMatch(row, /secret_internal|violates/);
+  const race = seeded({ failOn: /^UPDATE users SET email/, failWith: () => Object.assign(new Error("duplicate key value violates unique constraint \"users_email_key\""), { code: "23505" }) });
+  const r = await put(usersRoute(routeDb(race).db, { connector: false }), "u1", { email: "taken@example.test" });
+  assert.equal(r.status, 409);
+  const raceOff = seeded({ failOn: /^UPDATE users SET email/, failWith: () => Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" }) });
+  assert.equal((await put(usersRoute(routeDb(raceOff).db), "u1", { email: "taken@example.test", isActive: false })).status, 409);
+  assert.ok(readFileSync("migrations-postgres/0263_mail_access_archive.sql", "utf8"));
+  const nums = (await import("node:fs")).readdirSync("migrations-postgres").filter((f) => f.startsWith("0263_"));
+  assert.deepEqual(nums, ["0263_mail_access_archive.sql"]);
+  assert.equal((await import("node:fs")).existsSync("migrations-postgres/0262_mail_access_archive.sql"), false);
+});
+
+test("re-review nit: the backfill saves its cursor at the page cap and carries on — never rescans", async () => {
+  sb._resetSnippetBackfillMemoForTests();
+  const threads = new Map(Array.from({ length: 1200 }, (_, i) => [`t${String(i).padStart(5, "0")}`, `https://erp.example.test/reset/abcdefgh${i}xyz`]));
+  const kv = new Map();
+  let selects = 0;
+  const db = {
+    prepare(sql) {
+      let args = [];
+      const q = sql.replace(/\s+/g, " ").trim();
+      const s = {
+        bind: (...a) => ((args = a), s),
+        first: async () => (q.startsWith("SELECT value FROM kv_config") && kv.has(args[0]) ? { value: kv.get(args[0]) } : null),
+        all: async () => {
+          selects++;
+          return { results: [...threads].filter(([id, v]) => id > args[0] && v.includes("/reset")).sort().slice(0, 500).map(([id, snippet]) => ({ id, snippet })) };
+        },
+        run: async () => {
+          if (q.startsWith("UPDATE email_threads") && threads.get(args[1]) === args[2]) threads.set(args[1], args[0]);
+          if (q.startsWith("INSERT INTO kv_config")) kv.set(args[0], args[1]);
+          return { meta: { changes: 1 } };
+        },
+      };
+      return s;
+    },
+    batch: async (xs) => Promise.all(xs.map((x) => x.run())),
+  };
+  const r1 = await sb.maskStoredSnippets(db, 1);
+  assert.equal(r1.done, false);
+  assert.equal(JSON.parse(kv.get(sb.SNIPPET_MASK_FLAG)).after, "t00499");
+  const r2 = await sb.maskStoredSnippets(db, 1);
+  assert.equal(r2.done, false);
+  assert.equal(r2.scanned, 500, "carried on from the cursor, not from the start");
+  const r3 = await sb.maskStoredSnippets(db, 1);
+  assert.equal(r3.done, true);
+  assert.equal(selects, 3);
+  assert.equal([...threads.values()].filter((v) => v.includes("abcdefgh")).length, 0);
+  assert.deepEqual(JSON.parse(kv.get(sb.SNIPPET_MASK_FLAG)), { done: true, after: "t01199", scanned: 1200, masked: 1200 });
+  assert.equal((await sb.maskStoredSnippets(db, 1)).ran, false);
 });

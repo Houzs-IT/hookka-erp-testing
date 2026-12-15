@@ -547,9 +547,12 @@ press; the `?highlight=` link stays alongside it.
       - A disable or re-enable writes the account row in the same batch as the mailbox change, so it is all or nothing. A mailbox failure saves no field and purges no sessions. It is audited (`disable-failed` / `enable-failed`) and returns 500, naming the mailboxes a re-enable was giving back.
       - Thread previews (`email_threads.last_snippet`, which the search matches with LIKE) are stored with sign-in links masked. Old rows are masked once by `lib/mail-snippet-backfill.ts`. It runs on the first thread list after deploy and is guarded by the `mail_snippet_links_masked_v1` flag in `kv_config`. Message bodies are never changed.
       - An archive row with no recorded mailbox owner is not handed back, and is named.
-      - The archive DDL is in migration 0262 plus a once-per-isolate guarded self-apply.
+      - The archive DDL is in migration 0263 plus a once-per-isolate guarded self-apply.
       - An email edit in the ERP gets the create / invite check.
-      - A retry of a reset that already went through (within 10 minutes, same new password) is a success.
+      - A used reset / set-password link always answers 410 ("already used — if you just set your password, sign in with it"). It never checks the password, so it can't be used to test guesses. `/api/auth/reset-password` and `/api/auth/accept-invite` are capped at 5 a minute.
+      - A failure audit row holds an error class (SQLSTATE or the error's name), never the DB message. An email UNIQUE race returns 409.
+      - The snippet backfill saves its cursor in its `kv_config` flag, so the page cap never restarts it.
+      - The archive migration is 0263.
 - Approvals (`lib/mcp-approvals.ts`): `pending_approvals` (read) lists what waits for this person — time adjustments, POs to confirm, leave, worker penalties, service-case requests, payment vouchers to check / approve — only the kinds their permissions decide. `approve` / `reject {kind, id}` (or `{path}` of any approve / reject route), `approve_time_adjustment {id, approved_minutes?}` (fewer minutes than asked, never more → `approvedHours`), `reject_time_adjustment {id, reason}`, `propose_public_holiday_add {date | dates}`.
 - Switches (kv_config, default OFF): main "Allow AI actions" → `mcp_module_<module>` → for high tier also `mcp_module_high_<module>`. Admin: Settings → AI Connector → "AI changes by module".
 - Tools: `propose_change {method, path, body}` and the named ones (`lib/mcp-change-wrappers.ts`): production dates, SO dates (lists the POs that move), draft SO, SO confirm, customer price, SO line prices (reason required), service case fields + status, PO supplier date, draft DO. Propose reads the record as the person (a record they cannot read cannot be changed) and shows each field before -> after; writes nothing.

@@ -978,8 +978,8 @@ app.post("/forgot-password", async (c) => {
   return respond();
 });
 
-/** How long after a reset a retry of the same submit still gets its success reply. */
-const RESET_RETRY_WINDOW_MS = 10 * 60 * 1000;
+/** A used reset / set-password link: the same answer whoever asks, whatever password they send. */
+const USED_LINK_ERROR = "This link was already used. If you just set your password, sign in with it — otherwise request a new link.";
 
 app.post("/reset-password", async (c) => {
   const body = await c.req.json().catch(() => ({}));
@@ -1029,26 +1029,13 @@ app.post("/reset-password", async (c) => {
       400,
     );
   }
-  // A retry of the SAME reset after it committed (the reply was lost): the
-  // link was used minutes ago and the account's password already is this one,
-  // so it is the same person finishing — success, nothing written again.
-  const alreadyDoneByThisRequest = async (): Promise<boolean> => {
-    const usedMs = Date.parse(row.usedAt ?? "");
-    if (!Number.isFinite(usedMs) || Date.now() - usedMs > RESET_RETRY_WINDOW_MS) return false;
-    const u = await c.var.DB.prepare("SELECT passwordHash FROM users WHERE email = ?")
-      .bind(row.email)
-      .first<{ passwordHash: string | null }>()
-      .catch(() => null);
-    return !!u?.passwordHash && (await verifyPassword(newPassword, u.passwordHash).catch(() => false));
-  };
+  // A used link is always 410 — never "is this the password I set?" (#1765
+  // review: that answer would let anyone holding a used token test guesses).
   if (row.usedAt) {
-    if (await alreadyDoneByThisRequest()) {
-      return c.json({ success: true, message: "Password updated. You can now log in with your new password." });
-    }
     return c.json(
       {
         success: false,
-        error: "This reset link has already been used. Request a new one.",
+        error: USED_LINK_ERROR,
       },
       410,
     );
@@ -1101,19 +1088,11 @@ app.post("/reset-password", async (c) => {
     .bind(usedAt, row.token)
     .run();
   if (Number((claim as { meta?: { changes?: number } }).meta?.changes ?? 0) !== 1) {
-    // Claimed in between: by a retry of this same submit that already finished, or by someone else.
-    const now = await c.var.DB.prepare("SELECT usedAt FROM password_reset_tokens WHERE token = ?")
-      .bind(row.token)
-      .first<{ usedAt: string | null }>()
-      .catch(() => null);
-    row.usedAt = now?.usedAt ?? null;
-    if (await alreadyDoneByThisRequest()) {
-      return c.json({ success: true, message: "Password updated. You can now log in with your new password." });
-    }
+    // Claimed in between (a double submit, or someone else).
     return c.json(
       {
         success: false,
-        error: "This reset link has already been used. Request a new one.",
+        error: USED_LINK_ERROR,
       },
       410,
     );

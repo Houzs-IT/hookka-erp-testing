@@ -565,13 +565,16 @@ app.put("/:id", async (c) => {
     let mail: { restored: string[]; notRestored: { address: string; why: string }[] } | null = null;
     if (justDisabled || reenabled) {
       const r = await syncMailboxWithActive(id, justDisabled, reenabled, c.var.DB, viaConnector(c), [userUpdate]);
+      if (!r.ok && body.email !== undefined && r.error === "sqlstate:23505") {
+        return c.json({ success: false, error: "Email already registered (another account just took it). Nothing was changed." }, 409);
+      }
       if (!r.ok) {
         await emitAudit(c, {
           resource: "users",
           resourceId: id,
           action: justDisabled ? "disable-failed" : "enable-failed",
           before: publicUser(existing),
-          after: { attempted: publicUser({ ...existing, ...merged } as UserRow), error: r.error, mailboxes: r.mailboxes },
+          after: { attempted: publicUser({ ...existing, ...merged } as UserRow), errorCode: r.error, mailboxes: r.mailboxes },
         }).catch(() => undefined);
         return c.json(
           {
@@ -585,7 +588,15 @@ app.put("/:id", async (c) => {
       }
       mail = r.result;
     } else {
-      await userUpdate.run();
+      const saved = await userUpdate.run().then(
+        () => true,
+        (e) => {
+          // Two edits to the same email at once: the other one won the UNIQUE email.
+          if (body.email !== undefined && isUniqueViolation(e)) return false;
+          throw e;
+        },
+      );
+      if (!saved) return c.json({ success: false, error: "Email already registered (another account just took it)" }, 409);
     }
 
     // P3.8 — security-sensitive mutations require explicit KV cache
@@ -648,6 +659,17 @@ app.put("/:id", async (c) => {
   }
 });
 
+/**
+ * What kind of failure, for an audit row — never the raw DB message (it can
+ * carry SQL, values or internal names): the SQLSTATE code if the driver gave
+ * one (e.g. "23505"), else the error's class name.
+ */
+function errorClass(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return `sqlstate:${code}`;
+  return e instanceof Error ? (e.name || "Error").slice(0, 40) : "unknown";
+}
+
 // Close (disable) or reopen (re-enable) the person's Mail Center mailbox, in
 // one batch with `withStmts` (the account's own UPDATE). On failure nothing in
 // the batch is written; `mailboxes` names what a re-enable was giving back.
@@ -676,7 +698,7 @@ async function syncMailboxWithActive(
     return { ok: true, result: await mp.reenableMailbox(db, userId, { keepGrants, with: withStmts }) };
   } catch (e) {
     console.error(`[users] mailbox ${disabled ? "close" : "reopen"} failed for ${userId}:`, e);
-    return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200), mailboxes: [...new Set(planned)] };
+    return { ok: false, error: errorClass(e), mailboxes: [...new Set(planned)] };
   }
 }
 

@@ -2,7 +2,7 @@
 // src/api/lib/mail-provision.ts (CI's Node has no node:sqlite) — no real data.
 // batch() is all-or-nothing like D1 / the Postgres adapter; `failOn` makes a
 // matching statement throw. Schema DDL and unknown reads are no-ops.
-export function grantsDb({ failOn = null } = {}) {
+export function grantsDb({ failOn = null, failWith = () => new Error("grantsDb: forced failure") } = {}) {
   const live = new Map(); // grant id -> { id, org_id, address_id, user_id }
   const archive = new Map(); // archive id -> row
   const addresses = new Map(); // address id -> { id, address, active, assigned_user_id }
@@ -10,7 +10,7 @@ export function grantsDb({ failOn = null } = {}) {
   const norm = (sql) => sql.replace(/\s+/g, " ").trim();
   const run = (sql, args) => {
     const q = norm(sql);
-    if (failOn && failOn.test(q)) throw new Error("grantsDb: forced failure");
+    if (failOn && failOn.test(q)) throw failWith();
     let changes = 0;
     if (/^(CREATE|ALTER) /.test(q)) return 0;
     if (/^INSERT INTO email_address_access_archive \(id, grant_id, .* FROM email_address_access g LEFT JOIN email_addresses e ON e\.id = g\.address_id WHERE g\.user_id = \? ON CONFLICT \(id\) DO NOTHING$/.test(q)) {
