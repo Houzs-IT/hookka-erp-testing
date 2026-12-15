@@ -16155,6 +16155,9 @@
      "key": [
       "departmentCode",
       "category"
+     ],
+     "upper": [
+      "category"
      ]
     }
    },

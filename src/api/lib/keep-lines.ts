@@ -22,7 +22,9 @@
 type Obj = Record<string, unknown>;
 
 const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-const str = (v: unknown): string => (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+// Values are matched exactly as sent (round 4): no trimming, and a number never stands in for the same
+// digits as text (7 vs "7") — a handler that compares them strictly would drop the line.
+const str = (v: unknown): string => (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : typeof v === "string" ? v : `${String(v)} (${typeof v})`);
 
 const ID_KEYS = ["id", "lineId", "itemId", "key"];
 const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name"];

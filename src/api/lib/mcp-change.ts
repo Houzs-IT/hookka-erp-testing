@@ -73,9 +73,10 @@ export type CatalogRoute = {
  * rows = where the list is in that reply (default data); pick = the one record
  * of a list reply ({field: ":param"}); sub = its lines field; body = the body
  * field that carries the lines; key = the fields that tell lines apart;
- * positive = a line the ERP skips unless this field is > 0.
+ * positive = a line the ERP skips unless Math.round(this field) > 0; upper =
+ * key fields the route upper-cases before it stores them.
  */
-export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string };
+export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string; upper?: string[] };
 
 // ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
 // Applied here at run time, on top of the generated catalog, so neither a hand
@@ -502,8 +503,18 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
   for (const [k, v] of Object.entries(b)) if (k !== sp.body && hasObjArray(v)) return `"${k}" holds lines the AI cannot read back — only "${sp.body}" can be sent here.`;
   const sent = b[sp.body];
   if (sent !== undefined && !Array.isArray(sent)) return `"${sp.body}" must be the list of lines.`;
-  const keyOf = (x: unknown) => sp.key.map((k) => s(obj(x)[k]).trim()).join(" / ");
-  const counted = (Array.isArray(sent) ? sent : []).filter((x) => isPlain(x) && (!sp.positive || Number(x[sp.positive]) > 0)).map(keyOf);
+  // Keys and amounts are read the way the route reads them (round 4): String(), never trimmed — a key with spaces
+  // around it would be stored as a new line while the real one is deleted, so it is refused; an amount counts
+  // only if Math.round(Number(x)) > 0 (0.4 rounds to 0 and the route skips the line).
+  const keyOf = (x: unknown) => sp.key.map((k) => (sp.upper?.includes(k) ? s(obj(x)[k]).toUpperCase() : s(obj(x)[k]))).join(" / ");
+  for (const x of Array.isArray(sent) ? sent : []) {
+    if (!isPlain(x)) return `"${sp.body}" must be a list of lines (objects).`;
+    for (const k of sp.key) {
+      const v = s(x[k]);
+      if (v !== v.trim()) return `"${sp.body}" has ${k} "${v}" with spaces around it — the ERP would store it as a new line and drop the real one. Send it exactly as it is now.`;
+    }
+  }
+  const counted = (Array.isArray(sent) ? sent : []).filter((x) => isPlain(x) && (!sp.positive || Math.round(Number(x[sp.positive])) > 0)).map(keyOf);
   const pool = new Map<string, number>();
   for (const k of counted) pool.set(k, (pool.get(k) ?? 0) + 1);
   const gone: string[] = [];
@@ -513,7 +524,7 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
     if (n > 0) pool.set(k, n - 1);
     else gone.push(k || "(a line)");
   }
-  if (gone.length) return `"${sp.body}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} (${sp.key.join(" / ")}) — this call replaces every line, so leaving one out${sp.positive ? ` or sending it with ${sp.positive} 0` : ""} deletes it, and the AI connector never deletes. Send every line there now.`;
+  if (gone.length) return `"${sp.body}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} (${sp.key.join(" / ")}) — this call replaces every line, so leaving one out${sp.positive ? ` or sending it with ${sp.positive} that rounds to 0` : ""} deletes it, and the AI connector never deletes. Send every line there now.`;
   return null;
 }
 

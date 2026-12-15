@@ -807,3 +807,32 @@ test("round 3 nit: deactivate statuses (RETIRED, BLOCKED, DISCONTINUED) are high
   assert.equal(a.p.ok, true, a.p.text);
   assert.equal(a.p.tier, "high");
 });
+
+test("round 4: the line check reads keys and amounts the way the route does — no trimming, amounts rounded", async () => {
+  const O = ch.matchRoute("POST", "/api/accounting/other-party-payments/OP1/restate");
+  const read = { read: async () => ({ status: 200, body: { success: true, data: [{ paymentNo: "OP1", lines: [{ billId: "B1", amountSen: 10 }, { billId: "B2", amountSen: 20 }] }] } }) };
+  const opp = (allocations) => ch.ownLinesError(read, O.route, O.params, { allocations });
+  // 0.4 rounds to 0 and the route skips the line (accounting.ts: Math.round, then amountSen > 0).
+  for (const v of [0.4, "0.4", 0.49, -1, "x"]) assert.match(await opp([{ billId: "B1", amountSen: v }, { billId: "B2", amountSen: 20 }]), /would drop B1/, String(v));
+  assert.equal(await opp([{ billId: "B1", amountSen: 0.5 }, { billId: "B2", amountSen: 20 }]), null);
+  // " B1 " would be inserted as a new bill id and the real B1 deleted.
+  for (const id of [" B1 ", "B1 ", "\tB1", "B1\n"]) assert.match(await opp([{ billId: id, amountSen: 10 }, { billId: "B2", amountSen: 20 }]), /spaces around it/, JSON.stringify(id));
+  assert.match(await opp(["B1", { billId: "B2", amountSen: 20 }]), /list of lines/);
+  assert.equal(await opp([{ billId: "B2", amountSen: 25 }, { billId: "B1", amountSen: 10 }]), null);
+  // PV restate: the same rounding (validateDocLines) and no trimming of the account code.
+  const P = ch.matchRoute("POST", "/api/accounting/payment-vouchers/pv1/restate");
+  const pvRead = { read: async () => ({ status: 200, body: { success: true, data: [{ id: "pv1", lines: [{ accountCode: "6000", amountSen: 100 }] }] } }) };
+  assert.match(await ch.ownLinesError(pvRead, P.route, P.params, { lines: [{ accountCode: "6000", amountSen: 0.4 }] }), /would drop 6000/);
+  assert.match(await ch.ownLinesError(pvRead, P.route, P.params, { lines: [{ accountCode: " 6000", amountSen: 100 }] }), /spaces around it/);
+  // Working hours: the route upper-cases the category (validateEntry), so "sofa" is the stored "SOFA" line.
+  const W = ch.matchRoute("POST", "/api/working-hour-entries/bulk");
+  const wRead = { read: async () => ({ status: 200, body: { success: true, data: [{ departmentCode: "SEW", category: "SOFA", hours: 2 }] } }) };
+  assert.equal(await ch.ownLinesError(wRead, W.route, W.params, { workerId: "w1", date: "2026-12-10", entries: [{ departmentCode: "SEW", category: "sofa", hours: 3 }] }), null);
+  assert.match(await ch.ownLinesError(wRead, W.route, W.params, { workerId: "w1", date: "2026-12-10", entries: [{ departmentCode: "SEW ", category: "SOFA", hours: 3 }] }), /spaces around it/);
+  // keep-lines: values match exactly — no trimming, and 7 never stands in for "7".
+  assert.match(keep.linesDropError([{ id: "A" }], [{ id: " A" }], "items"), /drop A/);
+  assert.match(keep.linesDropError([{ id: "7" }], [{ id: 7 }], "items"), /drop 7/);
+  assert.match(keep.linesDropError([{ code: "X" }], [{ code: "X " }], "items"), /code X/);
+  assert.match(keep.linesDropError(["m1"], [" m1"], "materials"), /drop m1/);
+  assert.equal(keep.linesDropError([{ id: 7 }, { id: "B" }], [{ id: 7 }, { id: "B" }], "items"), null);
+});
