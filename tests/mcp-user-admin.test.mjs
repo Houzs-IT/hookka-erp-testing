@@ -184,29 +184,51 @@ test("security must-fix: a sign-in identifier of an existing account is never ch
   assert.equal(at("PUT", "/api/users/u1", { displayName: "New name", isActive: true }).ok, true);
 });
 
-// A D1-shaped wrapper over an in-memory SQLite database (node:sqlite) — no real data.
-async function memDb() {
-  const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(":memory:");
-  const stmt = (sql) => {
+// A D1-shaped in-memory fake for the mailbox-grant statements (CI's Node has no
+// node:sqlite) — no real data. Unknown statements (schema DDL) are no-ops.
+function grantsDb() {
+  const live = new Map(); // id -> row
+  const archive = new Map();
+  const norm = (sql) => sql.replace(/\s+/g, " ").trim();
+  const exec = (sql, args) => {
+    const q = norm(sql);
+    let changes = 0;
+    if (/^INSERT INTO email_address_access_archive .* FROM email_address_access WHERE user_id = \? ON CONFLICT \(id\) DO UPDATE SET archived_at = excluded\.archived_at, restored_at = NULL$/.test(q)) {
+      const [at, user] = args;
+      for (const r of live.values()) if (r.user_id === user) (archive.set(r.id, { ...r, archived_at: at, restored_at: null }), changes++);
+    } else if (q === "DELETE FROM email_address_access WHERE user_id = ?") {
+      for (const [id, r] of live) if (r.user_id === args[0]) (live.delete(id), changes++);
+    } else if (/^INSERT INTO email_address_access \(.*\) SELECT .* FROM email_address_access_archive WHERE user_id = \? AND restored_at IS NULL ON CONFLICT DO NOTHING$/.test(q)) {
+      for (const r of archive.values()) {
+        if (r.user_id !== args[0] || r.restored_at !== null) continue;
+        const dup = live.has(r.id) || [...live.values()].some((x) => x.org_id === r.org_id && x.address_id === r.address_id && x.user_id === r.user_id);
+        if (!dup) (live.set(r.id, { id: r.id, org_id: r.org_id, address_id: r.address_id, user_id: r.user_id }), changes++);
+      }
+    } else if (q === "UPDATE email_address_access_archive SET restored_at = ? WHERE user_id = ? AND restored_at IS NULL") {
+      for (const r of archive.values()) if (r.user_id === args[1] && r.restored_at === null) (r.restored_at = args[0], changes++);
+    } else if (/DELETE|INSERT|UPDATE/.test(q) && /email_address_access/.test(q)) {
+      throw new Error(`grantsDb: unexpected statement ${q}`);
+    }
+    return changes;
+  };
+  const prepare = (sql) => {
     let args = [];
-    const s = { bind: (...a) => ((args = a), s), run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...args).changes) } }), all: async () => ({ results: db.prepare(sql).all(...args) }), first: async () => db.prepare(sql).get(...args) ?? null };
+    const s = { bind: (...a) => ((args = a), s), run: async () => ({ meta: { changes: exec(sql, args) } }), all: async () => ({ results: [] }), first: async () => null };
     return s;
   };
-  return { prepare: stmt, batch: async (xs) => Promise.all(xs.map((x) => x.run())), exec: async (sql) => db.exec(sql), raw: db };
+  return { prepare, batch: async (xs) => Promise.all(xs.map((x) => x.run())), exec: async () => {}, live, archive };
 }
 
 test("security should-fix 1: a connector disable keeps the mailbox grants as data and a connector re-enable restores them", async () => {
   const mp = await import("../src/api/lib/mail-provision.ts");
-  const mc = await import("../src/api/routes/mail-center.ts");
-  const db = await memDb();
-  await mc.ensureMailSchema(db);
-  db.raw.exec("INSERT INTO email_address_access (id, org_id, address_id, user_id) VALUES ('g1','hookka','support','u1'), ('g2','hookka','hr','u1'), ('g3','hookka','hr','u2')");
-  const live = (u) => db.raw.prepare("SELECT COUNT(*) AS n FROM email_address_access WHERE user_id = ?").get(u).n;
+  const db = grantsDb();
+  for (const [id, address, user] of [["g1", "support", "u1"], ["g2", "hr", "u1"], ["g3", "hr", "u2"]]) db.live.set(id, { id, org_id: "hookka", address_id: address, user_id: user });
+  const live = (u) => [...db.live.values()].filter((r) => r.user_id === u).length;
+  const kept = (u) => [...db.archive.values()].filter((r) => r.user_id === u && r.restored_at === null).length;
   const r = await mp.closePersonalMailOnDisable(db, "u1", { keepGrants: true });
   assert.equal(r.grantsRemoved, 2);
   assert.equal(live("u1"), 0, "a disabled account holds no mailbox access");
-  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM email_address_access_archive WHERE user_id = 'u1' AND restored_at IS NULL").get().n, 2, "kept as data");
+  assert.equal(kept("u1"), 2, "kept as data");
   assert.equal(await mp.restoreArchivedGrants(db, "u1"), 2);
   assert.equal(live("u1"), 2);
   assert.equal(live("u2"), 1);
@@ -216,10 +238,11 @@ test("security should-fix 1: a connector disable keeps the mailbox grants as dat
   await mp.settleArchivedGrants(db, "u1");
   assert.equal(await mp.restoreArchivedGrants(db, "u1"), 0);
   assert.equal(live("u1"), 0);
-  // The ERP's own disable (no keepGrants) is unchanged.
-  db.raw.exec("INSERT INTO email_address_access (id, org_id, address_id, user_id) VALUES ('g9','hookka','support','u3')");
+  // The ERP's own disable (no keepGrants) is unchanged: nothing archived.
+  db.live.set("g9", { id: "g9", org_id: "hookka", address_id: "support", user_id: "u3" });
   await mp.closePersonalMailOnDisable(db, "u3");
-  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM email_address_access_archive WHERE user_id = 'u3'").get().n, 0);
+  assert.equal([...db.archive.values()].filter((x) => x.user_id === "u3").length, 0);
+  assert.equal(live("u3"), 0);
   // users.ts passes the connector flag; the delete scan now follows the dynamic import and names the table for this route.
   const users = readFileSync("src/api/routes/users.ts", "utf8");
   assert.match(users, /syncMailboxWithActive\(id, justDisabled, merged\.isActive === 1 && existing\.isActive === 0, c\.var\.DB, viaConnector\(c\)\)/);
@@ -246,13 +269,11 @@ test("security should-fix 2: reset tokens are stored as SHA-256, set-password li
   const fallback = users.slice(users.indexOf("// Fallback: no link in the stored email"), users.indexOf("async function sendInviteEmail("));
   assert.match(fallback, /enqueueEmail\(c, \{ to: email, subject, html: noLinkHtml, text: noLinkText \}\)/);
   assert.doesNotMatch(fallback.slice(fallback.indexOf("const noLinkText")), /\$\{url\}/);
-  // The hash round-trips through a real table lookup.
-  const db = await memDb();
-  db.raw.exec("CREATE TABLE password_reset_tokens (token TEXT PRIMARY KEY, email TEXT, expiresAt TEXT, usedAt TEXT)");
-  db.raw.prepare("INSERT INTO password_reset_tokens VALUES (?, 'a@x.test', '2099-01-01', NULL)").run(await rt.hashResetToken("raw-token"));
-  const [c0, c1] = await rt.resetTokenCandidates("raw-token");
-  assert.equal(db.raw.prepare("SELECT email FROM password_reset_tokens WHERE token = ? OR token = ?").get(c0, c1).email, "a@x.test");
-  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM password_reset_tokens WHERE token = 'raw-token'").get().n, 0);
+  // What the link carries matches what the table holds, and the raw token is never stored.
+  const stored = new Set([await rt.hashResetToken("raw-token")]);
+  const cands = await rt.resetTokenCandidates("raw-token");
+  assert.ok(stored.has(cands[0]));
+  assert.equal(stored.has("raw-token"), false);
 });
 
 test("security nits: a bare \"*\" permission is an error; the invite clears only stale rows in one statement", async () => {
