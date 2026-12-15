@@ -24,11 +24,12 @@ interface PricesEditModalProps {
   open: boolean;
   endpoint: string;
   lines: PriceEditLine[];
+  issuedInvoiceNos?: string[];
   onClose: () => void;
   onSaved: (changed: number) => void;
 }
 
-export function PricesEditModal({ open, endpoint, lines, onClose, onSaved }: PricesEditModalProps) {
+export function PricesEditModal({ open, endpoint, lines, issuedInvoiceNos = [], onClose, onSaved }: PricesEditModalProps) {
   const [prices, setPrices] = useState<Record<string, number>>(() =>
     Object.fromEntries(lines.map((l) => [l.id, Number(l.basePriceSen) || 0])),
   );
@@ -85,8 +86,13 @@ export function PricesEditModal({ open, endpoint, lines, onClose, onSaved }: Pri
         </div>
         <p className="text-xs text-[#6B7280]">
           Production has started, so items cannot change. You can still change the base
-          price of each line until the order is invoiced. Each change is logged.
+          price of each line until the order is closed. Each change is logged.
         </p>
+        {issuedInvoiceNos.length > 0 && (
+          <p className="rounded-md border border-[#E8D597] bg-[#FAEFCB] px-3 py-2 text-xs text-[#7A5712]">
+            {issuedInvoiceNos.join(", ")} not changed. Only this sales order and production revenue use the new price.
+          </p>
+        )}
 
         <div className="max-h-[50vh] overflow-y-auto space-y-2">
           {lines.map((l) => (
