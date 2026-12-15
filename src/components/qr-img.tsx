@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
-// Client-side QR rendered into an <img>. Replaces `<img src={getQRCodeUrl(..)}>`
+// Client-side QR rendered into an <img>. Replaced the old remote QR-image `<img>`
 // so the QR PNG is generated in-browser via the `qrcode` package — the old
-// path fetched every tile from api.qrserver.com and the page stalled on
+// path fetched every tile from an external QR-image service and stalled on
 // network round-trips (especially on the Production Overview / Detail pages
 // that render dozens of tiles at once, or when the factory's internet is
 // spotty).

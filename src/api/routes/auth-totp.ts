@@ -5,9 +5,10 @@
 //
 // Routes:
 //   POST /enroll           — auth-required. Generates a fresh secret +
-//                             recovery codes, returns the otpauth URL,
-//                             a QR-code image URL (qrserver.com proxy), and
-//                             the plaintext recovery codes (shown ONCE).
+//                             recovery codes, returns the otpauth URL
+//                             (the client draws the QR locally — the secret
+//                             never goes to a third party) and the
+//                             plaintext recovery codes (shown ONCE).
 //                             Does NOT mark the user as enrolled — they
 //                             must confirm by submitting a real code.
 //   POST /verify           — auth-required. Body { code }. If TOTP code
@@ -161,7 +162,7 @@ function currentSessionToken(c: Ctx): string | null {
 }
 
 // ----- POST /api/auth/totp/enroll ------------------------------------------
-// Auth-required. Body: {}.  Returns {otpauthUrl, qrUrl, recoveryCodes}.
+// Auth-required. Body: {}.  Returns {otpauthUrl, recoveryCodes}.
 app.post("/enroll", async (c) => {
   const userId = ctxUserId(c);
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
@@ -190,7 +191,6 @@ app.post("/enroll", async (c) => {
 
   const secret = generateSecret();
   const otpauth = enrollUrl(user.email, secret, TOTP_ISSUER);
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauth)}`;
   const { plaintext, hashes } = await generateRecoveryCodes(userId, 8);
 
   // Persist the in-flight secret + recovery hashes. totpEnrolledAt stays null
@@ -213,7 +213,6 @@ app.post("/enroll", async (c) => {
     success: true,
     data: {
       otpauthUrl: otpauth,
-      qrUrl,
       secret, // shown so users can type it manually if QR scan fails
       recoveryCodes: plaintext, // ⚠️ shown ONCE
     },
@@ -500,10 +499,9 @@ app.post("/setup-start", async (c) => {
   // flow defers them to a future enhancement per spec).
   const secret = generateSecret();
   const otpauthUrl = enrollUrl(user.email, secret, TOTP_ISSUER);
-  // qrserver.com is a public QR image proxy — no API key, no SDK. The FE
-  // could compute this on its own but doing it server-side keeps the QR
-  // URL out of the browser's URL bar and lets us swap providers later.
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauthUrl)}`;
+  // No QR image URL: the otpauth URL carries the TOTP SECRET, so it must never
+  // be sent to an external QR service (security review 2026-12-16). The setup
+  // page draws the QR locally from otpauthUrl (lib/qr-utils getQRCodeDataURL).
 
   // Persist the pending secret. totpEnrolledAt stays NULL — /setup-confirm
   // flips it once the user proves they can produce a code.
@@ -540,7 +538,6 @@ app.post("/setup-start", async (c) => {
     success: true,
     secret,
     otpauthUrl,
-    qrCodeUrl,
   });
 });
 

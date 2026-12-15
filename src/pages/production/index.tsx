@@ -1758,7 +1758,7 @@ export default function ProductionPage({
     totalPieces: number;
     // Raw data the QR should encode (a URL to /production/scan). Preview
     // tiles render this through <QRImg> which generates the PNG in-browser
-    // — no api.qrserver.com round-trips, so scrolling the preview grid
+    // — no external QR-service round-trips, so scrolling the preview grid
     // doesn't stall the page.
     qrPayload: string;
     // Pre-rendered base64 PNG populated only when Print is clicked. Kept
@@ -4543,8 +4543,7 @@ export default function ProductionPage({
   // Job Card sticker flow, so their cards must NEVER appear in the Job Card
   // tile grid (one dept never carries both sticker types).
   //
-  // The preview uses the external qrserver.com URL (only a handful of tiles
-  // are visible at once, so rate-limits are not a concern). The batch-print
+  // The preview tiles draw their QR locally (QRImg). The batch-print
   // path in `handlePrintJobCardStickers` regenerates every QR locally via
   // `getQRCodeDataURL` so the print preview does NOT depend on hundreds of
   // external HTTP calls completing in time.

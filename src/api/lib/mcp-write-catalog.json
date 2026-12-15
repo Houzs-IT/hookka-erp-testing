@@ -3007,7 +3007,7 @@
    "method": "POST",
    "path": "/api/auth/totp/disable",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:674",
+   "file": "src/api/routes/auth-totp.ts:671",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3024,7 +3024,7 @@
    "method": "POST",
    "path": "/api/auth/totp/dismiss-prompt",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:652",
+   "file": "src/api/routes/auth-totp.ts:649",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -3038,7 +3038,7 @@
    "method": "POST",
    "path": "/api/auth/totp/enroll",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:165",
+   "file": "src/api/routes/auth-totp.ts:166",
    "permissions": [],
    "bodyKeys": [
     "password"
@@ -3054,7 +3054,7 @@
    "method": "POST",
    "path": "/api/auth/totp/login-verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:285",
+   "file": "src/api/routes/auth-totp.ts:284",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3087,7 +3087,7 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-confirm",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:551",
+   "file": "src/api/routes/auth-totp.ts:548",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3116,7 +3116,7 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-start",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:470",
+   "file": "src/api/routes/auth-totp.ts:469",
    "permissions": [],
    "bodyKeys": [
     "password"
@@ -3132,7 +3132,7 @@
    "method": "POST",
    "path": "/api/auth/totp/verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:225",
+   "file": "src/api/routes/auth-totp.ts:224",
    "permissions": [],
    "bodyKeys": [
     "code",

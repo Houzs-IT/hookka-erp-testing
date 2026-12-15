@@ -25,6 +25,7 @@
 //   * setup-confirm returns recovery codes, shown once here.
 // ---------------------------------------------------------------------------
 import { useState } from "react";
+import { getQRCodeDataURL } from "@/lib/qr-utils";
 import { useLocation, useNavigate } from "react-router-dom";
 
 type StartResponse =
@@ -32,7 +33,6 @@ type StartResponse =
       success: true;
       secret: string;
       otpauthUrl: string;
-      qrCodeUrl: string;
     }
   | { success: false; error?: string };
 
@@ -89,7 +89,9 @@ export default function Setup2FAPage() {
         );
         return;
       }
-      setQrUrl(json.qrCodeUrl);
+      // Draw the QR HERE, from the otpauth URL. It carries the TOTP secret, so
+      // it never goes to an external QR-image service (security review).
+      setQrUrl(await getQRCodeDataURL(json.otpauthUrl, 480));
       setSecret(json.secret);
     } catch {
       setLoadError("Network error. Try again in a moment.");
