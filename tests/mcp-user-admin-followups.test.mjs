@@ -150,9 +150,7 @@ test("should-fix 3: archive + delete + close are one all-or-nothing batch; a fai
   seed(ok);
   assert.equal((await mp.closePersonalMailOnDisable(ok, "u1", { keepGrants: true })).grantsRemoved, 1);
   assert.equal(ok.live.size, 0);
-  // users.ts: a disable whose mailbox close failed is reverted, never left disabled-with-access.
-  const users = src("src/api/routes/users.ts");
-  assert.match(users, /if \(justDisabled && !mailSynced\) \{[\s\S]{0,400}UPDATE users SET isActive = \? WHERE id = \?[\s\S]{0,200}was not disabled/);
+  // users.ts: the account row is written in the same batch (see the route tests below).
   assert.match(src("src/api/lib/mail-provision.ts"), /const res = await db\.batch\(stmts\);/);
 });
 
@@ -243,7 +241,7 @@ test("nits: a reset link is claimed in one conditional statement; concurrent inv
   const i = auth.indexOf('"UPDATE password_reset_tokens SET usedAt = ? WHERE token = ? AND usedAt IS NULL"');
   const j = auth.indexOf('"UPDATE users SET passwordHash = ? WHERE id = ?"', auth.indexOf('app.post("/reset-password"'));
   assert.ok(i > 0 && j > i, "claim first, then the password");
-  assert.match(auth.slice(i, j), /changes \?\? 0\) !== 1\)[\s\S]{0,200}already been used/);
+  assert.match(auth.slice(i, j), /changes \?\? 0\) !== 1\)[\s\S]{0,1200}already been used/);
   assert.match(auth, /SET usedAt = NULL WHERE token = \? AND usedAt = \?/);
   assert.equal(ui.isUniqueViolation(new Error('duplicate key value violates unique constraint "user_invites_email_key"')), true);
   assert.equal(ui.isUniqueViolation(new Error("UNIQUE constraint failed: user_invites.email")), true);
@@ -257,4 +255,236 @@ test("nits: the delete scan follows namespace imports", () => {
   assert.match(gen, /import\\s\+\\\*\\s\+as/);
   assert.match(gen, /\(\?:const\|let\|var\)\\s\+\(\\w\+\)\\s\*=\\s\*await\\s\+import/);
   assert.match(gen, /mod\.namespaces\.get\(m\[1\]\)/);
+});
+
+// ── #1765 review: the user PUT, run for real against fakes ──────────────────
+const { Hono } = await import("hono");
+const usersApp = (await import("../src/api/routes/users.ts")).default;
+const sb = await import("../src/api/lib/mail-snippet-backfill.ts");
+
+/** The users route over grantsDb: account + mailbox statements are real fakes; everything else (schema, sessions) is a no-op, recorded. */
+function routeDb(g) {
+  const seen = [];
+  const audits = [];
+  const noop = (sql) => {
+    let args = [];
+    const s = {
+      bind: (...a) => ((args = a), s),
+      run: async () => {
+        seen.push(sql.replace(/\s+/g, " ").trim());
+        if (/INSERT INTO audit_events/.test(sql)) audits.push(args);
+        return { meta: { changes: 0 } };
+      },
+      all: async () => ({ results: [] }),
+      first: async () => {
+        if (/^SELECT \* FROM users WHERE id = \?/.test(sql.trim())) return g.users.get(args[0]) ? { ...g.users.get(args[0]) } : null;
+        return null;
+      },
+    };
+    return s;
+  };
+  const db = {
+    prepare: (sql) => (/email_address|^\s*UPDATE users SET email = \?/.test(sql) ? g.prepare(sql) : noop(sql)),
+    batch: (xs) => g.batch(xs),
+    exec: async () => {},
+  };
+  return { db, seen, audits };
+}
+
+function usersRoute(db, { connector = true } = {}) {
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("DB", db);
+    c.set("userRole", "SUPER_ADMIN");
+    c.set("userId", "u-admin");
+    if (connector) c.set("mcpTokenId", "tok-1");
+    await next();
+  });
+  app.route("/", usersApp);
+  return app;
+}
+const put = (app, id, body, raw) => app.request(`/${id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: raw ?? JSON.stringify(body) }, {});
+
+function seeded(opts) {
+  const g = grantsDb(opts);
+  g.users.set("u1", { id: "u1", email: "person@example.test", role: "STAFF", isActive: 1, displayName: "Person", department: "Sales", position: "Rep", reportsTo: "u2" });
+  g.addresses.set("a-sup", { id: "a-sup", address: "support@hookka.com", active: 1, assigned_user_id: null });
+  g.live.set("g1", { id: "g1", org_id: "hookka", address_id: "a-sup", user_id: "u1" });
+  return g;
+}
+
+test("review should-fix 1: a disable whose mailbox close fails writes nothing — no role, no field, no session purge — and is audited", async () => {
+  const g = seeded({ failOn: /^INSERT INTO email_address_access_archive/ });
+  const { db, seen, audits } = routeDb(g);
+  const res = await put(usersRoute(db), "u1", { isActive: false, role: "ADMIN", displayName: "Changed", department: "Ops" });
+  assert.equal(res.status, 500);
+  const body = await res.json();
+  assert.equal(body.success, false);
+  assert.match(body.error, /Nothing was changed/);
+  assert.deepEqual(g.users.get("u1"), { id: "u1", email: "person@example.test", role: "STAFF", isActive: 1, displayName: "Person", department: "Sales", position: "Rep", reportsTo: "u2" });
+  assert.equal(g.live.size, 1, "grants untouched");
+  assert.equal(seen.some((q) => /user_sessions/.test(q)), false, "sessions not purged");
+  assert.ok(audits.some((a) => a.includes("disable-failed")), "the failure is audited");
+});
+
+test("review should-fix 1: a disable that works writes the account and closes the mailbox together", async () => {
+  const g = seeded();
+  const { db, audits } = routeDb(g);
+  const res = await put(usersRoute(db), "u1", { isActive: false, role: "ADMIN" });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(g.users.get("u1").isActive, 0);
+  assert.equal(g.users.get("u1").role, "ADMIN");
+  assert.equal(g.live.size, 0);
+  assert.equal(g.archive.size, 1);
+  assert.ok(audits.some((a) => a.includes("role-change")));
+});
+
+test("review nit: a failed connector re-enable is not a success and names the mailboxes it was giving back", async () => {
+  const g = seeded();
+  const { db } = routeDb(g);
+  const app = usersRoute(db);
+  assert.equal((await put(app, "u1", { isActive: false })).status, 200);
+  const bad = grantsDb({ failOn: /^INSERT INTO email_address_access \(id, org_id/ });
+  for (const k of ["live", "archive", "addresses", "users"]) for (const [a, b] of g[k]) bad[k].set(a, b);
+  const r1 = await put(usersRoute(routeDb(bad).db), "u1", { isActive: true });
+  assert.equal(r1.status, 500);
+  assert.match((await r1.json()).error, /not re-enabled[\s\S]*support@hookka\.com/);
+  assert.equal(bad.users.get("u1").isActive, 0, "still disabled: nothing written");
+  assert.equal(bad.live.size, 0);
+  const r2 = await put(app, "u1", { isActive: true });
+  assert.equal(r2.status, 200);
+  assert.deepEqual((await r2.json()).mailboxesRestored, ["support@hookka.com"]);
+  assert.equal(g.users.get("u1").isActive, 1);
+  assert.equal(g.live.size, 1);
+});
+
+test("review nit: a bad body is 400, a failed write 500; an email edit is normalised and checked", async () => {
+  const g = seeded();
+  const { db } = routeDb(g);
+  const app = usersRoute(db, { connector: false });
+  assert.equal((await put(app, "u1", null, "{not json")).status, 400);
+  assert.equal((await put(app, "u1", { email: "аdmin@example.test" })).status, 400, "Cyrillic a refused");
+  const ok = await put(app, "u1", { email: "  New.Person@Example.TEST " });
+  assert.equal(ok.status, 200);
+  assert.equal(g.users.get("u1").email, "new.person@example.test");
+  const broken = seeded({ failOn: /^UPDATE users SET email/ });
+  assert.equal((await put(usersRoute(routeDb(broken).db, { connector: false }), "u1", { displayName: "X" })).status, 500);
+});
+
+test("review nit: rows with no recorded owner are not handed back, and are named", async () => {
+  const g = grantsDb();
+  g.addresses.set("a-sup", { id: "a-sup", address: "support@hookka.com", active: 1, assigned_user_id: null });
+  g.archive.set("g1", { id: "g1", org_id: "hookka", address_id: "a-sup", user_id: "u1", archived_at: "2026-12-14", restored_at: null }); // pre-#1765 row: no grant_id / address_owner
+  const list = await mp.archivedGrantsPreview(g, "u1");
+  assert.equal(list[0].restore, false);
+  assert.match(list[0].why, /cannot be checked/);
+  assert.equal(await mp.restoreArchivedGrants(g, "u1"), 0);
+  assert.equal(g.live.size, 0);
+});
+
+test("review nit: a long mailbox list says +N more instead of being cut", () => {
+  assert.equal(ch.listWithMore(["a", "b"]), "a, b");
+  const many = Array.from({ length: 20 }, (_, i) => `m${i}@hookka.com`);
+  assert.match(ch.listWithMore(many), /m14@hookka\.com \+5 more$/);
+  assert.doesNotMatch(src("src/api/lib/mcp-change.ts"), /join\(", "\)\.slice\(0, 600\)/);
+});
+
+test("review nit: the archive DDL runs once per isolate and ships as a migration", async () => {
+  mp._resetArchiveMemoForTests();
+  let ddl = 0;
+  const g = grantsDb();
+  const db = { ...g, prepare: (sql) => (/^\s*(CREATE|ALTER) /.test(sql) && /archive/.test(sql) && ddl++, g.prepare(sql)) };
+  await mp.archivedGrantsPreview(db, "u1");
+  const first = ddl;
+  await mp.archivedGrantsPreview(db, "u1");
+  await mp.archivedGrantsPreview(db, "u1");
+  assert.ok(first > 0);
+  assert.equal(ddl, first, "no DDL after the first call");
+  assert.match(readFileSync("migrations-postgres/0262_mail_access_archive.sql", "utf8"), /CREATE INDEX IF NOT EXISTS ix_email_access_archive_user/);
+});
+
+test("review should-fix 2: thread previews are stored masked, cut links included", async () => {
+  const mc = await import("../src/api/routes/mail-center.ts");
+  const token = "3f2a9c1e-8b7d-4e6f-a5b4-c3d2e1f0a9b8";
+  const binds = [];
+  const any = () => {
+    let args = [];
+    const s = { bind: (...a) => ((args = a), s), run: async () => (binds.push(args), { meta: { changes: 1 } }), all: async () => ({ results: [] }), first: async () => null };
+    return s;
+  };
+  const db = { prepare: any, batch: async (xs) => Promise.all(xs.map((x) => x.run())), exec: async () => {} };
+  const text = `${"Hello, you have been invited to join the team. ".repeat(3)}Accept here: https://erp.example.test/invite/${token} — this link expires in 7 days.`;
+  const r = await mc.ingestInboundEmail(db, { from: "someone@example.test", to: ["person@hookka.com"], subject: "Invite", text, messageId: "<m1@example.test>" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const flat = JSON.stringify(binds);
+  const snippetArgs = binds.flat().filter((a) => typeof a === "string" && a.startsWith("Hello, you have been invited"));
+  assert.ok(snippetArgs.length > 0);
+  for (const s of snippetArgs.filter((s) => s.length <= 240)) assert.doesNotMatch(s, /3f2a9c1e/, "the stored snippet never holds the token");
+  assert.match(flat, /sign-in link hidden/);
+  // A link cut off at the end of an old 240-character preview.
+  assert.equal(sb.maskStoredSnippet(`see https://erp.example.test/invite/3f2a9`), `see ${mask.HIDDEN_LINK}`);
+  // The write paths mask before the cut.
+  const mcs = src("src/api/routes/mail-center.ts");
+  assert.match(mcs, /const snippet = maskLoginLinks\(\(payload\.text/);
+  assert.match(mcs, /const snippet = maskLoginLinks\(text \|\| stripHtml\(htmlBody\)\)\.slice\(0, 240\);/);
+  assert.match(mcs, /const snippet = maskLoginLinks\(text\)\.slice\(0, 200\);/);
+});
+
+test("review should-fix 2: the one-off backfill masks old previews only, once, and never the bodies", async () => {
+  sb._resetSnippetBackfillMemoForTests();
+  const token = "3f2a9c1e-8b7d-4e6f-a5b4-c3d2e1f0a9b8";
+  const threads = new Map([
+    ["t1", `Join: https://erp.example.test/invite/${token} soon`],
+    ["t2", "Order 55 shipped"],
+    ["t3", `cut at the end https://erp.example.test/reset/3f2a`],
+    ["t4", "how to /reset the printer"],
+  ]);
+  const bodies = new Map([["m1", `Join: https://erp.example.test/invite/${token} soon`]]);
+  const kv = new Map();
+  const ran = [];
+  const db = {
+    prepare(sql) {
+      let args = [];
+      const q = sql.replace(/\s+/g, " ").trim();
+      const s = {
+        bind: (...a) => ((args = a), s),
+        first: async () => (q.startsWith("SELECT value FROM kv_config") ? (kv.has(args[0]) ? { value: kv.get(args[0]) } : null) : null),
+        all: async () => {
+          ran.push(q);
+          if (!q.startsWith("SELECT id, last_snippet AS snippet FROM email_threads")) return { results: [] };
+          const like = (v) => ["/invite", "/reset", "/accept-invite", "token="].some((p) => v.toLowerCase().includes(p));
+          return { results: [...threads].filter(([id, v]) => id > args[0] && like(v)).sort().map(([id, snippet]) => ({ id, snippet })) };
+        },
+        run: async () => {
+          ran.push(q);
+          if (q.startsWith("UPDATE email_threads SET last_snippet = ? WHERE id = ? AND last_snippet = ?") && threads.get(args[1]) === args[2]) threads.set(args[1], args[0]);
+          if (q.startsWith("INSERT INTO kv_config")) kv.set(args[0], args[1]);
+          return { meta: { changes: 1 } };
+        },
+      };
+      return s;
+    },
+    batch: async (xs) => Promise.all(xs.map((x) => x.run())),
+  };
+  const out = await sb.maskStoredSnippets(db);
+  assert.equal(out.masked, 2);
+  assert.doesNotMatch([...threads.values()].join(" "), /3f2a/);
+  assert.equal(threads.get("t2"), "Order 55 shipped");
+  assert.equal(threads.get("t4"), "how to /reset the printer");
+  assert.match(bodies.get("m1"), new RegExp(token), "message bodies are never touched");
+  assert.equal(ran.some((q) => /email_messages/.test(q)), false);
+  assert.ok(kv.has(sb.SNIPPET_MASK_FLAG));
+  // Once: memo, then the flag in a fresh isolate.
+  assert.equal((await sb.maskStoredSnippets(db)).ran, false);
+  sb._resetSnippetBackfillMemoForTests();
+  assert.equal((await sb.maskStoredSnippets(db)).ran, false);
+  assert.match(src("src/api/routes/mail-center.ts"), /selfApplyForRead\("mail-center\.snippet-mask"/);
+});
+
+test("review nit: a retry of a reset that already went through is a success, not 410", () => {
+  const auth = src("src/api/routes/auth.ts");
+  assert.match(auth, /const RESET_RETRY_WINDOW_MS = 10 \* 60 \* 1000;/);
+  assert.match(auth, /if \(row\.usedAt\) \{\s*if \(await alreadyDoneByThisRequest\(\)\) \{\s*return c\.json\(\{ success: true/);
+  assert.match(auth, /verifyPassword\(newPassword, u\.passwordHash\)/);
+  assert.match(mask.HIDDEN_LINK, /only the person it was sent to/);
 });

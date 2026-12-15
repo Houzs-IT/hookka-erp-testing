@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1288",
+   "file": "src/api/routes/auth.ts:1315",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -2946,7 +2946,7 @@
    "method": "POST",
    "path": "/api/auth/reset-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:981",
+   "file": "src/api/routes/auth.ts:984",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8865,7 +8865,7 @@
    "method": "DELETE",
    "path": "/api/mail-center/access",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2227",
+   "file": "src/api/routes/mail-center.ts:2236",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8884,7 +8884,7 @@
    "method": "POST",
    "path": "/api/mail-center/access",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2189",
+   "file": "src/api/routes/mail-center.ts:2198",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8904,7 +8904,7 @@
    "method": "POST",
    "path": "/api/mail-center/addresses",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2010",
+   "file": "src/api/routes/mail-center.ts:2019",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8928,7 +8928,7 @@
    "method": "PATCH",
    "path": "/api/mail-center/addresses/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2088",
+   "file": "src/api/routes/mail-center.ts:2097",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8952,7 +8952,7 @@
    "method": "POST",
    "path": "/api/mail-center/compose",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2945",
+   "file": "src/api/routes/mail-center.ts:2954",
    "permissions": [
     "mail-center:create"
    ],
@@ -8994,7 +8994,7 @@
    "method": "POST",
    "path": "/api/mail-center/labels",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1781",
+   "file": "src/api/routes/mail-center.ts:1790",
    "permissions": [
     "mail-center:create"
    ],
@@ -9013,7 +9013,7 @@
    "method": "DELETE",
    "path": "/api/mail-center/labels/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1907",
+   "file": "src/api/routes/mail-center.ts:1916",
    "permissions": [
     "mail-center:delete"
    ],
@@ -9029,7 +9029,7 @@
    "method": "PATCH",
    "path": "/api/mail-center/labels/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1836",
+   "file": "src/api/routes/mail-center.ts:1845",
    "permissions": [
     "mail-center:update"
    ],
@@ -9048,7 +9048,7 @@
    "method": "PUT",
    "path": "/api/mail-center/scope-level",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2483",
+   "file": "src/api/routes/mail-center.ts:2492",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9068,7 +9068,7 @@
    "method": "POST",
    "path": "/api/mail-center/test-inject",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1974",
+   "file": "src/api/routes/mail-center.ts:1983",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9084,7 +9084,7 @@
    "method": "PATCH",
    "path": "/api/mail-center/threads/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:3146",
+   "file": "src/api/routes/mail-center.ts:3155",
    "permissions": [
     "mail-center:update"
    ],
@@ -9108,7 +9108,7 @@
    "method": "POST",
    "path": "/api/mail-center/threads/:id/messages/:mid/acknowledge",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1348",
+   "file": "src/api/routes/mail-center.ts:1357",
    "permissions": [
     "mail-center:read"
    ],
@@ -9124,7 +9124,7 @@
    "method": "POST",
    "path": "/api/mail-center/threads/:id/reply",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2655",
+   "file": "src/api/routes/mail-center.ts:2664",
    "permissions": [
     "mail-center:create"
    ],
@@ -15186,7 +15186,7 @@
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:644",
+   "file": "src/api/routes/users.ts:684",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15250,7 +15250,7 @@
    "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:721",
+   "file": "src/api/routes/users.ts:761",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15297,7 +15297,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:929",
+   "file": "src/api/routes/users.ts:969",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15338,7 +15338,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1179",
+   "file": "src/api/routes/users.ts:1219",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15355,7 +15355,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1124",
+   "file": "src/api/routes/users.ts:1164",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

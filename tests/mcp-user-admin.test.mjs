@@ -212,7 +212,7 @@ test("security should-fix 1: a connector disable keeps the mailbox grants as dat
   assert.equal(live("u3"), 0);
   // users.ts passes the connector flag; the delete scan now follows the dynamic import and names the table for this route.
   const users = readFileSync("src/api/routes/users.ts", "utf8");
-  assert.match(users, /syncMailboxWithActive\(id, justDisabled, merged\.isActive === 1 && existing\.isActive === 0, c\.var\.DB, viaConnector\(c\)\)/);
+  assert.match(users, /syncMailboxWithActive\(id, justDisabled, reenabled, c\.var\.DB, viaConnector\(c\), \[userUpdate\]\)/);
   const put = by("PUT", "/api/users/:id");
   assert.ok(put.deletesRows.tables.includes("email_address_access"), JSON.stringify(put.deletesRows));
   assert.deepEqual(put.deletesRows.unallowed, []);

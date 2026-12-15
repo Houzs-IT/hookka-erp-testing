@@ -6,6 +6,7 @@ export function grantsDb({ failOn = null } = {}) {
   const live = new Map(); // grant id -> { id, org_id, address_id, user_id }
   const archive = new Map(); // archive id -> row
   const addresses = new Map(); // address id -> { id, address, active, assigned_user_id }
+  const users = new Map(); // user id -> { id, isActive, role, ... } (the account row users.ts writes in the same batch)
   const norm = (sql) => sql.replace(/\s+/g, " ").trim();
   const run = (sql, args) => {
     const q = norm(sql);
@@ -23,6 +24,11 @@ export function grantsDb({ failOn = null } = {}) {
       }
     } else if (q === "DELETE FROM email_address_access WHERE user_id = ?") {
       for (const [id, r] of live) if (r.user_id === args[0]) (live.delete(id), changes++);
+    } else if (q === "UPDATE email_addresses SET active = 1 WHERE assigned_user_id = ? AND active = 0") {
+      for (const a of addresses.values()) if (a.assigned_user_id === args[0] && a.active === 0) (a.active = 1, changes++);
+    } else if (q.startsWith("UPDATE users SET email = ?, role = ?, displayName = ?, isActive = ?, department = ?, position = ?, reports_to = ? WHERE id = ?")) {
+      const [email, role, displayName, isActive, department, position, reportsTo, id] = args;
+      if (users.has(id)) (users.set(id, { ...users.get(id), email, role, displayName, isActive, department, position, reportsTo }), changes++);
     } else if (q === "UPDATE email_addresses SET active = 0 WHERE assigned_user_id = ? AND active = 1") {
       for (const a of addresses.values()) if (a.assigned_user_id === args[0] && a.active === 1) (a.active = 0, changes++);
     } else if (/^INSERT INTO email_address_access \(id, org_id, address_id, user_id, created_at, created_by\) SELECT COALESCE\(grant_id, id\), .* FROM email_address_access_archive WHERE id = \? ON CONFLICT DO NOTHING$/.test(q)) {
@@ -57,13 +63,14 @@ export function grantsDb({ failOn = null } = {}) {
     }
     return [];
   };
-  const snapshot = () => JSON.stringify([[...live], [...archive], [...addresses]]);
+  const snapshot = () => JSON.stringify([[...live], [...archive], [...addresses], [...users]]);
   const restore = (s) => {
-    const [l, a, d] = JSON.parse(s);
-    live.clear(), archive.clear(), addresses.clear();
+    const [l, a, d, u] = JSON.parse(s);
+    live.clear(), archive.clear(), addresses.clear(), users.clear();
     for (const [k, v] of l) live.set(k, v);
     for (const [k, v] of a) archive.set(k, v);
     for (const [k, v] of d) addresses.set(k, v);
+    for (const [k, v] of u) users.set(k, v);
   };
   const prepare = (sql) => {
     let args = [];
@@ -86,5 +93,5 @@ export function grantsDb({ failOn = null } = {}) {
       throw e;
     }
   };
-  return { prepare, batch, exec: async () => {}, live, archive, addresses };
+  return { prepare, batch, exec: async () => {}, live, archive, addresses, users };
 }

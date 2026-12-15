@@ -543,6 +543,13 @@ press; the `?highlight=` link stays alongside it.
     - An invite token in a path shows as `[invite token]` in titles, summaries, the "Done" text, audit `calls` and targets.
     - A reset link is claimed in one conditional statement before the password is written (released if that write fails).
     - The delete scan follows namespace imports (`import * as m`, `const m = await import(...)`, then `m.fn(`).
+    - Review of #1765:
+      - A disable or re-enable writes the account row in the same batch as the mailbox change, so it is all or nothing. A mailbox failure saves no field and purges no sessions. It is audited (`disable-failed` / `enable-failed`) and returns 500, naming the mailboxes a re-enable was giving back.
+      - Thread previews (`email_threads.last_snippet`, which the search matches with LIKE) are stored with sign-in links masked. Old rows are masked once by `lib/mail-snippet-backfill.ts`. It runs on the first thread list after deploy and is guarded by the `mail_snippet_links_masked_v1` flag in `kv_config`. Message bodies are never changed.
+      - An archive row with no recorded mailbox owner is not handed back, and is named.
+      - The archive DDL is in migration 0262 plus a once-per-isolate guarded self-apply.
+      - An email edit in the ERP gets the create / invite check.
+      - A retry of a reset that already went through (within 10 minutes, same new password) is a success.
 - Approvals (`lib/mcp-approvals.ts`): `pending_approvals` (read) lists what waits for this person — time adjustments, POs to confirm, leave, worker penalties, service-case requests, payment vouchers to check / approve — only the kinds their permissions decide. `approve` / `reject {kind, id}` (or `{path}` of any approve / reject route), `approve_time_adjustment {id, approved_minutes?}` (fewer minutes than asked, never more → `approvedHours`), `reject_time_adjustment {id, reason}`, `propose_public_holiday_add {date | dates}`.
 - Switches (kv_config, default OFF): main "Allow AI actions" → `mcp_module_<module>` → for high tier also `mcp_module_high_<module>`. Admin: Settings → AI Connector → "AI changes by module".
 - Tools: `propose_change {method, path, body}` and the named ones (`lib/mcp-change-wrappers.ts`): production dates, SO dates (lists the POs that move), draft SO, SO confirm, customer price, SO line prices (reason required), service case fields + status, PO supplier date, draft DO. Propose reads the record as the person (a record they cannot read cannot be changed) and shows each field before -> after; writes nothing.

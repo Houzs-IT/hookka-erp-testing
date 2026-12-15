@@ -503,6 +503,18 @@ app.put("/:id", async (c) => {
     // Save (which omits reportsTo) silently NULLed the user's reporting line.
     // Dual-read camelCase first, then the raw snake_case as a defensive fallback.
     const existingReportsTo = existing.reportsTo ?? existing.reports_to ?? null;
+    // An email edit in the ERP gets the same check as create / invite (lib/user-input.ts).
+    if (body.email !== undefined && body.email !== existing.email) {
+      const em = normaliseEmail(body.email);
+      if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+      if (em.value !== String(existing.email ?? "").toLowerCase()) {
+        const taken = await c.var.DB.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 1")
+          .bind(em.value, id)
+          .first<{ id: string }>();
+        if (taken) return c.json({ success: false, error: "Email already registered" }, 409);
+      }
+      body.email = em.value === String(existing.email ?? "").toLowerCase() ? existing.email : em.value;
+    }
     const merged = {
       email: body.email ?? existing.email,
       role: body.role ?? existing.role,
@@ -527,20 +539,54 @@ app.put("/:id", async (c) => {
           : (body.reportsTo || null),
     };
 
-    await c.var.DB.prepare(
+    const userUpdate = c.var.DB.prepare(
       `UPDATE users SET email = ?, role = ?, displayName = ?, isActive = ?, department = ?, position = ?, reports_to = ? WHERE id = ?`,
-    )
-      .bind(
-        merged.email,
-        merged.role,
-        merged.displayName,
-        merged.isActive,
-        merged.department,
-        merged.position,
-        merged.reportsTo,
-        id,
-      )
-      .run();
+    ).bind(
+      merged.email,
+      merged.role,
+      merged.displayName,
+      merged.isActive,
+      merged.department,
+      merged.position,
+      merged.reportsTo,
+      id,
+    );
+    const justDisabled = merged.isActive === 0 && existing.isActive === 1;
+    const reenabled = merged.isActive === 1 && existing.isActive === 0;
+    // Mail Center (Houzs parity row 25): disabling closes their mailbox and
+    // removes their grants; re-enabling reopens their own mailbox only.
+    // Through the AI connector the grants are kept as data and come back on a
+    // connector re-enable (#1764 review: deactivate yes, delete never).
+    //
+    // A disable / re-enable writes the account row IN THE SAME BATCH as the
+    // mailbox change (#1764 follow-up): all of it or none of it. A mailbox
+    // failure leaves the account exactly as it was — no field saved, sessions
+    // untouched — and is audited and reported.
+    let mail: { restored: string[]; notRestored: { address: string; why: string }[] } | null = null;
+    if (justDisabled || reenabled) {
+      const r = await syncMailboxWithActive(id, justDisabled, reenabled, c.var.DB, viaConnector(c), [userUpdate]);
+      if (!r.ok) {
+        await emitAudit(c, {
+          resource: "users",
+          resourceId: id,
+          action: justDisabled ? "disable-failed" : "enable-failed",
+          before: publicUser(existing),
+          after: { attempted: publicUser({ ...existing, ...merged } as UserRow), error: r.error, mailboxes: r.mailboxes },
+        }).catch(() => undefined);
+        return c.json(
+          {
+            success: false,
+            error: justDisabled
+              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not disabled and no other field was saved. Try again."
+              : `Nothing was changed: the account was not re-enabled because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
+          },
+          500,
+        );
+      }
+      mail = r.result;
+    } else {
+      await userUpdate.run();
+    }
 
     // P3.8 — security-sensitive mutations require explicit KV cache
     // invalidation. The auth-middleware caches the joined user/session row
@@ -550,25 +596,9 @@ app.put("/:id", async (c) => {
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
     const roleChanged = existing.role !== merged.role;
-    const justDisabled = merged.isActive === 0 && existing.isActive === 1;
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
       await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
-    }
-    // Mail Center (Houzs parity row 25): disabling closes their mailbox and
-    // removes their grants; re-enabling reopens their own mailbox only.
-    // Through the AI connector the grants are kept as data and come back on a
-    // connector re-enable (#1764 review: deactivate yes, delete never).
-    const mailSynced = await syncMailboxWithActive(id, justDisabled, merged.isActive === 1 && existing.isActive === 0, c.var.DB, viaConnector(c));
-    if (justDisabled && !mailSynced) {
-      // The mailbox close is one all-or-nothing batch (#1764 follow-up). If it
-      // failed, the person's mailbox grants are still live — so the account is
-      // NOT left disabled-with-access: the disable is undone and reported.
-      await c.var.DB.prepare("UPDATE users SET isActive = ? WHERE id = ?").bind(existing.isActive, id).run();
-      return c.json(
-        { success: false, error: "The account was not disabled: its mailbox access could not be closed. Nothing changed — try again." },
-        500,
-      );
     }
 
     const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
@@ -606,37 +636,47 @@ app.put("/:id", async (c) => {
       });
     }
 
-    return c.json({ success: true, data: publicUser(updated) });
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+    return c.json({
+      success: true,
+      data: publicUser(updated),
+      ...(mail && (mail.restored.length || mail.notRestored.length) ? { mailboxesRestored: mail.restored, mailboxesNotRestored: mail.notRestored } : {}),
+    });
+  } catch (e) {
+    if (e instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    console.error("[users] update failed:", e);
+    return c.json({ success: false, error: "The account could not be saved. Nothing was changed." }, 500);
   }
 });
 
-// Close (disable) or reopen (re-enable) the person's Mail Center mailbox.
-// Best effort: the account change has already been written, and a mailbox
-// hiccup must not turn it into an error. Failures are logged loudly.
+// Close (disable) or reopen (re-enable) the person's Mail Center mailbox, in
+// one batch with `withStmts` (the account's own UPDATE). On failure nothing in
+// the batch is written; `mailboxes` names what a re-enable was giving back.
 async function syncMailboxWithActive(
   userId: string,
   disabled: boolean,
   reenabled: boolean,
   db: D1Database,
   keepGrants = false,
-): Promise<boolean> {
-  if (!disabled && !reenabled) return true;
+  withStmts: D1PreparedStatement[] = [],
+): Promise<
+  | { ok: true; result: { restored: string[]; notRestored: { address: string; why: string }[] } }
+  | { ok: false; error: string; mailboxes: string[] }
+> {
+  const none = { restored: [], notRestored: [] };
+  if (!disabled && !reenabled) return { ok: true, result: none };
+  let planned: string[] = [];
   try {
-    const { closePersonalMailOnDisable, reopenPersonalMailbox, restoreArchivedGrants, settleArchivedGrants } = await import("../lib/mail-provision");
+    const mp = await import("../lib/mail-provision");
     if (disabled) {
-      const r = await closePersonalMailOnDisable(db, userId, { keepGrants });
+      const r = await mp.closePersonalMailOnDisable(db, userId, { keepGrants, with: withStmts });
       console.log(`[users] ${userId} disabled: closed ${r.closed.length} mailbox(es), removed ${r.grantsRemoved} grant(s)`);
-    } else {
-      await reopenPersonalMailbox(db, userId);
-      if (keepGrants) await restoreArchivedGrants(db, userId);
-      else await settleArchivedGrants(db, userId);
+      return { ok: true, result: none };
     }
-    return true;
+    if (keepGrants) planned = (await mp.archivedGrantsPreview(db, userId).catch(() => [])).filter((g) => g.restore).map((g) => g.address);
+    return { ok: true, result: await mp.reenableMailbox(db, userId, { keepGrants, with: withStmts }) };
   } catch (e) {
     console.error(`[users] mailbox ${disabled ? "close" : "reopen"} failed for ${userId}:`, e);
-    return false;
+    return { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200), mailboxes: [...new Set(planned)] };
   }
 }
 

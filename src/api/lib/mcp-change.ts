@@ -651,6 +651,11 @@ export function shownPath(path: string): string {
   return String(path).replace(/^(\/api\/users\/invites\/)[^/]+/i, "$1[invite token]");
 }
 
+/** A list for a summary, never cut silently: "a, b, c +4 more". */
+export function listWithMore(items: string[], max = 15): string {
+  return items.length <= max ? items.join(", ") : `${items.slice(0, max).join(", ")} +${items.length - max} more`;
+}
+
 /** A re-enable of a disabled account: PUT /api/users/:id with isActive on, the account off now. */
 function reenablesUser(route: CatalogRoute, body: unknown, current: Obj | null): boolean {
   if (route.method !== "PUT" || route.path !== "/api/users/:id" || !isPlain(body)) return false;
@@ -805,10 +810,10 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       const kept = list.filter((g) => !g.restore).map((g) => `${g.address} (${g.why})`);
       mailNotes.push(
         back.length
-          ? `Re-enabling gives back access to these mailboxes: ${back.join(", ").slice(0, 600)}.`
+          ? `Re-enabling gives back access to these mailboxes: ${listWithMore(back)}.`
           : "Re-enabling gives back no shared mailbox access (none was kept when it was disabled through the AI connector).",
       );
-      if (kept.length) mailNotes.push(`Not given back: ${[...new Set(kept)].join(", ").slice(0, 600)}.`);
+      if (kept.length) mailNotes.push(`Not given back: ${listWithMore([...new Set(kept)])}.`);
     } catch {
       return { ok: false, status: 503, error: "The mailbox access this re-enable would give back could not be read now, so it cannot be shown — try again, or re-enable the account in the ERP." };
     }
