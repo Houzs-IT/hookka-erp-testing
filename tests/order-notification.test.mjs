@@ -36,7 +36,7 @@ test("highlight: URGENT and OVERDUE are WARNING, PRIORITY is GENERAL", () => {
 test("builder: ticket wording, dd/mm/yyyy date, optional supervisor note", () => {
   const n = lib.buildOrderNotice({
     priority: "URGENT",
-    orders: [{ poNo: "PO-001", model: "Sofa 8211", requiredDate: "2026-09-25", status: "PENDING" }],
+    orders: [{ poNo: "PO-001", model: "Sofa 8211", requiredDate: "2026-09-25", customerPO: "HC-PO-2611-075" }],
     note: "Customer collecting Friday",
   });
   assert.equal(n.title, "URGENT ORDER - PO-001");
@@ -44,9 +44,9 @@ test("builder: ticket wording, dd/mm/yyyy date, optional supervisor note", () =>
     n.body,
     [
       "Order No.: PO-001",
+      "Customer PO: HC-PO-2611-075",
       "Model: Sofa 8211",
       "Required Date: 25/09/2026",
-      "Current Status: Pending",
       "Priority: URGENT",
       "",
       "Customer collecting Friday",
@@ -60,7 +60,8 @@ test("builder: ticket wording, dd/mm/yyyy date, optional supervisor note", () =>
     note: "  ",
   });
   assert.equal(p.title, "PRIORITY ORDER - PO-2");
-  assert.match(p.body, /Required Date: -\nCurrent Status: In Progress/);
+  assert.match(p.body, /Customer PO: -\nModel: -\nRequired Date: -\nPriority: PRIORITY/);
+  assert.ok(!p.body.includes("Current Status"));
   assert.ok(!p.body.includes("\n\n\n"));
   const m = lib.buildOrderNotice({
     priority: "OVERDUE",
@@ -114,7 +115,7 @@ test("HK-0155 link: one order -> that order; one SO -> that SO; mixed -> the Ove
 // value order beyond the parsed column list; pushes are counted via the one
 // workers lookup sendPushToSubscribers issues per call.
 const ORDERS = {
-  "po-1": { id: "po-1", orgId: "hookka", poNo: "PO-001", productName: "Sofa 8211", productCode: "S1", status: "PENDING", targetEndDate: "2026-09-20", hookkaExpectedDD: "2026-09-25" },
+  "po-1": { id: "po-1", orgId: "hookka", poNo: "PO-001", productName: "Sofa 8211", productCode: "S1", status: "PENDING", targetEndDate: "2026-09-20", hookkaExpectedDD: "2026-09-25", customerPOId: "HC-PO-2612-001" },
   "po-2": { id: "po-2", orgId: "hookka", poNo: "PO-002", productName: "Bed 1", productCode: "B1", status: "IN_PROGRESS", targetEndDate: "2026-09-21", hookkaExpectedDD: null },
   "po-other": { id: "po-other", orgId: "other-org", poNo: "PO-X", productName: "x", productCode: "x", status: "PENDING", targetEndDate: "", hookkaExpectedDD: null },
 };
@@ -239,6 +240,8 @@ test("POST: one announcement for several orders, server-built text, ONE push", a
   assert.equal(r.order_no, "PO-001, PO-002");
   assert.equal(r.order_id, "po-1,po-2");
   assert.ok(r.body.includes("Required Date: 25/09/2026"));
+  assert.ok(r.body.includes("Order No.: PO-001\nCustomer PO: HC-PO-2612-001\n"));
+  assert.ok(r.body.includes("Order No.: PO-002\nCustomer PO: -\n"));
   assert.ok(r.body.includes("Friday pickup"));
   assert.equal(pushQueries.length, 1, "exactly one push fan-out");
   assert.deepEqual(pushQueries[0], ["FAB_CUT", "UPHOLSTERY"]);

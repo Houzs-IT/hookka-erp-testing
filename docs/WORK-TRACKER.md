@@ -356,6 +356,13 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Order notices show the customer PO; Current Status line dropped (owner 2026-12-15 「可以把顾客的PO 也放进去」 + 「current status 不需要了吧？done就remove了」, feat/order-notice-customer-po)
+- Each order block in a Send Notification notice: Order No. / Customer PO / Model / Required Date. Customer PO = sales order customerPOId, "-" when none (consignment). Current Status removed: a finished order already leaves the worker notice (#1766). Block stays 4 lines so the worker-side pruning keeps working for old and new notices. Only NEW notices change.
+- Status: PR open.
+
+## ✅ Worker announcements: date always shown; finished orders leave order notices (owner 2026-12-15, #1766)
+- Merged + deployed 2026-12-15; owner checked the worker home on TEST-001 (Packing): dates shown, OVERDUE 9 orders pruned to 1.
+
 ## 🔵 Worker announcements: date always shown; finished orders leave order notices (owner 2026-12-15 「没有annoucement的date 小小个？这些如果complete了不能remove掉？」 + 「是的」 to per-department removal, feat/worker-ann-date-autoclear)
 - Date: worker home shows each announcement's date in the badge row, visible even when folded (was only at the bottom of an opened notice, 10px).
 - Order notices (URGENT / OVERDUE …): on the worker GET, an order drops out of a worker's notice once that worker's department has finished all its cards on it (COMPLETED / TRANSFERRED / CANCELLED); fallback when the worker's departments have no card on the order = whole production order COMPLETED / CANCELLED. All orders done for that worker → notice hidden for them. Title count follows ("9 orders" → "8 orders"). Office Announcements list + archive keep the notice as sent.

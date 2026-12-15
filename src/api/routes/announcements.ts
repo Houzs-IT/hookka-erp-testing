@@ -604,7 +604,9 @@ admin.post("/", async (c) => {
       `SELECT po.id, po.poNo, po.productName, po.productCode, po.status,
               po.targetEndDate,
               (SELECT so.hookkaExpectedDD FROM sales_orders so
-                WHERE so.id = po.salesOrderId) AS hookkaExpectedDD
+                WHERE so.id = po.salesOrderId) AS hookkaExpectedDD,
+              (SELECT so.customerPOId FROM sales_orders so
+                WHERE so.id = po.salesOrderId) AS customerPOId
          FROM production_orders po
         WHERE po.orgId = ? AND po.id IN (${ids.map(() => "?").join(",")})`,
     )
@@ -625,7 +627,7 @@ admin.post("/", async (c) => {
         poNo: String(r.poNo ?? ""),
         model: String(r.productName || r.productCode || ""),
         requiredDate: String(r.hookkaExpectedDD || r.targetEndDate || ""),
-        status: String(r.status ?? ""),
+        customerPO: String(r.customerPOId ?? r.customerpoid ?? r.customer_po_id ?? ""),
       })),
       note: String((body as { note?: unknown }).note ?? "").slice(0, 300),
     });

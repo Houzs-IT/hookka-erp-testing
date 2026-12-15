@@ -42,15 +42,6 @@ function ddmmyyyy(iso: string): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || "-";
 }
 
-function titleCase(s: string): string {
-  return s
-    .toLowerCase()
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((w) => w[0].toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
 /**
  * Start of today in Malaysia (UTC+8, no DST) as a UTC ISO instant - the
  * "already sent today" cutoff. A UTC date would split 07:00 / 09:00 MYT into
@@ -99,7 +90,12 @@ export type NoticeOrder = {
   poNo: string;
   model: string;
   requiredDate: string;
-  status: string;
+  /** The customer's own PO number (sales order customerPOId); "-" when none
+   *  (consignment orders have none). Owner 2026-12-15. */
+  customerPO?: string | null;
+  /** Kept for callers; no longer printed (owner 2026-12-15: a finished order
+   *  leaves the notice, so a status line only goes stale). */
+  status?: string;
 };
 
 /** One notice for one OR several orders (HK-0025 review: one push per batch). */
@@ -111,9 +107,9 @@ export function buildOrderNotice(o: {
   const note = (o.note ?? "").trim();
   const one = (x: NoticeOrder) => [
     `Order No.: ${x.poNo}`,
+    `Customer PO: ${String(x.customerPO ?? "").trim() || "-"}`,
     `Model: ${x.model || "-"}`,
     `Required Date: ${ddmmyyyy(x.requiredDate)}`,
-    `Current Status: ${titleCase(x.status) || "-"}`,
   ];
   const blocks = o.orders.map((x) => one(x).join("\n"));
   const lines = [
@@ -138,7 +134,8 @@ export function buildOrderNotice(o: {
  * complete了不能remove掉？"). The stored notice is static text written on the
  * day it was sent, so the worker GET prunes it on read instead: every
  * paragraph whose FIRST line names a done order loses its 4-line order block
- * (Order No. / Model / Required Date / Current Status — see buildOrderNotice),
+ * (Order No. / Customer PO / Model / Required Date — see buildOrderNotice;
+ * notices sent before 2026-12-15 had Current Status in place of Customer PO),
  * and the "N orders" count in a multi-order title drops to what is left.
  * Works on each translation too: the order number is copied verbatim into
  * every language and the block keeps its 4 lines.
