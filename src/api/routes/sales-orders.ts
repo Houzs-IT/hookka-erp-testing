@@ -56,6 +56,7 @@ import {
   classifyBatchReassign,
 } from "../../lib/company-dimension";
 import { repriceSoItems, soPriceEditBlock } from "../lib/so-price-edit";
+import { soHasLiveInvoice, soRepriceStatements } from "../lib/so-price-writeback";
 import {
   invalidateHubChangeSnapshots,
   invalidateOrderCascadeSnapshots,
@@ -3105,7 +3106,7 @@ app.get("/:id", async (c) => {
   // runs; cheap (single index lookup on production_orders).
   const lockReason = await checkSalesOrderLocked(c.var.DB, id);
   const datesLockReason = await soDatesLockReason(c.var.DB, id, so.status);
-  const pricesLockReason = soPriceEditBlock(so.status) ?? "";
+  const pricesLockReason = soPriceEditBlock(so.status, await soHasLiveInvoice(c.var.DB, so)) ?? "";
 
   // ---- Document-chain linkage (real records, not fabricated) -------------
   // The Document Relationship diagram needs the ACTUAL downstream documents
@@ -6158,7 +6159,8 @@ app.patch("/:id/fabric", async (c) => {
 // PATCH /api/sales-orders/:id/prices — HK-0156. Change line base prices only,
 // after the full Edit page has locked (production started or past
 // IN_PRODUCTION). No item / qty / spec change, so production is untouched.
-// HK-0221: also open after invoicing; an issued invoice is never re-priced here.
+// Open until the order is invoiced; after that, edit the invoice price
+// (HK-0221: PUT /api/invoices/:id writes it back here on days 1-15 MYT).
 //
 // Body: { items: [{ id, basePriceSen }], reason?: string }
 // ---------------------------------------------------------------------------
@@ -6178,7 +6180,7 @@ app.patch("/:id/prices", async (c) => {
     if (!so) {
       return c.json({ success: false, error: "Sales order not found" }, 404);
     }
-    const blocked = soPriceEditBlock(so.status);
+    const blocked = soPriceEditBlock(so.status, await soHasLiveInvoice(c.var.DB, so));
     if (blocked) return c.json({ success: false, error: blocked }, 409);
 
     const itemsRes = await c.var.DB
@@ -6203,32 +6205,7 @@ app.patch("/:id/prices", async (c) => {
           .first<{ displayName: string | null }>()
       : null;
     const actor = actorRow?.displayName || userId || "Admin";
-    const statements: D1PreparedStatement[] = [];
-    for (const ch of priced.changed) {
-      statements.push(
-        c.var.DB
-          .prepare(
-            `UPDATE sales_order_items
-                SET basePriceSen = ?, unitPriceSen = ?, lineTotalSen = ?
-              WHERE id = ? AND salesOrderId = ?`,
-          )
-          .bind(ch.basePriceSen, ch.unitPriceSen, ch.lineTotalSen, ch.id, so.id),
-        c.var.DB
-          .prepare(
-            `INSERT INTO price_overrides
-               (id, soId, soNumber, lineIndex, originalPrice, overridePrice,
-                reason, approvedBy, timestamp)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(genOverrideId(), so.id, so.companySOId ?? "", ch.lineIndex,
-            ch.oldUnitPriceSen, ch.unitPriceSen, reason, actor, now),
-      );
-    }
-    statements.push(
-      c.var.DB
-        .prepare("UPDATE sales_orders SET subtotalSen = ?, totalSen = ?, updated_at = ? WHERE id = ?")
-        .bind(priced.subtotalSen, priced.subtotalSen, now, so.id),
-    );
+    const statements = soRepriceStatements(c.var.DB, so, priced.changed, priced.subtotalSen, reason, actor, now);
     await c.var.DB.batch(statements);
 
     try {
