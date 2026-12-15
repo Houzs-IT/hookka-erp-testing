@@ -93,14 +93,18 @@ export interface InvoicePrintExtras {
 /**
  * Compute the invoice's print enrichment, or null when the invoice is not
  * found. Same output shape the /print-extras endpoint returns.
+ *
+ * orgId: the caller's company; another company's invoice reads as not found.
+ * null only when the caller already holds the id from a row it gated itself.
  */
 export async function computeInvoicePrintExtras(
   db: DbLike,
   invoiceId: string,
+  orgId: string | null,
 ): Promise<InvoicePrintExtras | null> {
   const inv = await db
-    .prepare("SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?")
-    .bind(invoiceId)
+    .prepare(`SELECT id, salesOrderId, deliveryOrderId, customerId, paidAmount FROM invoices WHERE id = ?${orgId === null ? "" : " AND orgId = ?"}`)
+    .bind(...(orgId === null ? [invoiceId] : [invoiceId, orgId]))
     .first<{
       id: string;
       salesOrderId: string | null;
@@ -368,6 +372,49 @@ export async function computeInvoicePrintExtras(
         if (!refLoose.has(lk)) refLoose.set(lk, rv);
         if (!refByCode.has(code)) refByCode.set(code, rv);
       }
+    }
+  } else if (!inv.salesOrderId) {
+    // HK-0216 — an invoice converted from a consignment note has no DO / SO;
+    // the link lives on consignment_notes.convertedInvoiceId. Its lines carry
+    // no CN-item id, so refs key by product code, and a code taken from
+    // several consignment orders lists every one of them.
+    // Best-effort, like the invoice GET's CN lookup: a failed read prints blank refs.
+    const cnRes = await db
+      .prepare(
+        `SELECT ci.productCode,
+                COALESCE(po.companyCOId, co.companyCOId) AS companyCOId,
+                co.customerCOId AS customerCOId, co.reference
+           FROM consignment_items ci
+           JOIN consignment_notes cn ON cn.id = ci.consignmentNoteId
+           LEFT JOIN production_orders po ON po.id = ci.productionOrderId
+           LEFT JOIN consignment_orders co ON co.id = COALESCE(po.consignmentOrderId, cn.consignmentOrderId)
+          WHERE cn.convertedInvoiceId = ? AND ci.status IS DISTINCT FROM 'RETURNED'`,
+      )
+      .bind(invoiceId)
+      .all<{
+        productCode?: string | null; product_code?: string | null;
+        companyCOId?: string | null; company_co_id?: string | null;
+        customerCOId?: string | null; customer_co_id?: string | null;
+        reference?: string | null;
+      }>()
+      .catch((err: unknown) => {
+        console.error("[invoice-print-extras] source CN lookup failed:", err instanceof Error ? err.message : String(err));
+        return { results: [] };
+      });
+    const byCode = new Map<string, { po: Set<string>; ref: Set<string>; co: Set<string> }>();
+    const add = (set: Set<string>, v: string | null) => { if (v && v.trim()) set.add(v.trim()); };
+    for (const r of cnRes.results ?? []) {
+      const code = (r.productCode ?? r.product_code ?? "").trim();
+      if (!code) continue;
+      const acc = byCode.get(code) ?? { po: new Set(), ref: new Set(), co: new Set() };
+      add(acc.po, r.customerCOId ?? r.customer_co_id ?? null);
+      add(acc.ref, r.reference ?? null);
+      add(acc.co, r.companyCOId ?? r.company_co_id ?? null);
+      byCode.set(code, acc);
+    }
+    const join = (set: Set<string>) => [...set].join(", ") || null;
+    for (const [code, acc] of byCode) {
+      refByCode.set(code, { customerPOId: join(acc.po), customerSOLine: null, customerRefLine: join(acc.ref), companySO: join(acc.co) });
     }
   }
 

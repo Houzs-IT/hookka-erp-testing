@@ -53,14 +53,13 @@ test("bad input is refused", () => {
   }
 });
 
-test("prices stay editable through production and delivery, until invoiced", () => {
-  for (const s of ["DRAFT", "CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "ON_HOLD"]) {
-    assert.equal(soPriceEditBlock(s, false), null, s);
+test("prices stay editable through production, delivery and after invoicing (HK-0221)", () => {
+  for (const s of ["DRAFT", "CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED", "DELIVERED", "ON_HOLD", "INVOICED"]) {
+    assert.equal(soPriceEditBlock(s), null, s);
   }
-  for (const s of ["INVOICED", "CLOSED", "CANCELLED"]) {
-    assert.match(soPriceEditBlock(s, false), /price/i, s);
+  for (const s of ["CLOSED", "CANCELLED"]) {
+    assert.match(soPriceEditBlock(s), /price/i, s);
   }
-  assert.match(soPriceEditBlock("DELIVERED", true), /invoice/i);
 });
 
 test("the route uses the helpers, the permission gate and writes an override row", () => {
@@ -73,4 +72,11 @@ test("the route uses the helpers, the permission gate and writes an override row
   assert.match(body, /repriceSoItems\(/);
   assert.match(body, /INSERT INTO price_overrides/);
   assert.match(body, /emitAudit\(/);
+  assert.doesNotMatch(body, /(UPDATE|INSERT INTO|DELETE FROM)\s+invoice/i, "HK-0221: never re-prices the invoice");
+});
+
+test("GET /:id tells the page whether prices may change (HK-0221)", () => {
+  const src = readFileSync(resolve("src/api/routes/sales-orders.ts"), "utf8");
+  assert.match(src, /const pricesLockReason = soPriceEditBlock\(so\.status\) \?\? "";/);
+  assert.match(src, /\n    pricesLockReason,\n/);
 });

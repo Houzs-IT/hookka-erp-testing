@@ -13,7 +13,7 @@ import {
   materialPickerRows, lineFromBinding, lowStockRms, lowStockLines, supplierLabel, grnReceiveBody, RECEIVED_BY_ERROR,
   RECEIVE_QTY_ERROR, receiveRemaining, grnActions, GRN_POST_NEEDS_ARRIVAL, grnCancelLines, landedCost, canVoidRole, piActions,
   markPaidBody, piCreateError, piMismatchError, grnImportCandidates, poImportCandidates, importLines, poDeepLinkLines,
-  grnDeepLinkLines, mergeImport, piCreateBody, piEditError, piEditLines, piEditTotals, piEditBody, piEditNeedsConfirm,
+  grnDeepLinkLines, mergeImport, piCreateBody, piCreateTotals, piEditError, piEditLines, piEditTotals, piEditBody, piEditNeedsConfirm,
 } from "../src/pages/m/lib/procurement-mobile.ts";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -540,4 +540,29 @@ test("BUG-710: PI lines say which PO line they bill; a hand-added line bills non
   // Two blank-code lines from the same PO are two lines, not one.
   const merged = mergeImport([imported[0]], [imported[1]], { source: "po", hasGrnSource: false, prevRemarks: "x", docLabel: "PO-1" });
   assert.equal(merged.lines.length, 2);
+});
+
+// ---- SST and discount on manual create — BUG-2026-12-14-835 -------------------------------------------------------------
+const PI_HEAD = { supplierId: "s1", supplierName: "Kain", invoiceDate: "2026-12-14", remarks: "", purchaseOrgCode: "HOOKKA", supplierInvoiceNo: "", supplierDoNo: "", purchaseOrderId: null, grnId: null };
+const piL = (qty, unitPriceSen, over = {}) => ({ materialCode: "F", materialName: "Foam", supplierSku: "", qty, unitPriceSen, grnItemId: null, poId: null, ...over });
+const sumOf = (items, k) => items.reduce((a, i) => a + i[k], 0);
+
+test("PI create: per-line SST is sent; no SST and no discount stays zero", () => {
+  assert.deepEqual(piCreateBody({ ...PI_HEAD, lines: [piL(2, 5000, { taxSen: 600 }), piL(1, 1000)] }).items.map((i) => [i.taxSen, i.discountSen]), [[600, 0], [0, 0]]);
+  assert.deepEqual(piCreateBody({ ...PI_HEAD, lines: [piL(2, 5000)] }).items.map((i) => [i.taxSen, i.discountSen]), [[0, 0]]);
+});
+
+test("PI create: the invoice discount and the SST override are spread to the sen, as desktop", () => {
+  const lines = [piL(1, 3333), piL(1, 3333), piL(1, 3334, { taxSen: 99 })];
+  const items = piCreateBody({ ...PI_HEAD, lines, invoiceDiscountSen: 1000, sstOverrideSen: 541 }).items;
+  assert.equal(sumOf(items, "discountSen"), 1000);
+  assert.equal(sumOf(items, "taxSen"), 541, "the override replaces the line SST and the last line takes the rounding");
+  const t = piCreateTotals(lines, 1000, 541);
+  assert.deepEqual([t.grossSen, t.discountSen, t.taxSen, t.totalSen], [10000, 1000, 541, 9541]);
+});
+
+test("PI create: override 0 keeps line SST; a discount above the gross stops at the gross; unnamed lines count for nothing", () => {
+  assert.equal(piCreateTotals([piL(1, 1000, { taxSen: 60 })], 0, 0).taxSen, 60);
+  const t = piCreateTotals([piL(1, 1000), piL(5, 1000, { materialName: "" })], 5000, 100);
+  assert.deepEqual([t.grossSen, t.discountSen, t.taxSen, t.totalSen], [1000, 1000, 0, 0]);
 });

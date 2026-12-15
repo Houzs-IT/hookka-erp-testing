@@ -13,7 +13,7 @@
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireReadOrDashboardTab } from "../lib/rbac";
 import { textCapError, SO_HEADER_CAPS, SO_ITEM_CAPS } from "../lib/text-caps";
 import { customerScopeSql, isCustomerScoped, denyForeignCustomerWrite } from "../lib/customer-scope";
 import { lateToCustomerOrders } from "../lib/kpi-metrics";
@@ -178,6 +178,8 @@ const app = new Hono<Env>();
 // so this filter is a no-op in single-tenant mode but enforces isolation
 // the moment a second tenant is seeded.
 app.get("/", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const db = c.var.DB;
   // This list filters on is_stock, which a fresh DB may not have yet — no SO
   // write need ever have run here. Memoized per isolate, so only the first
@@ -979,6 +981,8 @@ app.post("/backfill-hub-by-state", async (c) => {
 // (defined BEFORE /:id so the route matches first)
 // ---------------------------------------------------------------------------
 app.get("/status-changes", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const res = await c.var.DB.prepare(
     "SELECT * FROM so_status_changes ORDER BY timestamp DESC",
   ).all<SOStatusChangeRow>();
@@ -1011,6 +1015,9 @@ app.get("/status-changes", async (c) => {
 // ---------------------------------------------------------------------------
 
 app.get("/stats", async (c) => {
+  // The Sales dashboard tab shows these figures to a tab-limited role.
+  const denied = await requireReadOrDashboardTab(c, "sales-orders", "sales");
+  if (denied) return denied;
   const orgId = getOrgId(c);
   // Reads is_stock — ensure it exists on this DB first, same as GET / above.
   await selfApplyForRead("sales-orders", () => ensurePendingMigrations(c.var.DB)); // a READ (BUG-2026-11-21)
@@ -1442,6 +1449,8 @@ app.get("/repair-components", async (c) => {
 // Registered BEFORE /:id so Hono's trie picks the right handler.
 // ---------------------------------------------------------------------------
 app.get("/:id/edit-eligibility", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   const id = c.req.param("id");
   const so = await c.var.DB
     .prepare("SELECT id, status FROM sales_orders WHERE id = ?")
@@ -2984,6 +2993,8 @@ app.get("/:ref/footprint", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "sales-orders", "read");
+  if (denied) return denied;
   let id = c.req.param("id");
   // Doc-chain callers (the DO / Invoice relationship graph, incl. consolidated
   // DOs that carry no salesOrderId) may anchor on the SO NUMBER rather than its
@@ -3094,6 +3105,7 @@ app.get("/:id", async (c) => {
   // runs; cheap (single index lookup on production_orders).
   const lockReason = await checkSalesOrderLocked(c.var.DB, id);
   const datesLockReason = await soDatesLockReason(c.var.DB, id, so.status);
+  const pricesLockReason = soPriceEditBlock(so.status) ?? "";
 
   // ---- Document-chain linkage (real records, not fabricated) -------------
   // The Document Relationship diagram needs the ACTUAL downstream documents
@@ -3149,9 +3161,15 @@ app.get("/:id", async (c) => {
       .bind(...doIds)
       .all<{ productionOrderId: string; deliveryOrderId: string }>();
     const doById = new Map(linkedDOs.map((d) => [d.id, d]));
+    // A cancelled DO keeps its item rows, so a line re-issued on a new DO sits on both.
+    const isLive = (x: { status: string }) => x.status !== "CANCELLED";
+    // numeric: DO-2612-1000 is newer than DO-2612-999.
+    const newer = (a: { doNo: string }, b: { doNo: string }) =>
+      a.doNo.localeCompare(b.doNo, "en", { numeric: true }) > 0;
     for (const di of diRes.results ?? []) {
       const d = doById.get(di.deliveryOrderId);
-      if (d && !poDeliveryMap.has(di.productionOrderId)) {
+      const kept = poDeliveryMap.get(di.productionOrderId);
+      if (d && (!kept || (isLive(d) !== isLive(kept) ? isLive(d) : newer(d, kept)))) {
         poDeliveryMap.set(di.productionOrderId, { doNo: d.doNo, status: d.status });
       }
     }
@@ -3276,6 +3294,7 @@ app.get("/:id", async (c) => {
     data: rowToSO(so, itemsRes.results ?? []),
     lockReason,
     datesLockReason,
+    pricesLockReason,
     linkedPOs: (posRes.results ?? []).map((p) => ({
       // HK-0125 additions (read-only): grouping fields for `cellFor`'s SOFA
       // Fabric Cut sibling lookup, the scheduled production target, and the
@@ -6139,7 +6158,7 @@ app.patch("/:id/fabric", async (c) => {
 // PATCH /api/sales-orders/:id/prices — HK-0156. Change line base prices only,
 // after the full Edit page has locked (production started or past
 // IN_PRODUCTION). No item / qty / spec change, so production is untouched.
-// Open until the order is invoiced (see lib/so-price-edit.ts).
+// HK-0221: also open after invoicing; an issued invoice is never re-priced here.
 //
 // Body: { items: [{ id, basePriceSen }], reason?: string }
 // ---------------------------------------------------------------------------
@@ -6159,17 +6178,7 @@ app.patch("/:id/prices", async (c) => {
     if (!so) {
       return c.json({ success: false, error: "Sales order not found" }, 404);
     }
-    const invoice = await c.var.DB
-      .prepare(
-        `SELECT id FROM invoices
-          WHERE (salesOrderId = ? OR companySOId = ?
-                 OR deliveryOrderId IN (SELECT id FROM delivery_orders WHERE salesOrderId = ?))
-            AND status <> 'CANCELLED'
-          LIMIT 1`,
-      )
-      .bind(so.id, so.companySOId ?? "", so.id)
-      .first<{ id: string }>();
-    const blocked = soPriceEditBlock(so.status, !!invoice);
+    const blocked = soPriceEditBlock(so.status);
     if (blocked) return c.json({ success: false, error: blocked }, 409);
 
     const itemsRes = await c.var.DB

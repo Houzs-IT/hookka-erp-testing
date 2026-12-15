@@ -231,7 +231,7 @@ async function backendLine(l) {
       },
     ],
   });
-  const out = await computeInvoicePrintExtras(db, "INV1");
+  const out = await computeInvoicePrintExtras(db, "INV1", "hookka");
   return out.items.ii1;
 }
 
