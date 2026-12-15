@@ -24,7 +24,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { Env } from "../worker";
 import { MCP_TOKEN_PREFIX, resolveAccessToken, revokeUserTokens, type McpIdentity } from "./mcp-store";
-import { MCP_ACTION_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeConfirmedAction } from "./mcp-inner";
+import { MCP_ACTION_HEADER, MCP_APPROVED_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeApprovedWrite, takeConfirmedAction } from "./mcp-inner";
 
 // Exact-match endpoints that always bypass the dashboard auth gate.
 export const PUBLIC_PATHS = [
@@ -580,6 +580,12 @@ export const authMiddleware: MiddlewareHandler<Env> = async (c, next) => {
       "orgId",
       row.orgId,
     );
+  }
+  // A write the person approved in Hookka for their AI app (mcp-admin.ts
+  // /me/approvals/:id/approve): marked so the audit says ai-connector.
+  const approvedNonce = c.req.header(MCP_APPROVED_HEADER);
+  if (approvedNonce && c.req.method !== "GET" && takeApprovedWrite(approvedNonce, String(row.userId), c.req.method, path)) {
+    (c as unknown as { set: (k: string, v: unknown) => void }).set("mcpApprovedWrite", true);
   }
 
   await next();

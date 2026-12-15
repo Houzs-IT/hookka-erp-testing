@@ -72,6 +72,8 @@ type Source = {
   reject?: (r: Obj, args: Obj, who: string) => Decision | string;
   /** For a source whose next rung needs a different permission (payment vouchers). */
   decideFor?: (r: Obj) => [string, string];
+  /** The field of the list row that must be unchanged when the decision runs (default status; a pending-only list: id). */
+  watchKey?: string;
 };
 
 const reasonOf = (args: Obj) => s(args.reason ?? args.note).trim().slice(0, 1000);
@@ -216,6 +218,7 @@ export const APPROVAL_SOURCES: Source[] = [
     module: "service-cases",
     list: { path: "/api/service-cases/approvals" },
     decide: ["service-cases", "approve"],
+    watchKey: "id",
     pending: () => true,
     item: (r) => ({
       id: s(r.id),
@@ -339,10 +342,19 @@ async function findPending(deps: ChangeDeps, src: Source, id: string): Promise<{
   return { ok: true, row };
 }
 
+/** The source's own list, read again when the decision runs: the row must still be the one the person saw (else 409). */
+function watchOf(src: Source, row: Obj): { readPath: string; field: DocWatch["fields"][number] } {
+  const q = src.list.query ? `?${new URLSearchParams(Object.entries(src.list.query).map(([k, v]) => [k, s(v)])).toString()}` : "";
+  const key = src.watchKey ?? "status";
+  return { readPath: `${src.list.path}${q}`, field: { label: key === "id" ? "still waiting" : key, get: `data[id=${s(row.id)}].${key}`, intended: undefined, before: undefined, watch: true } };
+}
+
 function payloadFor(src: Source, row: Obj, d: Decision, verb: "Approve" | "Reject", toolName: string): ChangePayload {
   const it = src.item(row);
   const req: ChangeRequest = { method: d.method, path: d.path, body: d.body, ...(d.serverKeys ? { serverKeys: d.serverKeys } : {}) };
-  const doc: DocWatch = { resource: src.module, id: s(row.id), number: it.number, readPath: "", fields: d.fields };
+  const w = watchOf(src, row);
+  // The decision's own lines are shown only (get ""); the row's status is what is checked again.
+  const doc: DocWatch = { resource: src.module, id: s(row.id), number: it.number, readPath: w.readPath, fields: [...d.fields.map((f) => ({ ...f, get: "" })), w.field] };
   return {
     name: toolName,
     module: src.module,
@@ -371,6 +383,7 @@ async function decide(deps: ChangeDeps & { userName?: string }, args: Obj, verb:
 }
 
 const APPROVE_TAIL = /^(approve|approval|confirm|accept|check)$/;
+const DECISION_KEYS = new Set(["reason", "note", "notes", "comment", "remarks", "action"]);
 const REJECT_TAIL = /^(reject|decline)$/;
 
 /** approve / reject {path, body}: any catalogued route whose last word is an approve / reject. */
@@ -382,21 +395,32 @@ async function decideByPath(deps: ChangeDeps, args: Obj, verb: "Approve" | "Reje
   if (!hit) return bad(`${method} ${path} is not a write route of this ERP.`, 404);
   const tail = hit.route.path.split("/").filter((x) => x && !x.startsWith(":")).pop() ?? "";
   if (!(verb === "Approve" ? APPROVE_TAIL : REJECT_TAIL).test(tail)) return bad(`${method} ${hit.route.path} is not an ${verb.toLowerCase()} route. Use propose_change for other changes.`);
-  const body = args.body === undefined || args.body === null ? {} : args.body;
-  if (typeof body !== "object" || Array.isArray(body)) return bad("body must be a JSON object.");
+  const raw = args.body === undefined || args.body === null ? {} : args.body;
+  if (typeof raw !== "object" || Array.isArray(raw)) return bad("body must be a JSON object.");
+  // Only the decision itself (a reason / note, a PV's approve / check / reject) — every other change goes
+  // through propose_change and its own fence (review 2026-12-15: approve {path, body} must not widen it).
+  const body: Obj = {};
+  for (const [k, v] of Object.entries(raw as Obj)) {
+    if (!DECISION_KEYS.has(k)) return bad(`approve / reject by path takes only ${[...DECISION_KEYS].join(", ")} in the body — "${k}" is not a decision. Use propose_change for other changes.`);
+    if (k === "action" && !/^(approve|check|reject|confirm)$/.test(s(v))) return bad("action must be approve, check, reject or confirm.");
+    if (typeof v !== "string" && typeof v !== "number") return bad(`"${k}" must be a text.`);
+    body[k] = typeof v === "string" ? v.slice(0, 1000) : v;
+  }
   const id = Object.values(hit.params)[0] ?? "";
   const readPath = hit.route.beforePath ? hit.route.beforePath.replace(/:(\w+)(\{[^}]+\})?/g, (_m, n: string) => hit.params[n] ?? "") : "";
+  const watch = readPath ? [{ label: "status", get: "status", intended: undefined, before: undefined, watch: true }] : [];
   return {
     ok: true,
     payload: {
       name: toolName,
       module: hit.route.module,
-      tier: "normal",
+      tier: hit.route.tier === "high" ? "high" : "normal",
       requests: [{ method, path, body }],
-      docs: [{ resource: hit.route.module, id, number: id, readPath, fields: Object.entries(body as Obj).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })) }],
+      docs: [{ resource: hit.route.module, id, number: id, readPath, fields: [...watch, ...Object.entries(body).map(([k, v]) => ({ label: k, get: "", intended: v, before: undefined }))] }],
       title: `${verb}: ${method} ${path}${hit.route.label ? ` (${hit.route.label})` : ""}.`,
+      aiBody: true,
     },
-    warnings: readPath ? [] : ["This route has no read-back in the ERP, so the value before cannot be shown."],
+    warnings: readPath ? [] : ["This route has no read-back in the ERP, so its state before cannot be shown or checked again."],
   };
 }
 

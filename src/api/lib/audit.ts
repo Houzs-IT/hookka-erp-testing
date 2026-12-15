@@ -48,10 +48,11 @@ export type AuditAction =
   | "role-change"
   | string; // open-ended for module-specific actions
 
-/** A write that came in through the AI connector (an MCP token, auth-middleware.ts sets mcpTokenId). */
+/** A write that came in through the AI connector: an MCP token (mcpTokenId), or the person's in-app Approve of one (mcpApprovedWrite) — both set by auth-middleware.ts. */
 export function viaConnector(c: { get?: unknown }): boolean {
   try {
-    return !!(c as { get: (k: string) => unknown }).get("mcpTokenId");
+    const get = (c as { get: (k: string) => unknown }).get.bind(c);
+    return !!get("mcpTokenId") || get("mcpApprovedWrite") === true;
   } catch {
     return false;
   }

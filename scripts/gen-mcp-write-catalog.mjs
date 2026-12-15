@@ -184,8 +184,8 @@ function beforeReader(path, gets) {
   return null;
 }
 
-const MONEY = /^(payments?|receipts?|refunds?|invoices?|credit-notes?|debit-notes?|accounting|bank|banking|journal|gl|ledger|cost-ledger|payroll|payslips?|pay-rules|salary|salaries|commissions?|petty-cash|e-invoice|einvoice|trade-finance|supplier-payments|customer-payments|purchase-invoices|deposits?)$/;
-const ACCESS = /^(users?|roles?|permissions?|rbac|access|auth|sessions?|api-keys|admin|impersonat\w*|org|orgs|tenants?|settings)$/;
+const MONEY = /^(workers|outsource-piece|kpi|cash-flow|fx|stock-value|stock-adjustments|price-history|employee-advances|customer-products|worker-penalties|drivers|three-pl|3pl|logistics-rates|payments?|receipts?|refunds?|invoices?|credit-notes?|debit-notes?|accounting|bank|banking|journal|gl|ledger|cost-ledger|payroll|payslips?|pay-rules|salary|salaries|commissions?|petty-cash|e-invoice|einvoice|trade-finance|supplier-payments|customer-payments|purchase-invoices|deposits?)$/;
+const ACCESS = /^(users?|roles?|permissions?|user-permissions|role-permissions|rbac|access|auth|sessions?|api-keys|admin|impersonat\w*|org|orgs|org-chart|tenants?|settings)$/;
 const HIGH_WORD = /(^|[-/])(delete|cancel|uncancel|void|unvoid|reverse|reversal|revert|rollback|reset|purge|remove|unpost|reopen|write-?off|refund|override|unlock|bulk|batch|mass|broadcast|notify-all|send-all|resend-all|import|regenerate|rebuild|backfill|recompute|recalc\w*|resync|sync|cascade|post|unpost|salary|pay)([-/]|$)/i;
 
 function tierFor(entry, auth) {
@@ -194,7 +194,9 @@ function tierFor(entry, auth) {
   if (/^\/api\/(mcp|mcp-admin|mcp-proactive)(\/|$)/.test(entry.path)) return { tier: "never", reason: "the AI connector's own settings and sign-in — the AI may never change its own access" };
   if (/^\/api\/(worker|worker-auth)(\/|$)/.test(entry.path)) return { tier: "never", reason: "worker phone app (worker PIN token), not an office login" };
   if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
-  if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
+  if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path) || /(^|\/|-)pin(\/|-|$)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
+  if (/^\/api\/import(\/|$)/.test(entry.path)) return { tier: "never", reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" };
+  if (/^\/api\/(user-permissions|role-permissions)(\/|$)/.test(entry.path) || (entry.method === "POST" && entry.path === "/api/users")) return { tier: "never", reason: "who may do what (users, permissions): the AI connector never changes access" };
   if (auth !== "gated" || /^\/api\/(public|push|webhooks?)(\/|$)/.test(entry.path)) return { tier: "never", reason: "no-login / device / webhook route, not an employee action" };
   if (/(upload|photos?|attachments?|files?|images?|avatar|logo|signature)([-/]|$)/i.test(entry.path) && entry.method !== "DELETE") return { tier: "never", reason: "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP" };
   if (!entry.permissions.length) return { tier: "high", reason: "no permission check found in the route (any signed-in user can call it in the ERP)" };
@@ -224,7 +226,7 @@ function collect(mt, file, depth) {
   const binding = localBindingFor(src, mt.exportName);
   const consts = new Map([...src.matchAll(/^const\s+(\w+)\s*(?::[^=]+)?=\s*"([^"]+)"\s*;/gm)].map((m) => [m[1], m[2]]));
   const fileGate = [...src.matchAll(/^\w+\.use\(\s*"\*"[\s\S]{0,600}?\n\}\);/gm)].map((m) => permissionsIn(m[0], consts)).flat();
-  const hs = handlerTexts(src, binding).map((h) => ({ ...h, consts, fileGate }));
+  const hs = handlerTexts(src, binding).map((h) => ({ ...h, consts, fileGate, file }));
   for (const h of hs) if (h.method === "GET") allGets.add(join2(mt.prefix, h.path));
   perFile.push({ mt, file, hs });
   if (depth > 3) return;
@@ -246,6 +248,80 @@ for (const mt of mounts) {
   const direct = handlerTexts(worker, "app");
   perFile.push({ mt: { prefix: "", beforeGate: false }, file: WORKER, hs: direct });
 }
+// ── rows a handler deletes (owner 2026-12-15: no delete, ever) ──────────────
+// A route with no delete word can still run DELETE FROM (import/dedupe-wip-items)
+// or soft-delete (SET deleted_at / trashed). Scan the handler and the helpers
+// it calls (same file + relative imports, 3 levels): any delete makes the route
+// never, unless every table it deletes from it also inserts into — a
+// whole-record edit that rewrites its own child lines — which stays callable
+// at high tier, and mcp-change.ts refuses any call that would drop a line.
+const DECL = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^(?:export\s+)?const\s+(\w+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=]+)?=>/gm;
+const fnCache = new Map();
+function functionsOf(file) {
+  if (fnCache.has(file)) return fnCache.get(file);
+  const out = { fns: new Map(), imports: new Map() };
+  fnCache.set(file, out);
+  if (!existsSync(file)) return out;
+  const src = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  const starts = [...src.matchAll(DECL)].map((m) => ({ name: m[1] ?? m[2], at: m.index }));
+  const tops = [...src.matchAll(/^(?:export |function |async |const |let |type |interface |class |app\.|\w+\.(?:get|post|put|patch|delete|use|route)\()/gm)].map((m) => m.index);
+  for (const st of starts) {
+    const end = tops.find((t) => t > st.at) ?? src.length;
+    out.fns.set(st.name, src.slice(st.at, end));
+  }
+  for (const m of src.matchAll(/^import\s+(?:type\s+)?([^;]+?)\s+from\s+"(\.{1,2}\/[^"]+)"/gm)) {
+    if (/^type\s/.test(m[1])) continue;
+    const base = join(dirname(file), m[2].replace(/\.(ts|js)$/, ""));
+    const target = [`${base}.ts`, join(base, "index.ts")].find((x) => existsSync(x));
+    if (!target) continue;
+    const named = m[1].match(/\{([^}]*)\}/);
+    for (const part of named ? named[1].split(",") : []) {
+      const [orig, alias] = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/);
+      if (orig) out.imports.set((alias ?? orig).trim(), { file: target, name: orig.trim() });
+    }
+  }
+  return out;
+}
+/**
+ * Bookkeeping rows that mirror other data, not records anyone keeps: caches and
+ * list snapshots, edit presence, "replying" markers, dead push endpoints, the
+ * open-PO in-transit projection, a rack slot emptied when its stock moves on,
+ * a worker's phone sessions, announcement acks reset by a reminder. Clearing
+ * those is not deleting a record.
+ */
+const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$|^(push_subscriptions|goods_in_transit|rack_items|worker_tokens|announcement_acks|kv_config)$/;
+const DEL_SQL = /\bDELETE\s+FROM\s+["`]?(\w+)/gi;
+const SOFT_DEL = /\bSET\b[^;`"]{0,200}?\b(deleted_?at|is_?deleted|trashed|trashed_?at)\s*=/i;
+const INS_SQL = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+["`]?(\w+)/gi;
+/** Tables the handler (and what it calls) deletes from / inserts into; soft = it soft-deletes. */
+function deletesIn(text, file) {
+  const del = new Set();
+  const ins = new Set();
+  let soft = false;
+  const seen = new Set();
+  const walk = (t, f, depth) => {
+    for (const m of t.matchAll(DEL_SQL)) if (!DERIVED_TABLE.test(m[1].toLowerCase())) del.add(m[1].toLowerCase());
+    for (const m of t.matchAll(INS_SQL)) ins.add(m[1].toLowerCase());
+    if (SOFT_DEL.test(t)) soft = true;
+    if (depth >= 3) return;
+    const mod = functionsOf(f);
+    for (const m of t.matchAll(/\b(\w+)\s*(?:<[^<>()]*>)?\(/g)) {
+      const name = m[1];
+      let target = null;
+      if (mod.fns.has(name)) target = { file: f, name };
+      else if (mod.imports.has(name)) target = mod.imports.get(name);
+      if (!target) continue;
+      const key = `${target.file}#${target.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const body = functionsOf(target.file).fns.get(target.name);
+      if (body) walk(body, target.file, depth + 1);
+    }
+  };
+  walk(text, file, 0);
+  return { del: [...del].sort(), ins, soft };
+}
+
 for (const { mt, file, hs } of perFile) {
   for (const h of hs) {
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(h.method)) continue;
@@ -266,6 +342,13 @@ for (const { mt, file, hs } of perFile) {
       beforePath: h.method === "POST" && !segs(path).some(isParam) ? null : beforeReader(path, allGets),
       audit: watched ? "watched (before+after)" : ownAudit ? (auditBefore ? "route (before+after)" : "route (after only)") : "none",
     };
+    if (h.method !== "DELETE") {
+      const d = deletesIn(h.text, h.file ?? file);
+      if (d.del.length || d.soft) {
+        const replaces = !d.soft && (h.method === "PUT" || h.method === "PATCH") && d.del.every((t) => d.ins.has(t));
+        e.deletesRows = { tables: d.del, soft: d.soft, replacesOwnLines: replaces };
+      }
+    }
     const auth = authTier(mt.prefix, mt.beforeGate, path);
     Object.assign(e, tierFor(e, auth));
     entries.push(e);
@@ -316,13 +399,22 @@ for (const [key, k] of Object.entries(overrides.kvKeys ?? {})) {
 // NO DELETE, EVER (owner 2026-12-15). Applied after every override, so no hand
 // decision can make a delete callable; mcp-change.ts isDeleteRoute applies the
 // same rule again at run time, whatever this file says.
-const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive)$/i;
+// Keep in step with mcp-change.ts DELETE_WORD / DELETE_PHRASE (tests/mcp-write-coverage.test.mjs checks).
+const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive|dedupe|dedup|merge|clear|rebuild|revoke|scrap|hide)$/i;
+const DELETE_PHRASE = /zero-?out/i;
 const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
+const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 for (const e of entries) {
   const words = e.path.split("/").filter(Boolean).flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg])).flatMap((w) => w.split(/[-_.]/));
-  if (e.method === "DELETE" || words.some((w) => DELETE_WORD.test(w))) {
+  if (e.method === "DELETE" || words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(e.path)) {
     e.tier = "never";
     e.reason = NO_DELETE_REASON;
+  } else if (e.deletesRows && !e.deletesRows.replacesOwnLines && e.tier !== "never") {
+    e.tier = "never";
+    e.reason = ROWS_DELETE_REASON;
+  } else if (e.deletesRows?.replacesOwnLines && e.tier === "normal") {
+    e.tier = "high";
+    e.reason = `rewrites its own lines (${e.deletesRows.tables.join(", ")}): high, and a call may never drop a line`;
   }
 }
 entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.method < b.method ? -1 : 1));
@@ -336,6 +428,7 @@ const catalog = {
     high: count((e) => e.tier === "high"),
     never: count((e) => e.tier === "never"),
     neverDelete: count((e) => e.tier === "never" && e.reason === NO_DELETE_REASON),
+    neverDeletesRows: count((e) => e.tier === "never" && e.reason === ROWS_DELETE_REASON),
     noOwnAudit: count((e) => e.audit === "none"),
     afterOnlyAudit: count((e) => e.audit === "route (after only)"),
     noBeforeReader: count((e) => e.tier !== "never" && e.method !== "POST" && !e.beforePath),

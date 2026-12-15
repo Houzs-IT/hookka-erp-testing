@@ -53,14 +53,19 @@ export type CatalogRoute = {
   value?: ValueShape;
   /** A catalogued sub-route of this registered route (one settings key of PUT /api/kv-config/:key). */
   via?: string;
+  /** The generator found DELETE FROM / a soft delete in the handler or a helper it calls. */
+  deletesRows?: { tables: string[]; soft: boolean; replacesOwnLines: boolean };
 };
 
 // ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
 // Applied here at run time, on top of the generated catalog, so neither a hand
 // override, a stale JSON nor any switch can make a delete callable. Cancel /
 // void (the record stays) is not a delete and keeps its tier.
-const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive)$/i;
+// Keep in step with scripts/gen-mcp-write-catalog.mjs (tests/mcp-write-coverage.test.mjs checks).
+const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive|dedupe|dedup|merge|clear|rebuild|revoke|scrap|hide)$/i;
+const DELETE_PHRASE = /zero-?out/i;
 export const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
+export const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 
 /** A DELETE, or a path with a delete word in a literal segment (or in a param's allowed values): never callable. */
 export function isDeleteRoute(method: string, pattern: string): boolean {
@@ -70,25 +75,41 @@ export function isDeleteRoute(method: string, pattern: string): boolean {
     .filter(Boolean)
     .flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg]))
     .flatMap((w) => w.split(/[-_.]/));
-  return words.some((w) => DELETE_WORD.test(w));
+  return words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(pattern);
 }
 
 /** Body keys that delete through an edit route (e.g. PUT /api/customers/:id deletedHubIds). */
 export const DELETE_KEY = /delet|remov|purge|destroy|archiv/i;
+/** Sign-in secrets: never sent by the AI, at any depth (a user's password, a worker's PIN). */
+export const SECRET_KEY = /^(password|passwd|newPassword|currentPassword|oldPassword|passwordHash|mustChangePassword|pin|pinCode|pinHash|newPin|otp|totp\w*|secret|apiKey|token|accessToken|refreshToken)$/i;
+/** A file the AI built itself (pdfBase64 …): never carried — the ERP makes its own documents. */
+export const FILE_KEY = /base64|dataUrl|dataUri/i;
+/** Flags that hide a record — owner 2026-12-15: hiding / trashing counts as a delete. */
+const HIDE_TRUE = /^(trashed|isTrashed|hidden|isHidden|archived|isArchived|deleted|isDeleted)$/i;
+const ACTIVE_KEY = /^(isActive|active|is_active)$/;
+/** Modules where active:false takes the record off every list (a hide = a delete); elsewhere a deactivate is high tier. */
+const HIDE_ON_DEACTIVATE = new Set(["customers", "suppliers", "rd-team-members", "qc-templates", "products", "raw-materials", "fabrics", "drivers"]);
 
 /** Routes the connector may never call whatever the catalog says: itself, sign-in, the generic settings store. */
-const HARD_NEVER: { re: RegExp; reason: string }[] = [
+const HARD_NEVER: { re: RegExp; reason: string; method?: string }[] = [
   { re: /^\/api\/(mcp|mcp-admin|mcp-proactive)(\/|$)/, reason: "the AI connector's own settings and sign-in — the AI may never change its own access" },
   { re: /^\/api\/internal\/mcp/, reason: "the AI connector's own settings and sign-in — the AI may never change its own access" },
   { re: /^\/api\/(auth|worker-auth)(\/|$)/, reason: "sign-in, passwords and sessions" },
   { re: /(password|2fa|totp|login|logout|impersonat)/i, reason: "sign-in, passwords and sessions" },
+  { re: /(^|\/|-)pin(\/|-|$)/i, reason: "sign-in, passwords and sessions" },
   { re: /^\/api\/kv-config\/(:key$|mcp)/, reason: "the generic settings store also holds the AI connector's own switches" },
+  { re: /^\/api\/import(\/|$)/, reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" },
+  { re: /^\/api\/(user-permissions|role-permissions)(\/|$)/, reason: "who may do what (users, permissions): the AI connector never changes access" },
+  { re: /^\/api\/users$/, method: "POST", reason: "who may do what (users, permissions): the AI connector never changes access" },
+  { re: /^\/api\/customer-crm\/send-quote$/, reason: "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)" },
 ];
 
 /** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
 export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
   if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
-  const hard = HARD_NEVER.find((h) => h.re.test(r.path));
+  if (r.deletesRows && !r.deletesRows.replacesOwnLines) return { ...r, tier: "never", reason: r.tier === "never" ? r.reason : ROWS_DELETE_REASON };
+  if (r.deletesRows?.replacesOwnLines && r.tier === "normal") r = { ...r, tier: "high", reason: `rewrites its own lines (${r.deletesRows.tables.join(", ")}): high, and a call may never drop a line` };
+  const hard = HARD_NEVER.find((h) => h.re.test(r.path) && (!h.method || h.method === r.method));
   if (hard) return { ...r, tier: "never", reason: r.tier === "never" ? r.reason : hard.reason };
   return r;
 }
@@ -242,17 +263,22 @@ export function docOf(body: unknown): Obj {
   return b.data !== undefined && (b.success !== undefined || Object.keys(b).length <= 4) && !Array.isArray(b.data) ? obj(b.data) : b;
 }
 
-/** "RM 1,234.50" for a *Sen field, the value otherwise; "(empty)" for nothing. */
-export function show(field: string, v: unknown): string {
+/** Line breaks and other control characters as visible escapes: a value can never forge a summary line. */
+const escCtl = (t: string): string =>
+  // eslint-disable-next-line no-control-regex -- matching control characters is the point
+  t.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, (ch) => (ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : ch === "\t" ? "\\t" : `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`));
+
+/** "RM 1,234.50" for a *Sen field, the value otherwise; "(empty)" for nothing. `full` = never shortened (the in-app Approve page). */
+export function show(field: string, v: unknown, full = false): string {
   if (v === undefined) return "(not shown to you)";
   if (v === null || v === "") return "(empty)";
   if (/Sen$/.test(field) && typeof v === "number") return `RM ${(v / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (typeof v === "object") {
     const t = JSON.stringify(v);
-    return t.length > 160 ? `${t.slice(0, 157)}...` : t;
+    return full || t.length <= 160 ? t : `${t.slice(0, 157)}...`;
   }
-  const t = String(v);
-  return t.length > 200 ? `${t.slice(0, 197)}...` : t;
+  const t = escCtl(String(v));
+  return full || t.length <= 200 ? t : `${t.slice(0, 197)}...`;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || (s(a) === s(b) && typeof a !== "object" && typeof b !== "object");
@@ -269,7 +295,8 @@ export type ChangeRequest = {
   /** Keys the ERP screen sets from who is signed in (a leave's approvedBy = the person's name). Server-built by a named tool, never from the AI. */
   serverKeys?: string[];
 };
-export type DocField = { label: string; get: string; intended: unknown; before: unknown };
+/** watch = not changed by the call, only checked again before it runs (a decision's status). */
+export type DocField = { label: string; get: string; intended: unknown; before: unknown; watch?: boolean };
 export type DocWatch = {
   resource: string;
   id: string;
@@ -289,6 +316,8 @@ export type ChangePayload = {
   title: string;
   /** Extra outcome lines (e.g. which production orders the ERP re-dates). */
   notes?: string[];
+  /** The body came from the AI (approve / reject by path): only the route's own keys, never widened. */
+  aiBody?: boolean;
 };
 
 /** Keys never accepted from the AI on any route: identity / tenant / actor fields the session decides. */
@@ -334,6 +363,99 @@ export function listRemovalError(shape: ValueShape | undefined, current: unknown
   return gone.length ? `It would take out ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} — removing is a delete, and the AI connector never deletes. Do that in the ERP.` : null;
 }
 
+const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Every key at every depth (review 2026-12-15): no delete / hide / trash, no
+ * identity or tenant field, no password or PIN, no file the AI built, no
+ * prototype keys. `serverKeys` are allowed at the top level only.
+ */
+export function deepBodyError(body: unknown, module: string, serverKeys: string[] = []): string | null {
+  const walk = (v: unknown, depth: number, where: string): string | null => {
+    if (depth > 12) return "The body is nested too deeply.";
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        const e = walk(v[i], depth + 1, `${where}[${i}]`);
+        if (e) return e;
+      }
+      return null;
+    }
+    if (!isPlain(v)) return null;
+    for (const [k, val] of Object.entries(v)) {
+      const at = where ? `${where}.${k}` : k;
+      if (k === "__proto__" || k === "constructor" || k === "prototype") return `"${at}" is not a field.`;
+      if (DELETE_KEY.test(k)) return `"${at}" would delete through an edit — the AI connector never deletes. Do that in the ERP.`;
+      if (HIDE_TRUE.test(k) && val !== false && val !== null && val !== 0) return `"${at}" hides / trashes the record — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
+      if (ACTIVE_KEY.test(k) && val === false && HIDE_ON_DEACTIVATE.has(module)) return `"${at}: false" takes the record off every list — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
+      if (SECRET_KEY.test(k)) return `"${at}" is a password / PIN — never set through the AI connector.`;
+      if (FILE_KEY.test(k)) return `"${at}" is a file the AI built — the AI connector never sends one; the ERP makes its own documents.`;
+      if (BLOCKED_KEYS.has(k) && !(depth === 0 && serverKeys.includes(k))) return `"${at}" is set by the ERP from who is signed in — it cannot be sent.`;
+      const e = walk(val, depth + 1, at);
+      if (e) return e;
+    }
+    return null;
+  };
+  return walk(body, 0, "");
+}
+
+const MONEY_KEY = /sen$|rate|price|cost|amount|salary|wage|payout|fee|commission|discount|credit|outstanding|bank|tax|gst|allowance|bonus|deduction|penalt|currency|margin|markup|surcharge/i;
+const STATUS_KEY = /^(status|state|action|lifecycle|approvalState|newStatus|toStatus)$/i;
+const UNDO_VALUE = /cancel|void|revers|reopen|inactive|deactiv|unpost|undo|revert|writ\w*-?off/i;
+
+/**
+ * The tier of ONE call (review 2026-12-15): the route's tier, raised to high
+ * for money (a *Sen / rate / price / salary / bank key at any depth), a
+ * cancel / void / reverse / reopen / deactivate, or a list of lines.
+ */
+export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why: string[] } {
+  if (route.tier !== "normal") return { tier: route.tier, why: [] };
+  const why = new Set<string>();
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 12) return;
+    if (Array.isArray(v)) {
+      if (depth <= 1 && v.some(isPlain)) why.add("a list of lines");
+      for (const x of v) walk(x, depth + 1);
+      return;
+    }
+    if (!isPlain(v)) return;
+    for (const [k, val] of Object.entries(v)) {
+      if (MONEY_KEY.test(k)) why.add(`money (${k})`);
+      if (STATUS_KEY.test(k) && typeof val === "string" && UNDO_VALUE.test(val)) why.add(`${k} ${val}`);
+      if (ACTIVE_KEY.test(k) && val === false) why.add("deactivate");
+      walk(val, depth + 1);
+    }
+  };
+  walk(body, 0);
+  return why.size ? { tier: "high", why: [...why] } : { tier: "normal", why: [] };
+}
+
+const lineId = (x: unknown): string => {
+  const o = obj(x);
+  for (const k of ["id", "lineId", "itemId", "code", "key"]) if (s(o[k])) return s(o[k]);
+  return "";
+};
+
+/**
+ * A whole-list PUT (PO items, a product's BOM, a supplier's materials …) may
+ * edit and add lines, never drop one (review 2026-12-15): every line the
+ * record has NOW must still be in the list, matched by id. A list the read
+ * does not show cannot be checked, so it is refused. null = fine.
+ */
+export function childDropError(current: Obj | null, body: unknown): string | null {
+  if (!isPlain(body)) return null;
+  for (const [k, v] of Object.entries(body)) {
+    if (!Array.isArray(v) || !v.some(isPlain)) continue;
+    const cur = current ? current[k] : undefined;
+    if (!Array.isArray(cur)) return `"${k}" replaces a list of lines the AI cannot read back, so it cannot check that no line is dropped — change it in the ERP.`;
+    const kept = new Set(v.map(lineId).filter(Boolean));
+    const unnamed = cur.filter((x) => !lineId(x)).length;
+    if (unnamed && v.length < cur.length) return `"${k}" has ${cur.length} line(s) now and the change sends ${v.length} — dropping a line is a delete, and the AI connector never deletes.`;
+    const gone = cur.map(lineId).filter((id) => id && !kept.has(id));
+    if (gone.length) return `"${k}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} — dropping a line is a delete, and the AI connector never deletes. Send every line (edited or not), or remove it in the ERP.`;
+  }
+  return null;
+}
+
 /** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
   const hit = matchRoute(req.method, req.path);
@@ -342,17 +464,17 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   if (isDeleteRoute(req.method, r.path) || isDeleteRoute(req.method, req.path)) return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${NO_DELETE_REASON}.` };
   if (r.tier === "never") return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${r.reason}.` };
   if (r.value && r.value.type !== "object") {
-    const bad = valueShapeError(r.value, req.body);
+    const bad = valueShapeError(r.value, req.body) ?? deepBodyError(req.body, r.module);
     return bad ? { ok: false, error: bad } : { ok: true, route: r };
   }
   if (req.body === null || req.body === undefined) return { ok: true, route: r };
   if (typeof req.body !== "object" || Array.isArray(req.body)) return { ok: false, error: "The body must be a JSON object." };
   const allowed = new Set([...r.bodyKeys, ...(req.extraKeys ?? [])]);
   const server = new Set(req.serverKeys ?? []);
+  const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
+  if (deep) return { ok: false, error: deep };
   for (const k of Object.keys(req.body as Obj)) {
-    if (DELETE_KEY.test(k)) return { ok: false, error: `"${k}" would delete through an edit — the AI connector never deletes. Do that in the ERP.` };
     if (server.has(k) && allowed.has(k)) continue;
-    if (BLOCKED_KEYS.has(k)) return { ok: false, error: `"${k}" is set by the ERP from who is signed in — it cannot be sent.` };
     if (!allowed.has(k)) {
       const known = [...allowed].filter((x) => !BLOCKED_KEYS.has(x));
       return { ok: false, error: `${r.method} ${r.path} does not take "${k}".${known.length ? ` It takes: ${known.slice(0, 40).join(", ")}.` : " Its fields could not be read from the code, so it can only be used through a named tool."}` };
@@ -362,15 +484,18 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
 }
 
 /** The summary lines: one per field, before -> after. */
-export function changeLines(p: ChangePayload): string[] {
+export function changeLines(p: ChangePayload, full = false): string[] {
   const out: string[] = [];
   for (const d of p.docs) {
-    const head = d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id}`;
+    const head = escCtl(d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id || d.resource}`);
     if (!d.fields.length) {
       out.push(`${head}`);
       continue;
     }
-    for (const f of d.fields) out.push(`${head} · ${f.label}: ${show(f.label, f.before)} -> ${show(f.label, f.intended)}`);
+    for (const f of d.fields) {
+      const label = escCtl(f.label);
+      out.push(f.watch ? `${head} · ${label} now ${show(f.label, f.before, full)} (checked again before it runs)` : `${head} · ${label}: ${show(f.label, f.before, full)} -> ${show(f.label, f.intended, full)}`);
+    }
   }
   return out;
 }
@@ -379,10 +504,10 @@ export function changeSummary(p: ChangePayload, warnings: string[] = []): string
   const risk = p.tier === "high" ? "HIGH-RISK change — after your yes here it waits for your own Approve in Hookka (Settings → AI Connector).\n" : "";
   const calls = p.requests.map((r) => `${r.method} ${r.path}`).join(", ");
   return (
-    `${risk}${p.title}\n` +
+    `${risk}${escCtl(p.title)}\n` +
     changeLines(p).map((l) => `- ${l}`).join("\n") +
-    (p.notes?.length ? `\n${p.notes.map((n) => `Note: ${n}`).join("\n")}` : "") +
-    (warnings.length ? `\n${warnings.map((w) => `Warning: ${w}`).join("\n")}` : "") +
+    (p.notes?.length ? `\n${p.notes.map((n) => `Note: ${escCtl(n)}`).join("\n")}` : "") +
+    (warnings.length ? `\n${warnings.map((w) => `Warning: ${escCtl(w)}`).join("\n")}` : "") +
     `\nIt runs as you (${calls}); the ERP checks your permission again and logs it under your name, via the AI connector.`
   );
 }
@@ -428,10 +553,11 @@ export async function missingRoutePermission(deps: Pick<ChangeDeps, "can" | "rol
 /** Read a document's fields NOW, as the person. */
 async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: true; values: unknown[] } | { ok: false; status: number; error: string }> {
   if (!d.readPath || !d.id) return { ok: true, values: d.fields.map(() => undefined) };
-  const r = await deps.read(d.readPath);
+  const [rp, qs] = d.readPath.split("?");
+  const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
   if (r.status !== 200) return { ok: false, status: r.status, error: r.status === 403 ? "you cannot read it" : r.status === 404 ? "it was not found" : `HTTP ${r.status}` };
   const doc = docOf(r.body);
-  return { ok: true, values: d.fields.map((f) => (f.get === "@data" ? obj(r.body).data : getPath(doc, f.get))) };
+  return { ok: true, values: d.fields.map((f) => (!f.get ? undefined : f.get === "@data" ? obj(r.body).data : getPath(f.get.startsWith("data[") ? r.body : doc, f.get))) };
 }
 
 /** propose: fill every field's value NOW (the person must be able to read the record — the scope check). */
@@ -441,7 +567,8 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
     const r = await readFields(deps, d);
     if (!r.ok) return `${d.number || d.id}: ${r.error}.`;
     d.fields.forEach((f, i) => {
-      f.before = r.values[i];
+      // get "" = shown only (a server-built before, e.g. the minutes a worker asked for), never read back.
+      if (f.get) f.before = r.values[i];
     });
   }
   return null;
@@ -463,6 +590,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (!["POST", "PUT", "PATCH"].includes(method)) return { ok: false, status: 400, error: "method must be POST, PUT or PATCH (use erp_get to read; deleting is never possible through the AI connector)." };
   if (!path.startsWith("/api/")) return { ok: false, status: 400, error: "path must be an ERP API path, e.g. /api/sales-orders/so-123/dates." };
   if (path.split("?")[0].split("/").some((seg) => seg === ".." || seg === ".")) return { ok: false, status: 400, error: "path must not contain . or .. segments." };
+  // A query string is never dropped silently: the ERP would run the real thing where the AI meant ?dryRun=1 (review 2026-12-15).
+  if (path.includes("?") || path.includes("#")) return { ok: false, status: 400, error: "path must not carry a query string (?…): the AI connector sends the path only, so a ?dryRun or ?preview would be lost and the real change would run." };
   const hit = matchRoute(method, path.split("?")[0]);
   if (!hit) return { ok: false, status: 404, error: `${method} ${path.split("?")[0]} is not a write route of this ERP. Use list_endpoints / how_to to find the right one.` };
   const route = hit.route;
@@ -472,26 +601,37 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const body = args.body === undefined || args.body === null ? (shaped ? undefined : {}) : args.body;
   if (!shaped && (typeof body !== "object" || Array.isArray(body))) return { ok: false, status: 400, error: "body must be a JSON object." };
   const req: ChangeRequest = { method, path: path.split("?")[0], body };
-  const id = Object.values(hit.params)[0] ?? "";
+  const kvKey = route.via ? req.path.slice("/api/kv-config/".length) : "";
+  const id = kvKey || (Object.values(hit.params)[0] ?? "");
   const readPath = route.beforePath ? fillPath(route.beforePath, hit.params) : "";
   const warnings: string[] = [];
   let current: unknown = undefined;
-  if (readPath && (shaped || (body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH")))) {
+  let currentDoc: Obj | null = null;
+  const hasLines = isPlain(body) && Object.values(body).some((v) => Array.isArray(v) && v.some(isPlain));
+  const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
+  if (readPath && (shaped || kvKey || keysUnknown || hasLines)) {
     const cur = await deps.read(readPath);
     if (cur.status === 200) {
       current = obj(cur.body).data;
+      currentDoc = docOf(cur.body);
       // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
-      if (!shaped) req.extraKeys = Object.keys(docOf(cur.body)).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
-    } else if (shaped) return { ok: false, status: cur.status, error: `${route.label ?? req.path} could not be read now (HTTP ${cur.status}).` };
+      if (!shaped && keysUnknown) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
+    } else if (shaped || kvKey || hasLines) return { ok: false, status: cur.status, error: `${route.label ?? req.path} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
   }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
   const removal = listRemovalError(route.value, current, body);
   if (removal) return { ok: false, status: 403, error: removal };
+  if (hasLines) {
+    const dropped = childDropError(currentDoc, body);
+    if (dropped) return { ok: false, status: 403, error: dropped };
+  }
+  if (kvKey && !shaped && current !== null && current !== undefined && !isPlain(current)) return { ok: false, status: 409, error: `${route.label ?? kvKey} is not a settings object now — change it in the ERP.` };
+  const t = callTier(route, body);
   const doc: DocWatch = {
     resource: route.module,
-    id: shaped ? route.label ?? id : id,
-    number: shaped ? route.label ?? id : id,
+    id: shaped || kvKey ? route.label ?? id : id,
+    number: shaped || kvKey ? route.label ?? id : id,
     readPath,
     fields: shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
   };
@@ -499,14 +639,15 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     doc.createdBy = { request: 0, idAt: "id", numberAt: "id", readPath: "" };
   }
   if (!readPath && method !== "POST") warnings.push("This route has no read-back in the ERP, so the value before the change cannot be shown.");
+  if (kvKey && !shaped) warnings.push("Only the fields listed change; the ERP keeps every other field of this setting as it is.");
   const added = route.value?.type === "list" && Array.isArray(current) && Array.isArray(body) ? body.filter((x) => !current.some((c) => JSON.stringify(c) === JSON.stringify(x))) : [];
   const payload: ChangePayload = {
     name: "propose_change",
     module: route.module,
-    tier: route.tier,
+    tier: t.tier,
     requests: [req],
     docs: [doc],
-    title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${req.path}${route.tier === "high" ? ` (${route.reason})` : ""}.`,
+    title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${req.path}${route.tier === "high" ? ` (${route.reason})` : t.why.length ? ` (high risk: ${t.why.slice(0, 4).join(", ")})` : ""}.`,
     ...(added.length ? { notes: [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] } : {}),
   };
   return { ok: true, payload, warnings };
@@ -531,6 +672,11 @@ export type ChangeOutcome = { ok: boolean; status: number; text: string };
  * one armed write → read again → one audit row per document.
  */
 export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePayload): Promise<ChangeOutcome> {
+  // A stored proposal can never carry a lower tier than its calls have now.
+  for (const req of payload.requests ?? []) {
+    const hit = matchRoute(req.method, req.path);
+    if (hit && callTier(hit.route, req.body).tier === "high" && payload.tier !== "high") return { ok: false, status: 403, text: "Not done — this is a high-risk change and needs your Approve in Hookka. Propose it again." };
+  }
   const off = await moduleAllowed(deps.db, payload.module, payload.tier);
   if (off) return { ok: false, status: 403, text: off };
 
@@ -538,9 +684,16 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (d.createdBy || !d.readPath || !d.id) continue;
     const r = await readFields(deps, d);
     if (!r.ok) return { ok: false, status: r.status, text: `Not done — ${d.number || d.id} could not be read now (${r.error}).` };
-    const moved = d.fields.filter((f, i) => f.before !== undefined && !same(r.values[i], f.before));
+    const moved = d.fields.filter((f, i) => !!f.get && f.before !== undefined && !same(r.values[i], f.before));
     if (moved.length) {
       return { ok: false, status: 409, text: `Not done — ${d.number || d.id} was changed after you saw it (${moved.map((f) => `${f.label}: was ${show(f.label, f.before)}, now ${show(f.label, r.values[d.fields.indexOf(f)])}`).join("; ")}). Propose it again.` };
+    }
+    // A list of lines: every line there NOW must still be sent (none dropped).
+    for (let i = 0; i < d.fields.length; i++) {
+      const f = d.fields[i];
+      if (!Array.isArray(f.intended) || !f.intended.some(isPlain) || f.get.includes(".") || f.get === "@data") continue;
+      const dropped = childDropError({ [f.get]: r.values[i] }, { [f.get]: f.intended });
+      if (dropped) return { ok: false, status: 403, text: `Not done — ${dropped}` };
     }
   }
 
@@ -592,8 +745,8 @@ async function finish(deps: ChangeDeps, cid: string, p: ChangePayload, done: { r
     d.fields.forEach((f, i) => {
       before[f.label] = d.createdBy ? null : f.before === undefined ? null : f.before;
       const v = after && after.ok ? after.values[i] : undefined;
-      now[f.label] = v === undefined ? f.intended : v;
-      if (after && after.ok && v !== undefined && !same(v, f.intended)) lines.push(`${d.number || d.id} · ${f.label}: the ERP now holds ${show(f.label, v)} (you asked for ${show(f.label, f.intended)}).`);
+      now[f.label] = v === undefined ? (f.watch ? null : f.intended) : v;
+      if (!f.watch && f.get && after && after.ok && v !== undefined && !same(v, f.intended)) lines.push(`${d.number || d.id} · ${f.label}: the ERP now holds ${show(f.label, v)} (you asked for ${show(f.label, f.intended)}).`);
     });
     await deps
       .audit({

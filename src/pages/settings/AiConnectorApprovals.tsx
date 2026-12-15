@@ -14,6 +14,8 @@ type Approval = {
   lines: string[];
   notes: string[];
   calls: string[];
+  /** Exactly what runs: method, path and the full body, never shortened. */
+  requests?: { method: string; path: string; body: unknown }[];
   waitingSince: string;
   expiresAt: string;
   result: string;
@@ -106,6 +108,16 @@ export function AiConnectorApprovals() {
                 </p>
               ))}
               {r.calls.length > 0 && <p className="font-mono text-xs text-[#6B6B66]">{r.calls.join(" · ")}</p>}
+              {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
+                <details className="text-xs">
+                  <summary className={`cursor-pointer text-[#6B5C32] ${FOCUS}`}>Exactly what runs (full request)</summary>
+                  {r.requests!.map((q, i) => (
+                    <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
+                      {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
+                    </pre>
+                  ))}
+                </details>
+              )}
               {r.result && <p className="text-[13px] text-[#55534E]">{r.result}</p>}
             </div>
             {r.state === "waiting" && (

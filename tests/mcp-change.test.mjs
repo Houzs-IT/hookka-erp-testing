@@ -357,8 +357,12 @@ test("propose_so_prices: reason required; shows unit price and order total", asy
   const erp = fakeErp();
   await switchOn(db, "sales-orders");
   assert.equal((await propose(erp, db, "propose_so_prices", { number_or_id: "SO-2612-001", lines: [{ line: "1", price: "900" }] })).status, 400);
+  // A price is money: high tier (review 2026-12-15), so the module's HIGH switch is needed too.
+  assert.match((await propose(erp, db, "propose_so_prices", { number_or_id: "SO-2612-001", lines: [{ line: "1", price: "900" }], reason: "agreed discount" })).text, /High-risk/);
+  await switchOn(db, "sales-orders!");
   const p = await propose(erp, db, "propose_so_prices", { number_or_id: "SO-2612-001", lines: [{ line: "1", price: "900" }], reason: "agreed discount" });
   assert.equal(p.ok, true, p.text);
+  assert.equal(p.tier, "high");
   assert.match(p.summary, /Line 1: unit price RM 1000.00 -> RM 900.00/);
   assert.match(p.summary, /Order total -> RM 1900.00/);
 });
@@ -366,11 +370,14 @@ test("propose_so_prices: reason required; shows unit price and order total", asy
 test("propose_customer_price: shows the price in force before -> after", async () => {
   const db = fakeDb();
   const erp = fakeErp();
-  await switchOn(db, "customer-products");
+  await switchOn(db, "customer-products", "customer-products!");
   const p = await propose(erp, db, "propose_customer_price", { customer: "IKEA", product_code: "BF-1", price: "1300", effective_from: "2026-12-20" });
   assert.equal(p.ok, true, p.text);
+  assert.equal(p.tier, "high", "customer prices are money");
   assert.match(p.summary, /basePriceSen: RM 1,200.00 -> RM 1,300.00/);
-  const o = await confirm(erp, db, p.confirmationId);
+  assert.equal((await confirm(erp, db, p.confirmationId)).status, 202);
+  assert.equal(erp.writes.length, 0);
+  const o = await approveInApp(erp, db, p.confirmationId);
   assert.equal(o.ok, true, o.text);
   assert.equal(erp.st.cpPrice, 130000);
   assert.equal(erp.audits[0].before.basePriceSen, 120000);
@@ -405,10 +412,12 @@ test("propose_po_supplier_date: next empty slot, never overwrites", async () => 
 test("propose_sales_order: a DRAFT for the customer's default hub; the created number is reported and audited", async () => {
   const db = fakeDb();
   const erp = fakeErp();
-  await switchOn(db, "sales-orders");
+  await switchOn(db, "sales-orders", "sales-orders!");
   const p = await propose(erp, db, "propose_sales_order", { customer: "IKEA", items: [{ product_code: "BF-1", quantity: 2 }], customer_delivery_date: "2026-12-30" });
   assert.equal(p.ok, true, p.text);
-  const o = await confirm(erp, db, p.confirmationId);
+  assert.equal(p.tier, "high", "a list of lines is high");
+  assert.equal((await confirm(erp, db, p.confirmationId)).status, 202);
+  const o = await approveInApp(erp, db, p.confirmationId);
   assert.equal(o.ok, true, o.text);
   assert.match(o.text, /Created SO-2612-050/);
   assert.equal(erp.writes[0].body.hubId, "hub-1");

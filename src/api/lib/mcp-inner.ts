@@ -141,6 +141,32 @@ export function armConfirmedAction(actionId: string, tokenId: string, method: st
   armed.set(actionId, { tokenId, method: method.toUpperCase(), path, exp: now + ARM_TTL_MS });
 }
 
+// ── the person's own Approve in Hookka (routes/mcp-admin.ts) ───────────────
+// That write runs in the person's normal session (cookie + CSRF), not with an
+// AI token. It is armed here for that user + method + path, one shot, so
+// auth-middleware.ts can mark it as an AI-connector write (audit source, the
+// settings merge in kv-config.ts). A missing or wrong header changes nothing
+// else: the session still decides what the person may do.
+export const MCP_APPROVED_HEADER = "x-hookka-mcp-approved";
+const approvedArms = new Map<string, { userId: string; method: string; path: string; exp: number }>();
+
+export function armApprovedWrite(userId: string, method: string, path: string, now = Date.now()): string {
+  for (const [k, v] of approvedArms) if (v.exp <= now) approvedArms.delete(k);
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const nonce = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  approvedArms.set(nonce, { userId, method: method.toUpperCase(), path: path.split("?")[0], exp: now + ARM_TTL_MS });
+  return nonce;
+}
+
+export function takeApprovedWrite(nonce: string | undefined | null, userId: string, method: string, path: string, now = Date.now()): boolean {
+  if (!nonce) return false;
+  const e = approvedArms.get(nonce);
+  if (!e) return false;
+  approvedArms.delete(nonce);
+  return e.exp > now && e.userId === userId && e.method === method.toUpperCase() && e.path === path;
+}
+
 /** auth-middleware.ts: true once, for the armed action's own token + method + path. */
 export function takeConfirmedAction(actionId: string | undefined | null, tokenId: string, method: string, path: string, now = Date.now()): boolean {
   if (!actionId) return false;

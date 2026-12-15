@@ -2,10 +2,11 @@
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
   "routes": 781,
-  "normal": 328,
-  "high": 251,
-  "never": 202,
-  "neverDelete": 105,
+  "normal": 235,
+  "high": 228,
+  "never": 318,
+  "neverDelete": 126,
+  "neverDeletesRows": 36,
   "noOwnAudit": 472,
   "afterOnlyAudit": 149,
   "noBeforeReader": 81
@@ -44,8 +45,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -60,8 +61,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -180,8 +181,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "bank_statement_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -289,8 +297,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "bank_line_leg_splits"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -381,8 +396,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "bank_board_cleared"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -486,8 +508,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "chart_of_accounts"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -696,8 +725,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "fixed_asset_depreciation"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -828,6 +864,13 @@
    "bodyPassedOn": false,
    "beforePath": "/api/accounting/journals/:id",
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "journal_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -844,6 +887,13 @@
    "bodyPassedOn": true,
    "beforePath": "/api/accounting/journals/:id",
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "the"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
@@ -1018,8 +1068,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "official_receipt_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -1059,8 +1116,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "opening_ap_excludes"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -1325,6 +1389,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "other_party_bill_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -1341,6 +1412,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "the"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
@@ -1443,8 +1521,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "other_party_payments"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -1506,6 +1591,14 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "payment_voucher_allocs",
+     "payment_voucher_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -1539,6 +1632,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "the"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
@@ -1571,8 +1671,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -1587,8 +1694,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -1628,8 +1742,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "payment_voucher_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -1775,8 +1896,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -1816,6 +1944,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "stock_take"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -2002,6 +2137,17 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders",
+     "sales_order_items",
+     "sales_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -2098,8 +2244,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2178,8 +2324,16 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "production_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2194,8 +2348,16 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "production_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2242,8 +2404,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "agent console control (stops every background agent at once): run it in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2258,8 +2421,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "agent console control (stops every background agent at once): run it in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2306,8 +2470,15 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -2504,6 +2675,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -2550,6 +2728,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -2564,6 +2749,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -2592,8 +2784,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
-   "reason": "sign-in, passwords and sessions"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2655,6 +2854,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "totp_pending_logins"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -2745,8 +2951,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "bom_master_templates"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (bom_master_templates): high, and a call may never drop a line"
   },
   {
    "method": "DELETE",
@@ -2871,8 +3084,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "bom_templates"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (bom_templates): high, and a call may never drop a line"
   },
   {
    "method": "PUT",
@@ -2959,8 +3179,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -3143,8 +3363,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/component-boms/:parentCode",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "component_bom_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (component_bom_lines): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -3162,6 +3389,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "totp_pending_logins"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -3180,8 +3414,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "consignment_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (consignment_items): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -3223,8 +3464,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "consignment_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (consignment_items): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -3280,8 +3528,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "consignment_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -3357,8 +3612,18 @@
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "consignment_order_items",
+     "fg_units",
+     "job_cards",
+     "production_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -3487,8 +3752,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/consignments/:id",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "consignment_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (consignment_items): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -3512,8 +3784,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "credit_note_allocations"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -3569,6 +3848,13 @@
    "bodyPassedOn": false,
    "beforePath": "/api/credit-notes/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "credit_note_allocations"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -3760,8 +4046,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3799,8 +4086,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -3823,8 +4110,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "DELETE",
@@ -3860,8 +4147,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -3880,7 +4167,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "action: bulk-assign"
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -3899,8 +4186,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "DELETE",
@@ -4007,8 +4294,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "delivery_hubs"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (delivery_hubs): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -4243,8 +4537,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "bulk: applies a whole delivery proposal batch",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4339,8 +4634,16 @@
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-orders/:id",
    "audit": "watched (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_pod_photos"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -4465,8 +4768,16 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -4661,8 +4972,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "DELETE",
@@ -4704,8 +5015,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/drivers/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -4761,8 +5072,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "DELETE",
@@ -4793,8 +5104,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -5019,8 +5330,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-dedupe-fg-units"
+   "deletesRows": {
+    "tables": [
+     "fg_units"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -5103,6 +5421,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "the"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
@@ -5171,8 +5496,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -5190,8 +5515,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "DELETE",
@@ -5226,8 +5551,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -5400,8 +5725,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "grn_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (grn_items): high, and a call may never drop a line"
   },
   {
    "method": "PUT",
@@ -5450,8 +5782,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "action: cancel"
+   "deletesRows": {
+    "tables": [
+     "rm_batches"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -5466,8 +5805,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5482,8 +5821,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5498,8 +5837,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5514,8 +5853,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5530,8 +5869,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5549,8 +5888,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-5543-co2606002"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5568,8 +5907,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-complete-stray-jc-co2606002"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5584,8 +5923,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-default-leg-heights"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5600,8 +5939,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-downstream-product-names"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5616,8 +5955,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-fab-cut-merge"
+   "deletesRows": {
+    "tables": [
+     "job_cards"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -5632,8 +5978,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-fabcut-rm-issue"
+   "deletesRows": {
+    "tables": [
+     "rm_consume_preview"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5648,8 +6001,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-fc-label-refresh"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5664,8 +6017,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-historical-grns"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5680,8 +6033,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-invoice-prices-from-so"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5696,8 +6049,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-jc-production-time-from-bom"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5712,8 +6065,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-ocr-so-fields"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5728,8 +6081,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-pillow-packing-jc"
+   "deletesRows": {
+    "tables": [
+     "job_cards"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5744,8 +6104,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-po-from-so-lines"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5760,8 +6120,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-po-line-no"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5779,8 +6139,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-punch-autofill-blocked"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5795,8 +6155,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-so-expected-dd"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5811,8 +6171,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-so-item-product-name"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5827,8 +6187,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-so-reference"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5843,8 +6203,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-sofa-leg-heights"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5859,8 +6219,16 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-split-multi-qty"
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "production_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5875,8 +6243,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-supplier-bindings-multi"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5891,8 +6259,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-supplier-material-bindings"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5907,8 +6275,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill-supplier-sku-1to1"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5923,8 +6291,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: cancel-leaked-co-pos"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5939,8 +6307,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: cascade-leak-pass"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5955,8 +6323,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: cascade-upstream-completion"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -5971,6 +6339,14 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "job_cards"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -5987,6 +6363,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "customer_product_prices"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -6003,8 +6386,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6019,8 +6402,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: correct-so-line-qty-cascade"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6038,8 +6421,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6054,8 +6437,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "wip_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6070,6 +6460,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "fg_units"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -6086,6 +6483,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "job_cards"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -6102,8 +6506,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6118,8 +6522,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: fab-cut-pofold-backfill"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6134,8 +6538,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6150,8 +6554,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6166,8 +6570,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: historical-purchases-backfill"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6182,8 +6586,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6198,8 +6602,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6214,8 +6618,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6230,8 +6634,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6246,8 +6650,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "wip_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6262,8 +6673,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6278,8 +6689,17 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: rebuild-production-orders-from-soi"
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6294,8 +6714,16 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: rebuild-wip-from-jcs"
+   "deletesRows": {
+    "tables": [
+     "rm_consume_preview",
+     "wip_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6310,8 +6738,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: recompute-co-sofa-prices"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6326,8 +6754,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: recompute-po-status-progress"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6342,8 +6770,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: recompute-so-sofa-prices"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6358,8 +6786,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6374,8 +6802,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6390,8 +6818,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6406,8 +6834,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: refund-backfill-overconsume"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6422,8 +6850,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "fg_units"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6438,8 +6873,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6454,8 +6889,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: resync-co-totals"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6470,8 +6905,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: resync-so-totals"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6486,8 +6921,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: revert-dos-to-draft"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6502,8 +6937,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6518,8 +6953,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6534,8 +6969,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: sync-maintenance-history-from-kv"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6550,8 +6985,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: uph-pofold-backfill"
+   "tier": "never",
+   "reason": "data import / repair script (bulk rewrites and deletes rows): run it in the ERP"
   },
   {
    "method": "POST",
@@ -6566,8 +7001,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6594,6 +7029,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -6702,6 +7144,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "mcp_proactive_keys"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -6731,7 +7180,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "internal job (cron / service), not an employee action"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6789,7 +7238,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "internal job (cron / service), not an employee action"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6993,6 +7442,13 @@
    "bodyPassedOn": false,
    "beforePath": "/api/invoices/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "invoice_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -7167,8 +7623,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/assignments/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -7183,8 +7639,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/checklist/:kpiKey",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -7199,8 +7655,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -7215,8 +7671,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/payout/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -7231,8 +7687,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -7247,8 +7703,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -7263,8 +7719,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/survey/:kpiKey",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -7279,20 +7735,20 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/survey/:kpiKey",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
    "path": "/api/kv-config/:key",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
    "bodyKeys": [],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/kv-config/:key",
    "audit": "none",
    "tier": "never",
@@ -7303,7 +7759,7 @@
    "method": "PUT",
    "path": "/api/kv-config/:key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7322,7 +7778,7 @@
    "method": "PUT",
    "path": "/api/kv-config/coa_stock_map",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7346,7 +7802,7 @@
    "method": "PUT",
    "path": "/api/kv-config/daily-report-config",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7365,7 +7821,7 @@
    "method": "PUT",
    "path": "/api/kv-config/finance_print_footer",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7386,7 +7842,7 @@
    "method": "PUT",
    "path": "/api/kv-config/gst_rate_pct",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7407,7 +7863,7 @@
    "method": "PUT",
    "path": "/api/kv-config/org-departments",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7430,7 +7886,7 @@
    "method": "PUT",
    "path": "/api/kv-config/outsource_issue.enforce",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7452,7 +7908,7 @@
    "method": "PUT",
    "path": "/api/kv-config/public_holidays",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7475,7 +7931,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-company-hookka",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7493,8 +7949,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-hookka",
    "audit": "none",
-   "tier": "normal",
-   "reason": "",
+   "tier": "high",
+   "reason": "company profile and bank details (printed on every invoice / PV)",
    "label": "Company details: Hookka",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
@@ -7503,7 +7959,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-company-ohana",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7521,8 +7977,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-ohana",
    "audit": "none",
-   "tier": "normal",
-   "reason": "",
+   "tier": "high",
+   "reason": "company profile and bank details (printed on every invoice / PV)",
    "label": "Company details: Ohana",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
@@ -7531,7 +7987,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-departments",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7555,7 +8011,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-lead-times",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7579,7 +8035,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-numbering",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7603,7 +8059,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-surcharges",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7627,7 +8083,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-system",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7659,7 +8115,7 @@
    "method": "PUT",
    "path": "/api/kv-config/settings-work-calendar",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -7684,7 +8140,7 @@
    "method": "PUT",
    "path": "/api/kv-config/variants-config",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:109",
+   "file": "src/api/routes/kv-config.ts:112",
    "permissions": [
     "users:update"
    ],
@@ -8100,8 +8556,13 @@
    "bodyPassedOn": false,
    "beforePath": "/api/mail-center/threads/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [],
+    "soft": true,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -8269,7 +8730,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/access",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:430",
+   "file": "src/api/routes/mcp-admin.ts:437",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8287,7 +8748,7 @@
    "method": "DELETE",
    "path": "/api/mcp-admin/admin/access/:userId",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:445",
+   "file": "src/api/routes/mcp-admin.ts:452",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8303,7 +8764,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:470",
+   "file": "src/api/routes/mcp-admin.ts:477",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8321,7 +8782,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/leak-check",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:517",
+   "file": "src/api/routes/mcp-admin.ts:524",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8340,7 +8801,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/module-switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:495",
+   "file": "src/api/routes/mcp-admin.ts:502",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8360,7 +8821,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/requests/:id/:decision",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:406",
+   "file": "src/api/routes/mcp-admin.ts:413",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8376,7 +8837,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:456",
+   "file": "src/api/routes/mcp-admin.ts:463",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8389,13 +8850,13 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
    "path": "/api/mcp-admin/admin/write-actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:482",
+   "file": "src/api/routes/mcp-admin.ts:489",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8414,7 +8875,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/approve",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:217",
+   "file": "src/api/routes/mcp-admin.ts:224",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8428,7 +8889,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/reject",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:242",
+   "file": "src/api/routes/mcp-admin.ts:249",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8442,7 +8903,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/request",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:114",
+   "file": "src/api/routes/mcp-admin.ts:115",
    "permissions": [],
    "bodyKeys": [
     "reason"
@@ -8458,7 +8919,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:151",
+   "file": "src/api/routes/mcp-admin.ts:152",
    "permissions": [],
    "bodyKeys": [
     "tokenId"
@@ -8468,7 +8929,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -8495,6 +8956,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "mcp_proactive_keys"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
   },
@@ -8509,6 +8977,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "mcp_proactive_keys"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
   },
@@ -8599,8 +9074,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -8841,8 +9316,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "org_reporting"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -8857,6 +9339,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "file_assets"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
@@ -8873,8 +9362,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "org_reporting"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "users / roles / access / settings"
   },
   {
    "method": "POST",
@@ -9013,7 +9509,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "action: import"
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -9031,8 +9527,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "DELETE",
@@ -9288,8 +9784,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "salary / payroll"
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -9320,8 +9823,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "salary / payroll"
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -9336,8 +9846,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "salary / payroll"
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -9352,8 +9869,16 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "PUT",
@@ -9371,6 +9896,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
+   "deletesRows": {
+    "tables": [
+     "outsource_piece_records"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -9387,8 +9919,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "bulk: applies a whole planning proposal batch",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -9403,8 +9936,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -9479,8 +10019,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -9650,6 +10190,13 @@
    "bodyPassedOn": false,
    "beforePath": "/api/production-folders/:id",
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "folder_job_cards"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
@@ -10175,8 +10722,16 @@
    "bodyPassedOn": false,
    "beforePath": "/api/products/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "bom_components",
+     "dept_working_times"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (bom_components, dept_working_times): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -10414,6 +10969,13 @@
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-invoices/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "purchase_invoice_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
    "tier": "high",
    "reason": "money / payroll"
   },
@@ -10621,8 +11183,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-orders/:id",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "purchase_order_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (purchase_order_items): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -10838,8 +11407,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/qc-inspections/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "qc_defects"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (qc_defects): high, and a call may never drop a line"
   },
   {
    "method": "DELETE",
@@ -11045,8 +11621,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/qc-templates/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "qc_template_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (qc_template_items): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -11093,8 +11676,16 @@
    "bodyPassedOn": false,
    "beforePath": "/api/raw-materials/:id",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "fabric_trackings",
+     "fabrics"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (fabric_trackings, fabrics): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -11930,8 +12521,18 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders",
+     "sales_order_items"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -12687,8 +13288,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/service-orders/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12846,8 +13447,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -12948,8 +13549,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "PUT",
@@ -12973,8 +13574,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/stock-value/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -13091,8 +13692,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -13107,8 +13715,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -13123,8 +13738,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -13185,8 +13807,16 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "money / payroll"
+   "deletesRows": {
+    "tables": [
+     "supplier_payments",
+     "trade_finance_repay_allocs"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -13309,8 +13939,15 @@
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "supplier_materials"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "rewrites its own lines (supplier_materials): high, and a call may never drop a line"
   },
   {
    "method": "POST",
@@ -13530,8 +14167,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/user-permissions/:userId",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "who may do what (users, permissions): the AI connector never changes access"
   },
   {
    "method": "POST",
@@ -13555,8 +14192,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "who may do what (users, permissions): the AI connector never changes access"
   },
   {
    "method": "DELETE",
@@ -13654,8 +14291,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "deletesRows": {
+    "tables": [
+     "user_invites"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -13898,8 +14542,15 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "worker_penalty_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -13936,8 +14587,15 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "worker_penalty_lines"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -13952,8 +14610,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -13970,8 +14628,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": "",
+   "tier": "high",
+   "reason": "money / payroll",
    "reviewed": true
   },
   {
@@ -13987,8 +14645,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -14003,8 +14661,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -14031,6 +14689,13 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "worker phone app (worker PIN token), not an office login"
   },
@@ -14200,8 +14865,16 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -14271,8 +14944,16 @@
    "bodyPassedOn": false,
    "beforePath": "/api/workers/:id",
    "audit": "route (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "deletesRows": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "soft": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -14287,8 +14968,15 @@
    "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "salary / payroll"
+   "deletesRows": {
+    "tables": [
+     "worker_salary_history"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "DELETE",
@@ -14319,8 +15007,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/workers/:id",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions"
   },
   {
    "method": "POST",
@@ -14336,7 +15024,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "action: bulk-generate-pins"
+   "reason": "money / payroll"
   },
   {
    "method": "POST",
@@ -14399,8 +15087,15 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "action: bulk"
+   "deletesRows": {
+    "tables": [
+     "working_hour_entries"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
   },
   {
    "method": "POST",
@@ -14453,6 +15148,13 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "working_hour_entries"
+    ],
+    "soft": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },

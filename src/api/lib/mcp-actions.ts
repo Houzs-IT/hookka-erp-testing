@@ -91,8 +91,6 @@ export function ensureActionTables(db: Db): Promise<void> {
          result_note   TEXT
        )`,
       `CREATE INDEX IF NOT EXISTS mcp_pending_actions_user_idx ON mcp_pending_actions (user_id, used_at)`,
-      // Round 5: the code a high-risk change needed on its second confirm_action (no longer used; kept, columns are never dropped).
-      `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS second_code TEXT`,
       // Round 5 (owner 2026-12-15): a high-risk change waits for the person's own Approve in Hookka.
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS awaiting_since TEXT`,
     ];

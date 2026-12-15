@@ -14,6 +14,7 @@
 import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
+import { viaConnector } from "../lib/audit";
 
 const app = new Hono<Env>();
 
@@ -40,6 +41,8 @@ export function blankSurcharges(v: unknown): unknown {
 }
 
 /** The AI connector's own switches (lib/mcp-actions.ts, lib/mcp-change.ts) — never written through PUT /:key. */
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
 export function isMcpSwitchKey(key: string): boolean {
   return /^mcp[_.:-]/i.test(key.trim());
 }
@@ -121,6 +124,21 @@ app.put("/:key", async (c) => {
     body = await c.req.json();
   } catch {
     return c.json({ success: false, error: "Invalid JSON" }, 400);
+  }
+
+  // An AI-connector write (an MCP token, or the person's in-app Approve of one)
+  // sends only the fields it changes: merged into the stored object, so the
+  // other fields (a company's bank account, …) are never wiped (review
+  // 2026-12-15). The ERP's own screens send the full blob, as before.
+  if (viaConnector(c) && isPlainObject(body)) {
+    const cur = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(key).first<{ value: string }>();
+    let stored: unknown = null;
+    try {
+      stored = cur ? JSON.parse(cur.value) : null;
+    } catch {
+      stored = null;
+    }
+    if (isPlainObject(stored)) body = { ...stored, ...body };
   }
 
   // Stringify deterministically — the client sends the full blob each time.

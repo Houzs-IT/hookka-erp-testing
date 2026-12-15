@@ -571,14 +571,19 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   const b = await build(cd, args);
   if (!b.ok) return fail(b.error, b.status);
   const p = b.payload;
-  if (tool !== "propose_change") for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(obj(r.body))])];
+  // A named tool's body is built by the server from checked arguments, so its keys pass the fence;
+  // a body that came from the AI (approve / reject by path) never widens it (review 2026-12-15).
+  if (tool !== "propose_change" && !p.aiBody) for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(obj(r.body))])];
   target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${r.path}`).join(", ").slice(0, 160)}`;
   // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
-  const { matchRoute, missingRoutePermission } = await import("./mcp-change");
+  const { matchRoute, missingRoutePermission, callTier, changeRequestAllowed } = await import("./mcp-change");
   for (const r of p.requests) {
     const hit = matchRoute(r.method, r.path);
     if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
-    if (hit.route.tier === "high") p.tier = "high";
+    const fence = changeRequestAllowed(r);
+    if (!fence.ok) return fail(fence.error, 400);
+    // The call's own tier: money, a cancel / void / reverse, a list of lines → high.
+    if (callTier(hit.route, r.body).tier === "high") p.tier = "high";
     const lacks = await missingRoutePermission(cd, hit.route);
     if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
   }

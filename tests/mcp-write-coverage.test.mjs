@@ -135,6 +135,11 @@ test("no delete: with every switch on, a delete cannot be proposed, confirmed or
 
 const EXCLUSION_REASONS = [
   /^delete \/ remove: the AI connector never deletes anything/,
+  /^deletes rows \(DELETE FROM \/ soft delete in the handler or a helper it calls\)/,
+  /^data import \/ repair script/,
+  /^who may do what \(users, permissions\)/,
+  /^sends a file the AI built to any address/,
+  /^agent console control/,
   /^sign-in, passwords and sessions$/,
   /^the AI connector's own settings and sign-in/,
   /^the generic settings store also holds the AI connector's own switches/,
@@ -323,6 +328,7 @@ test("approve (generic): a leave sets approvedBy from who is signed in, never fr
   const db = fakeDb();
   const h = hookka();
   await allOn(db, "leaves", "purchase-orders");
+  db.kv.set(ch.moduleSwitchKey("purchase-orders", true), JSON.stringify({ enabled: true }));
   const lv = await wa.proposeChange(h.deps(db), "approve", { kind: "leave", id: "lv-1" });
   assert.equal(lv.ok, true, lv.text);
   await wa.confirmPending(h.deps(db), lv.confirmationId);
@@ -332,7 +338,12 @@ test("approve (generic): a leave sets approvedBy from who is signed in, never fr
   assert.equal(forged.ok, false);
   const po = await wa.proposeChange(h.deps(db), "approve", { kind: "purchase_order", id: "PO-2612-001" });
   assert.equal(po.ok, true, po.text);
-  await wa.confirmPending(h.deps(db), po.confirmationId);
+  // PUT /api/purchase-orders/:id rewrites the PO's lines, so it is high: the yes in chat waits for the in-app Approve.
+  assert.equal(po.tier, "high");
+  assert.equal((await wa.confirmPending(h.deps(db), po.confirmationId)).status, 202);
+  assert.equal(h.writes.length, 1);
+  const { tokenId: _t, ...inApp } = h.deps(db);
+  assert.equal((await wa.approveInApp(inApp, po.confirmationId)).ok, true);
   assert.deepEqual(h.writes[1], { actionId: po.confirmationId, method: "PUT", path: "/api/purchase-orders/po-1", body: { status: "CONFIRMED", expectedUpdatedAt: "2026-12-14T01:00:00Z" } });
   // approve by path: only approve routes.
   const notApprove = await wa.proposeChange(h.deps(db), "approve", { path: "/api/purchase-orders/po-1/supplier-date" });
@@ -361,4 +372,218 @@ test("propose_public_holiday_add: adds only, re-reads at confirm, and removal th
   const o2 = await wa.confirmPending(h.deps(db), p2.confirmationId);
   assert.equal(o2.ok, false);
   assert.equal(h.writes.length, 1);
+});
+
+// ── review 2026-12-15 (PR #1753, REQUEST CHANGES) ───────────────────────────
+
+const inner2 = await import("../src/api/lib/mcp-inner.ts");
+const audit = await import("../src/api/lib/audit.ts");
+
+/** propose_change / approve with every switch on, reads from a fixed map; returns the outcome + what was written. */
+async function attempt(tool, args, reads = {}, { high = true } = {}) {
+  const db = fakeDb();
+  await actions.setActionsEnabled(db, true, "admin");
+  for (const m of ch.catalogModules()) {
+    db.kv.set(ch.moduleSwitchKey(m.module, false), JSON.stringify({ enabled: true }));
+    if (high) db.kv.set(ch.moduleSwitchKey(m.module, true), JSON.stringify({ enabled: true }));
+  }
+  const writes = [];
+  const deps = {
+    db,
+    tokenId: "t1",
+    userId: "u1",
+    userName: "Lim",
+    role: "SUPER_ADMIN",
+    now: () => Date.parse("2026-12-15T02:00:00Z"),
+    can: async () => true,
+    read: async (p) => (reads[p] !== undefined ? { status: 200, body: { success: true, data: typeof reads[p] === "function" ? reads[p]() : reads[p] } } : { status: 404, body: {} }),
+    write: async (_id, req) => {
+      writes.push(req);
+      return { status: 200, body: { success: true } };
+    },
+    auditEntry: async () => {},
+  };
+  const p = await wa.proposeChange(deps, tool, args);
+  return { p, writes, deps, db };
+}
+
+test("review 1: routes that delete rows without a delete word are never (handler + helper scan)", () => {
+  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
+  const tierOf = (m, p) => json.routes.find((r) => r.method === m && r.path === p)?.tier;
+  for (const p of ["/api/import/dedupe-wip-items", "/api/import/normalize-fullwidth-parens", "/api/import/regen-fg-units", "/api/delivery-orders/packing-list-first", "/api/org-chart/auto-wire-production", "/api/fg-units/backfill-dedupe-fg-units", "/api/import/rebuild-production-orders-from-soi"]) {
+    assert.equal(tierOf("POST", p), "never", p);
+    assert.equal(ch.matchRoute("POST", p).route.tier, "never", `${p} at run time`);
+  }
+  assert.ok(json.routes.find((r) => r.path === "/api/import/dedupe-wip-items").deletesRows?.tables.includes("wip_items"), "found by the DELETE FROM scan, not only by the word");
+  for (const r of json.routes.filter((x) => x.path.startsWith("/api/import/"))) assert.equal(r.tier, "never", r.path);
+  for (const w of ["dedupe", "merge", "clear", "zero-out", "rebuild", "revoke", "scrap", "hide"]) assert.equal(ch.isDeleteRoute("POST", `/api/x/:id/${w}-things`), true, w);
+  // A whole-record edit that rewrites its own lines stays callable, at high tier.
+  const po = json.routes.find((r) => r.method === "PUT" && r.path === "/api/purchase-orders/:id");
+  assert.equal(po.deletesRows.replacesOwnLines, true);
+  assert.equal(po.tier, "high");
+  // The run-time floor: a route the scan marked as deleting rows is never, whatever its tier says.
+  const fake = { method: "POST", path: "/api/x/tidy", module: "x", file: "", permissions: [], bodyKeys: [], readsBody: false, bodyPassedOn: false, beforePath: null, audit: "none", tier: "normal", reason: "", deletesRows: { tables: ["x"], soft: false, replacesOwnLines: false } };
+  assert.equal(ch.enforceCatalogRoute(fake).tier, "never");
+  // The generator and the run-time rule list the same words.
+  const gen = readFileSync("scripts/gen-mcp-write-catalog.mjs", "utf8").match(/const DELETE_WORD = (\/.+\/i);/)[1];
+  const rt = readFileSync("src/api/lib/mcp-change.ts", "utf8").match(/const DELETE_WORD = (\/.+\/i);/)[1];
+  assert.equal(gen, rt);
+});
+
+test("review 1: a query string (?dryRun) is refused, never silently dropped", async () => {
+  const { p } = await attempt("propose_change", { method: "PATCH", path: "/api/production-orders/po-1?dryRun=1", body: { notes: "x" } });
+  assert.equal(p.ok, false);
+  assert.match(p.text, /query string/);
+});
+
+test("review 2: a whole-list PUT may edit and add lines, never drop one; lines, cancel and prices are high", async () => {
+  const cur = { id: "po-1", poNo: "PO-1", status: "DRAFT", items: [{ id: "l1", quantity: 1 }, { id: "l2", quantity: 2 }] };
+  const reads = { "/api/purchase-orders/po-1": cur };
+  const drop = await attempt("propose_change", { method: "PUT", path: "/api/purchase-orders/po-1", body: { items: [{ id: "l1", quantity: 5 }] } }, reads);
+  assert.equal(drop.p.ok, false);
+  assert.match(drop.p.text, /drop l2/);
+  const keep = await attempt("propose_change", { method: "PUT", path: "/api/purchase-orders/po-1", body: { items: [{ id: "l1", quantity: 5 }, { id: "l2", quantity: 2 }, { quantity: 1, materialCode: "X" }] } }, reads);
+  assert.equal(keep.p.ok, true, keep.p.text);
+  assert.equal(keep.p.tier, "high");
+  // A line taken out between the proposal and the Approve: 409 (the list moved), nothing written.
+  cur.items = [{ id: "l1", quantity: 1 }];
+  const { tokenId: _t, ...inApp } = keep.deps;
+  assert.equal((await wa.confirmPending(keep.deps, keep.p.confirmationId)).status, 202);
+  assert.equal((await wa.approveInApp(inApp, keep.p.confirmationId)).status, 409);
+  assert.equal(keep.writes.length, 0);
+  // A list the read does not show cannot be checked: refused.
+  const blind = await attempt("propose_change", { method: "PUT", path: "/api/purchase-orders/po-1", body: { items: [{ id: "l1" }] } }, { "/api/purchase-orders/po-1": { id: "po-1" } });
+  assert.equal(blind.p.ok, false);
+  assert.match(blind.p.text, /cannot read back/);
+  // The call's own tier: cancel / void / reopen and money are high even on a normal route.
+  const route = { ...ch.matchRoute("PUT", "/api/service-cases/x").route };
+  assert.equal(route.tier, "normal");
+  assert.equal(ch.callTier(route, { status: "CANCELLED" }).tier, "high");
+  assert.equal(ch.callTier(route, { status: "VOID" }).tier, "high");
+  assert.equal(ch.callTier(route, { state: "REOPENED" }).tier, "high");
+  assert.equal(ch.callTier(route, { lines: [{ unitPriceSen: 1 }] }).tier, "high");
+  assert.equal(ch.callTier(route, { notes: "ok", status: "IN_PROGRESS" }).tier, "normal");
+  // A stored normal proposal whose call is high now is refused at confirm (no tier lowering).
+  const lowered = await ch.runChange({ db: fakeDb(), read: async () => ({ status: 200, body: {} }), write: async () => ({ status: 200, body: {} }), can: async () => true, role: "SUPER_ADMIN", audit: async () => {} }, "c1", { name: "x", module: "service-cases", tier: "normal", requests: [{ method: "PUT", path: "/api/service-cases/sc-1", body: { status: "CANCELLED" } }], docs: [], title: "" });
+  assert.equal(lowered.status, 403);
+});
+
+test("review 3: an object setting is merged, not overwritten; company details are high; the summary names the setting", async () => {
+  const company = { companyName: "Hookka Sdn Bhd", address: "KL", bankName: "MBB", bankAccountNo: "5140-real" };
+  const { p } = await attempt("propose_change", { method: "PUT", path: "/api/kv-config/settings-company-hookka", body: { address: "Seremban" } }, { "/api/kv-config/settings-company-hookka": company });
+  assert.equal(p.ok, true, p.text);
+  assert.equal(p.tier, "high");
+  assert.match(p.summary, /- Company details: Hookka · address: KL -> Seremban/);
+  assert.match(p.summary, /keeps every other field/);
+  assert.equal(ch.matchRoute("PUT", "/api/kv-config/settings-company-ohana").route.tier, "high");
+  // The ERP route merges an AI-connector write into the stored object (the other fields are never wiped).
+  const kv = readFileSync("src/api/routes/kv-config.ts", "utf8");
+  assert.match(kv, /if \(viaConnector\(c\) && isPlainObject\(body\)\) \{[\s\S]{0,400}if \(isPlainObject\(stored\)\) body = \{ \.\.\.stored, \.\.\.body \};/);
+  // And the before value is read back, so a change made in between is a 409.
+  const d = await attempt("propose_change", { method: "PUT", path: "/api/kv-config/settings-work-calendar", body: { startTime: "08:30" } }, { "/api/kv-config/settings-work-calendar": { startTime: "08:00", endTime: "17:30" } });
+  assert.equal(d.p.ok, true, d.p.text);
+  assert.match(d.p.summary, /Work calendar · startTime: 08:00 -> 08:30/);
+});
+
+test("review 4: permissions and new users are never callable", () => {
+  for (const [m, p] of [["PUT", "/api/user-permissions/u7"], ["POST", "/api/users"], ["POST", "/api/workers/w1/set-pin"]]) assert.equal(ch.matchRoute(m, p).route.tier, "never", `${m} ${p}`);
+  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
+  for (const r of json.routes.filter((x) => x.module === "user-permissions")) assert.equal(r.tier, "never", r.path);
+});
+
+test("review 5: approve / reject {path, body} takes only the decision; never widens the fence", async () => {
+  const reads = { "/api/sales-orders/so-1": { id: "so-1", status: "DRAFT" } };
+  for (const body of [{ items: [] }, { anything: "x" }, { status: "CANCELLED" }, { note: { deep: 1 } }]) {
+    const { p } = await attempt("approve", { path: "/api/sales-orders/so-1/confirm", body }, reads);
+    assert.equal(p.ok, false, JSON.stringify(body));
+  }
+  const ok = await attempt("approve", { path: "/api/sales-orders/so-1/confirm", body: { notes: "per Ali" } }, reads);
+  assert.equal(ok.p.ok, true, ok.p.text);
+  // The route's real tier: a payment voucher approval is high.
+  const pv = await attempt("approve", { path: "/api/accounting/payment-vouchers/pv-1/approval", body: { action: "approve" } });
+  assert.equal(pv.p.tier, "high");
+});
+
+test("review 6: no file the AI built and no free recipient: send-quote is never, pdfBase64 is refused anywhere", () => {
+  assert.equal(ch.matchRoute("POST", "/api/customer-crm/send-quote").route.tier, "never");
+  for (const p of ["/api/delivery-orders/do-1/resend-notice", "/api/consignment-notes/cn-1/notify-customer"]) {
+    const r = ch.changeRequestAllowed({ method: "POST", path: p, body: { pdfBase64: "JVBERi0=" } });
+    assert.equal(r.ok, false, p);
+    assert.match(r.error, /file the AI built/);
+  }
+});
+
+test("review 7: money, payroll and rates are high — by module and by the keys of the call", () => {
+  for (const [m, p] of [["PUT", "/api/workers/w1"], ["PUT", "/api/outsource-piece/rates"], ["PUT", "/api/kpi/payout/k1"], ["POST", "/api/cash-flow"], ["PUT", "/api/fx/rate"], ["POST", "/api/stock-value"], ["POST", "/api/stock-adjustments"], ["POST", "/api/price-history"], ["POST", "/api/employee-advances"], ["PUT", "/api/customer-products/cp-1"], ["POST", "/api/worker-penalties/p1/approve"], ["PUT", "/api/drivers/d1"]]) {
+    const hit = ch.matchRoute(m, p);
+    assert.equal(hit.route.tier, "high", `${m} ${p}`);
+  }
+  for (const [m, p, body] of [["PUT", "/api/customers/c1", { creditLimitSen: 1 }], ["PUT", "/api/suppliers/s1", { bankAccountNo: "1" }], ["PATCH", "/api/sales-orders/so-1/prices", { lines: [{ id: "l1", unitPriceSen: 1 }] }], ["PUT", "/api/products/p1", { basePriceSen: 1 }]]) {
+    const hit = ch.matchRoute(m, p);
+    assert.ok(hit && hit.route.tier !== "never", `${m} ${p}`);
+    assert.equal(ch.callTier(hit.route, body).tier, "high", `${m} ${p} ${JSON.stringify(body)}`);
+  }
+});
+
+test("review should-fix: secrets, hide flags and identity keys are refused at any depth; bulk and control routes", () => {
+  const bad = (body, module = "customers") => ch.deepBodyError(body, module);
+  assert.match(bad({ password: "x" }), /password/);
+  assert.match(bad({ profile: { pin: "1234" } }), /PIN/);
+  assert.match(bad({ mustChangePassword: false }), /password/);
+  assert.match(bad({ lines: [{ id: "l1", trashed: true }] }), /counts as a delete/);
+  assert.match(bad({ thread: { hidden: true } }), /counts as a delete/);
+  assert.match(bad({ isActive: false }), /counts as a delete/);
+  assert.equal(bad({ isActive: false }, "service-cases"), null, "a deactivate elsewhere is allowed (and high)");
+  assert.match(bad({ items: [{ createdBy: "boss" }] }), /set by the ERP/);
+  assert.match(bad({ items: [{ removedAt: "x" }] }), /never deletes/);
+  assert.equal(bad({ isActive: true, trashed: false }), null);
+  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "never"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "never"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
+    assert.equal(ch.matchRoute(m, p).route.tier, t, `${m} ${p}`);
+  }
+});
+
+test("review should-fix: an approval is checked again when it runs (decided elsewhere in between = 409)", async () => {
+  const db = fakeDb();
+  const h = hookka();
+  await allOn(db, "working-hour-entries");
+  const p = await wa.proposeChange(h.deps(db), "approve_time_adjustment", { id: "npr-1" });
+  assert.equal(p.ok, true, p.text);
+  h.st.reqs[0].status = "APPROVED"; // a supervisor approved it in the ERP meanwhile
+  const o = await wa.confirmPending(h.deps(db), p.confirmationId);
+  assert.equal(o.status, 409, o.text);
+  assert.equal(h.writes.length, 0);
+});
+
+test("review should-fix: the in-app Approve is marked ai-connector, one shot, for that user + method + path only", () => {
+  const n = inner2.armApprovedWrite("u1", "PUT", "/api/purchase-orders/po-1");
+  assert.equal(inner2.takeApprovedWrite(n, "u2", "PUT", "/api/purchase-orders/po-1"), false, "another user");
+  const n2 = inner2.armApprovedWrite("u1", "PUT", "/api/purchase-orders/po-1");
+  assert.equal(inner2.takeApprovedWrite(n2, "u1", "PUT", "/api/purchase-orders/po-1"), true);
+  assert.equal(inner2.takeApprovedWrite(n2, "u1", "PUT", "/api/purchase-orders/po-1"), false, "one shot");
+  assert.equal(inner2.takeApprovedWrite("forged", "u1", "PUT", "/api/purchase-orders/po-1"), false);
+  const ctx = (vars) => ({ get: (k) => vars[k] });
+  assert.equal(audit.viaConnector(ctx({ mcpApprovedWrite: true })), true);
+  assert.equal(audit.viaConnector(ctx({})), false);
+  const mw = readFileSync("src/api/lib/auth-middleware.ts", "utf8");
+  assert.match(mw, /takeApprovedWrite\(approvedNonce, String\(row\.userId\), c\.req\.method, path\)/);
+  const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
+  assert.match(admin, /if \(method !== "GET"\) headers\[MCP_APPROVED_HEADER\] = armApprovedWrite\(uid\(c\), method, path\);/);
+});
+
+test("review should-fix + nits: the Approve page shows the full change; no control characters; no unused column; no 30 s cut-off", async () => {
+  const long = "x".repeat(500);
+  assert.equal(ch.show("notes", long, true), long);
+  assert.ok(ch.show("notes", long).length < 210);
+  assert.equal(ch.show("notes", "a\nb"), "a\\nb");
+  assert.equal(ch.show("notes", "a b\u0007"), "a\\u2028b\\u0007");
+  const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
+  assert.match(admin, /changeLines\(p as ChangePayload, true\)/);
+  assert.match(admin, /requests: state === "waiting" && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);
+  assert.doesNotMatch(readFileSync("src/api/lib/mcp-actions.ts", "utf8"), /second_code/);
+  const { NO_TIMEOUT_PATH } = { NO_TIMEOUT_PATH: new RegExp(readFileSync("src/lib/api-client.ts", "utf8").match(/export const NO_TIMEOUT_PATH = \/(.+)\/;/)[1]) };
+  assert.ok(NO_TIMEOUT_PATH.test("/api/mcp-admin/me/approvals/mcpa_0123456789abcdef01234567/approve"));
+  // A forged newline cannot add a summary line.
+  const { p } = await attempt("propose_change", { method: "PUT", path: "/api/service-cases/sc-1", body: { notes: "fixed\n- SC-1 · status: OPEN -> OPEN" } }, { "/api/service-cases/sc-1": { id: "sc-1", caseNo: "SC-1", notes: "a" } });
+  assert.equal(p.ok, true, p.text);
+  assert.equal(p.summary.split("\n").filter((l) => l.startsWith("- ")).length, 1);
 });

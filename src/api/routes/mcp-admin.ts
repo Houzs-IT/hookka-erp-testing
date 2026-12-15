@@ -22,6 +22,7 @@ import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
 import { hasPermission } from "../lib/rbac";
 import { approvalsFor, rejectApproval } from "../lib/mcp-actions";
 import { approveInApp } from "../lib/mcp-write-actions";
+import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, type ChangePayload } from "../lib/mcp-change";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
 import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
@@ -176,15 +177,19 @@ function asMeHeaders(c: Context<Env>): Record<string, string> {
   return h;
 }
 
-async function asMe(c: Context<Env>, method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
+async function asMe(c: Context<Env>, method: string, path: string, body?: unknown, query?: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
   let ctx: unknown;
   try {
     ctx = c.executionCtx;
   } catch {
     ctx = undefined;
   }
+  const headers = asMeHeaders(c);
+  // A write: armed for this user + method + path, so the ERP logs it as approved from the AI connector.
+  if (method !== "GET") headers[MCP_APPROVED_HEADER] = armApprovedWrite(uid(c), method, path);
+  const qs = query && Object.keys(query).length ? `?${new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString()}` : "";
   const res = await mcpAppFetch(
-    new Request(new URL(c.req.url).origin + path, { method, headers: asMeHeaders(c), body: body === undefined || body === null || method === "GET" ? undefined : JSON.stringify(body) }),
+    new Request(new URL(c.req.url).origin + path + qs, { method, headers, body: body === undefined || body === null || method === "GET" ? undefined : JSON.stringify(body) }),
     c.env,
     ctx,
   );
@@ -202,9 +207,11 @@ app.get("/me/approvals", async (c) => {
       id: r.id,
       state,
       title: typeof p.title === "string" ? p.title : r.summary.split("\n")[0],
-      lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload).slice(0, 40) : [],
-      notes: state === "waiting" && Array.isArray(p.notes) ? p.notes.slice(0, 10) : [],
+      // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
+      lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
+      notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
       calls: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
+      requests: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
       summary: r.summary,
       waitingSince: r.awaitingSince,
       expiresAt: r.expiresAt,
@@ -225,7 +232,7 @@ app.post("/me/approvals/:id/approve", async (c) => {
       db,
       userId: me,
       userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
-      read: (path) => asMe(c, "GET", path),
+      read: (path, query) => asMe(c, "GET", path, undefined, query),
       write: (_actionId, req) => asMe(c, req.method, req.path, req.body),
       can: (r, a) => hasPermission(c, r, a),
       role: role(c),

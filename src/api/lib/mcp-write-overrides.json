@@ -138,6 +138,26 @@
   "PATCH /api/files/:id/cover": {
    "tier": "normal",
    "reason": "sets an existing file as the cover photo (no file is sent)"
+  },
+  "POST /api/customer-crm/send-quote": {
+   "tier": "never",
+   "reason": "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)"
+  },
+  "POST /api/agents/kill-all": {
+   "tier": "never",
+   "reason": "agent console control (stops every background agent at once): run it in the ERP"
+  },
+  "POST /api/agents/pause": {
+   "tier": "never",
+   "reason": "agent console control (stops every background agent at once): run it in the ERP"
+  },
+  "POST /api/planning/proposals/approve": {
+   "tier": "high",
+   "reason": "bulk: applies a whole planning proposal batch"
+  },
+  "POST /api/delivery-agent/proposals/approve": {
+   "tier": "high",
+   "reason": "bulk: applies a whole delivery proposal batch"
   }
  },
  "kvKeys": {
@@ -158,7 +178,7 @@
    }
   },
   "settings-company-hookka": {
-   "tier": "normal",
+   "tier": "high",
    "label": "Company details: Hookka",
    "bodyKeys": [
     "companyName",
@@ -169,10 +189,11 @@
     "website",
     "bankName",
     "bankAccountNo"
-   ]
+   ],
+   "reason": "company profile and bank details (printed on every invoice / PV)"
   },
   "settings-company-ohana": {
-   "tier": "normal",
+   "tier": "high",
    "label": "Company details: Ohana",
    "bodyKeys": [
     "companyName",
@@ -183,7 +204,8 @@
     "website",
     "bankName",
     "bankAccountNo"
-   ]
+   ],
+   "reason": "company profile and bank details (printed on every invoice / PV)"
   },
   "settings-numbering": {
    "tier": "normal",
