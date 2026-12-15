@@ -875,15 +875,10 @@ app.post("/:id/reset-2fa", async (c) => {
   if (!existing) {
     return c.json({ success: false, error: "User not found" }, 404);
   }
-  await c.var.DB
-    .prepare(
-      "UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?",
-    )
-    .bind(id)
-    .run();
-  // A setup they had started must not survive the reset either.
-  const { clearPendingSetup } = await import("../lib/totp-guard");
-  await clearPendingSetup(c.var.DB, id).catch(() => undefined);
+  // One statement: live 2FA, any setup they had started and the recovery
+  // window together — no confirm can slip in between (HK-08 re-review #4).
+  const { clearAllTotp } = await import("../lib/totp-guard");
+  await clearAllTotp(c.var.DB, id);
   const { purgeUserSessions } = await import("../lib/auth-middleware");
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
   await emitAudit(c, {

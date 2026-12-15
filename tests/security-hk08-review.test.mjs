@@ -87,7 +87,7 @@ function zzUser(over = {}) {
  * audit_events. Reads return COPIES, as a real database would, so two racing
  * requests each hold their own snapshot.
  */
-function makeDb(users, { attemptsBroken = false } = {}) {
+function makeDb(users, { attemptsBroken = false, afterClear = null } = {}) {
   const sessions = new Map(); // token -> { userId, expiresAt }
   const pendings = new Map();
   const attempts = new Map();
@@ -213,7 +213,13 @@ function makeDb(users, { attemptsBroken = false } = {}) {
           userUpdates.push(["enrolled", b[2]]);
         } else if (/^UPDATE users SET totpSecret = NULL/i.test(s)) {
           Object.assign(find(b[0]), { totpSecret: null, totpEnrolledAt: null, totpRecoveryHashes: null });
+          if (/totp_pending_secret = NULL/i.test(s)) {
+            Object.assign(find(b[0]), { totp_pending_secret: null, totp_pending_expires: null, totp_pending_recovery: null });
+          }
+          if (/totp_reenroll_until = NULL/i.test(s)) find(b[0]).totp_reenroll_until = null;
           userUpdates.push(["cleared", b[0]]);
+          // Lets a test run another request right after this commit.
+          if (afterClear) { const f = afterClear; afterClear = null; await f(); }
         }
         return { success: true };
       },
@@ -779,3 +785,42 @@ test("re-review 3: the legacy /enroll path also waits for /verify before touchin
   assert.ok(users[0].totpEnrolledAt);
   assert.equal(JSON.parse(users[0].totpRecoveryHashes).length, 8);
 });
+
+// ---- Re-review #4: turning 2FA off is ONE statement --------------------------
+
+for (const path of ["disable", "reset-2fa"]) {
+  test(`re-review 4: a setup-confirm right after ${path} cannot switch a pending secret on`, async () => {
+    const users = [
+      await enrolledUser({ totp_reenroll_until: "2099-01-01T00:00:00.000Z" }),
+      await enrolledUser({ id: "zz-admin", email: "zztest-admin@hookka.example" }),
+    ];
+    let confirm = null;
+    const m = makeDb(users, { afterClear: async () => { confirm = await confirmNow(); } });
+    const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+    const start = await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx);
+    assert.equal(start.status, 200);
+    const { secret } = await start.json();
+    const confirmNow = async () =>
+      app.request("/api/auth/totp/setup-confirm", json({ code: await nowCode(secret), password: PASSWORD }), {}, ctx);
+
+    let res;
+    if (path === "disable") {
+      res = await app.request("/api/auth/totp/disable", json({ password: PASSWORD, code: "ZZRECOVERY01" }), {}, ctx);
+    } else {
+      const admin = mount(usersRoute, "/api/users", m.db, users[1]);
+      res = await admin.request(
+        "/api/users/zz-user/reset-2fa",
+        json({ code: await nowCode(users[1].totpSecret) }),
+        {},
+        ctx,
+      );
+    }
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.ok(confirm, "the racing confirm ran");
+    assert.notEqual(confirm.status, 200, "the racing confirm is refused");
+    assert.equal(users[0].totpEnrolledAt, null, "2FA stays off");
+    assert.equal(users[0].totpSecret, null);
+    assert.equal(users[0].totp_pending_secret, null, "no pending secret survives");
+    assert.equal(users[0].totp_reenroll_until, null, "recovery window closed");
+  });
+}

@@ -15351,7 +15351,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:1061",
+   "file": "src/api/routes/users.ts:1056",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15392,7 +15392,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1311",
+   "file": "src/api/routes/users.ts:1306",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15409,7 +15409,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1256",
+   "file": "src/api/routes/users.ts:1251",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

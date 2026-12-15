@@ -420,12 +420,21 @@ export async function commitPendingSetup(
   return !!row;
 }
 
-/** Drop any setup in progress (2FA turned off / reset). */
-export async function clearPendingSetup(db: Db, userId: string): Promise<void> {
+/**
+ * Turn 2FA off for one account: the live secret, enrolment and recovery codes,
+ * any setup in progress and any recovery-sign-in window — in ONE statement, so
+ * a setup-confirm cannot land between two writes and switch a pending secret
+ * back on after the reset (HK-08 re-review #4). totp_last_step is kept: it
+ * only ever refuses replays.
+ */
+export async function clearAllTotp(db: Db, userId: string): Promise<void> {
   await ensureTotpGuardSchema(db);
   await db
     .prepare(
-      "UPDATE users SET totp_pending_secret = NULL, totp_pending_expires = NULL, totp_pending_recovery = NULL WHERE id = ?",
+      `UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL,
+              totp_pending_secret = NULL, totp_pending_expires = NULL, totp_pending_recovery = NULL,
+              totp_reenroll_until = NULL
+        WHERE id = ?`,
     )
     .bind(userId)
     .run();

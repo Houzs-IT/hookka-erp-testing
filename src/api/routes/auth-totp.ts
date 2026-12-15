@@ -57,7 +57,7 @@ import {
   startPendingSetup,
   readPendingSetup,
   commitPendingSetup,
-  clearPendingSetup,
+  clearAllTotp,
   isSetupSessionToken,
   newSessionToken,
 } from "../lib/totp-guard";
@@ -736,12 +736,8 @@ app.post("/disable", async (c) => {
     }
   }
 
-  await c.var.DB.prepare(
-    "UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?",
-  )
-    .bind(userId)
-    .run();
-  await clearPendingSetup(c.var.DB, userId).catch(() => undefined);
+  // One statement: live 2FA, any pending setup and the recovery window together.
+  await clearAllTotp(c.var.DB, userId);
 
   // Sprint 2 task 5 — audit TOTP disable. Compliance-critical: the journal
   // must show every step from a 2FA-protected account back to a 1-factor
