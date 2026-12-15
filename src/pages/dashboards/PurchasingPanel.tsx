@@ -22,7 +22,8 @@ import type { Overview } from "./dashboard-widgets-lib";
 //     the BOMs are complete (owner ruling 2026-10-17)
 //   • six months of spend with its % of production revenue
 //   • top suppliers by invoiced amount, with their share
-// Supplier invoices are read once (GET /api/purchase-invoices, cancelled out).
+// Supplier invoices are read once (GET /api/purchase-invoices/dashboard-summary,
+// cancelled out — HK-04 review: the summary, not the full list).
 // ---------------------------------------------------------------------------
 type Pi = { piNo?: string | null; invoiceDate: string | null; dueDate: string | null; amountSen: number | string | null; paidAmountSen: number | string | null; status: string; supplierName: string | null };
 type Po = { poNo?: string | null; supplierName?: string | null; orderDate?: string | null; expectedDate?: string | null; totalSen?: number | string | null; status: string };
@@ -65,7 +66,7 @@ export function PurchasingPanel({ period }: { period: Period }) {
   const revMonths = useMemo(() => [...new Set([...[1, 2, 3].map((i) => shiftMonth(trendMonths[0], -i)), ...trendMonths, ...months, ...prevMonths])].filter((m) => m <= today.slice(0, 7)).sort(), [trendMonths, months, prevMonths, today]);
 
   const { data: ov } = useCachedJson<Overview>(`/api/dashboard/overview?period=${key}`);
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices/dashboard-summary");
   // Raw-material stock = the P&L's closing stock from the latest stock take
   // (GET /api/accounting/cost-structure, the source Costing uses).
   const { data: csResp } = useCachedJson<CostStructure>("/api/accounting/cost-structure");

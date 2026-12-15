@@ -16,7 +16,7 @@ import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { ensureUnitPricePrecision } from "../lib/unit-price-precision";
 import type { Env } from "../worker";
 import { requirePermission, requireFinance, requireAnyRead } from "../lib/rbac";
-import { PURCHASE_INVOICES_READ } from "../lib/read-gates";
+import { PURCHASE_INVOICES_READ, PURCHASE_INVOICES_SUMMARY_READ } from "../lib/read-gates";
 import { textCapError, PI_HEADER_CAPS, PI_ITEM_CAPS } from "../lib/text-caps";
 import { idempotent } from "../lib/idempotency";
 import { emitAudit } from "../lib/audit";
@@ -1048,6 +1048,33 @@ app.get("/", async (c) => {
   const stmt = binds.length > 0 ? db.prepare(sql).bind(...binds) : db.prepare(sql);
   const res = await stmt.all<PurchaseInvoiceRow>();
   return c.json({ success: true, data: (res.results ?? []).map(rowToPI) });
+});
+
+// GET /api/purchase-invoices/dashboard-summary — HK-04 review (2026-12-16).
+// What the Purchasing and Costing dashboard panels need, and nothing else:
+// number, invoice / due date, supplier name, amount, paid, status. The panels
+// used to download the full list (supplier ids, PO / GRN links, references,
+// FX); dashboard readers now get this instead, and the full list is no longer
+// open to them (PURCHASE_INVOICES_READ).
+app.get("/dashboard-summary", async (c) => {
+  const deniedRead = await requireAnyRead(c, PURCHASE_INVOICES_SUMMARY_READ);
+  if (deniedRead) return deniedRead;
+  const res = await c.var.DB.prepare(
+    "SELECT * FROM purchase_invoices ORDER BY invoiceDate DESC, piNo DESC",
+  ).all<PurchaseInvoiceRow>();
+  const data = (res.results ?? []).map((r) => {
+    const pi = rowToPI(r);
+    return {
+      piNo: pi.piNo,
+      invoiceDate: pi.invoiceDate,
+      dueDate: pi.dueDate,
+      supplierName: pi.supplierName,
+      amountSen: pi.amountSen,
+      paidAmountSen: pi.paidAmountSen,
+      status: pi.status,
+    };
+  });
+  return c.json({ success: true, data });
 });
 
 // ---------------------------------------------------------------------------

@@ -4390,7 +4390,7 @@
    "method": "POST",
    "path": "/api/customer-products",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:480",
+   "file": "src/api/routes/customer-products.ts:483",
    "permissions": [
     "customer-products:create"
    ],
@@ -4413,7 +4413,7 @@
    "method": "POST",
    "path": "/api/customer-products/:customerProductId/prices",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:598",
+   "file": "src/api/routes/customer-products.ts:603",
    "permissions": [
     "customer-products:create"
    ],
@@ -4437,7 +4437,7 @@
    "method": "DELETE",
    "path": "/api/customer-products/:id",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:916",
+   "file": "src/api/routes/customer-products.ts:921",
    "permissions": [
     "customer-products:delete"
    ],
@@ -4453,7 +4453,7 @@
    "method": "PUT",
    "path": "/api/customer-products/:id",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:816",
+   "file": "src/api/routes/customer-products.ts:821",
    "permissions": [
     "customer-products:update"
    ],
@@ -4474,7 +4474,7 @@
    "method": "POST",
    "path": "/api/customer-products/bulk-assign",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:945",
+   "file": "src/api/routes/customer-products.ts:950",
    "permissions": [
     "customer-products:create"
    ],
@@ -4493,7 +4493,7 @@
    "method": "POST",
    "path": "/api/customer-products/copy-from-master",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:1027",
+   "file": "src/api/routes/customer-products.ts:1032",
    "permissions": [
     "customer-products:create"
    ],
@@ -4513,7 +4513,7 @@
    "method": "DELETE",
    "path": "/api/customer-products/price-row/:priceRowId",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:792",
+   "file": "src/api/routes/customer-products.ts:797",
    "permissions": [
     "customer-products:delete"
    ],
@@ -10216,7 +10216,7 @@
    "method": "POST",
    "path": "/api/pay-rules",
    "module": "pay-rules",
-   "file": "src/api/routes/pay-rules.ts:65",
+   "file": "src/api/routes/pay-rules.ts:68",
    "permissions": [
     "payslips:update"
    ],
@@ -10256,7 +10256,7 @@
    "method": "DELETE",
    "path": "/api/pay-rules/:id",
    "module": "pay-rules",
-   "file": "src/api/routes/pay-rules.ts:108",
+   "file": "src/api/routes/pay-rules.ts:111",
    "permissions": [
     "payslips:update"
    ],
@@ -11643,7 +11643,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1453",
+   "file": "src/api/routes/purchase-invoices.ts:1480",
    "permissions": [
     "purchase-invoices:create"
    ],
@@ -11695,7 +11695,7 @@
    "method": "DELETE",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3179",
+   "file": "src/api/routes/purchase-invoices.ts:3206",
    "permissions": [
     "purchase-invoices:delete"
    ],
@@ -11711,7 +11711,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2339",
+   "file": "src/api/routes/purchase-invoices.ts:2366",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11759,7 +11759,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id/received-date",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3098",
+   "file": "src/api/routes/purchase-invoices.ts:3125",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11777,7 +11777,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/resync-gl",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3547",
+   "file": "src/api/routes/purchase-invoices.ts:3574",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11793,7 +11793,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/source-document",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3136",
+   "file": "src/api/routes/purchase-invoices.ts:3163",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11812,7 +11812,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/unvoid",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3432",
+   "file": "src/api/routes/purchase-invoices.ts:3459",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11828,7 +11828,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/void",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3327",
+   "file": "src/api/routes/purchase-invoices.ts:3354",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11844,7 +11844,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/auto-grn-link-backfill",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1084",
+   "file": "src/api/routes/purchase-invoices.ts:1111",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11860,7 +11860,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/backfill-gl-postings",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2320",
+   "file": "src/api/routes/purchase-invoices.ts:2347",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11876,7 +11876,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/repair-gl-visibility",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2274",
+   "file": "src/api/routes/purchase-invoices.ts:2301",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -12580,7 +12580,7 @@
    "method": "POST",
    "path": "/api/rd-projects",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:385",
+   "file": "src/api/routes/rd-projects.ts:386",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12613,7 +12613,7 @@
    "method": "DELETE",
    "path": "/api/rd-projects/:id",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2240",
+   "file": "src/api/routes/rd-projects.ts:2249",
    "permissions": [
     "rd-projects:delete"
    ],
@@ -12629,7 +12629,7 @@
    "method": "PUT",
    "path": "/api/rd-projects/:id",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:546",
+   "file": "src/api/routes/rd-projects.ts:547",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12670,7 +12670,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/complete",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:979",
+   "file": "src/api/routes/rd-projects.ts:980",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12686,7 +12686,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/hold",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:865",
+   "file": "src/api/routes/rd-projects.ts:866",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12702,7 +12702,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/issuances",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1406",
+   "file": "src/api/routes/rd-projects.ts:1407",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12723,7 +12723,7 @@
    "method": "DELETE",
    "path": "/api/rd-projects/:id/issuances/:issuanceId",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1810",
+   "file": "src/api/routes/rd-projects.ts:1811",
    "permissions": [
     "rd-projects:delete"
    ],
@@ -12739,7 +12739,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/issuances/batch",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1558",
+   "file": "src/api/routes/rd-projects.ts:1559",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12760,7 +12760,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/issue-material",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1160",
+   "file": "src/api/routes/rd-projects.ts:1161",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12781,7 +12781,7 @@
    "method": "PATCH",
    "path": "/api/rd-projects/:id/labour-cost",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2175",
+   "file": "src/api/routes/rd-projects.ts:2184",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12799,7 +12799,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/labour-hours",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2051",
+   "file": "src/api/routes/rd-projects.ts:2060",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12820,7 +12820,7 @@
    "method": "DELETE",
    "path": "/api/rd-projects/:id/labour-hours/:logId",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2150",
+   "file": "src/api/routes/rd-projects.ts:2159",
    "permissions": [
     "rd-projects:delete"
    ],
@@ -12836,7 +12836,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/labour-log",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1899",
+   "file": "src/api/routes/rd-projects.ts:1900",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12858,7 +12858,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/move-to-draft",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1041",
+   "file": "src/api/routes/rd-projects.ts:1042",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12874,7 +12874,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/reopen",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1101",
+   "file": "src/api/routes/rd-projects.ts:1102",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12890,7 +12890,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/resume",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:918",
+   "file": "src/api/routes/rd-projects.ts:919",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12906,7 +12906,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/start",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:799",
+   "file": "src/api/routes/rd-projects.ts:800",
    "permissions": [
     "rd-projects:update"
    ],
@@ -16050,7 +16050,7 @@
    "method": "POST",
    "path": "/api/workers",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:292",
+   "file": "src/api/routes/workers.ts:324",
    "permissions": [
     "workers:create"
    ],
@@ -16111,7 +16111,7 @@
    "method": "DELETE",
    "path": "/api/workers/:id",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:943",
+   "file": "src/api/routes/workers.ts:976",
    "permissions": [
     "workers:delete"
    ],
@@ -16127,7 +16127,7 @@
    "method": "PUT",
    "path": "/api/workers/:id",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:494",
+   "file": "src/api/routes/workers.ts:527",
    "permissions": [
     "workers:update"
    ],
@@ -16207,7 +16207,7 @@
    "method": "POST",
    "path": "/api/workers/:id/salary-history",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1279",
+   "file": "src/api/routes/workers.ts:1312",
    "permissions": [
     "workers:update"
    ],
@@ -16242,7 +16242,7 @@
    "method": "DELETE",
    "path": "/api/workers/:id/salary-history/:rowId",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1375",
+   "file": "src/api/routes/workers.ts:1408",
    "permissions": [
     "workers:update"
    ],
@@ -16258,7 +16258,7 @@
    "method": "POST",
    "path": "/api/workers/:id/set-pin",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1068",
+   "file": "src/api/routes/workers.ts:1101",
    "permissions": [
     "workers:update"
    ],
@@ -16286,7 +16286,7 @@
    "method": "POST",
    "path": "/api/workers/bulk-generate-pins",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1144",
+   "file": "src/api/routes/workers.ts:1177",
    "permissions": [
     "workers:update"
    ],

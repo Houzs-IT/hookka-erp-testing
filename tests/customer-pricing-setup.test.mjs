@@ -325,7 +325,12 @@ test("618: selling prices are stripped for a role without product-pricing:read",
   seed.customer_product_prices.push({ id: "h1", customerProductId: "cp1", basePriceSen: 95000, price1Sen: null, seatHeightPrices: SEATS, effectiveFrom: RECENT, created_at: 5 });
   // No env/permission store → hasPermission fails CLOSED for a non-admin role.
   const app = await mount(CP_ROUTER, makeDb(seed), "RND");
-  const paths = ["/?customerId=c1", "/by-product/p1", "/cp1/price-history", "/price-for/p1/c1"];
+  const paths = ["/?customerId=c1", "/by-product/p1"];
+  // HK-04 review: the two price endpoints are read-gated now — a role with no
+  // customer / product / pricing read at all is refused outright.
+  for (const p of ["/cp1/price-history", "/price-for/p1/c1"]) {
+    assert.equal((await app.request(p)).status, 403, `${p} is refused to a role with no read`);
+  }
   for (const p of paths) {
     const r = await app.request(p);
     assert.equal(r.status, 200, `${p} is not 403'd`);

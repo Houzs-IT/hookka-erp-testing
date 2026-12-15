@@ -450,7 +450,8 @@ test("endpoints are the desktop's and none is new", () => {
   assert.ok(read("HomeOpsC.tsx").includes("/api/purchase-orders"));
   for (const f of OPS_FILES) {
     for (const m of read(f).matchAll(/["'`](\/api\/[^"'`$?]*)/g)) {
-      assert.ok(["/api/dashboard/prototype", "/api/dashboard/overview", "/api/dashboard/overview/revenue-split", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices", "/api/purchase-orders", "/api/production-orders/board", "/api/workers", "/api/working-hour-entries"].includes(m[1]), `${f}: ${m[1]}`);
+      // HK-04 review: the PI summary replaces the full list on the dashboards.
+      assert.ok(["/api/dashboard/prototype", "/api/dashboard/overview", "/api/dashboard/overview/revenue-split", "/api/reports/compliance.json", "/api/accounting/cost-structure", "/api/purchase-invoices", "/api/purchase-invoices/dashboard-summary", "/api/purchase-orders", "/api/production-orders/board", "/api/workers", "/api/working-hour-entries"].includes(m[1]), `${f}: ${m[1]}`);
     }
   }
 });

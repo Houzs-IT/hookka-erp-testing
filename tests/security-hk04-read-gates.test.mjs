@@ -287,3 +287,90 @@ test("HK-04 M2: customer bank account — blank for READ_ONLY and Sales-readers,
     assert.equal(saRow.bankAccount, "ZZTEST BANK 999");
   }
 });
+
+// ---------------------------------------------------------------------------
+// HK-04 review — the extras (2026-12-16).
+// ---------------------------------------------------------------------------
+
+/** A DB whose `table` SELECT returns `rows` (and role grants as grantsDb). */
+function rowsDb(grants, match, rows) {
+  const db = grantsDb(grants);
+  const base = db.prepare;
+  db.prepare = (sql) => {
+    const st = base(sql);
+    if (match.test(sql)) {
+      st.all = async () => ({ results: rows });
+      st.first = async () => rows[0] ?? null;
+    }
+    return st;
+  };
+  return db;
+}
+
+test("HK-04 review: PI source attachments open for PO and GRN readers too", async () => {
+  const { fileReadRule } = await import("../src/lib/flow-files.ts");
+  const rule = fileReadRule("purchase-invoice-source");
+  assert.equal(rule.kind, "any");
+  for (const r of ["purchase-invoices", "purchase-orders", "grn"]) assert.ok(rule.resources.includes(r), r);
+  assert.equal(rule.resources[0], "purchase-invoices", "own resource first (READ_ONLY still refused)");
+});
+
+test("HK-04 review: the dashboards read a PI summary; the full PI list is no longer open to dashboard-only roles", async () => {
+  const pi = { id: "zz-pi", piNo: "ZZTEST-PI-1", supplierId: "zz-sup", supplierName: "ZZTEST Supplier", invoiceDate: "2026-12-01", dueDate: "2026-12-31", amountSen: 12345, paidAmountSen: 0, status: "CONFIRMED", poRef: "ZZTEST-PO-1", remarks: "zz" };
+  const db = () => rowsDb([["dashboard", "read"]], /FROM purchase_invoices/i, [pi]);
+  const full = await callWith(db(), "purchase-invoices.ts", "/api/purchase-invoices", "", "ZZTEST_DASH_ONLY_A");
+  assert.equal(full.status, 403, "dashboard:read alone no longer opens the full list");
+  const sum = await callWith(db(), "purchase-invoices.ts", "/api/purchase-invoices", "/dashboard-summary", "ZZTEST_DASH_ONLY_B");
+  assert.equal(sum.status, 200);
+  const { data } = await sum.json();
+  assert.deepEqual(Object.keys(data[0]).sort(), ["amountSen", "dueDate", "invoiceDate", "paidAmountSen", "piNo", "status", "supplierName"]);
+  const ro = await callWith(db(), "purchase-invoices.ts", "/api/purchase-invoices", "/dashboard-summary", "READ_ONLY");
+  assert.equal(ro.status, 403, "READ_ONLY is refused the summary too");
+});
+
+test("HK-04 review: customer price endpoints are gated; READ_ONLY gets no selling price", async () => {
+  const hist = { id: "zz-h", customerProductId: "zz-cp", basePriceSen: 99900, price1Sen: 88800, seatHeightPrices: "[]", effectiveFrom: "2026-12-01", notes: "", createdAt: "2026-12-01" };
+  const db = () => rowsDb([], /FROM customer_product_prices/i, [hist]);
+  const hr = await callWith(db(), "customer-products.ts", "/api/customer-products", "/zz-cp/price-history", "HR");
+  assert.equal(hr.status, 403, "HR has no customer / pricing module");
+  const hr2 = await callWith(db(), "customer-products.ts", "/api/customer-products", "/price-for/zz-prod/zz-cust", "HR");
+  assert.equal(hr2.status, 403);
+  const ro = await callWith(db(), "customer-products.ts", "/api/customer-products", "/zz-cp/price-history", "READ_ONLY");
+  assert.equal(ro.status, 200, "READ_ONLY may see the history rows");
+  const row = (await ro.json()).data[0];
+  assert.equal(row.basePriceSen, undefined, "but not the selling price");
+  assert.equal(row.price1Sen, undefined);
+  const sales = await callWith(db(), "customer-products.ts", "/api/customer-products", "/zz-cp/price-history", "SALES");
+  assert.equal((await sales.json()).data[0].basePriceSen, 99900, "Sales (product-pricing) still sees it");
+});
+
+test("HK-04 review: worker pay fields only for payroll readers; pay-rules refused to READ_ONLY", async () => {
+  const w = { id: "zz-w", empNo: "ZZ1", name: "ZZTEST Worker", status: "ACTIVE", basicSalarySen: 250000, dailyRateSen: 9000, efficiencyAllowanceSen: 5000, leadershipAllowanceSen: 0, bankName: "ZZ Bank", bankAccount: "0000-ZZTEST", workingHoursPerDay: 8, workingDaysPerMonth: 26 };
+  const db = (grants) => rowsDb(grants, /FROM workers/i, [w]);
+  const prod = await callWith(db([["workers", "read"]]), "workers.ts", "/api/workers", "", "ZZTEST_WORKERS_ONLY");
+  assert.equal(prod.status, 200);
+  const pw = (await prod.json()).data[0];
+  assert.equal(pw.name, "ZZTEST Worker", "the person is still listed");
+  for (const f of ["basicSalarySen", "dailyRateSen", "efficiencyAllowanceSen", "bankAccount", "bankName"]) {
+    assert.equal(f in pw, false, `${f} hidden`);
+  }
+  const ro = await callWith(db([]), "workers.ts", "/api/workers", "/zz-w", "READ_ONLY");
+  assert.equal("basicSalarySen" in (await ro.json()).data, false, "READ_ONLY: no salary on the detail either");
+  const hr = await callWith(db([]), "workers.ts", "/api/workers", "", "HR");
+  assert.equal((await hr.json()).data[0].basicSalarySen, 250000, "HR (payroll) still sees pay");
+
+  const rules = await callWith(emptyDb(), "pay-rules.ts", "/api/pay-rules", "", "READ_ONLY");
+  assert.equal(rules.status, 403);
+});
+
+test("HK-04 review: R&D labour hours need rd-projects; the cost only with product costing", async () => {
+  const lh = { id: "zz-lh", projectId: "zz-p", teamMemberId: "zz-m", workDate: "2026-12-01", hours: 8, notes: "", createdAt: "2026-12-01", memberName: "ZZTEST", employmentType: "FULL_TIME", hourlyRateSen: 2000, monthlyFixedCostSen: 0 };
+  const db = () => rowsDb([], /FROM rd_labour_hours/i, [lh]);
+  const hr = await callWith(db(), "rd-projects.ts", "/api/rd-projects", "/zz-p/labour-hours", "HR");
+  assert.equal(hr.status, 403);
+  const office = await callWith(db(), "rd-projects.ts", "/api/rd-projects", "/zz-p/labour-hours", "OFFICE");
+  assert.equal(office.status, 200);
+  assert.equal((await office.json()).data[0].autoCostSen, null, "Office reads the hours, not the pay-derived cost");
+  const rnd = await callWith(db(), "rd-projects.ts", "/api/rd-projects", "/zz-p/labour-hours", "R_AND_D");
+  assert.equal(typeof (await rnd.json()).data[0].autoCostSen, "number", "R&D (product costing) sees the cost");
+});

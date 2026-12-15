@@ -84,7 +84,7 @@ export type Issuance = {
   id: string; materialCode: string; materialName: string; qty: number; unit: string; unitCostSen: number; totalCostSen: number;
   issuedAt: string; issuedBy: string; notes: string;
 };
-export type LabourRow = { id: string; memberName: string; employmentType: "FULL_TIME" | "PART_TIME"; workDate: string; hours: number; notes: string; autoCostSen: number };
+export type LabourRow = { id: string; memberName: string; employmentType: "FULL_TIME" | "PART_TIME"; workDate: string; hours: number; notes: string; autoCostSen: number | null };
 export type TeamMember = { id: string; name: string; employmentType: "FULL_TIME" | "PART_TIME"; active: boolean };
 export type FileRow = { id: string; filename: string; contentType: string; sizeBytes: number; uploadedAt: string };
 export type AuditEvent = { id: string; actorUserName: string; actorRole: string; action: string; before: unknown; after: unknown; ts: string };
@@ -206,7 +206,8 @@ export function toLabour(r: RawRow): LabourRow {
     workDate: str(r, "workDate", "work_date").slice(0, 10),
     hours: num(r, "hours"),
     notes: str(r, "notes"),
-    autoCostSen: num(r, "autoCostSen", "auto_cost_sen"),
+    // null = hidden from this account (HK-04 review: cost needs product costing).
+    autoCostSen: r.autoCostSen == null && r.auto_cost_sen == null ? null : num(r, "autoCostSen", "auto_cost_sen"),
   };
 }
 export function toMember(r: RawRow): TeamMember {

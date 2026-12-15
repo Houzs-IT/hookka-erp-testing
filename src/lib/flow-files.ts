@@ -104,7 +104,8 @@ const READ_RESOURCES_BY_TYPE: Record<string, readonly string[]> = {
   journal_entry: ["accounting"],
   other_party_bill: ["accounting", "payments"],
   // The scanned supplier document behind a purchase invoice.
-  "purchase-invoice-source": ["purchase-invoices", "accounting", "payments"],
+  // HK-04 review: the PO / GRN screens show the supplier's invoice too.
+  "purchase-invoice-source": ["purchase-invoices", "accounting", "payments", "purchase-orders", "grn"],
   // DEV-22 worker penalty evidence.
   "worker-penalty": ["worker-penalties"],
   // Sales documents (the scanned customer PO lives on the SO).

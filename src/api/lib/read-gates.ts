@@ -66,8 +66,9 @@ export const FORECASTS_READ = ["forecasts", "accounting"] as const;
 
 /**
  * GET /api/purchase-invoices[/:id] — supplier invoices with prices. Read by
- * Procurement (PO, GRN, PI, returns), Accounting / Supplier Payments, and the
- * Purchasing + Costing dashboard panels.
+ * Procurement (PO, GRN, PI, returns) and Accounting / Supplier Payments. The
+ * dashboards no longer read the list (HK-04 review): they use
+ * /dashboard-summary below.
  */
 export const PURCHASE_INVOICES_READ = [
   "purchase-invoices",
@@ -76,7 +77,19 @@ export const PURCHASE_INVOICES_READ = [
   "purchase-returns",
   "accounting",
   "payments",
+] as const;
+
+/**
+ * GET /api/purchase-invoices/dashboard-summary — the Purchasing / Costing
+ * dashboard panels: number, dates, supplier, amount, paid and status only.
+ * Own resource first, so a READ_ONLY-kind account is refused outright.
+ */
+export const PURCHASE_INVOICES_SUMMARY_READ = [
+  "purchase-invoices",
   "dashboard",
+  "dashboard-experimental",
+  "accounting",
+  "payments",
 ] as const;
 
 /**
@@ -111,6 +124,36 @@ export const SUPPLIER_BANK_READ = ["suppliers", "accounting", "payments"] as con
  * a READ_ONLY-kind account).
  */
 export const CUSTOMER_BANK_READ = ["accounting", "payments"] as const;
+
+/**
+ * HK-04 review: GET /api/customer-products/:id/price-history and
+ * /price-for/:productId/:customerId — a customer's selling prices. Read by the
+ * customer and product screens and the sales documents that price a line.
+ */
+export const CUSTOMER_PRICES_READ = [
+  "customer-products",
+  "product-pricing",
+  "products",
+  "customers",
+  "sales-orders",
+  "quotations",
+] as const;
+
+/** Who sees a customer's SELLING price fields (strict: an explicit grant). */
+export const SELLING_PRICE_GRANT = ["product-pricing"] as const;
+
+/**
+ * HK-04 review: pay fields on /api/workers (salary, daily rate, allowances,
+ * tax, bank) and the pay-rules table — payroll / payslips only. A
+ * READ_ONLY-kind account never qualifies (both are in READ_ONLY_NEVER_READS).
+ */
+export const WORKER_PAY_READ = ["payroll", "payslips"] as const;
+
+/**
+ * HK-04 review: the money side of R&D labour hours (auto cost from the
+ * member's rate) — the people who see product costing.
+ */
+export const RD_LABOUR_COST_READ = ["product-costing", "cost-ledger"] as const;
 
 /** GET /api/price-history — supplier price history (supplier detail page). */
 export const PRICE_HISTORY_READ = [

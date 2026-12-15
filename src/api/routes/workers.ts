@@ -9,7 +9,8 @@ import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/empl
 import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, hasAnyRead } from "../lib/rbac";
+import { WORKER_PAY_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
@@ -260,6 +261,36 @@ function genId(): string {
   return `worker-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+// HK-04 review (2026-12-16): pay fields go only to payroll / payslips readers.
+// Everyone else with workers:read (the production screens that list people)
+// gets the worker without them. Fields are REMOVED, not zeroed, so a PUT from
+// such a screen keeps the stored values (the update merges body ?? existing).
+const WORKER_PAY_FIELDS = [
+  "basicSalarySen",
+  "dailyRateSen",
+  "otMultiplier",
+  "efficiencyAllowanceSen",
+  "efficiencyThresholdPct",
+  "leadershipAllowanceSen",
+  "taxResidency",
+  "taxCategory",
+  "taxChildReliefSen",
+  "epfEnabled",
+  "socsoEnabled",
+  "eisEnabled",
+  "pcbEnabled",
+  "paymentMethod",
+  "bankName",
+  "bankAccount",
+] as const;
+
+function withoutPayUnless<T extends Record<string, unknown>>(show: boolean, w: T): T {
+  if (show) return w;
+  const out: Record<string, unknown> = { ...w };
+  for (const f of WORKER_PAY_FIELDS) delete out[f];
+  return out as T;
+}
+
 // GET /api/workers?departmentId=dept-1
 //   ?departmentCode=FAB_CUT — alternative when caller has the code (e.g.
 //   the Service Case root-cause form picks dept by code, not id).
@@ -284,7 +315,8 @@ app.get("/", async (c) => {
     stmt = c.var.DB.prepare("SELECT * FROM workers ORDER BY empNo");
   }
   const res = await stmt.all<WorkerRow>();
-  const data = (res.results ?? []).map(rowToWorker);
+  const showPay = await hasAnyRead(c, WORKER_PAY_READ);
+  const data = (res.results ?? []).map((r) => withoutPayUnless(showPay, rowToWorker(r)));
   return c.json({ success: true, data, total: data.length });
 });
 
@@ -487,7 +519,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "Worker not found" }, 404);
   }
-  return c.json({ success: true, data: rowToWorker(row) });
+  const showPay = await hasAnyRead(c, WORKER_PAY_READ);
+  return c.json({ success: true, data: withoutPayUnless(showPay, rowToWorker(row)) });
 });
 
 // PUT /api/workers/:id — update
