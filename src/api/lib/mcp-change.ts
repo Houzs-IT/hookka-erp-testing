@@ -29,6 +29,7 @@
 // ---------------------------------------------------------------------------
 import catalog from "./mcp-write-catalog.json" with { type: "json" };
 import { hasArray, linesDropError } from "./keep-lines";
+import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -65,6 +66,8 @@ export type CatalogRoute = {
   noClear?: string[];
   /** Tables the route may clear, and why (mcp-write-overrides.json). why "own lines" = it rewrites the lines of the record it is called on. */
   allowDelete?: { tables: string[]; why: string; soft?: boolean; ownLines?: OwnLinesSpec };
+  /** List fields a call may shorten: an access change, not a deleted record (PUT /api/user-permissions/:userId); every entry taken away is listed for the person. */
+  revokes?: { keys: string[]; why: string };
 };
 
 /**
@@ -122,8 +125,8 @@ const HARD_NEVER: { re: RegExp; reason: string; method?: string }[] = [
   { re: /(^|\/|-)pin(\/|-|$)/i, reason: "sign-in, passwords and sessions" },
   { re: /^\/api\/kv-config\/(:key$|mcp)/, reason: "the generic settings store also holds the AI connector's own switches" },
   { re: /^\/api\/import(\/|$)/, reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" },
-  { re: /^\/api\/(user-permissions|role-permissions)(\/|$)/, reason: "who may do what (users, permissions): the AI connector never changes access" },
-  { re: /^\/api\/users$/, method: "POST", reason: "who may do what (users, permissions): the AI connector never changes access" },
+  // Role-level permissions (every account of a role at once) stay never; per-account permissions and user management are high (mcp-user-admin.ts).
+  { re: /^\/api\/role-permissions(\/|$)/, reason: "who may do what (users, permissions): the AI connector never changes access" },
   { re: /^\/api\/customer-crm\/send-quote$/, reason: "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)" },
 ];
 
@@ -546,6 +549,43 @@ export function childDropError(current: Obj | null, body: unknown): string | nul
   return null;
 }
 
+/**
+ * Sign-in identifiers of an EXISTING account (#1764 security review): changing
+ * one and then using "forgot password" / "reset PIN" hands the account to
+ * whoever owns the new value — an account takeover. Never through the AI
+ * connector, at any depth; change them in the ERP. A new account (invite,
+ * create) is given its own address — that is shown to the person approving.
+ *   users    email (password login, Google sign-in, forgot-password)
+ *   workers  empNo (worker app login), phone / mobile (reset-PIN proof: last 4 digits)
+ */
+const LOGIN_ID_KEYS: Record<string, RegExp> = {
+  users: /^(email|e_mail|loginEmail|login_email|username|userName|login)$/i,
+  workers: /^(empNo|emp_no|employeeNo|phone|mobile|phoneNumber|phone_number)$/i,
+};
+export function loginIdentifierError(r: { method: string; path: string; module: string }, body: unknown): string | null {
+  const re = LOGIN_ID_KEYS[r.module];
+  if (!re || (r.method === "POST" && !r.path.includes(":"))) return null;
+  const walk = (v: unknown, depth: number, where: string): string | null => {
+    if (depth > 12) return null;
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        const e = walk(v[i], depth + 1, `${where}[${i}]`);
+        if (e) return e;
+      }
+      return null;
+    }
+    if (!isPlain(v)) return null;
+    for (const [k, val] of Object.entries(v)) {
+      const at = where ? `${where}.${k}` : k;
+      if (re.test(k)) return `"${at}" is how this account signs in or recovers its password / PIN — changing it through the AI connector could hand the account to someone else, so it is never done here. Change it in the ERP.`;
+      const e = walk(val, depth + 1, at);
+      if (e) return e;
+    }
+    return null;
+  };
+  return walk(body, 0, "");
+}
+
 /** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
   const hit = matchRoute(req.method, req.path);
@@ -572,6 +612,8 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   const server = new Set(req.serverKeys ?? []);
   const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
   if (deep) return { ok: false, error: deep };
+  const login = loginIdentifierError(r, req.body);
+  if (login) return { ok: false, error: login };
   for (const k of Object.keys(req.body as Obj)) {
     if (server.has(k) && allowed.has(k)) continue;
     if (!allowed.has(k)) {
@@ -711,19 +753,23 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   // Lines = a list of objects (a list of plain ids the read cannot show is not refused for that alone). An "own lines" route has its own check below.
   const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(body) && Object.values(body).some((v) => hasObjArray(v));
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
-  if (readPath && (shaped || kvKey || keysUnknown || hasLines)) {
+  // User management: the record before the change is what the access check and the summary compare against.
+  const userAdmin = !!route.revokes || !!roleGranted(route, body);
+  if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin)) {
     const cur = await deps.read(readPath);
     if (cur.status === 200) {
       current = obj(cur.body).data;
       currentDoc = docOf(cur.body);
       // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
       if (!shaped && keysUnknown) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
-    } else if (shaped || kvKey || hasLines) return { ok: false, status: cur.status, error: `${route.label ?? req.path} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
+    } else if (shaped || kvKey || hasLines || route.revokes) return { ok: false, status: cur.status, error: `${route.label ?? req.path} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
   }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
   const removal = listRemovalError(route.value, current, body);
   if (removal) return { ok: false, status: 403, error: removal };
+  const grant = await accessGrantError(deps, route, body, currentDoc);
+  if (grant) return { ok: false, status: 403, error: grant };
   const own = await ownLinesError(deps, route, hit.params, body);
   if (own) return { ok: false, status: 403, error: own };
   if (hasLines) {
@@ -752,7 +798,9 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     requests: [req],
     docs: [doc],
     title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${req.path}${route.tier === "high" ? ` (${route.reason})` : t.why.length ? ` (high risk: ${t.why.slice(0, 4).join(", ")})` : ""}.`,
-    ...(added.length ? { notes: [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] } : {}),
+    ...(added.length || userAdminNotes(route, body, currentDoc).length
+      ? { notes: [...(added.length ? [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] : []), ...userAdminNotes(route, body, currentDoc)] }
+      : {}),
   };
   return { ok: true, payload, warnings };
 }
@@ -784,6 +832,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
   const off = await moduleAllowed(deps.db, payload.module, payload.tier);
   if (off) return { ok: false, status: 403, text: off };
 
+  const revocable = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.revokes?.keys ?? []));
   for (const d of payload.docs) {
     if (d.createdBy || !d.readPath || !d.id) continue;
     const r = await readFields(deps, d);
@@ -796,6 +845,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     for (let i = 0; i < d.fields.length; i++) {
       const f = d.fields[i];
       if (!f.get || f.watch || !hasArray(f.intended) || f.get.includes(".") || f.get.includes("[") || f.get === "@data") continue;
+      if (revocable.has(f.get)) continue; // an access list (permissions): taking one away is listed, not a deleted record
       const dropped = childDropError({ [f.get]: r.values[i] }, { [f.get]: f.intended });
       if (dropped) return { ok: false, status: 403, text: `Not done — ${dropped}` };
     }
@@ -808,6 +858,15 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (!fence.ok) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — blocked by the AI connector's write fence: ${fence.error}` });
     const lacks = await missingRoutePermission(deps, fence.route);
     if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${req.path}.` });
+    // Never more access than the person approving holds — checked again against the record now.
+    if (fence.route.revokes || roleGranted(fence.route, req.body)) {
+      const hitNow = matchRoute(req.method, req.path);
+      const rp = fence.route.beforePath && hitNow ? fillPath(fence.route.beforePath, hitNow.params) : "";
+      const now = rp ? await deps.read(rp) : null;
+      if (fence.route.revokes && (!now || now.status !== 200)) return finish(deps, cid, payload, done, { ok: false, status: now?.status ?? 409, text: `Not done — ${fence.route.label ?? req.path} could not be read now.` });
+      const grant = await accessGrantError(deps, fence.route, req.body, now && now.status === 200 ? docOf(now.body) : null);
+      if (grant) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${grant}` });
+    }
     // An "own lines" route: every line there NOW must still be sent (checked again, just before the write).
     const own = await ownLinesError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {}, req.body);
     if (own) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${own}` });

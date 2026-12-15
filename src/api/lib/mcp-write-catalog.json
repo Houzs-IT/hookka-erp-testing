@@ -3,10 +3,10 @@
  "totals": {
   "routes": 781,
   "normal": 236,
-  "high": 250,
-  "never": 295,
+  "high": 253,
+  "never": 292,
   "neverDelete": 126,
-  "neverDeletesRows": 10,
+  "neverDeletesRows": 9,
   "noOwnAudit": 472,
   "afterOnlyAudit": 149,
   "noBeforeReader": 81
@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1259",
+   "file": "src/api/routes/auth.ts:1265",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -2859,7 +2859,7 @@
    "method": "POST",
    "path": "/api/auth/change-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:691",
+   "file": "src/api/routes/auth.ts:692",
    "permissions": [],
    "bodyKeys": [
     "newPassword",
@@ -2888,7 +2888,7 @@
    "method": "POST",
    "path": "/api/auth/forgot-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:823",
+   "file": "src/api/routes/auth.ts:824",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -2902,7 +2902,7 @@
    "method": "POST",
    "path": "/api/auth/login",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:153",
+   "file": "src/api/routes/auth.ts:154",
    "permissions": [],
    "bodyKeys": [
     "email",
@@ -2920,7 +2920,7 @@
    "method": "POST",
    "path": "/api/auth/logout",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:466",
+   "file": "src/api/routes/auth.ts:467",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -2946,7 +2946,7 @@
    "method": "POST",
    "path": "/api/auth/reset-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:979",
+   "file": "src/api/routes/auth.ts:981",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -5245,8 +5245,27 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -5284,8 +5303,27 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5558,8 +5596,27 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -5597,8 +5654,27 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -7643,6 +7719,20 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -15033,44 +15123,54 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "permissions"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/user-permissions/:userId",
    "audit": "route (before+after)",
-   "tier": "never",
-   "reason": "who may do what (users, permissions): the AI connector never changes access"
+   "tier": "high",
+   "reason": "one account's own permissions (Super Admin only): every permission added and removed is listed, and none beyond the approving person's own access",
+   "label": "a user's permissions",
+   "revokes": {
+    "keys": [
+     "permissions"
+    ],
+    "why": "taking a permission away from an account is an access change, not a deleted record; the summary lists it"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
    "path": "/api/users",
    "module": "users",
-   "file": "src/api/routes/users.ts:250",
+   "file": "src/api/routes/users.ts:251",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
    ],
    "bodyKeys": [
-    "department",
-    "displayName",
     "email",
-    "mustChangePassword",
-    "password",
-    "position",
-    "role"
+    "displayName",
+    "role",
+    "department",
+    "position"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "never",
-   "reason": "who may do what (users, permissions): the AI connector never changes access"
+   "tier": "high",
+   "reason": "create a user account (no password: the person is emailed a set-password link; Super Admin only)",
+   "label": "create a user",
+   "reviewed": true
   },
   {
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:593",
+   "file": "src/api/routes/users.ts:612",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15087,7 +15187,7 @@
    "method": "PUT",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:366",
+   "file": "src/api/routes/users.ts:380",
    "permissions": [
     "users:update",
     "users:role-change",
@@ -15096,7 +15196,6 @@
    "bodyKeys": [
     "department",
     "displayName",
-    "email",
     "isActive",
     "position",
     "reportsTo",
@@ -15106,14 +15205,36 @@
    "bodyPassedOn": false,
    "beforePath": "/api/users/:id",
    "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "email_address_access",
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [
+     "email_address_access",
+     "user_sessions"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "high",
-   "reason": "users / roles / access / settings"
+   "reason": "edit a user account (role, active, profile; Super Admin only). The sign-in email is never changed through the AI connector (account takeover)",
+   "allowDelete": {
+    "tables": [
+     "user_sessions",
+     "email_address_access"
+    ],
+    "why": "internal recompute: a role change or disable signs the account out (user_sessions); a disable through the connector archives the account's mailbox grants first (email_address_access_archive) and a connector re-enable puts them back"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:670",
+   "file": "src/api/routes/users.ts:689",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15125,6 +15246,18 @@
    "bodyPassedOn": false,
    "beforePath": "/api/users/:id",
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "user_sessions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "sign-in, passwords and sessions"
   },
@@ -15132,7 +15265,7 @@
    "method": "POST",
    "path": "/api/users/backfill-org-from-aliases",
    "module": "users",
-   "file": "src/api/routes/users.ts:162",
+   "file": "src/api/routes/users.ts:163",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -15148,15 +15281,15 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:815",
+   "file": "src/api/routes/users.ts:897",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
    ],
    "bodyKeys": [
-    "displayName",
     "email",
-    "role"
+    "role",
+    "displayName"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -15167,21 +15300,29 @@
      "user_invites"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "user_invites"
     ],
+    "unallowed": [],
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+   "tier": "high",
+   "reason": "invite a new user (sends the invite email to that address; Super Admin only)",
+   "label": "invite a user",
+   "allowDelete": {
+    "tables": [
+     "user_invites"
+    ],
+    "why": "upsert: replaces the same email's expired or already-used invite row (UNIQUE email); a pending invite for the email is refused with 409, never replaced"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1050",
+   "file": "src/api/routes/users.ts:1134",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15198,7 +15339,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:995",
+   "file": "src/api/routes/users.ts:1079",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -16178,8 +16319,26 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "soft": false,
+    "allowed": [
+     "(dynamic)"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "normal",
    "reason": "time adjustment approval (approvedHours may be less than requested)",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
    "reviewed": true
   },
   {
@@ -16216,6 +16375,7 @@
    "audit": "none",
    "deletesRows": {
     "tables": [
+     "(dynamic)",
      "working_hour_entries"
     ],
     "soft": false,

@@ -196,7 +196,9 @@ function tierFor(entry, auth) {
   if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
   if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path) || /(^|\/|-)pin(\/|-|$)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
   if (/^\/api\/import(\/|$)/.test(entry.path)) return { tier: "never", reason: "data import / repair script (bulk rewrites and deletes rows): run it in the ERP" };
-  if (/^\/api\/(user-permissions|role-permissions)(\/|$)/.test(entry.path) || (entry.method === "POST" && entry.path === "/api/users")) return { tier: "never", reason: "who may do what (users, permissions): the AI connector never changes access" };
+  // User management is high (owner 2026-12-15: invite, create, edit, per-account permissions — the in-app Approve,
+  // and never more access than the approving person holds: mcp-user-admin.ts). Role-level permissions stay never.
+  if (/^\/api\/role-permissions(\/|$)/.test(entry.path)) return { tier: "never", reason: "who may do what (users, permissions): the AI connector never changes access" };
   if (auth !== "gated" || /^\/api\/(public|push|webhooks?)(\/|$)/.test(entry.path)) return { tier: "never", reason: "no-login / device / webhook route, not an employee action" };
   if (/(upload|photos?|attachments?|files?|images?|avatar|logo|signature)([-/]|$)/i.test(entry.path) && entry.method !== "DELETE") return { tier: "never", reason: "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP" };
   if (!entry.permissions.length) return { tier: "high", reason: "no permission check found in the route (any signed-in user can call it in the ERP)" };
@@ -279,6 +281,25 @@ function functionsOf(file) {
       const [orig, alias] = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/);
       if (orig) out.imports.set((alias ?? orig).trim(), { file: target, name: orig.trim() });
     }
+  }
+  // Dynamic imports (#1764 review: users.ts reached closePersonalMailOnDisable through
+  // `const { … } = await import("../lib/mail-provision")`, which the scan missed):
+  // `const { a, b: c } = await import("./x")` and `(await import("./x")).a(`.
+  const resolve = (spec) => {
+    const base = join(dirname(file), spec.replace(/\.(ts|js)$/, ""));
+    return [`${base}.ts`, join(base, "index.ts")].find((x) => existsSync(x));
+  };
+  for (const m of src.matchAll(/\{([^{}]*)\}\s*=\s*await\s+import\(\s*["'`](\.{1,2}\/[^"'`]+)["'`]\s*\)/g)) {
+    const target = resolve(m[2]);
+    if (!target) continue;
+    for (const part of m[1].split(",")) {
+      const [orig, alias] = part.trim().split(/\s*:\s*/);
+      if (orig && /^\w+$/.test(orig) && !out.imports.has((alias ?? orig).trim())) out.imports.set((alias ?? orig).trim(), { file: target, name: orig.trim() });
+    }
+  }
+  for (const m of src.matchAll(/\(\s*await\s+import\(\s*["'`](\.{1,2}\/[^"'`]+)["'`]\s*\)\s*\)\.(\w+)/g)) {
+    const target = resolve(m[1]);
+    if (target && !out.imports.has(m[2])) out.imports.set(m[2], { file: target, name: m[2] });
   }
   return out;
 }
@@ -374,6 +395,7 @@ for (const e of entries) {
     if (o.beforePath !== undefined) e.beforePath = o.beforePath;
     if (o.label) e.label = o.label;
     if (o.allowDelete) e.allowDelete = o.allowDelete;
+    if (o.revokes) e.revokes = o.revokes;
     if (Array.isArray(o.noClear)) e.noClear = o.noClear;
     e.reviewed = true;
   }

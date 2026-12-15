@@ -122,7 +122,13 @@
    "bodyKeys": [
     "approvedHours"
    ],
-   "reason": "time adjustment approval (approvedHours may be less than requested)"
+   "reason": "time adjustment approval (approvedHours may be less than requested)",
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
   },
   "POST /api/working-hour-entries/nonprod-requests/:id/reject": {
    "bodyKeys": [
@@ -640,6 +646,99 @@
      "(dynamic)"
     ],
     "why": "internal recompute: writeOwnerSeed (lib/pay-rules-store.ts) wipes worker_payslips_snapshot and worker_history_snapshot by a table name from a literal list"
+   }
+  },
+  "POST /api/users/invite": {
+   "tier": "high",
+   "reason": "invite a new user (sends the invite email to that address; Super Admin only)",
+   "label": "invite a user",
+   "bodyKeys": [
+    "email",
+    "role",
+    "displayName"
+   ],
+   "allowDelete": {
+    "tables": [
+     "user_invites"
+    ],
+    "why": "upsert: replaces the same email's expired or already-used invite row (UNIQUE email); a pending invite for the email is refused with 409, never replaced"
+   }
+  },
+  "POST /api/users": {
+   "tier": "high",
+   "reason": "create a user account (no password: the person is emailed a set-password link; Super Admin only)",
+   "label": "create a user",
+   "bodyKeys": [
+    "email",
+    "displayName",
+    "role",
+    "department",
+    "position"
+   ]
+  },
+  "PUT /api/user-permissions/:userId": {
+   "tier": "high",
+   "reason": "one account's own permissions (Super Admin only): every permission added and removed is listed, and none beyond the approving person's own access",
+   "label": "a user's permissions",
+   "bodyKeys": [
+    "permissions"
+   ],
+   "revokes": {
+    "keys": [
+     "permissions"
+    ],
+    "why": "taking a permission away from an account is an access change, not a deleted record; the summary lists it"
+   }
+  },
+  "PUT /api/users/:id": {
+   "tier": "high",
+   "reason": "edit a user account (role, active, profile; Super Admin only). The sign-in email is never changed through the AI connector (account takeover)",
+   "bodyKeys": [
+    "department",
+    "displayName",
+    "isActive",
+    "position",
+    "reportsTo",
+    "role"
+   ],
+   "allowDelete": {
+    "tables": [
+     "user_sessions",
+     "email_address_access"
+    ],
+    "why": "internal recompute: a role change or disable signs the account out (user_sessions); a disable through the connector archives the account's mailbox grants first (email_address_access_archive) and a connector re-enable puts them back"
+   }
+  },
+  "POST /api/departments": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
+  },
+  "PUT /api/departments/:id": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
+  },
+  "POST /api/fabric-tracking": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   }
+  },
+  "PUT /api/fabric-tracking/:id": {
+   "allowDelete": {
+    "tables": [
+     "(dynamic)"
+    ],
+    "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
    }
   }
  },

@@ -33,6 +33,7 @@ import {
   clientIp,
 } from "../lib/rate-limit";
 import { emitAudit } from "../lib/audit";
+import { hashResetToken, resetTokenCandidates } from "../lib/reset-token";
 import { stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
@@ -896,7 +897,8 @@ app.post("/forgot-password", async (c) => {
     `INSERT INTO password_reset_tokens (token, email, expiresAt)
      VALUES (?, ?, ?)`,
   )
-    .bind(token, email, expiresAt)
+    // The table keeps the token's SHA-256 only (lib/reset-token.ts); the link carries the token.
+    .bind(await hashResetToken(token), email, expiresAt)
     .run();
 
   // Send email. Best-effort — if Resend is down or unconfigured, we
@@ -1002,12 +1004,16 @@ app.post("/reset-password", async (c) => {
     );
   }
 
-  const row = await c.var.DB.prepare(
+  // Hashed rows first; a legacy raw row (written before hashing) still works until it expires.
+  const candidates = await resetTokenCandidates(token);
+  const row = candidates.length === 0 ? null : await c.var.DB.prepare(
     `SELECT token, email, expiresAt, usedAt
        FROM password_reset_tokens
-      WHERE token = ?`,
+      WHERE token = ? OR token = ?
+      ORDER BY CASE WHEN token = ? THEN 0 ELSE 1 END
+      LIMIT 1`,
   )
-    .bind(token)
+    .bind(candidates[0], candidates[1], candidates[0])
     .first<{
       token: string;
       email: string;
@@ -1075,7 +1081,7 @@ app.post("/reset-password", async (c) => {
   await c.var.DB.prepare(
     "UPDATE password_reset_tokens SET usedAt = ? WHERE token = ?",
   )
-    .bind(new Date().toISOString(), token)
+    .bind(new Date().toISOString(), row.token)
     .run();
 
   // Security hardening — kill EVERY active session for this user. The
