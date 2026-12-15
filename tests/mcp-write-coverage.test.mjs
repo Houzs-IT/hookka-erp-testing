@@ -831,10 +831,32 @@ test("round 4: the line check reads keys and amounts the way the route does — 
   const wRead = { read: async () => ({ status: 200, body: { success: true, data: [{ departmentCode: "SEW", category: "SOFA", hours: 2 }] } }) };
   assert.equal(await ch.ownLinesError(wRead, W.route, W.params, { workerId: "w1", date: "2026-12-10", entries: [{ departmentCode: "SEW", category: "sofa", hours: 3 }] }), null);
   assert.match(await ch.ownLinesError(wRead, W.route, W.params, { workerId: "w1", date: "2026-12-10", entries: [{ departmentCode: "SEW ", category: "SOFA", hours: 3 }] }), /spaces around it/);
-  // keep-lines: values match exactly — no trimming, and 7 never stands in for "7".
-  assert.match(keep.linesDropError([{ id: "A" }], [{ id: " A" }], "items"), /drop A/);
-  assert.match(keep.linesDropError([{ id: "7" }], [{ id: 7 }], "items"), /drop 7/);
-  assert.match(keep.linesDropError([{ code: "X" }], [{ code: "X " }], "items"), /code X/);
-  assert.match(keep.linesDropError(["m1"], [" m1"], "materials"), /drop m1/);
+  // keep-lines: never trimmed — a key with spaces around it is refused.
+  assert.match(keep.linesDropError([{ id: "A" }], [{ id: " A" }], "items"), /spaces around it/);
+  assert.match(keep.linesDropError([{ code: "X" }], [{ code: "X " }], "items"), /spaces around it/);
+  assert.match(keep.linesDropError(["m1"], [" m1"], "materials"), /spaces around it/);
   assert.equal(keep.linesDropError([{ id: 7 }, { id: "B" }], [{ id: 7 }, { id: "B" }], "items"), null);
+});
+
+test("keep-lines id normalise: ids and codes compare with String() on both sides, like the handlers; spaces and rounding still refused", async () => {
+  // A numeric id on file sent back as text (and the other way round) is the same line: grn.ts String(ex.id) === String(r.id).
+  assert.equal(keep.linesDropError([{ id: 7 }, { id: 8 }], [{ id: "7" }, { id: "8" }], "items"), null);
+  assert.equal(keep.linesDropError([{ id: "7" }], [{ id: 7, qty: 2 }], "items"), null);
+  assert.equal(keep.linesDropError([{ code: 100 }, { code: 100 }], [{ code: "100" }, { code: 100 }], "items"), null);
+  assert.equal(keep.linesDropError([1, 2], ["1", "2"], "ids"), null);
+  assert.equal(ch.childDropError({ items: [{ id: 7, sub: [{ id: 1 }] }] }, { items: [{ id: "7", sub: [{ id: "1" }] }] }), null);
+  // Still a drop when a line is left out.
+  assert.match(keep.linesDropError([{ id: 7 }, { id: 8 }], [{ id: "7" }], "items"), /drop 8/);
+  // Spaces around a key are still refused, at any level.
+  assert.match(keep.linesDropError([{ id: 7 }], [{ id: " 7" }], "items"), /spaces around it/);
+  assert.match(keep.linesDropError([{ id: "A", sub: [{ id: "x" }] }], [{ id: "A", sub: [{ id: "x\t" }] }], "items"), /spaces around it/);
+  // A name with a trailing space is fine where name is not the key the rows are matched on.
+  assert.equal(keep.linesDropError([{ id: "A", name: "Sofa" }], [{ id: "A", name: "Sofa " }], "items"), null);
+  // ownLines (OPP restate): " B1 " and 0.4 are still refused; a numeric bill id sent as text passes.
+  const O = ch.matchRoute("POST", "/api/accounting/other-party-payments/OP1/restate");
+  const read = { read: async () => ({ status: 200, body: { success: true, data: [{ paymentNo: "OP1", lines: [{ billId: 41, amountSen: 10 }, { billId: "B1", amountSen: 20 }] }] } }) };
+  const opp = (allocations) => ch.ownLinesError(read, O.route, O.params, { allocations });
+  assert.equal(await opp([{ billId: "41", amountSen: 10 }, { billId: "B1", amountSen: 20 }]), null);
+  assert.match(await opp([{ billId: "41", amountSen: 10 }, { billId: " B1 ", amountSen: 20 }]), /spaces around it/);
+  assert.match(await opp([{ billId: "41", amountSen: 10 }, { billId: "B1", amountSen: 0.4 }]), /would drop B1/);
 });
