@@ -487,7 +487,7 @@ app.post("/backfill-invoice-prices-from-so", async (c) => {
 
   const invRes = await db
     .prepare(
-      `SELECT id, invoiceNo, status, invoiceDate, created_at, deliveryOrderId,
+      `SELECT id, invoiceNo, status, invoiceDate, created_at AS createdAt, deliveryOrderId,
               customerId, customerName, totalSen
          FROM invoices
         WHERE (orgId = ? OR orgId IS NULL)
@@ -500,7 +500,7 @@ app.post("/backfill-invoice-prices-from-so", async (c) => {
       invoiceNo: string;
       status: string;
       invoiceDate: string | null;
-      created_at: string | null;
+      createdAt: string | null;
       deliveryOrderId: string;
       customerId: string | null;
       customerName: string | null;
@@ -705,7 +705,7 @@ app.post("/backfill-invoice-prices-from-so", async (c) => {
     const liItems = liByInvoice.get(inv.id) ?? [];
 
     // No creation time means it cannot be shown the edit came first: skip.
-    const issuedAt = String(inv.created_at || inv.invoiceDate || "");
+    const issuedAt = String(inv.createdAt || inv.invoiceDate || "");
     if (doItems.some((d) => (lastSoEditAt.get(soOf(d)) ?? "") > issuedAt)) {
       for (const li of liItems) {
         unresolved.push({
