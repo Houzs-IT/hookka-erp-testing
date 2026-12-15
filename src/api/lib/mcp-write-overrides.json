@@ -50,6 +50,22 @@
    "tier": "high",
    "reason": "mints the rack QR links that let anyone with the link write rack numbers"
   },
+  "POST /api/mail-center/access": {
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up)"
+  },
+  "PUT /api/mail-center/scope-level": {
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a wider level opens every mailbox of the department or the company"
+  },
+  "POST /api/mail-center/addresses": {
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a new mailbox is opened to the person or department it is assigned to"
+  },
+  "PATCH /api/mail-center/addresses/:id": {
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); reassigning or reopening a mailbox opens it to another person or department"
+  },
   "POST /api/mail-center/inbound": {
    "tier": "never",
    "reason": "machine-to-machine hook (inbound mail / job trigger / hub event), not an employee action"

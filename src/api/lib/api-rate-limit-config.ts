@@ -45,6 +45,11 @@ const OVERRIDES: Array<{ prefix: string; limits: RateLimitConfig; reason: string
   // wrapper ceiling so a single user clicking "Resend" repeatedly while also
   // browsing the app doesn't trip the API-wide limit on unrelated requests.
   { prefix: "/api/auth/forgot-password", limits: { perMinute: 5, perHour: 50 }, reason: "password reset cap" },
+  // Completing a reset / set-password (the admin set-password link uses the
+  // same route) or accepting an invite: each is one form submit per person.
+  // A tight cap stops token guessing and PBKDF2 CPU burn (#1765 review).
+  { prefix: "/api/auth/reset-password", limits: { perMinute: 5, perHour: 50 }, reason: "reset / set-password completion cap" },
+  { prefix: "/api/auth/accept-invite", limits: { perMinute: 5, perHour: 50 }, reason: "invite acceptance cap" },
 
   // Front-end RUM batches errors + Core Web Vitals. A noisy page (lots of
   // navigation, lots of vitals) can legitimately fire several batches per

@@ -45,7 +45,7 @@ import {
   claimApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeSummary, moduleAllowed, readBefore, runChange, type AuditEntry, type ChangePayload } from "./mcp-change";
+import { buildGenericChange, changeSummary, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
@@ -486,7 +486,7 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   if (!act) return fail("That confirmation is unknown, already used, cancelled, expired (10 minutes) or not yours. Propose it again.", 404);
   if (act.kind === "change") {
     const cp = obj(act.payload) as unknown as ChangePayload;
-    target = `change:${s(cp.name)} ${(cp.requests ?? []).map((r) => `${r.method} ${r.path}`).join(", ").slice(0, 160)}`;
+    target = `change:${s(cp.name)} ${(cp.requests ?? []).map((r) => `${r.method} ${shownPath(r.path)}`).join(", ").slice(0, 160)}`;
     const o = await runChange(
       { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) },
       cid,
@@ -574,7 +574,7 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   // A named tool's body is built by the server from checked arguments, so its keys pass the fence;
   // a body that came from the AI (approve / reject by path) never widens it (review 2026-12-15).
   if (tool !== "propose_change" && !p.aiBody) for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(obj(r.body))])];
-  target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${r.path}`).join(", ").slice(0, 160)}`;
+  target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${shownPath(r.path)}`).join(", ").slice(0, 160)}`;
   // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
   const { matchRoute, missingRoutePermission, callTier, changeRequestAllowed } = await import("./mcp-change");
   for (const r of p.requests) {

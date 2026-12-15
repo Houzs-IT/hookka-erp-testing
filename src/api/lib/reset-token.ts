@@ -2,7 +2,14 @@
 // reset-token.ts — password_reset_tokens keeps a SHA-256 of the token, never
 // the token itself (#1764 security review). The emailed link carries the raw
 // token; the table holds "sha256:<hex>", so a read of the table (a backup, a
-// log, the outbox) cannot be turned into a working reset link.
+// log) cannot be turned into a working reset link.
+//
+// The outbox is a different matter: when the direct send fails, forgot-
+// password queues the email WITH its link (the drain has to deliver it), so
+// email_outbox can hold a live link for up to an hour. The outbox log shows it
+// masked to everyone but a Mail Center admin (mail-outbox-mask.ts), and the AI
+// connector never reads the outbox. The admin set-password email (users.ts)
+// queues a no-link fallback instead.
 //
 // Transition: rows written before this change hold the raw token (forgot-
 // password, 1 hour). The reset lookup tries the hash first, then the raw value

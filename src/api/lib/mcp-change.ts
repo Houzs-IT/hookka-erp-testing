@@ -589,7 +589,7 @@ export function loginIdentifierError(r: { method: string; path: string; module: 
 /** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
   const hit = matchRoute(req.method, req.path);
-  if (!hit) return { ok: false, error: `${req.method} ${req.path} is not a write route of this ERP.` };
+  if (!hit) return { ok: false, error: `${req.method} ${shownPath(req.path)} is not a write route of this ERP.` };
   const r = hit.route;
   if (isDeleteRoute(req.method, r.path) || isDeleteRoute(req.method, req.path)) return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${NO_DELETE_REASON}.` };
   if (r.tier === "never") return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${r.reason}.` };
@@ -641,9 +641,31 @@ export function changeLines(p: ChangePayload, full = false): string[] {
   return out;
 }
 
+/**
+ * A path as it may be shown or logged: an invite token in the path (POST
+ * /api/users/invites/:token/resend) is a live sign-in secret, so titles, the
+ * summary, the "Done" text and audit entries show "[invite token]" instead
+ * (#1764 follow-up). The stored proposal keeps the real path to run it.
+ */
+export function shownPath(path: string): string {
+  return String(path).replace(/^(\/api\/users\/invites\/)[^/]+/i, "$1[invite token]");
+}
+
+/** A list for a summary, never cut silently: "a, b, c +4 more". */
+export function listWithMore(items: string[], max = 15): string {
+  return items.length <= max ? items.join(", ") : `${items.slice(0, max).join(", ")} +${items.length - max} more`;
+}
+
+/** A re-enable of a disabled account: PUT /api/users/:id with isActive on, the account off now. */
+function reenablesUser(route: CatalogRoute, body: unknown, current: Obj | null): boolean {
+  if (route.method !== "PUT" || route.path !== "/api/users/:id" || !isPlain(body)) return false;
+  const on = (v: unknown) => v === true || v === 1 || v === "1" || v === "true";
+  return on((body as Obj).isActive) && (current === null || !on(current.isActive));
+}
+
 export function changeSummary(p: ChangePayload, warnings: string[] = []): string {
   const risk = p.tier === "high" ? "HIGH-RISK change — after your yes here it waits for your own Approve in Hookka (Settings → AI Connector).\n" : "";
-  const calls = p.requests.map((r) => `${r.method} ${r.path}`).join(", ");
+  const calls = p.requests.map((r) => `${r.method} ${shownPath(r.path)}`).join(", ");
   return (
     `${risk}${escCtl(p.title)}\n` +
     changeLines(p).map((l) => `- ${l}`).join("\n") +
@@ -743,7 +765,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (!shaped && (typeof body !== "object" || Array.isArray(body))) return { ok: false, status: 400, error: "body must be a JSON object." };
   const req: ChangeRequest = { method, path: path.split("?")[0], body };
   const kvKey = route.via ? req.path.slice("/api/kv-config/".length) : "";
-  const id = kvKey || (Object.values(hit.params)[0] ?? "");
+  // An invite token is never shown or logged as the record's id.
+  const id = route.path.includes(":token") ? "[invite token]" : kvKey || (Object.values(hit.params)[0] ?? "");
   const readPath = route.beforePath ? fillPath(route.beforePath, hit.params) : "";
   const warnings: string[] = [];
   let current: unknown = undefined;
@@ -754,7 +777,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(body) && Object.values(body).some((v) => hasObjArray(v));
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   // User management: the record before the change is what the access check and the summary compare against.
-  const userAdmin = !!route.revokes || !!roleGranted(route, body);
+  const userAdmin = !!route.revokes || !!roleGranted(route, body) || reenablesUser(route, body, null);
   if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin)) {
     const cur = await deps.read(readPath);
     if (cur.status === 200) {
@@ -762,7 +785,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       currentDoc = docOf(cur.body);
       // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
       if (!shaped && keysUnknown) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
-    } else if (shaped || kvKey || hasLines || route.revokes) return { ok: false, status: cur.status, error: `${route.label ?? req.path} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
+    } else if (shaped || kvKey || hasLines || route.revokes) return { ok: false, status: cur.status, error: `${route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
   }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
@@ -777,6 +800,25 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     if (dropped) return { ok: false, status: 403, error: dropped };
   }
   if (kvKey && !shaped && current !== null && current !== undefined && !isPlain(current)) return { ok: false, status: 409, error: `${route.label ?? kvKey} is not a settings object now — change it in the ERP.` };
+  // A connector re-enable hands back the mailbox access its disable archived: list it (#1764 follow-up).
+  const mailNotes: string[] = [];
+  if (reenablesUser(route, body, currentDoc) && hit.params.id) {
+    try {
+      const { archivedGrantsPreview } = await import("./mail-provision");
+      const list = await archivedGrantsPreview(deps.db, hit.params.id);
+      const back = [...new Set(list.filter((g) => g.restore).map((g) => g.address))];
+      const kept = list.filter((g) => !g.restore).map((g) => `${g.address} (${g.why})`);
+      mailNotes.push(
+        back.length
+          ? `Re-enabling gives back access to these mailboxes: ${listWithMore(back)}.`
+          : "Re-enabling gives back no shared mailbox access (none was kept when it was disabled through the AI connector).",
+      );
+      if (kept.length) mailNotes.push(`Not given back: ${listWithMore([...new Set(kept)])}.`);
+    } catch {
+      return { ok: false, status: 503, error: "The mailbox access this re-enable would give back could not be read now, so it cannot be shown — try again, or re-enable the account in the ERP." };
+    }
+  }
+  const notes = [...userAdminNotes(route, body, currentDoc), ...mailNotes];
   const t = callTier(route, body);
   const doc: DocWatch = {
     resource: route.module,
@@ -797,9 +839,9 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     tier: t.tier,
     requests: [req],
     docs: [doc],
-    title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${req.path}${route.tier === "high" ? ` (${route.reason})` : t.why.length ? ` (high risk: ${t.why.slice(0, 4).join(", ")})` : ""}.`,
-    ...(added.length || userAdminNotes(route, body, currentDoc).length
-      ? { notes: [...(added.length ? [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] : []), ...userAdminNotes(route, body, currentDoc)] }
+    title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${shownPath(req.path)}${route.tier === "high" ? ` (${route.reason})` : t.why.length ? ` (high risk: ${t.why.slice(0, 4).join(", ")})` : ""}.`,
+    ...(added.length || notes.length
+      ? { notes: [...(added.length ? [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] : []), ...notes] }
       : {}),
   };
   return { ok: true, payload, warnings };
@@ -857,13 +899,13 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     const fence = changeRequestAllowed(req);
     if (!fence.ok) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — blocked by the AI connector's write fence: ${fence.error}` });
     const lacks = await missingRoutePermission(deps, fence.route);
-    if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${req.path}.` });
+    if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${shownPath(req.path)}.` });
     // Never more access than the person approving holds — checked again against the record now.
     if (fence.route.revokes || roleGranted(fence.route, req.body)) {
       const hitNow = matchRoute(req.method, req.path);
       const rp = fence.route.beforePath && hitNow ? fillPath(fence.route.beforePath, hitNow.params) : "";
       const now = rp ? await deps.read(rp) : null;
-      if (fence.route.revokes && (!now || now.status !== 200)) return finish(deps, cid, payload, done, { ok: false, status: now?.status ?? 409, text: `Not done — ${fence.route.label ?? req.path} could not be read now.` });
+      if (fence.route.revokes && (!now || now.status !== 200)) return finish(deps, cid, payload, done, { ok: false, status: now?.status ?? 409, text: `Not done — ${fence.route.label ?? shownPath(req.path)} could not be read now.` });
       const grant = await accessGrantError(deps, fence.route, req.body, now && now.status === 200 ? docOf(now.body) : null);
       if (grant) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${grant}` });
     }
@@ -873,7 +915,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (fence.route.value?.type === "list" && fence.route.beforePath) {
       // A list setting can only grow — checked again against what it holds NOW.
       const cur = await deps.read(req.path);
-      if (cur.status !== 200) return finish(deps, cid, payload, done, { ok: false, status: cur.status, text: `Not done — ${fence.route.label ?? req.path} could not be read now (HTTP ${cur.status}).` });
+      if (cur.status !== 200) return finish(deps, cid, payload, done, { ok: false, status: cur.status, text: `Not done — ${fence.route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}).` });
       const removal = listRemovalError(fence.route.value, obj(cur.body).data, req.body);
       if (removal) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${removal}` });
     }
@@ -920,11 +962,11 @@ async function finish(deps: ChangeDeps, cid: string, p: ChangePayload, done: { r
         resourceId: d.id || d.number || "(unknown)",
         action: d.createdBy ? "create" : "update",
         before,
-        after: { ...now, via: "ai-connector", confirmationId: cid, tool: p.name, calls: done.map((x) => `${x.req.method} ${x.req.path}`) },
+        after: { ...now, via: "ai-connector", confirmationId: cid, tool: p.name, calls: done.map((x) => `${x.req.method} ${shownPath(x.req.path)}`) },
       })
       .catch(() => undefined);
   }
-  if (!o.ok) return { ...o, text: `${o.text} Done before it stopped: ${done.map((x) => `${x.req.method} ${x.req.path}`).join(", ")}.` };
+  if (!o.ok) return { ...o, text: `${o.text} Done before it stopped: ${done.map((x) => `${x.req.method} ${shownPath(x.req.path)}`).join(", ")}.` };
   const made = p.docs.filter((d) => d.createdBy && d.id).map((d) => `${d.number || d.id}`);
   const text =
     `Done: ${p.title.replace(/\.$/, "")}.` +

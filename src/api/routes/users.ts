@@ -18,6 +18,7 @@ import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-input";
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
@@ -268,9 +269,12 @@ app.post("/", async (c) => {
         position?: string;
         mustChangePassword?: boolean;
       };
-    if (!email || typeof email !== "string" || !email.includes("@")) {
-      return c.json({ success: false, error: "a valid email is required" }, 400);
-    }
+    // Lower-case plain-ASCII email, a known role (lib/user-input.ts).
+    const em = normaliseEmail(email);
+    if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+    const ro = await normaliseRole(c.var.DB, role);
+    if (!ro.ok) return c.json({ success: false, error: ro.error }, 400);
+    const newEmail = em.value;
     // No password (owner 2026-12-15, AI connector user management): nobody
     // chooses the person's password for them — the account gets a random
     // password no one knows and the person is emailed a set-password link
@@ -287,7 +291,7 @@ app.post("/", async (c) => {
     const existing = await c.var.DB.prepare(
       "SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
     )
-      .bind(email.trim())
+      .bind(newEmail)
       .first<{ id: string }>();
     if (existing) {
       return c.json(
@@ -306,16 +310,16 @@ app.post("/", async (c) => {
     // person lands on the org chart the moment they exist instead of sitting in
     // Unassigned until someone remembers.
     await ensureUserOrgColumns(c.var.DB);
-    await c.var.DB.prepare(
+    const inserted = await c.var.DB.prepare(
       `INSERT INTO users (id, email, passwordHash, role, isActive, createdAt, lastLoginAt,
                           displayName, department, position, must_change_password)
        VALUES (?, ?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)`,
     )
       .bind(
         id,
-        email.trim(),
+        newEmail,
         passwordHash,
-        role ?? "STAFF",
+        ro.value,
         createdAt,
         displayName ?? "",
         (department ?? "").trim() || null,
@@ -325,7 +329,14 @@ app.post("/", async (c) => {
         // set-password-link account).
         setPasswordLink || mustChangePassword !== false,
       )
-      .run();
+      .run()
+      .then(() => true, (e) => {
+        if (isUniqueViolation(e)) return false;
+        throw e;
+      });
+    if (!inserted) {
+      return c.json({ success: false, error: "Email already registered (an account for it was just created by someone else)" }, 409);
+    }
 
     const created = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
       .bind(id)
@@ -340,7 +351,7 @@ app.post("/", async (c) => {
       await provisionPersonalMailbox(c.var.DB, {
         orgId: tryGetOrgId(c) ?? "hookka",
         userId: id,
-        email: email.trim(),
+        email: newEmail,
         displayName: displayName ?? "",
         department,
         position,
@@ -401,6 +412,15 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "User not found" }, 404);
     }
     const body = await c.req.json();
+    // A role is written upper-case and only if the ERP knows it (lib/user-input.ts).
+    if (body && typeof body === "object" && body.role !== undefined) {
+      if (String(body.role ?? "").trim().toUpperCase() === String(existing.role ?? "").toUpperCase()) body.role = existing.role;
+      else {
+        const r = await normaliseRole(c.var.DB, body.role, existing.role);
+        if (!r.ok) return c.json({ success: false, error: r.error }, 400);
+        body.role = r.value;
+      }
+    }
 
     // Role changes require a separate, narrower permission. Without this
     // gate, anyone with `users:update` (which includes ops staff who set
@@ -483,6 +503,18 @@ app.put("/:id", async (c) => {
     // Save (which omits reportsTo) silently NULLed the user's reporting line.
     // Dual-read camelCase first, then the raw snake_case as a defensive fallback.
     const existingReportsTo = existing.reportsTo ?? existing.reports_to ?? null;
+    // An email edit in the ERP gets the same check as create / invite (lib/user-input.ts).
+    if (body.email !== undefined && body.email !== existing.email) {
+      const em = normaliseEmail(body.email);
+      if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+      if (em.value !== String(existing.email ?? "").toLowerCase()) {
+        const taken = await c.var.DB.prepare("SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 1")
+          .bind(em.value, id)
+          .first<{ id: string }>();
+        if (taken) return c.json({ success: false, error: "Email already registered" }, 409);
+      }
+      body.email = em.value === String(existing.email ?? "").toLowerCase() ? existing.email : em.value;
+    }
     const merged = {
       email: body.email ?? existing.email,
       role: body.role ?? existing.role,
@@ -507,20 +539,65 @@ app.put("/:id", async (c) => {
           : (body.reportsTo || null),
     };
 
-    await c.var.DB.prepare(
+    const userUpdate = c.var.DB.prepare(
       `UPDATE users SET email = ?, role = ?, displayName = ?, isActive = ?, department = ?, position = ?, reports_to = ? WHERE id = ?`,
-    )
-      .bind(
-        merged.email,
-        merged.role,
-        merged.displayName,
-        merged.isActive,
-        merged.department,
-        merged.position,
-        merged.reportsTo,
-        id,
-      )
-      .run();
+    ).bind(
+      merged.email,
+      merged.role,
+      merged.displayName,
+      merged.isActive,
+      merged.department,
+      merged.position,
+      merged.reportsTo,
+      id,
+    );
+    const justDisabled = merged.isActive === 0 && existing.isActive === 1;
+    const reenabled = merged.isActive === 1 && existing.isActive === 0;
+    // Mail Center (Houzs parity row 25): disabling closes their mailbox and
+    // removes their grants; re-enabling reopens their own mailbox only.
+    // Through the AI connector the grants are kept as data and come back on a
+    // connector re-enable (#1764 review: deactivate yes, delete never).
+    //
+    // A disable / re-enable writes the account row IN THE SAME BATCH as the
+    // mailbox change (#1764 follow-up): all of it or none of it. A mailbox
+    // failure leaves the account exactly as it was — no field saved, sessions
+    // untouched — and is audited and reported.
+    let mail: { restored: string[]; notRestored: { address: string; why: string }[] } | null = null;
+    if (justDisabled || reenabled) {
+      const r = await syncMailboxWithActive(id, justDisabled, reenabled, c.var.DB, viaConnector(c), [userUpdate]);
+      if (!r.ok && body.email !== undefined && r.error === "sqlstate:23505") {
+        return c.json({ success: false, error: "Email already registered (another account just took it). Nothing was changed." }, 409);
+      }
+      if (!r.ok) {
+        await emitAudit(c, {
+          resource: "users",
+          resourceId: id,
+          action: justDisabled ? "disable-failed" : "enable-failed",
+          before: publicUser(existing),
+          after: { attempted: publicUser({ ...existing, ...merged } as UserRow), errorCode: r.error, mailboxes: r.mailboxes },
+        }).catch(() => undefined);
+        return c.json(
+          {
+            success: false,
+            error: justDisabled
+              ? "Nothing was changed: the account's mailbox access could not be closed, so the account was not disabled and no other field was saved. Try again."
+              : `Nothing was changed: the account was not re-enabled because its mailbox access could not be given back${r.mailboxes.length ? ` (${r.mailboxes.join(", ")})` : ""}. Try again.`,
+          },
+          500,
+        );
+      }
+      mail = r.result;
+    } else {
+      const saved = await userUpdate.run().then(
+        () => true,
+        (e) => {
+          // Two edits to the same email at once: the other one won the UNIQUE email.
+          if (body.email !== undefined && isUniqueViolation(e)) return false;
+          throw e;
+        },
+      );
+      if (!saved) return c.json({ success: false, error: "Email already registered (another account just took it)" }, 409);
+    }
 
     // P3.8 — security-sensitive mutations require explicit KV cache
     // invalidation. The auth-middleware caches the joined user/session row
@@ -530,16 +607,10 @@ app.put("/:id", async (c) => {
     // performance win and invalidate on the few writes that change the
     // cached fields (role flip, deactivation, password reset, delete).
     const roleChanged = existing.role !== merged.role;
-    const justDisabled = merged.isActive === 0 && existing.isActive === 1;
     if (roleChanged || justDisabled) {
       const { purgeUserSessions } = await import("../lib/auth-middleware");
       await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
     }
-    // Mail Center (Houzs parity row 25): disabling closes their mailbox and
-    // removes their grants; re-enabling reopens their own mailbox only.
-    // Through the AI connector the grants are kept as data and come back on a
-    // connector re-enable (#1764 review: deactivate yes, delete never).
-    await syncMailboxWithActive(id, justDisabled, merged.isActive === 1 && existing.isActive === 0, c.var.DB, viaConnector(c));
 
     const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
       .bind(id)
@@ -576,35 +647,58 @@ app.put("/:id", async (c) => {
       });
     }
 
-    return c.json({ success: true, data: publicUser(updated) });
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
+    return c.json({
+      success: true,
+      data: publicUser(updated),
+      ...(mail && (mail.restored.length || mail.notRestored.length) ? { mailboxesRestored: mail.restored, mailboxesNotRestored: mail.notRestored } : {}),
+    });
+  } catch (e) {
+    if (e instanceof SyntaxError) return c.json({ success: false, error: "Invalid request body" }, 400);
+    console.error("[users] update failed:", e);
+    return c.json({ success: false, error: "The account could not be saved. Nothing was changed." }, 500);
   }
 });
 
-// Close (disable) or reopen (re-enable) the person's Mail Center mailbox.
-// Best effort: the account change has already been written, and a mailbox
-// hiccup must not turn it into an error. Failures are logged loudly.
+/**
+ * What kind of failure, for an audit row — never the raw DB message (it can
+ * carry SQL, values or internal names): the SQLSTATE code if the driver gave
+ * one (e.g. "23505"), else the error's class name.
+ */
+function errorClass(e: unknown): string {
+  const code = (e as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return `sqlstate:${code}`;
+  return e instanceof Error ? (e.name || "Error").slice(0, 40) : "unknown";
+}
+
+// Close (disable) or reopen (re-enable) the person's Mail Center mailbox, in
+// one batch with `withStmts` (the account's own UPDATE). On failure nothing in
+// the batch is written; `mailboxes` names what a re-enable was giving back.
 async function syncMailboxWithActive(
   userId: string,
   disabled: boolean,
   reenabled: boolean,
   db: D1Database,
   keepGrants = false,
-): Promise<void> {
-  if (!disabled && !reenabled) return;
+  withStmts: D1PreparedStatement[] = [],
+): Promise<
+  | { ok: true; result: { restored: string[]; notRestored: { address: string; why: string }[] } }
+  | { ok: false; error: string; mailboxes: string[] }
+> {
+  const none = { restored: [], notRestored: [] };
+  if (!disabled && !reenabled) return { ok: true, result: none };
+  let planned: string[] = [];
   try {
-    const { closePersonalMailOnDisable, reopenPersonalMailbox, restoreArchivedGrants, settleArchivedGrants } = await import("../lib/mail-provision");
+    const mp = await import("../lib/mail-provision");
     if (disabled) {
-      const r = await closePersonalMailOnDisable(db, userId, { keepGrants });
+      const r = await mp.closePersonalMailOnDisable(db, userId, { keepGrants, with: withStmts });
       console.log(`[users] ${userId} disabled: closed ${r.closed.length} mailbox(es), removed ${r.grantsRemoved} grant(s)`);
-    } else {
-      await reopenPersonalMailbox(db, userId);
-      if (keepGrants) await restoreArchivedGrants(db, userId);
-      else await settleArchivedGrants(db, userId);
+      return { ok: true, result: none };
     }
+    if (keepGrants) planned = (await mp.archivedGrantsPreview(db, userId).catch(() => [])).filter((g) => g.restore).map((g) => g.address);
+    return { ok: true, result: await mp.reenableMailbox(db, userId, { keepGrants, with: withStmts }) };
   } catch (e) {
     console.error(`[users] mailbox ${disabled ? "close" : "reopen"} failed for ${userId}:`, e);
+    return { ok: false, error: errorClass(e), mailboxes: [...new Set(planned)] };
   }
 }
 
@@ -909,14 +1003,12 @@ app.post("/invite", async (c) => {
       role?: string;
       displayName?: string;
     };
-    if (!email || typeof email !== "string" || !email.includes("@")) {
-      return c.json(
-        { success: false, error: "valid email is required" },
-        400,
-      );
-    }
-
-    const trimmedEmail = email.trim();
+    // Lower-case plain-ASCII email, a known role (lib/user-input.ts).
+    const em = normaliseEmail(email);
+    if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+    const ro = await normaliseRole(c.var.DB, role);
+    if (!ro.ok) return c.json({ success: false, error: ro.error }, 400);
+    const trimmedEmail = em.value;
     const nowIso = new Date().toISOString();
 
     // Collision: existing active user with this email?
@@ -973,7 +1065,7 @@ app.post("/invite", async (c) => {
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
 
-    await c.var.DB.prepare(
+    const inserted = await c.var.DB.prepare(
       `INSERT INTO user_invites
          (token, email, role, displayName, invitedBy, createdAt, expiresAt,
           acceptedAt, emailSentAt, emailResendId)
@@ -982,13 +1074,28 @@ app.post("/invite", async (c) => {
       .bind(
         token,
         trimmedEmail,
-        role ?? "STAFF",
+        ro.value,
         displayName ?? null,
         userId,
         nowIso,
         expiresAt,
       )
-      .run();
+      .run()
+      .then(() => true, (e) => {
+        if (isUniqueViolation(e)) return false;
+        throw e;
+      });
+    if (!inserted) {
+      // Two invites for the same email at once: the other one won.
+      return c.json(
+        {
+          success: false,
+          error:
+            "An invite for this email was just created by someone else. Refresh the invite list, then resend it if needed.",
+        },
+        409,
+      );
+    }
 
     // T-012 R5: reserve the newcomer's @hookka.com address at invite time so
     // mail sent to them before they accept is already captured under their
@@ -1018,7 +1125,7 @@ app.post("/invite", async (c) => {
     const invite: InviteRow = {
       token,
       email: trimmedEmail,
-      role: role ?? "STAFF",
+      role: ro.value,
       displayName: displayName ?? null,
       invitedBy: userId,
       createdAt: nowIso,

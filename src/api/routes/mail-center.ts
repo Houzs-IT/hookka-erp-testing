@@ -504,8 +504,11 @@ export async function ingestInboundEmail(
   const now = new Date().toISOString();
   const sentAt = safeIso(payload.date, now);
   const subject = (payload.subject || "(no subject)").slice(0, 500);
-  const snippet = (payload.text || stripHtml(payload.html || "") || "")
-    .trim()
+  // Stored masked (#1764 follow-up): the thread search matches last_snippet
+  // with LIKE, so a raw sign-in link here could be recovered one character at
+  // a time by anyone with the mailbox in scope. Masked BEFORE the cut, so a
+  // link cut at 240 characters is never left half-visible.
+  const snippet = maskLoginLinks((payload.text || stripHtml(payload.html || "") || "").trim())
     .slice(0, 240);
 
   // Idempotency — the email worker may retry. Skip if we already stored this
@@ -738,7 +741,8 @@ function rowToThread(r: ThreadRow) {
     assignedToName: r.assignedToName ?? r.assigned_to_name ?? undefined,
     lastMessageAt: r.lastMessageAt ?? r.last_message_at ?? "",
     lastDirection: r.lastDirection ?? r.last_direction ?? "inbound",
-    lastSnippet: r.lastSnippet ?? r.last_snippet ?? "",
+    // A preview never carries a sign-in link (the thread itself shows it to the mailbox owner only).
+    lastSnippet: maskLoginLinks(r.lastSnippet ?? r.last_snippet ?? ""),
     messageCount: Number(r.messageCount ?? r.message_count ?? 0),
     unread: Number(r.myUnread ?? r.my_unread ?? r.unread ?? 0) === 1,
     starred: Number(r.starred ?? 0) === 1,
@@ -1089,6 +1093,12 @@ app.get("/threads", async (c) => {
   const scope = await getMailScope(c, orgId);
   // A non-admin with no assigned address has no mailbox → sees nothing.
   if (!scope.isAdmin && scope.addresses.length === 0) return c.json([]);
+  // One-off: previews stored before they were masked (lib/mail-snippet-backfill.ts).
+  // Before the search below, which matches last_snippet. Never fails the list.
+  await selfApplyForRead("mail-center.snippet-mask", async () => {
+    const { maskStoredSnippets } = await import("../lib/mail-snippet-backfill");
+    await maskStoredSnippets(c.var.DB as never);
+  });
 
   const mailbox = c.req.query("mailbox");
   const status = c.req.query("status");
@@ -1233,7 +1243,25 @@ app.get("/threads/:id", async (c) => {
         .bind(orgId, id)
         .all<MessageRow>(),
     );
-  const mappedMsgs = (msgs.results ?? []).map(rowToMessage);
+  // Sign-in links (password reset, invite) in INBOUND mail are shown only to
+  // the person the mailbox is assigned to (#1764 follow-up): access to a
+  // colleague's or a shared mailbox — granted, or through a wider scope level —
+  // must never be a way to take over the account a reset link was sent for.
+  // The owner still gets their own reset links. Accounts are one per person
+  // (owner 2026-12-13), so a shared mailbox has no sign-in of its own to reset.
+  const ownerRow = await c.var.DB.prepare(
+    `SELECT assigned_user_id FROM email_addresses WHERE org_id = ? AND LOWER(address) = LOWER(?) LIMIT 1`,
+  )
+    .bind(orgId, thread.mailboxAddress ?? thread.mailbox_address ?? "")
+    .first<{ assigned_user_id?: string | null; assignedUserId?: string | null }>()
+    .catch(() => null);
+  const mailboxOwner = ownerRow?.assignedUserId ?? ownerRow?.assigned_user_id ?? null;
+  const maskInbound = !(scope.userId && mailboxOwner && mailboxOwner === scope.userId);
+  const mappedMsgs = (msgs.results ?? []).map(rowToMessage).map((m) =>
+    maskInbound && m.direction !== "outbound"
+      ? { ...m, textBody: maskLoginLinks(m.textBody), htmlBody: maskLoginLinks(m.htmlBody) }
+      : m,
+  );
 
   // Attachments — load every attachment for THIS thread's messages, then stamp
   // a short-lived SIGNED Storage URL onto each and group them under their
@@ -2810,7 +2838,7 @@ app.post("/threads/:id/reply", async (c) => {
   const fromName = await senderName(c.var.DB, userId);
 
   const now = new Date().toISOString();
-  const snippet = (text || stripHtml(htmlBody)).slice(0, 240);
+  const snippet = maskLoginLinks(text || stripHtml(htmlBody)).slice(0, 240);
   await c.var.DB.prepare(
     `INSERT INTO email_messages
        (id, org_id, thread_id, direction, message_id, in_reply_to, reference_ids,
@@ -3035,7 +3063,7 @@ app.post("/compose", async (c) => {
   const fromName = await senderName(c.var.DB, userId);
 
   const now = new Date().toISOString();
-  const snippet = text.slice(0, 200);
+  const snippet = maskLoginLinks(text).slice(0, 200);
   const threadId = crypto.randomUUID();
 
   // NEW thread row — outbound-initiated, so last_direction='outbound',

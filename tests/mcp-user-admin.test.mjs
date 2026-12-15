@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fakeDb } from "./_mcp-fake-db.mjs";
+import { grantsDb } from "./_mail-grants-fake.mjs";
 
 const ch = await import("../src/api/lib/mcp-change.ts");
 const wa = await import("../src/api/lib/mcp-write-actions.ts");
@@ -184,44 +185,10 @@ test("security must-fix: a sign-in identifier of an existing account is never ch
   assert.equal(at("PUT", "/api/users/u1", { displayName: "New name", isActive: true }).ok, true);
 });
 
-// A D1-shaped in-memory fake for the mailbox-grant statements (CI's Node has no
-// node:sqlite) — no real data. Unknown statements (schema DDL) are no-ops.
-function grantsDb() {
-  const live = new Map(); // id -> row
-  const archive = new Map();
-  const norm = (sql) => sql.replace(/\s+/g, " ").trim();
-  const exec = (sql, args) => {
-    const q = norm(sql);
-    let changes = 0;
-    if (/^INSERT INTO email_address_access_archive .* FROM email_address_access WHERE user_id = \? ON CONFLICT \(id\) DO UPDATE SET archived_at = excluded\.archived_at, restored_at = NULL$/.test(q)) {
-      const [at, user] = args;
-      for (const r of live.values()) if (r.user_id === user) (archive.set(r.id, { ...r, archived_at: at, restored_at: null }), changes++);
-    } else if (q === "DELETE FROM email_address_access WHERE user_id = ?") {
-      for (const [id, r] of live) if (r.user_id === args[0]) (live.delete(id), changes++);
-    } else if (/^INSERT INTO email_address_access \(.*\) SELECT .* FROM email_address_access_archive WHERE user_id = \? AND restored_at IS NULL ON CONFLICT DO NOTHING$/.test(q)) {
-      for (const r of archive.values()) {
-        if (r.user_id !== args[0] || r.restored_at !== null) continue;
-        const dup = live.has(r.id) || [...live.values()].some((x) => x.org_id === r.org_id && x.address_id === r.address_id && x.user_id === r.user_id);
-        if (!dup) (live.set(r.id, { id: r.id, org_id: r.org_id, address_id: r.address_id, user_id: r.user_id }), changes++);
-      }
-    } else if (q === "UPDATE email_address_access_archive SET restored_at = ? WHERE user_id = ? AND restored_at IS NULL") {
-      for (const r of archive.values()) if (r.user_id === args[1] && r.restored_at === null) (r.restored_at = args[0], changes++);
-    } else if (/DELETE|INSERT|UPDATE/.test(q) && /email_address_access/.test(q)) {
-      throw new Error(`grantsDb: unexpected statement ${q}`);
-    }
-    return changes;
-  };
-  const prepare = (sql) => {
-    let args = [];
-    const s = { bind: (...a) => ((args = a), s), run: async () => ({ meta: { changes: exec(sql, args) } }), all: async () => ({ results: [] }), first: async () => null };
-    return s;
-  };
-  return { prepare, batch: async (xs) => Promise.all(xs.map((x) => x.run())), exec: async () => {}, live, archive };
-}
-
 test("security should-fix 1: a connector disable keeps the mailbox grants as data and a connector re-enable restores them", async () => {
   const mp = await import("../src/api/lib/mail-provision.ts");
   const db = grantsDb();
+  for (const a of ["support", "hr"]) db.addresses.set(a, { id: a, address: `${a}@hookka.com`, active: 1, assigned_user_id: null });
   for (const [id, address, user] of [["g1", "support", "u1"], ["g2", "hr", "u1"], ["g3", "hr", "u2"]]) db.live.set(id, { id, org_id: "hookka", address_id: address, user_id: user });
   const live = (u) => [...db.live.values()].filter((r) => r.user_id === u).length;
   const kept = (u) => [...db.archive.values()].filter((r) => r.user_id === u && r.restored_at === null).length;
@@ -245,7 +212,7 @@ test("security should-fix 1: a connector disable keeps the mailbox grants as dat
   assert.equal(live("u3"), 0);
   // users.ts passes the connector flag; the delete scan now follows the dynamic import and names the table for this route.
   const users = readFileSync("src/api/routes/users.ts", "utf8");
-  assert.match(users, /syncMailboxWithActive\(id, justDisabled, merged\.isActive === 1 && existing\.isActive === 0, c\.var\.DB, viaConnector\(c\)\)/);
+  assert.match(users, /syncMailboxWithActive\(id, justDisabled, reenabled, c\.var\.DB, viaConnector\(c\), \[userUpdate\]\)/);
   const put = by("PUT", "/api/users/:id");
   assert.ok(put.deletesRows.tables.includes("email_address_access"), JSON.stringify(put.deletesRows));
   assert.deepEqual(put.deletesRows.unallowed, []);
@@ -265,7 +232,7 @@ test("security should-fix 2: reset tokens are stored as SHA-256, set-password li
   assert.match(users, /\.bind\(await hashResetToken\(token\), email, new Date\(Date\.now\(\) \+ SET_PASSWORD_TTL_MS\)/);
   assert.match(auth, /\.bind\(await hashResetToken\(token\), email, expiresAt\)/);
   assert.match(auth, /const candidates = await resetTokenCandidates\(token\);/);
-  assert.match(auth, /UPDATE password_reset_tokens SET usedAt = \? WHERE token = \?",\s*\)\s*\.bind\(new Date\(\)\.toISOString\(\), row\.token\)/);
+  assert.match(auth, /UPDATE password_reset_tokens SET usedAt = \? WHERE token = \? AND usedAt IS NULL",\s*\)\s*\.bind\(usedAt, row\.token\)/);
   const fallback = users.slice(users.indexOf("// Fallback: no link in the stored email"), users.indexOf("async function sendInviteEmail("));
   assert.match(fallback, /enqueueEmail\(c, \{ to: email, subject, html: noLinkHtml, text: noLinkText \}\)/);
   assert.doesNotMatch(fallback.slice(fallback.indexOf("const noLinkText")), /\$\{url\}/);

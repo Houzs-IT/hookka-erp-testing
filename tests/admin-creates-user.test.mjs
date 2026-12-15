@@ -23,7 +23,8 @@ const drawer = readFileSync("src/components/add-user-drawer.tsx", "utf8");
 const page = readFileSync("src/pages/settings/Users.tsx", "utf8");
 
 test("a password given is a real one; no password = a set-password link to the person (owner 2026-12-15)", () => {
-  assert.match(users, /a valid email is required/);
+  assert.match(users, /const em = normaliseEmail\(email\);\s*if \(!em.ok\) return c.json\(\{ success: false, error: em.error \}, 400\);/);
+  assert.match(readFileSync("src/api/lib/user-input.ts", "utf8"), /a valid email is required/);
   assert.match(users, /password must be at least 6 characters/);
   // Without a password nobody chooses it for them: a random one no one knows, and the person is emailed a link.
   assert.match(users, /setPasswordLink \? randomSecret\(\)/);
