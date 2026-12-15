@@ -410,7 +410,7 @@ async function attempt(tool, args, reads = {}, { high = true } = {}) {
 test("review 1: routes that delete rows without a delete word are never (handler + helper scan)", () => {
   const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
   const tierOf = (m, p) => json.routes.find((r) => r.method === m && r.path === p)?.tier;
-  for (const p of ["/api/import/dedupe-wip-items", "/api/import/normalize-fullwidth-parens", "/api/import/regen-fg-units", "/api/delivery-orders/packing-list-first", "/api/org-chart/auto-wire-production", "/api/fg-units/backfill-dedupe-fg-units", "/api/import/rebuild-production-orders-from-soi"]) {
+  for (const p of ["/api/import/dedupe-wip-items", "/api/import/normalize-fullwidth-parens", "/api/import/regen-fg-units", "/api/org-chart/auto-wire-production", "/api/fg-units/backfill-dedupe-fg-units", "/api/import/rebuild-production-orders-from-soi"]) {
     assert.equal(tierOf("POST", p), "never", p);
     assert.equal(ch.matchRoute("POST", p).route.tier, "never", `${p} at run time`);
   }
@@ -478,7 +478,7 @@ test("review 3: an object setting is merged, not overwritten; company details ar
   assert.equal(ch.matchRoute("PUT", "/api/kv-config/settings-company-ohana").route.tier, "high");
   // The ERP route merges an AI-connector write into the stored object (the other fields are never wiped).
   const kv = readFileSync("src/api/routes/kv-config.ts", "utf8");
-  assert.match(kv, /if \(viaConnector\(c\) && isPlainObject\(body\)\) \{[\s\S]{0,400}if \(isPlainObject\(stored\)\) body = \{ \.\.\.stored, \.\.\.body \};/);
+  assert.match(kv, /if \(viaConnector\(c\)\) \{[\s\S]{0,400}if \(isPlainObject\(stored\) && isPlainObject\(body\)\) body = deepMerge\(stored, body\);\n\s+const lost = stored === null \? null : linesDropError\(stored, body, "", \{ keepKeys: true \}\);\n\s+if \(lost\) return c\.json\(/);
   // And the before value is read back, so a change made in between is a 409.
   const d = await attempt("propose_change", { method: "PUT", path: "/api/kv-config/settings-work-calendar", body: { startTime: "08:30" } }, { "/api/kv-config/settings-work-calendar": { startTime: "08:00", endTime: "17:30" } });
   assert.equal(d.p.ok, true, d.p.text);
@@ -586,4 +586,114 @@ test("review should-fix + nits: the Approve page shows the full change; no contr
   const { p } = await attempt("propose_change", { method: "PUT", path: "/api/service-cases/sc-1", body: { notes: "fixed\n- SC-1 · status: OPEN -> OPEN" } }, { "/api/service-cases/sc-1": { id: "sc-1", caseNo: "SC-1", notes: "a" } });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.summary.split("\n").filter((l) => l.startsWith("- ")).length, 1);
+});
+
+// ── re-review 2026-12-15 (#1753 at cc6d6350f) ───────────────────────────────
+
+const keep = await import("../src/api/lib/keep-lines.ts");
+
+test("re-review 1: every 'off' value of a hide flag is refused, at any depth (customers read 0, suppliers read \"false\")", () => {
+  for (const v of [false, 0, "", null, "0", "false", "FALSE", "no", "off", " Off "]) {
+    assert.match(ch.deepBodyError({ isActive: v }, "customers") ?? "", /counts as a delete/, JSON.stringify(v));
+    assert.match(ch.deepBodyError({ rows: [{ active: v }] }, "suppliers") ?? "", /counts as a delete/, `nested ${JSON.stringify(v)}`);
+  }
+  for (const v of [true, 1, "1", "true", "yes"]) assert.equal(ch.deepBodyError({ isActive: v }, "customers"), null, JSON.stringify(v));
+  for (const v of ["true", "1", "yes", 1]) assert.match(ch.deepBodyError({ trashed: v }, "mail-center") ?? "", /counts as a delete/, JSON.stringify(v));
+  assert.equal(ch.deepBodyError({ trashed: "false" }, "mail-center"), null);
+  // Elsewhere a deactivate is allowed but high.
+  const route = ch.matchRoute("PUT", "/api/service-cases/x").route;
+  for (const v of [false, 0, "0", "off"]) assert.equal(ch.callTier(route, { isActive: v }).tier, "high", JSON.stringify(v));
+});
+
+test("re-review 2: lines are matched on the id key the existing rows use; an alias or a missing id is a new row", () => {
+  const cur = { items: [{ id: "A", q: 1 }, { id: "B", q: 2 }] };
+  assert.match(ch.childDropError(cur, { items: [{ id: "A" }, { lineId: "B" }] }), /drop B/);
+  assert.match(ch.childDropError(cur, { items: [{ id: "A" }, { id: 7 }] }), /drop B/);
+  assert.match(ch.childDropError(cur, { items: [{ id: "A" }, { id: "A" }] }), /drop B/);
+  assert.match(ch.childDropError(cur, { items: [{ q: 9 }, { q: 8 }] }), /drop A, B/);
+  assert.equal(ch.childDropError(cur, { items: [{ id: "B", q: 5 }, { id: "A" }, { q: 1, code: "new" }] }), null);
+});
+
+test("re-review should-fix: string lists, nested lines and id-less rows (multiset on code) keep every entry", () => {
+  assert.match(ch.childDropError({ materials: ["m1", "m2"] }, { materials: ["m1"] }), /drop m2/);
+  assert.equal(ch.childDropError({ materials: ["m1", "m2"] }, { materials: ["m2", "m1", "m3"] }), null);
+  assert.match(ch.childDropError({ tags: ["x", "x"] }, { tags: ["x"] }), /drop x/);
+  assert.match(ch.childDropError({ items: [{ id: "A", sub: [{ id: "x" }, { id: "y" }] }] }, { items: [{ id: "A", sub: [{ id: "x" }] }] }), /items\[id=A\]\.sub" would drop y/);
+  assert.match(ch.childDropError({ items: [{ id: "A", sub: [{ id: "x" }] }] }, { items: [{ id: "A" }] }), /left out/);
+  assert.match(ch.childDropError({ bomComponents: [{ code: "X", q: 1 }, { code: "X", q: 2 }] }, { bomComponents: [{ code: "X", q: 1 }] }), /code X/);
+  assert.equal(ch.childDropError({ bomComponents: [{ code: "X", q: 1 }, { code: "X", q: 2 }] }, { bomComponents: [{ code: "X", q: 3 }, { code: "X", q: 4 }, { code: "Y" }] }), null);
+  assert.match(ch.childDropError({ items: [{ q: 1 }, { q: 2 }] }, { items: [{ q: 3 }, { q: 4 }] }), /nothing to tell them apart/);
+  assert.match(ch.childDropError({ id: "x" }, { materials: ["m1"] }), /cannot read back/);
+});
+
+test("re-review should-fix: an AI write to a settings object is deep-merged and may never lose a field or an entry", () => {
+  const stored = { rmDefault: "1300", rm: { FAB: "1310", FOAM: "1320" }, wip: "1400" };
+  const merged = keep.deepMerge(stored, { rm: { FAB: "1311" } });
+  assert.deepEqual(merged, { rmDefault: "1300", rm: { FAB: "1311", FOAM: "1320" }, wip: "1400" });
+  assert.equal(keep.linesDropError(stored, merged, "", { keepKeys: true }), null);
+  // A nested list sent short is refused (variants-config option lists).
+  const variants = { fabrics: [{ code: "PC1" }, { code: "PC2" }], legs: ["L1", "L2"] };
+  assert.match(keep.linesDropError(variants, keep.deepMerge(variants, { fabrics: [{ code: "PC1" }] }), "", { keepKeys: true }), /PC2/);
+  assert.match(keep.linesDropError(variants, keep.deepMerge(variants, { legs: ["L1"] }), "", { keepKeys: true }), /L2/);
+  // Replacing a group with a plain value is refused too.
+  assert.match(keep.linesDropError(stored, keep.deepMerge(stored, { rm: "x" }), "", { keepKeys: true }), /replace/);
+  assert.equal(keep.linesDropError(variants, keep.deepMerge(variants, { fabrics: [{ code: "PC2" }, { code: "PC1" }, { code: "PC3" }] }), "", { keepKeys: true }), null);
+});
+
+test("re-review should-fix: valuation can't be emptied and is high; duty / tax / fee / valuation are money", () => {
+  const r = ch.matchRoute("PUT", "/api/dashboard/finance/valuation").route;
+  assert.equal(r.tier, "high");
+  for (const v of [null, 0, "", "0"]) assert.match(ch.changeRequestAllowed({ method: "PUT", path: "/api/dashboard/finance/valuation", body: { valuationRm: v } }).error ?? "", /cannot be emptied/, JSON.stringify(v));
+  assert.equal(ch.changeRequestAllowed({ method: "PUT", path: "/api/dashboard/finance/valuation", body: { valuationRm: 12345 } }).ok, true);
+  const route = ch.matchRoute("PUT", "/api/service-cases/x").route;
+  for (const k of ["customsDuty", "importDuty", "taxRate", "handlingFee", "valuation"]) assert.equal(ch.callTier(route, { [k]: 1 }).tier, "high", k);
+});
+
+test("re-review: the bookkeeping allowance is per route + table (overrides name them); anything else still makes the route never", () => {
+  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
+  const by = (m, p) => json.routes.find((r) => r.method === m && r.path === p);
+  // No blanket allowance for kv_config / announcement_acks / goods_in_transit / rack_items / worker_tokens.
+  const gen = readFileSync("scripts/gen-mcp-write-catalog.mjs", "utf8").match(/const DERIVED_TABLE = (\/.+\/);/)[1];
+  for (const t of ["kv_config", "announcement_acks", "goods_in_transit", "rack_items", "worker_tokens", "push_subscriptions"]) assert.doesNotMatch(t, new RegExp(gen.slice(1, -1)), t);
+  assert.equal(by("POST", "/api/announcements/:id/remind").tier, "never");
+  assert.deepEqual(by("POST", "/api/grn").deletesRows.allowed, ["goods_in_transit"]);
+  assert.notEqual(by("POST", "/api/grn").tier, "never");
+  // An override can only clear the tables it names: a new table makes the route never, at run time too.
+  const so = { ...by("PUT", "/api/sales-orders/:id") };
+  assert.equal(so.tier, "high");
+  assert.deepEqual(so.deletesRows.allowed, ["fg_units", "job_cards", "production_orders"]);
+  assert.equal(ch.enforceCatalogRoute(so).tier, "high");
+  assert.equal(ch.enforceCatalogRoute({ ...so, deletesRows: { ...so.deletesRows, tables: [...so.deletesRows.tables, "invoices"], unallowed: [...so.deletesRows.unallowed, "invoices"], replacesOwnLines: false } }).tier, "never");
+  const ov = JSON.parse(readFileSync("src/api/lib/mcp-write-overrides.json", "utf8")).routes;
+  for (const [k, o] of Object.entries(ov)) if (o.allowDelete) assert.match(o.allowDelete.why, /^(own lines|internal recompute|rollback of its own create|the ERP clears)/, k);
+});
+
+test("re-review reopen: every feature except delete — high (or normal) with the keep-lines rule; the real deletes stay never", () => {
+  const high = [
+    ["PUT", "/api/sales-orders/:id"], ["PUT", "/api/consignment-orders/:id"], ["PUT", "/api/delivery-orders/:id"], ["POST", "/api/workers"], ["POST", "/api/worker-penalties"],
+    ["POST", "/api/accounting/payment-vouchers/:id/restate"], ["POST", "/api/accounting/official-receipts/:id/restate"], ["POST", "/api/accounting/other-party-payments/:paymentNo/restate"], ["POST", "/api/supplier-payments/:paymentNo/restate"],
+    ["POST", "/api/supplier-payments/:paymentNo/void"], ["POST", "/api/supplier-payments/:paymentNo/lifecycle"], ["POST", "/api/accounting/purchase-credit-notes/:id/void"], ["POST", "/api/accounting/payment-vouchers/:id/confirm-bank"],
+    ["POST", "/api/grn/:id/cancel"], ["POST", "/api/credit-notes"], ["POST", "/api/accounting/coa/rename"], ["POST", "/api/accounting/bank-reco/import-session"], ["POST", "/api/working-hour-entries/bulk"],
+    ["POST", "/api/workers/:id/salary-history"], ["POST", "/api/payroll-hour-deductions"], ["POST", "/api/payroll-hour-deductions/auto-from-punch"], ["POST", "/api/payroll-hour-deductions/settle-period"], ["POST", "/api/payslips"],
+    ["POST", "/api/delivery-orders/packing-list-first"], ["POST", "/api/consignment-notes/:id/return"], ["PUT", "/api/workers/:id"],
+  ];
+  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
+  const by = (m, p) => json.routes.find((r) => r.method === m && r.path === p);
+  for (const [m, p] of high) assert.equal(by(m, p)?.tier, "high", `${m} ${p}`);
+  for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["POST", "/api/agents/run-now"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
+  for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/production-folders/:id/remove-jcs"], ["POST", "/api/users/invite"], ["POST", "/api/org-chart/auto-wire-production"]]) {
+    assert.equal(by(m, p)?.tier, "never", `${m} ${p}`);
+  }
+  assert.doesNotMatch(by("PUT", "/api/workers/:id").reason, /rewrites its own lines \(outsource/);
+  // The keep-lines rule on a reopened whole-record edit.
+  assert.match(ch.childDropError({ items: [{ id: "soi-1" }, { id: "soi-2" }] }, { items: [{ id: "soi-1" }] }), /drop soi-2/);
+});
+
+test("re-review nit: the delete scan ignores comments", () => {
+  const gen = readFileSync("scripts/gen-mcp-write-catalog.mjs", "utf8");
+  assert.match(gen, /const t = stripComments\(t0\);/);
+  const strip = new Function(`return ${gen.match(/const stripComments = (\(t\) => [^\n]+);/)[1]}`)();
+  assert.doesNotMatch(strip("// DELETE FROM wip_items\n/* DELETE FROM x */ const a = 1;"), /DELETE FROM/);
+  assert.match(strip('db.prepare("DELETE FROM x WHERE y = ?") // tidy'), /DELETE FROM x/);
+  assert.match(strip('fetch("https://example.test/a"); db.prepare("DELETE FROM z")'), /DELETE FROM z/);
 });

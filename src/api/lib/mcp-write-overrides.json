@@ -158,6 +158,393 @@
   "POST /api/delivery-agent/proposals/approve": {
    "tier": "high",
    "reason": "bulk: applies a whole delivery proposal batch"
+  },
+  "PUT /api/sales-orders/:id": {
+   "tier": "high",
+   "reason": "a whole sales order edit: rewrites its own lines; the production orders / job cards / FG units of a changed line are rebuilt by the ERP (a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/consignment-orders/:id": {
+   "tier": "high",
+   "reason": "a whole consignment order edit: rewrites its own lines; the production orders / job cards / FG units of a changed line are rebuilt by the ERP (a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "fg_units",
+     "job_cards",
+     "production_orders"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/delivery-orders/:id": {
+   "tier": "high",
+   "reason": "a whole delivery order edit: rewrites its own lines; POD photos used on this DO and the rack slots its stock leaves are cleared by the ERP (a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "delivery_pod_photos",
+     "rack_items"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/workers": {
+   "tier": "high",
+   "reason": "a new worker: the ERP rebuilds the unlocked month's DRAFT payslip and piece records for them",
+   "allowDelete": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/workers/:id": {
+   "tier": "high",
+   "reason": "worker details, salary and bank (money): the ERP rebuilds the unlocked month's DRAFT payslip and piece records, and signs a deactivated worker's phone out",
+   "allowDelete": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips",
+     "worker_tokens"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/worker-penalties": {
+   "tier": "high",
+   "reason": "a new worker penalty with its own lines (payroll)",
+   "allowDelete": {
+    "tables": [
+     "worker_penalty_lines"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/accounting/payment-vouchers/:id/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "payment_voucher_lines"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/accounting/official-receipts/:id/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "official_receipt_lines"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/accounting/other-party-payments/:paymentNo/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "other_party_payments"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/supplier-payments/:paymentNo/restate": {
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
+   "allowDelete": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/supplier-payments/:paymentNo/void": {
+   "tier": "high",
+   "reason": "void / lifecycle of a payment (money): the ERP recomputes its trade-finance repayment allocations; the payment itself stays",
+   "allowDelete": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/supplier-payments/:paymentNo/lifecycle": {
+   "tier": "high",
+   "reason": "void / lifecycle of a payment (money): the ERP recomputes its trade-finance repayment allocations; the payment itself stays",
+   "allowDelete": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/payment-vouchers/:id/lifecycle": {
+   "tier": "high",
+   "reason": "void / lifecycle of a payment (money): the ERP recomputes its trade-finance repayment allocations; the payment itself stays",
+   "allowDelete": {
+    "tables": [
+     "trade_finance_repay_allocs"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/purchase-credit-notes/:id/void": {
+   "tier": "high",
+   "reason": "void a purchase credit note (money): the ERP takes back the knock-off rows it made; the credit note stays, VOID",
+   "allowDelete": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/payment-vouchers/:id/confirm-bank": {
+   "tier": "high",
+   "reason": "confirm a PV against the bank (money): the ERP rewrites the voucher's own supplier payment rows",
+   "allowDelete": {
+    "tables": [
+     "supplier_payments"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/grn/:id/cancel": {
+   "tier": "high",
+   "reason": "cancel a GRN (stock): the ERP takes back the raw-material batches it received; the GRN stays, CANCELLED",
+   "allowDelete": {
+    "tables": [
+     "rm_batches"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/credit-notes": {
+   "tier": "high",
+   "reason": "a new credit note with its own allocations (money)",
+   "allowDelete": {
+    "tables": [
+     "credit_note_allocations"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/accounting/coa/rename": {
+   "tier": "high",
+   "reason": "rename an account code (money): the ERP moves the account row to its new code",
+   "allowDelete": {
+    "tables": [
+     "chart_of_accounts"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/accounting/bank-reco/import-session": {
+   "tier": "high",
+   "reason": "a bank statement import: replaces the lines of its own import session (money)",
+   "allowDelete": {
+    "tables": [
+     "bank_statement_lines"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/working-hour-entries/bulk": {
+   "tier": "high",
+   "reason": "working hours for a day in bulk (payroll): rewrites that day's own entries",
+   "allowDelete": {
+    "tables": [
+     "working_hour_entries"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/workers/:id/salary-history": {
+   "tier": "high",
+   "reason": "a worker's salary history (payroll): rewrites the worker's own history rows",
+   "allowDelete": {
+    "tables": [
+     "worker_salary_history"
+    ],
+    "why": "own lines"
+   }
+  },
+  "POST /api/payroll-hour-deductions": {
+   "tier": "high",
+   "reason": "payroll hour deductions (payroll): the ERP recomputes the period's deduction rows",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/payroll-hour-deductions/auto-from-punch": {
+   "tier": "high",
+   "reason": "payroll hour deductions (payroll): the ERP recomputes the period's deduction rows",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/payroll-hour-deductions/settle-period": {
+   "tier": "high",
+   "reason": "payroll hour deductions (payroll): the ERP recomputes the period's deduction rows",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/payslips": {
+   "tier": "high",
+   "reason": "generate payslips (payroll): the ERP rebuilds the period's DRAFT payslips and piece records; approved payslips are never touched",
+   "allowDelete": {
+    "tables": [
+     "outsource_piece_records",
+     "payslips"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/delivery-orders/packing-list-first": {
+   "tier": "high",
+   "reason": "packing-list-first dispatch: creates DRAFT delivery orders; if a step fails, the ERP deletes only the DOs this same call created (rollback)",
+   "allowDelete": {
+    "tables": [
+     "delivery_order_items",
+     "delivery_orders"
+    ],
+    "why": "rollback of its own create"
+   }
+  },
+  "POST /api/consignment-notes/:id/return": {
+   "tier": "high",
+   "reason": "a consignment return (stock goes back): marks lines RETURNED, deletes nothing"
+  },
+  "POST /api/grn": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "PUT /api/grn/:id": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "POST /api/purchase-invoices": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "PUT /api/purchase-invoices/:id": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "POST /api/purchase-returns": {
+   "allowDelete": {
+    "tables": [
+     "goods_in_transit"
+    ],
+    "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "PATCH /api/production-orders/:id": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "PUT /api/production-orders/:id": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "POST /api/warehouse": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "PUT /api/warehouse/:id": {
+   "allowDelete": {
+    "tables": [
+     "rack_items"
+    ],
+    "why": "internal recompute: a rack slot emptied when its stock moves on"
+   }
+  },
+  "POST /api/planning/proposals/generate": {
+   "tier": "normal",
+   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
+   "allowDelete": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "POST /api/agents/run-now": {
+   "tier": "normal",
+   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
+   "allowDelete": {
+    "tables": [
+     "schedule_proposals"
+    ],
+    "why": "internal recompute"
+   }
+  },
+  "PUT /api/dashboard/finance/valuation": {
+   "tier": "high",
+   "reason": "the finance dashboard's stock valuation (money); clearing it (null / 0) is refused",
+   "noClear": [
+    "valuationRm"
+   ],
+   "allowDelete": {
+    "tables": [
+     "kv_config"
+    ],
+    "why": "the ERP clears the stored value when it is set to empty — refused through the AI connector (noClear)"
+   }
+  },
+  "POST /api/announcements": {
+   "allowDelete": {
+    "tables": [
+     "push_subscriptions"
+    ],
+    "why": "internal recompute: push endpoints the browser reports gone are cleared while the announcement is sent"
+   }
   }
  },
  "kvKeys": {

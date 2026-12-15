@@ -28,6 +28,7 @@
 // Pure where it can be; I/O through ChangeDeps (tests/mcp-change.test.mjs).
 // ---------------------------------------------------------------------------
 import catalog from "./mcp-write-catalog.json" with { type: "json" };
+import { hasArray, linesDropError } from "./keep-lines";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -53,8 +54,15 @@ export type CatalogRoute = {
   value?: ValueShape;
   /** A catalogued sub-route of this registered route (one settings key of PUT /api/kv-config/:key). */
   via?: string;
-  /** The generator found DELETE FROM / a soft delete in the handler or a helper it calls. */
-  deletesRows?: { tables: string[]; soft: boolean; replacesOwnLines: boolean };
+  /**
+   * The generator found DELETE FROM / a soft delete in the handler or a helper it calls.
+   * allowed = tables this route may clear, named with the reason in mcp-write-overrides.json
+   * (allowDelete); unallowed = every other table — a delete unless the PUT / PATCH rewrites
+   * them as its own lines (replacesOwnLines).
+   */
+  deletesRows?: { tables: string[]; soft: boolean; allowed?: string[]; unallowed?: string[]; softAllowed?: boolean; replacesOwnLines: boolean };
+  /** Fields a call may never empty (null / 0 / "" clears the stored value = a delete). */
+  noClear?: string[];
 };
 
 // ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
@@ -86,7 +94,9 @@ export const SECRET_KEY = /^(password|passwd|newPassword|currentPassword|oldPass
 export const FILE_KEY = /base64|dataUrl|dataUri/i;
 /** Flags that hide a record — owner 2026-12-15: hiding / trashing counts as a delete. */
 const HIDE_TRUE = /^(trashed|isTrashed|hidden|isHidden|archived|isArchived|deleted|isDeleted)$/i;
-const ACTIVE_KEY = /^(isActive|active|is_active)$/;
+const ACTIVE_KEY = /^(isActive|active|is_active|enabled|isEnabled)$/;
+/** Off, in every way a route reads it: false, 0, "", null, "0", "false", "no", "off" (customers.ts reads 0, suppliers.ts boolToInt reads "false"). */
+export const isOffFlag = (v: unknown): boolean => v === false || v === 0 || v === null || v === "" || (typeof v === "string" && /^(0|false|no|off|n)$/i.test(v.trim()));
 /** Modules where active:false takes the record off every list (a hide = a delete); elsewhere a deactivate is high tier. */
 const HIDE_ON_DEACTIVATE = new Set(["customers", "suppliers", "rd-team-members", "qc-templates", "products", "raw-materials", "fabrics", "drivers"]);
 
@@ -107,8 +117,12 @@ const HARD_NEVER: { re: RegExp; reason: string; method?: string }[] = [
 /** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
 export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
   if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
-  if (r.deletesRows && !r.deletesRows.replacesOwnLines) return { ...r, tier: "never", reason: r.tier === "never" ? r.reason : ROWS_DELETE_REASON };
-  if (r.deletesRows?.replacesOwnLines && r.tier === "normal") r = { ...r, tier: "high", reason: `rewrites its own lines (${r.deletesRows.tables.join(", ")}): high, and a call may never drop a line` };
+  const dr = r.deletesRows;
+  if (dr) {
+    const unallowed = dr.unallowed ?? dr.tables;
+    if ((dr.soft && !dr.softAllowed) || (unallowed.length && !dr.replacesOwnLines)) return { ...r, tier: "never", reason: r.tier === "never" ? r.reason : ROWS_DELETE_REASON };
+    if (unallowed.length && dr.replacesOwnLines && r.tier === "normal") r = { ...r, tier: "high", reason: `a whole-record edit that rewrites its own lines (${unallowed.join(", ")}): high, and a call may never drop a line` };
+  }
   const hard = HARD_NEVER.find((h) => h.re.test(r.path) && (!h.method || h.method === r.method));
   if (hard) return { ...r, tier: "never", reason: r.tier === "never" ? r.reason : hard.reason };
   return r;
@@ -385,8 +399,8 @@ export function deepBodyError(body: unknown, module: string, serverKeys: string[
       const at = where ? `${where}.${k}` : k;
       if (k === "__proto__" || k === "constructor" || k === "prototype") return `"${at}" is not a field.`;
       if (DELETE_KEY.test(k)) return `"${at}" would delete through an edit — the AI connector never deletes. Do that in the ERP.`;
-      if (HIDE_TRUE.test(k) && val !== false && val !== null && val !== 0) return `"${at}" hides / trashes the record — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
-      if (ACTIVE_KEY.test(k) && val === false && HIDE_ON_DEACTIVATE.has(module)) return `"${at}: false" takes the record off every list — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
+      if (HIDE_TRUE.test(k) && !isOffFlag(val)) return `"${at}" hides / trashes the record — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
+      if (ACTIVE_KEY.test(k) && isOffFlag(val) && HIDE_ON_DEACTIVATE.has(module)) return `"${at}: ${JSON.stringify(val)}" takes the record off every list — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
       if (SECRET_KEY.test(k)) return `"${at}" is a password / PIN — never set through the AI connector.`;
       if (FILE_KEY.test(k)) return `"${at}" is a file the AI built — the AI connector never sends one; the ERP makes its own documents.`;
       if (BLOCKED_KEYS.has(k) && !(depth === 0 && serverKeys.includes(k))) return `"${at}" is set by the ERP from who is signed in — it cannot be sent.`;
@@ -398,7 +412,7 @@ export function deepBodyError(body: unknown, module: string, serverKeys: string[
   return walk(body, 0, "");
 }
 
-const MONEY_KEY = /sen$|rate|price|cost|amount|salary|wage|payout|fee|commission|discount|credit|outstanding|bank|tax|gst|allowance|bonus|deduction|penalt|currency|margin|markup|surcharge/i;
+const MONEY_KEY = /sen$|rate|price|cost|amount|salary|wage|payout|fee|commission|discount|credit|outstanding|bank|tax|gst|duty|customs|valuation|allowance|bonus|deduction|penalt|currency|margin|markup|surcharge/i;
 const STATUS_KEY = /^(status|state|action|lifecycle|approvalState|newStatus|toStatus)$/i;
 const UNDO_VALUE = /cancel|void|revers|reopen|inactive|deactiv|unpost|undo|revert|writ\w*-?off/i;
 
@@ -421,7 +435,7 @@ export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why:
     for (const [k, val] of Object.entries(v)) {
       if (MONEY_KEY.test(k)) why.add(`money (${k})`);
       if (STATUS_KEY.test(k) && typeof val === "string" && UNDO_VALUE.test(val)) why.add(`${k} ${val}`);
-      if (ACTIVE_KEY.test(k) && val === false) why.add("deactivate");
+      if (ACTIVE_KEY.test(k) && isOffFlag(val)) why.add("deactivate");
       walk(val, depth + 1);
     }
   };
@@ -429,29 +443,19 @@ export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why:
   return why.size ? { tier: "high", why: [...why] } : { tier: "normal", why: [] };
 }
 
-const lineId = (x: unknown): string => {
-  const o = obj(x);
-  for (const k of ["id", "lineId", "itemId", "code", "key"]) if (s(o[k])) return s(o[k]);
-  return "";
-};
-
 /**
  * A whole-list PUT (PO items, a product's BOM, a supplier's materials …) may
- * edit and add lines, never drop one (review 2026-12-15): every line the
- * record has NOW must still be in the list, matched by id. A list the read
- * does not show cannot be checked, so it is refused. null = fine.
+ * edit and add lines, never drop one (review 2026-12-15, keep-lines.ts): every
+ * line / entry the record has NOW must still be sent, at every level. A list
+ * the read does not show cannot be checked, so it is refused. null = fine.
  */
 export function childDropError(current: Obj | null, body: unknown): string | null {
   if (!isPlain(body)) return null;
   for (const [k, v] of Object.entries(body)) {
-    if (!Array.isArray(v) || !v.some(isPlain)) continue;
-    const cur = current ? current[k] : undefined;
-    if (!Array.isArray(cur)) return `"${k}" replaces a list of lines the AI cannot read back, so it cannot check that no line is dropped — change it in the ERP.`;
-    const kept = new Set(v.map(lineId).filter(Boolean));
-    const unnamed = cur.filter((x) => !lineId(x)).length;
-    if (unnamed && v.length < cur.length) return `"${k}" has ${cur.length} line(s) now and the change sends ${v.length} — dropping a line is a delete, and the AI connector never deletes.`;
-    const gone = cur.map(lineId).filter((id) => id && !kept.has(id));
-    if (gone.length) return `"${k}" would drop ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} — dropping a line is a delete, and the AI connector never deletes. Send every line (edited or not), or remove it in the ERP.`;
+    if (!hasArray(v)) continue;
+    if (!current || !(k in current)) return `"${k}" holds lines the AI cannot read back, so it cannot check that none is dropped — change it in the ERP.`;
+    const e = linesDropError(current[k], v, k);
+    if (e) return e;
   }
   return null;
 }
@@ -473,6 +477,10 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   const server = new Set(req.serverKeys ?? []);
   const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
   if (deep) return { ok: false, error: deep };
+  for (const k of r.noClear ?? []) {
+    const v = (req.body as Obj)[k];
+    if (k in (req.body as Obj) && (v === null || v === 0 || v === "" || v === "0")) return { ok: false, error: `"${k}" cannot be emptied through the AI connector — the ERP deletes the stored value when it is empty. Do that in the ERP.` };
+  }
   for (const k of Object.keys(req.body as Obj)) {
     if (server.has(k) && allowed.has(k)) continue;
     if (!allowed.has(k)) {
@@ -607,7 +615,9 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const warnings: string[] = [];
   let current: unknown = undefined;
   let currentDoc: Obj | null = null;
-  const hasLines = isPlain(body) && Object.values(body).some((v) => Array.isArray(v) && v.some(isPlain));
+  // Any list in the body of an edit of an existing record (a create has nothing to drop).
+  const editsRecord = method !== "POST" || route.path.includes(":");
+  const hasLines = editsRecord && isPlain(body) && Object.values(body).some((v) => hasArray(v));
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   if (readPath && (shaped || kvKey || keysUnknown || hasLines)) {
     const cur = await deps.read(readPath);
@@ -691,7 +701,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     // A list of lines: every line there NOW must still be sent (none dropped).
     for (let i = 0; i < d.fields.length; i++) {
       const f = d.fields[i];
-      if (!Array.isArray(f.intended) || !f.intended.some(isPlain) || f.get.includes(".") || f.get === "@data") continue;
+      if (!f.get || f.watch || !hasArray(f.intended) || f.get.includes(".") || f.get.includes("[") || f.get === "@data") continue;
       const dropped = childDropError({ [f.get]: r.values[i] }, { [f.get]: f.intended });
       if (dropped) return { ok: false, status: 403, text: `Not done — ${dropped}` };
     }

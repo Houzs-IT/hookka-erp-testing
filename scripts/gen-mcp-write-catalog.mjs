@@ -283,13 +283,15 @@ function functionsOf(file) {
   return out;
 }
 /**
- * Bookkeeping rows that mirror other data, not records anyone keeps: caches and
- * list snapshots, edit presence, "replying" markers, dead push endpoints, the
- * open-PO in-transit projection, a rack slot emptied when its stock moves on,
- * a worker's phone sessions, announcement acks reset by a reminder. Clearing
- * those is not deleting a record.
+ * Pure caches that mirror other data, not records anyone keeps: list
+ * snapshots, caches, edit presence, "replying" markers, mirror logs. Clearing
+ * those is never a delete, on any route. Any other table a route deletes from
+ * must be named for THAT route in mcp-write-overrides.json (allowDelete, with
+ * the reason) — a table not named there still makes the route never.
  */
-const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$|^(push_subscriptions|goods_in_transit|rack_items|worker_tokens|announcement_acks|kv_config)$/;
+const DERIVED_TABLE = /(_snapshot|_cache|_presence|_replying|_mirror_log)$/;
+/** Comments are not code: a DELETE FROM in a comment deletes nothing. */
+const stripComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 const DEL_SQL = /\bDELETE\s+FROM\s+["`]?(\w+)/gi;
 const SOFT_DEL = /\bSET\b[^;`"]{0,200}?\b(deleted_?at|is_?deleted|trashed|trashed_?at)\s*=/i;
 const INS_SQL = /\b(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+["`]?(\w+)/gi;
@@ -299,7 +301,8 @@ function deletesIn(text, file) {
   const ins = new Set();
   let soft = false;
   const seen = new Set();
-  const walk = (t, f, depth) => {
+  const walk = (t0, f, depth) => {
+    const t = stripComments(t0);
     for (const m of t.matchAll(DEL_SQL)) if (!DERIVED_TABLE.test(m[1].toLowerCase())) del.add(m[1].toLowerCase());
     for (const m of t.matchAll(INS_SQL)) ins.add(m[1].toLowerCase());
     if (SOFT_DEL.test(t)) soft = true;
@@ -345,8 +348,7 @@ for (const { mt, file, hs } of perFile) {
     if (h.method !== "DELETE") {
       const d = deletesIn(h.text, h.file ?? file);
       if (d.del.length || d.soft) {
-        const replaces = !d.soft && (h.method === "PUT" || h.method === "PATCH") && d.del.every((t) => d.ins.has(t));
-        e.deletesRows = { tables: d.del, soft: d.soft, replacesOwnLines: replaces };
+        e.deletesRows = { tables: d.del, soft: d.soft, inserts: [...d.ins].filter((t) => d.del.includes(t)).sort() };
       }
     }
     const auth = authTier(mt.prefix, mt.beforeGate, path);
@@ -368,6 +370,8 @@ for (const e of entries) {
     if (Array.isArray(o.bodyKeys)) e.bodyKeys = o.bodyKeys;
     if (o.beforePath !== undefined) e.beforePath = o.beforePath;
     if (o.label) e.label = o.label;
+    if (o.allowDelete) e.allowDelete = o.allowDelete;
+    if (Array.isArray(o.noClear)) e.noClear = o.noClear;
     e.reviewed = true;
   }
 }
@@ -409,12 +413,26 @@ for (const e of entries) {
   if (e.method === "DELETE" || words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(e.path)) {
     e.tier = "never";
     e.reason = NO_DELETE_REASON;
-  } else if (e.deletesRows && !e.deletesRows.replacesOwnLines && e.tier !== "never") {
-    e.tier = "never";
-    e.reason = ROWS_DELETE_REASON;
-  } else if (e.deletesRows?.replacesOwnLines && e.tier === "normal") {
-    e.tier = "high";
-    e.reason = `rewrites its own lines (${e.deletesRows.tables.join(", ")}): high, and a call may never drop a line`;
+  } else if (e.deletesRows) {
+    // The tables this route may clear (named, with the reason, in the overrides); anything else it deletes is a delete.
+    const dr = e.deletesRows;
+    const allow = e.allowDelete ?? {};
+    const allowed = new Set(allow.tables ?? []);
+    dr.allowed = dr.tables.filter((t) => allowed.has(t));
+    dr.unallowed = dr.tables.filter((t) => !allowed.has(t));
+    dr.softAllowed = !!allow.soft;
+    // A PUT / PATCH that deletes only tables it inserts into again rewrites its own lines (a call may never drop one).
+    dr.replacesOwnLines = dr.unallowed.length > 0 && (e.method === "PUT" || e.method === "PATCH") && dr.unallowed.every((t) => dr.inserts.includes(t));
+    delete dr.inserts;
+    if ((dr.soft && !dr.softAllowed) || (dr.unallowed.length && !dr.replacesOwnLines)) {
+      if (e.tier !== "never") {
+        e.tier = "never";
+        e.reason = ROWS_DELETE_REASON;
+      }
+    } else if (dr.replacesOwnLines && e.tier === "normal") {
+      e.tier = "high";
+      e.reason = `a whole-record edit that rewrites its own lines (${dr.unallowed.join(", ")}): high, and a call may never drop a line`;
+    }
   }
 }
 entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.method < b.method ? -1 : 1));

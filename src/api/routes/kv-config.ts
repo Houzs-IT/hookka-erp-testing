@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
 import { viaConnector } from "../lib/audit";
+import { deepMerge, linesDropError } from "../lib/keep-lines";
 
 const app = new Hono<Env>();
 
@@ -127,10 +128,13 @@ app.put("/:key", async (c) => {
   }
 
   // An AI-connector write (an MCP token, or the person's in-app Approve of one)
-  // sends only the fields it changes: merged into the stored object, so the
-  // other fields (a company's bank account, …) are never wiped (review
-  // 2026-12-15). The ERP's own screens send the full blob, as before.
-  if (viaConnector(c) && isPlainObject(body)) {
+  // sends only the fields it changes: deep-merged into the stored object, so
+  // the other fields (a company's bank account, a COA map's other accounts, a
+  // variants list's other options) are never wiped; and the result may never
+  // hold fewer fields or entries than now, at any level (keep-lines.ts — the
+  // AI connector never deletes; review 2026-12-15). The ERP's own screens send
+  // the full blob, as before.
+  if (viaConnector(c)) {
     const cur = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(key).first<{ value: string }>();
     let stored: unknown = null;
     try {
@@ -138,7 +142,9 @@ app.put("/:key", async (c) => {
     } catch {
       stored = null;
     }
-    if (isPlainObject(stored)) body = { ...stored, ...body };
+    if (isPlainObject(stored) && isPlainObject(body)) body = deepMerge(stored, body);
+    const lost = stored === null ? null : linesDropError(stored, body, "", { keepKeys: true });
+    if (lost) return c.json({ success: false, error: `Not saved: ${lost}` }, 403);
   }
 
   // Stringify deterministically — the client sends the full blob each time.
