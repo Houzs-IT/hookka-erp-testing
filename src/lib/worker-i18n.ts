@@ -100,10 +100,18 @@ const dict: Dict = {
     my: 'သင့်ဝန်ထမ်းနံပါတ်နှင့် ၆လုံးပါ PIN ကို ထည့်ပါ။',
   },
   'login.setupDesc': {
-    en: 'Create a 6-digit PIN for this employee number. You\'ll use it every time.',
-    ms: 'Buat PIN 6 digit untuk nombor pekerja ini. Anda akan gunakannya setiap kali.',
-    zh: '为此工号创建一个 6 位 PIN 密码，以后每次登录都会用到。',
-    my: 'ဤဝန်ထမ်းနံပါတ်အတွက် ၆လုံးပါ PIN တစ်ခု ဖန်တီးပါ။ အဆင်အမြဲ သုံးပါမည်။',
+    en: 'This employee number has no PIN yet.',
+    ms: 'Nombor pekerja ini belum mempunyai PIN.',
+    zh: '此工号还没有 PIN 密码。',
+    my: 'ဤဝန်ထမ်းနံပါတ်တွင် PIN မရှိသေးပါ။',
+  },
+  // HK-03 (2026-12-15): the first PIN is issued by HR / the office; a worker
+  // can no longer create one on this screen.
+  'login.askHrForPin': {
+    en: 'Please ask HR / the office for your PIN.',
+    ms: 'Sila minta PIN anda daripada HR / pejabat.',
+    zh: '请向 HR / 办公室领取您的 PIN 密码。',
+    my: 'သင့် PIN ကို HR / ရုံးထံမှ တောင်းယူပါ။',
   },
   'login.newPin': { en: 'New PIN', ms: 'PIN Baru', zh: '新 PIN', my: 'PIN အသစ်' },
   'login.confirmPin': {
@@ -124,11 +132,19 @@ const dict: Dict = {
     zh: '重置 PIN',
     my: 'PIN ပြန်သတ်မှတ်',
   },
-  'login.phoneLast4': {
-    en: 'Last 4 digits of your phone',
-    ms: '4 digit terakhir nombor telefon',
-    zh: '手机号后 4 位',
-    my: 'ဖုန်းနံပါတ် နောက်ဆုံး ၄လုံး',
+  // HK-03 (2026-12-15): changing a PIN needs the CURRENT PIN; the phone's
+  // last 4 digits are no longer accepted. A forgotten PIN is reset by HR.
+  'login.currentPin': {
+    en: 'Current PIN',
+    ms: 'PIN Semasa',
+    zh: '当前 PIN',
+    my: 'လက်ရှိ PIN',
+  },
+  'login.resetDesc': {
+    en: 'Enter your current PIN and choose a new one. Forgot your PIN? Ask HR / the office to reset it.',
+    ms: 'Masukkan PIN semasa dan pilih PIN baru. Lupa PIN? Minta HR / pejabat untuk set semula.',
+    zh: '请输入当前 PIN 并设置新 PIN。忘记 PIN？请联系 HR / 办公室重置。',
+    my: 'လက်ရှိ PIN ကိုထည့်ပြီး PIN အသစ်ရွေးပါ။ PIN မေ့နေပါသလား? HR / ရုံးကို ပြန်သတ်မှတ်ခိုင်းပါ။',
   },
   'login.resetSubmit': {
     en: 'Set new PIN',

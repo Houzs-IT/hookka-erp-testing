@@ -119,17 +119,21 @@ function publicWorker(w: WorkerRow) {
 }
 
 // ----- POST /api/worker-auth/login -----
-// Body: { empNo, pin, firstTimePin? }
+// Body: { empNo, pin }
 // Returns: { token, worker: { id, empNo, name, departmentCode, position, phone, nationality } }
 //
-// First-time login (no PIN set yet): body must carry `firstTimePin`.
-// That registers the PIN against this worker. Subsequent logins require the same PIN.
+// HK-03 (security audit 2026-12-15): a worker with no PIN on record can NOT
+// claim one here any more. This endpoint used to accept `firstTimePin` and
+// register it, so anyone on the internet who knew (or guessed — they are
+// sequential) an empNo could take over every worker who had not set a PIN yet,
+// then read their payslips and clock in for them. The first PIN is now issued
+// by HR / the office (POST /api/workers/:id/set-pin or /bulk-generate-pins,
+// both permission-gated), and the worker is told to ask for it.
 app.post("/login", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { empNo, pin, firstTimePin } = body as {
+  const { empNo, pin } = body as {
     empNo?: string;
     pin?: string;
-    firstTimePin?: string;
   };
   if (!empNo) return c.json({ success: false, error: "empNo required" }, 400);
 
@@ -161,21 +165,14 @@ app.post("/login", async (c) => {
     .bind(worker.id)
     .first<PinRow>();
 
-  // First-time registration path.
+  // No PIN yet → the worker must get one from HR / the office (HK-03). 200 so
+  // the client treats it as info and shows the "ask HR for your PIN" screen.
+  // Nothing is written: a body `firstTimePin` is ignored.
   if (!existing) {
-    if (!firstTimePin || !/^\d{6}$/.test(firstTimePin)) {
-      // 200 so the client treats it as info, not a failure, and shows the setup screen.
-      return c.json(
-        { success: false, error: "PIN_NOT_SET", needsSetup: true },
-        200,
-      );
-    }
-    const hashed = await hashPin(firstTimePin);
-    await c.var.DB.prepare(
-      "INSERT INTO worker_pins (workerId, pin, updatedAt, must_reset) VALUES (?, ?, ?, false)",
-    )
-      .bind(worker.id, hashed, new Date().toISOString())
-      .run();
+    return c.json(
+      { success: false, error: "PIN_NOT_SET", needsSetup: true },
+      200,
+    );
   } else {
     // Sprint 2 — force-reset gate. Workers whose stored PIN is from the old
     // 4-digit era (must_reset=1, set by migration 0079) must run the reset
@@ -240,26 +237,40 @@ app.post("/login", async (c) => {
 });
 
 // ----- POST /api/worker-auth/reset-pin -----
-// Body: { empNo, phoneLast4, newPin }
-// Poor-man's reset: verify empNo + last 4 digits of stored phone, then
-// overwrite stored PIN and invalidate all active tokens for this worker.
+// Body: { empNo, currentPin, newPin }
+// Change PIN: verify the worker's CURRENT PIN, then overwrite it and invalidate
+// all active tokens for this worker. Also the way out of the legacy 4-digit
+// must_reset state (the worker still knows the old PIN).
+//
+// HK-03 (security audit 2026-12-15): this used to trust empNo + the last 4
+// digits of the phone number on file — known to every coworker, and only 10^4
+// guesses — so it was a takeover path for any worker. A FORGOTTEN PIN is now
+// reset by HR / the office (POST /api/workers/:id/set-pin, permission-gated);
+// a request that still carries phoneLast4 is refused with that instruction.
+const ASK_HR_FOR_PIN =
+  "Please ask HR / the office to reset your PIN.";
 app.post("/reset-pin", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { empNo, phoneLast4, newPin } = body as {
+  const { empNo, currentPin, newPin } = body as {
     empNo?: string;
-    phoneLast4?: string;
+    currentPin?: string;
     newPin?: string;
   };
-  if (!empNo || !phoneLast4 || !newPin) {
+  if (!empNo || !newPin) {
     return c.json({ success: false, error: "Missing fields" }, 400);
+  }
+  if (!currentPin) {
+    // Includes the old phone-last-4 client: that verifier is gone.
+    return c.json({ success: false, error: ASK_HR_FOR_PIN, askHr: true }, 400);
   }
   if (!/^\d{6}$/.test(newPin)) {
     return c.json({ success: false, error: "PIN must be 6 digits" }, 400);
   }
 
-  // Brute-force throttle — 10 attempts / 15 min keyed on empNo. The
-  // phoneLast4 verifier only has 10^4 entropy so it must be rate-limited.
-  const rlKey = `wreset:${empNo.trim().toLowerCase()}`;
+  // Brute-force throttle — this endpoint checks the current PIN, so it SHARES
+  // the login bucket (10 attempts / 15 min per empNo): two endpoints must not
+  // double the guesses an attacker gets at one worker's PIN (HK-03).
+  const rlKey = `wlogin:${empNo.trim().toLowerCase()}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
 
@@ -272,13 +283,26 @@ app.post("/reset-pin", async (c) => {
     return c.json({ success: false, error: "Employee not found" }, 404);
   }
 
-  // Strip non-digits from stored phone, compare last 4.
-  const storedLast4 = (worker.phone || "").replace(/\D/g, "").slice(-4);
-  if (!storedLast4 || storedLast4 !== phoneLast4) {
-    return c.json(
-      { success: false, error: "Phone last-4 does not match" },
-      401,
-    );
+  // A leaver cannot re-arm a PIN after their last day.
+  if (!canUseWorkerApp(worker, todayYmdMY())) {
+    return c.json({ success: false, error: "Employee account inactive" }, 403);
+  }
+
+  // Verify the CURRENT PIN (hashed, or a legacy cleartext row).
+  const existing = await c.var.DB.prepare(
+    "SELECT * FROM worker_pins WHERE workerId = ?",
+  )
+    .bind(worker.id)
+    .first<PinRow>();
+  if (!existing) {
+    // No PIN was ever issued: HR issues the first one.
+    return c.json({ success: false, error: ASK_HR_FOR_PIN, askHr: true }, 400);
+  }
+  const currentMatches = isPinHashed(existing.pin)
+    ? (await hashPin(currentPin)) === existing.pin
+    : currentPin === existing.pin;
+  if (!currentMatches) {
+    return c.json({ success: false, error: "Wrong PIN" }, 401);
   }
 
   const hashedNew = await hashPin(newPin);

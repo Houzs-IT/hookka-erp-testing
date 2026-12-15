@@ -722,7 +722,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/worker/login",
     title: "Worker Portal — Sign in",
-    purpose: "Worker sign-in with employee number + 6-digit PIN, first-time PIN setup and forgotten-PIN reset. No ERP user account is involved.",
+    purpose: "Worker sign-in with employee number + 6-digit PIN, and change of PIN with the current PIN. The first PIN and a forgotten PIN come from HR / the office (Employees → Set PIN). No ERP user account is involved.",
     sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker/login (add it to the home screen).",
     sections: ["Sign in", "First-time setup", "Reset PIN", "Employee No", "PIN"],
     actions: [
@@ -732,16 +732,11 @@ export const SCREENS: ScreenEntry[] = [
         does: "Type your employee number from HR, then tap the 6 PIN digits on the keypad; the app signs in by itself after the 6th digit (POST /api/worker-auth/login). Backspace deletes a digit.",
         sideEffects: "Too many wrong tries in a short time locks the employee number for a while.",
       },
-      { label: "Forgot PIN?", kind: "link", does: "Opens Reset PIN: Employee No, Last 4 digits of your phone, New PIN, Confirm PIN." },
+      { label: "Forgot PIN?", kind: "link", does: "Opens Reset PIN: Employee No, Current PIN, New PIN, Confirm PIN. A worker who has forgotten the PIN asks HR / the office to reset it." },
       {
         label: "Set new PIN",
         kind: "button",
-        does: "Resets the PIN via POST /api/worker-auth/reset-pin — the last 4 digits must match the phone number HR has on file.",
-      },
-      {
-        label: "Sign in",
-        kind: "button",
-        does: "On First-time setup (no PIN on file yet): saves the New PIN / Confirm PIN and signs in (POST /api/worker-auth/login).",
+        does: "Changes the PIN via POST /api/worker-auth/reset-pin — the Current PIN must be right.",
       },
       { label: "Back", kind: "button", does: "Returns from setup / reset to the sign-in screen." },
       { label: "Change language", kind: "menu", does: "Top-right globe: English, Bahasa Melayu, 中文 or Burmese for the whole worker app (stored on this phone)." },

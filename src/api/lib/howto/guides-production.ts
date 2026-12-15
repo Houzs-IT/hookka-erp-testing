@@ -205,8 +205,8 @@ export const GUIDES: HowToGuide[] = [
           // src/api/routes/worker-auth.ts:257 — PIN must be 6 digits; :139 — 10 attempts per 15 minutes per employee number
           { label: "PIN", required: true, value: `Exactly 6 digits, tapped on the keypad; the app signs in by itself after the 6th digit. More than 10 tries in 15 minutes is blocked for a while.`, example: `'482916'` },
         ],
-        // src/api/routes/worker-auth.ts:169 — no PIN on file → setup screen; :279 — reset needs matching last 4 phone digits
-        then: `You land on the worker home screen. First time ever: the screen "First-time setup" asks you to create a PIN — enter it in "New PIN" and again in "Confirm PIN". Forgotten PIN: tap "Forgot PIN?" and give the last 4 digits of the phone number HR has on file (it must match).`,
+        // src/api/routes/worker-auth.ts — no PIN on file → "ask HR for your PIN"; reset-pin needs the current PIN (HK-03)
+        then: `You land on the worker home screen. First time ever: HR / the office gives you your PIN (Employees → Set PIN); the "First-time setup" screen only tells you to ask for it. To change your PIN tap "Forgot PIN?" and enter your Current PIN, New PIN and Confirm PIN. Forgotten PIN: ask HR / the office to reset it.`,
       },
       {
         do: `On the home screen tap "Clock in" (take the photo it asks for; location must be on).`,

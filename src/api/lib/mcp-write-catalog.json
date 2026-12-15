@@ -15566,11 +15566,10 @@
    "method": "POST",
    "path": "/api/worker-auth/login",
    "module": "worker-auth",
-   "file": "src/api/routes/worker-auth.ts:127",
+   "file": "src/api/routes/worker-auth.ts:132",
    "permissions": [],
    "bodyKeys": [
     "empNo",
-    "firstTimePin",
     "pin"
    ],
    "readsBody": true,
@@ -15584,7 +15583,7 @@
    "method": "POST",
    "path": "/api/worker-auth/logout",
    "module": "worker-auth",
-   "file": "src/api/routes/worker-auth.ts:302",
+   "file": "src/api/routes/worker-auth.ts:326",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -15610,12 +15609,12 @@
    "method": "POST",
    "path": "/api/worker-auth/reset-pin",
    "module": "worker-auth",
-   "file": "src/api/routes/worker-auth.ts:246",
+   "file": "src/api/routes/worker-auth.ts:252",
    "permissions": [],
    "bodyKeys": [
+    "currentPin",
     "empNo",
-    "newPin",
-    "phoneLast4"
+    "newPin"
    ],
    "readsBody": true,
    "bodyPassedOn": false,

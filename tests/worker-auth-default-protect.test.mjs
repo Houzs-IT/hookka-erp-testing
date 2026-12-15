@@ -209,6 +209,11 @@ test('worker-auth sub-app: /me without token rejects (registered handler still g
 
 test('worker-auth sub-app: /login still works without auth', async () => {
   const { db } = makeDb({ workers: [WORKER] });
+  // HK-03: the PIN is issued by HR, never claimed through /login — seed it.
+  await db
+    .prepare('INSERT INTO worker_pins (workerId, pin, updatedAt) VALUES (?, ?, ?)')
+    .bind(WORKER.id, '123456', '2026-01-01T00:00:00.000Z')
+    .run();
   const mod = await import(
     pathToFileURL(
       resolve(process.cwd(), 'src/api/routes/worker-auth.ts'),
@@ -221,13 +226,13 @@ test('worker-auth sub-app: /login still works without auth', async () => {
     {
       method: 'POST',
       path: '/login',
-      body: { empNo: 'EMP001', firstTimePin: '123456' },
+      body: { empNo: 'EMP001', pin: '123456' },
     },
     db,
   );
   const json = await res.json();
   assert.equal(res.status, 200);
-  assert.equal(json.success, true, 'first-time login should succeed without a token');
+  assert.equal(json.success, true, 'login should succeed without a token');
   assert.ok(json.token, 'token returned on successful login');
 });
 
@@ -237,7 +242,7 @@ test('worker-auth sub-app: /reset-pin still works without auth', async () => {
   // ON CONFLICT branch of reset-pin's INSERT).
   await db
     .prepare('INSERT INTO worker_pins (workerId, pin, updatedAt) VALUES (?, ?, ?)')
-    .bind(WORKER.id, 'sha-of-something', '2026-01-01T00:00:00.000Z')
+    .bind(WORKER.id, '135790', '2026-01-01T00:00:00.000Z')
     .run();
 
   const mod = await import(
@@ -252,7 +257,7 @@ test('worker-auth sub-app: /reset-pin still works without auth', async () => {
     {
       method: 'POST',
       path: '/reset-pin',
-      body: { empNo: 'EMP001', phoneLast4: '6789', newPin: '999999' },
+      body: { empNo: 'EMP001', currentPin: '135790', newPin: '999999' },
     },
     db,
   );
@@ -263,6 +268,11 @@ test('worker-auth sub-app: /reset-pin still works without auth', async () => {
 
 test('worker-auth sub-app: /logout NOW requires auth (was previously public)', async () => {
   const { db } = makeDb({ workers: [WORKER] });
+  // HK-03: the PIN is issued by HR, never claimed through /login — seed it.
+  await db
+    .prepare('INSERT INTO worker_pins (workerId, pin, updatedAt) VALUES (?, ?, ?)')
+    .bind(WORKER.id, '000000', '2026-01-01T00:00:00.000Z')
+    .run();
   const mod = await import(
     pathToFileURL(
       resolve(process.cwd(), 'src/api/routes/worker-auth.ts'),
@@ -284,7 +294,7 @@ test('worker-auth sub-app: /logout NOW requires auth (was previously public)', a
     {
       method: 'POST',
       path: '/login',
-      body: { empNo: 'EMP001', firstTimePin: '000000' },
+      body: { empNo: 'EMP001', pin: '000000' },
     },
     db,
   );

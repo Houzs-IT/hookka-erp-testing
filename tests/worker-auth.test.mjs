@@ -42,7 +42,7 @@ try {
 // SQL engine. Keeps the test's assertions on observable behavior, not on
 // query string formatting.
 
-function makeDb({ workers: workerSeed = [] } = {}) {
+function makeDb({ workers: workerSeed = [], pins: pinSeed = [] } = {}) {
   // Tables.
   const workers = new Map();   // id -> row
   const pins = new Map();      // workerId -> { workerId, pin, updatedAt }
@@ -50,6 +50,11 @@ function makeDb({ workers: workerSeed = [] } = {}) {
 
   for (const w of workerSeed) {
     workers.set(w.id, { ...w });
+  }
+  // HK-03: a PIN is issued by HR (POST /api/workers/:id/set-pin), never
+  // claimed through /login — so tests seed the worker_pins row directly.
+  for (const p of pinSeed) {
+    pins.set(p.workerId, { must_reset: false, updatedAt: null, ...p });
   }
 
   function prepare(sql) {
@@ -153,6 +158,14 @@ function makeDb({ workers: workerSeed = [] } = {}) {
   };
 }
 
+// A worker_pins row exactly as HR's set-pin writes it (SHA-256 hex digest).
+async function issuedPin(workerId, pin) {
+  const { hashPin } = await import(
+    pathToFileURL(resolve(process.cwd(), 'src/api/lib/auth-utils.ts')).href
+  );
+  return { workerId, pin: await hashPin(pin), must_reset: false };
+}
+
 // Shared seed across the suite — one ACTIVE worker.
 const WORKER = {
   id: 'worker-1',
@@ -215,9 +228,9 @@ test('module loads', async () => {
 });
 
 test('login + token survives a fresh Worker process (D1 stub shared across imports)', async () => {
-  const { db } = makeDb({ workers: [WORKER] });
+  const { db } = makeDb({ workers: [WORKER], pins: [await issuedPin(WORKER.id, '123456')] });
 
-  // Process A — import the module, register PIN, log in, get a token.
+  // Process A — import the module, log in with the HR-issued PIN, get a token.
   const modA = await import(
     pathToFileURL(
       resolve(process.cwd(), 'src/api/routes/worker-auth.ts'),
@@ -227,14 +240,13 @@ test('login + token survives a fresh Worker process (D1 stub shared across impor
   // (production middleware does the same — see src/api/worker.ts).
   const appA = wrap(modA.default);
 
-  // First-time PIN registration.
   let res = await callRoute(
     appA,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', pin: '123456' } },
     db,
   );
   let json = await res.json();
-  assert.equal(json.success, true, 'first-time login should succeed');
+  assert.equal(json.success, true, 'login with the issued PIN should succeed');
   assert.ok(json.token, 'token should be returned');
   const tokenA = json.token;
 
@@ -264,7 +276,7 @@ test('login + token survives a fresh Worker process (D1 stub shared across impor
 });
 
 test('logout invalidates the token', async () => {
-  const { db } = makeDb({ workers: [WORKER] });
+  const { db } = makeDb({ workers: [WORKER], pins: [await issuedPin(WORKER.id, '654321')] });
   const mod = await import(
     pathToFileURL(
       resolve(process.cwd(), 'src/api/routes/worker-auth.ts'),
@@ -272,10 +284,10 @@ test('logout invalidates the token', async () => {
   );
   const app = wrap(mod.default);
 
-  // Register + login.
+  // Login.
   let res = await callRoute(
     app,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '654321' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', pin: '654321' } },
     db,
   );
   const { token } = await res.json();
@@ -312,7 +324,7 @@ test('logout invalidates the token', async () => {
 });
 
 test('reset-pin invalidates ALL of the workers tokens', async () => {
-  const { db, _state } = makeDb({ workers: [WORKER] });
+  const { db, _state } = makeDb({ workers: [WORKER], pins: [await issuedPin(WORKER.id, '000000')] });
   const mod = await import(
     pathToFileURL(
       resolve(process.cwd(), 'src/api/routes/worker-auth.ts'),
@@ -320,10 +332,10 @@ test('reset-pin invalidates ALL of the workers tokens', async () => {
   );
   const app = wrap(mod.default);
 
-  // First-time login.
+  // First login.
   let res = await callRoute(
     app,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '000000' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', pin: '000000' } },
     db,
   );
   const tokenA = (await res.json()).token;
@@ -355,13 +367,13 @@ test('reset-pin invalidates ALL of the workers tokens', async () => {
   );
   assert.equal(beforeReset.length, 2);
 
-  // Reset PIN — verify phone last 4.
+  // Change PIN — verified with the CURRENT PIN (HK-03).
   res = await callRoute(
     app,
     {
       method: 'POST',
       path: '/reset-pin',
-      body: { empNo: 'EMP001', phoneLast4: '6789', newPin: '999999' },
+      body: { empNo: 'EMP001', currentPin: '000000', newPin: '999999' },
     },
     db,
   );
@@ -392,6 +404,7 @@ test('a leaver signs in ON the last day; from the next day the same token is ref
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
   const { db, _state } = makeDb({
     workers: [{ ...WORKER, status: 'RESIGNED', resignedAt: today }],
+    pins: [await issuedPin(WORKER.id, '123456')],
   });
   const mod = await import(
     pathToFileURL(resolve(process.cwd(), 'src/api/routes/worker-auth.ts')).href + '?t=leaver'
@@ -399,7 +412,7 @@ test('a leaver signs in ON the last day; from the next day the same token is ref
   const app = wrap(mod.default);
   const res = await callRoute(
     app,
-    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456' } },
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', pin: '123456' } },
     db,
   );
   const json = await res.json();
@@ -415,4 +428,89 @@ test('a leaver signs in ON the last day; from the next day the same token is ref
     db,
   );
   assert.equal(again.status, 403, 'and signing in again is refused');
+});
+
+// ---------------------------------------------------------------------------
+// HK-03 (security audit 2026-12-15) — worker-portal takeover.
+// ---------------------------------------------------------------------------
+
+test('HK-03: a worker with no PIN cannot be claimed through /login (firstTimePin is refused)', async () => {
+  const { db, _state } = makeDb({ workers: [WORKER] });
+  const mod = await import(
+    pathToFileURL(resolve(process.cwd(), 'src/api/routes/worker-auth.ts')).href + '?t=hk03-claim'
+  );
+  const app = wrap(mod.default);
+  const res = await callRoute(
+    app,
+    { method: 'POST', path: '/login', body: { empNo: 'EMP001', firstTimePin: '123456' } },
+    db,
+  );
+  const json = await res.json();
+  assert.equal(json.success, false, 'no session for a self-claimed PIN');
+  assert.equal(json.needsSetup, true, 'the client is told to ask HR');
+  assert.equal(json.token, undefined);
+  assert.equal(_state.pins.size, 0, 'no worker_pins row may be written');
+  assert.equal(_state.sessions.size, 0, 'no worker_tokens row may be written');
+});
+
+test('HK-03: reset-pin no longer accepts the phone last-4 digits', async () => {
+  const issued = await issuedPin(WORKER.id, '246810');
+  const { db, _state } = makeDb({ workers: [WORKER], pins: [issued] });
+  const mod = await import(
+    pathToFileURL(resolve(process.cwd(), 'src/api/routes/worker-auth.ts')).href + '?t=hk03-phone'
+  );
+  const app = wrap(mod.default);
+  const res = await callRoute(
+    app,
+    {
+      method: 'POST',
+      path: '/reset-pin',
+      body: { empNo: 'EMP001', phoneLast4: '6789', newPin: '999999' },
+    },
+    db,
+  );
+  assert.equal(res.status, 400);
+  const json = await res.json();
+  assert.equal(json.success, false);
+  assert.match(json.error, /ask HR/i);
+  assert.equal(_state.pins.get(WORKER.id).pin, issued.pin, 'the PIN must be unchanged');
+});
+
+test('HK-03: reset-pin with a wrong current PIN is refused and changes nothing', async () => {
+  const issued = await issuedPin(WORKER.id, '246810');
+  const { db, _state } = makeDb({ workers: [WORKER], pins: [issued] });
+  const mod = await import(
+    pathToFileURL(resolve(process.cwd(), 'src/api/routes/worker-auth.ts')).href + '?t=hk03-wrong'
+  );
+  const app = wrap(mod.default);
+  const res = await callRoute(
+    app,
+    {
+      method: 'POST',
+      path: '/reset-pin',
+      body: { empNo: 'EMP001', currentPin: '111111', newPin: '999999' },
+    },
+    db,
+  );
+  assert.equal(res.status, 401);
+  assert.equal(_state.pins.get(WORKER.id).pin, issued.pin, 'the PIN must be unchanged');
+});
+
+test('HK-03: reset-pin for a worker HR never issued a PIN to is refused', async () => {
+  const { db, _state } = makeDb({ workers: [WORKER] });
+  const mod = await import(
+    pathToFileURL(resolve(process.cwd(), 'src/api/routes/worker-auth.ts')).href + '?t=hk03-nopin'
+  );
+  const app = wrap(mod.default);
+  const res = await callRoute(
+    app,
+    {
+      method: 'POST',
+      path: '/reset-pin',
+      body: { empNo: 'EMP001', currentPin: '123456', newPin: '999999' },
+    },
+    db,
+  );
+  assert.equal(res.status, 400);
+  assert.equal(_state.pins.size, 0, 'no PIN may be created');
 });
