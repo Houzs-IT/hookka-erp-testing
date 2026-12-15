@@ -1,6 +1,5 @@
 # Sales — Module Guide
 
-> **Last verified: 2026-12-15** (branch `fix/hk-0221-si-edit-cutoff`, HK-0221): the `app.patch("/:id/prices")` row (SO price locked once invoiced; invoice price edit writes back on days 1-15 MYT) and the `put` / `dates` / `fabric` / `prices` anchors. Nothing else re-checked.
 > **Last verified: 2026-10-07** (branch `fix/bug06-do-duplicate-guard-main`, BUG-2026-09-30-223): "Transfer to Delivery Order" sends the SO's ready production orders (`/api/delivery-orders/ready-planning`), not hand-built `items`. Anchors shifted: `SalesPage` :195, `aggregateServiceOrderProgress` :98, `soStageLabel` :165. Nothing else re-checked.
 > **Last verified: 2026-10-05** (branch `feat/so-empty-wip-flag-main`): Create SO warns on a line whose product has an empty BOM WIP tab, and confirm is blocked for it (`findEmptyWipProducts` `sales-orders/_helpers.ts:489`, wrapped by `findIncompleteBomProducts`; `GET /empty-wip`). Anchors re-derived: `CopyFromSourceModal` :2409, `LineItemCard` :3037, `app.post("/")` :1732, `/:id/confirm` :2517, `app.put("/:id")` :3119, `_helpers.ts` :591 / :788 / :1298. Nothing else re-checked.
 
