@@ -487,8 +487,8 @@ app.post("/backfill-invoice-prices-from-so", async (c) => {
 
   const invRes = await db
     .prepare(
-      `SELECT id, invoiceNo, status, invoiceDate, deliveryOrderId, customerId,
-              customerName, totalSen
+      `SELECT id, invoiceNo, status, invoiceDate, created_at, deliveryOrderId,
+              customerId, customerName, totalSen
          FROM invoices
         WHERE (orgId = ? OR orgId IS NULL)
           AND status IN ('SENT','DRAFT')
@@ -500,6 +500,7 @@ app.post("/backfill-invoice-prices-from-so", async (c) => {
       invoiceNo: string;
       status: string;
       invoiceDate: string | null;
+      created_at: string | null;
       deliveryOrderId: string;
       customerId: string | null;
       customerName: string | null;
@@ -678,9 +679,43 @@ app.post("/backfill-invoice-prices-from-so", async (c) => {
     liByInvoice.set(k, [...(liByInvoice.get(k) ?? []), l]);
   }
 
+  // HK-0221: an SO price edited after its invoice was issued must not reach
+  // that invoice — the edit is promised to leave the issued document alone.
+  // One read for the whole scope, for the same reason as above.
+  const soOf = (d: { productionOrderId: string | null }) =>
+    poById.get(String(d.productionOrderId ?? ""))?.so ?? "";
+  const soIds = [...new Set((allDoRes.results ?? []).map(soOf).filter(Boolean))];
+  const lastSoEditAt = new Map<string, string>();
+  if (soIds.length > 0) {
+    const ovRes = await db
+      .prepare(
+        `SELECT soId, timestamp FROM price_overrides
+          WHERE soId IN (${soIds.map(() => "?").join(",")})`,
+      )
+      .bind(...soIds)
+      .all<{ soId: string; timestamp: string }>();
+    for (const o of ovRes.results ?? []) {
+      const t = String(o.timestamp ?? "");
+      if (t > (lastSoEditAt.get(o.soId) ?? "")) lastSoEditAt.set(o.soId, t);
+    }
+  }
+
   for (const inv of invoices) {
     const doItems = doByOrder.get(inv.deliveryOrderId) ?? [];
     const liItems = liByInvoice.get(inv.id) ?? [];
+
+    // No creation time means it cannot be shown the edit came first: skip.
+    const issuedAt = String(inv.created_at || inv.invoiceDate || "");
+    if (doItems.some((d) => (lastSoEditAt.get(soOf(d)) ?? "") > issuedAt)) {
+      for (const li of liItems) {
+        unresolved.push({
+          invoiceNo: inv.invoiceNo,
+          product: String(li.productCode ?? ""),
+          why: "SO price edited after this invoice was issued (HK-0221)",
+        });
+      }
+      continue;
+    }
 
     // Pair by PRODUCT CODE, and refuse when the pairing is ambiguous.
     //
