@@ -417,3 +417,58 @@ export async function requireReadOrDashboardTab(
   if (dashboardTabsForRole(role ?? "")?.includes(tab)) return null;
   return requirePermission(c, resource, "read");
 }
+
+/**
+ * Read gate for an endpoint that several modules' screens draw on (HK-04,
+ * security audit 2026-12-15). Allowed when the caller holds `read` on ANY of
+ * `resources` — the endpoint's own resource first, then the modules whose
+ * pages fetch it (a purchase invoice is read from Procurement, Accounting and
+ * Supplier Payments alike). Everyone else gets the same 403 as
+ * requirePermission, naming the endpoint's own resource. Same fail-closed
+ * rules: no role → 401, SUPER_ADMIN / ADMIN pass, a lookup failure falls back
+ * to the role's legacy default only.
+ */
+export async function requireAnyRead(
+  c: Context<Env>,
+  resources: readonly string[],
+): Promise<Response | null> {
+  const role = (
+    c as unknown as { get: (k: string) => string | undefined }
+  ).get("userRole")?.toUpperCase();
+  if (!role) {
+    return c.json({ success: false, error: "Unauthorized" }, 401);
+  }
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return null;
+  let set: PermSet;
+  try {
+    set = await getEffectivePermissions(c, role);
+  } catch (err) {
+    console.warn(
+      `[rbac] permission lookup threw for role=${role} anyOf=${resources.join(",")} — denying unless the role has a legacy default. err=${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    set = new Set(LEGACY_ROLE_DEFAULTS[role] ?? []);
+  }
+  if (resources.some((r) => permitted(set, r, "read"))) return null;
+  return c.json(
+    {
+      success: false,
+      error: "Forbidden",
+      missingPermission: `${resources[0]}:read`,
+      role,
+    },
+    403,
+  );
+}
+
+/** Boolean form of requireAnyRead — for dropping a FIELD, not the response. */
+export async function hasAnyRead(
+  c: Context<Env>,
+  resources: readonly string[],
+): Promise<boolean> {
+  for (const r of resources) {
+    if (await hasPermission(c, r, "read")) return true;
+  }
+  return false;
+}

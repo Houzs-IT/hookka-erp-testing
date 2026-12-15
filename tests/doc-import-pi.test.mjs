@@ -103,7 +103,9 @@ function makeCtx() {
         return { success: true, data: { id: 'pi-new', piNo: body?.piNo ?? 'PI-2610-099' } };
       }
       const wrap = new Hono();
-      wrap.use('*', async (c, next) => { c.set('DB', db); c.set('orgId', 'org-1'); await next(); });
+      // The real makeCallRoute (lib/doc-import.ts) copies the caller's context
+      // vars, userRole included, so the PI GET passes its read gate (HK-04).
+      wrap.use('*', async (c, next) => { c.set('DB', db); c.set('orgId', 'org-1'); c.set('userRole', 'SUPER_ADMIN'); await next(); });
       wrap.route('/x', app);
       return (await wrap.request(`/x${path}`)).json();
     },

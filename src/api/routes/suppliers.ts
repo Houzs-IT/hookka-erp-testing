@@ -22,7 +22,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
+import { SUPPLIERS_READ, SUPPLIER_BANK_READ } from "../lib/read-gates";
 import { textCapError, SUPPLIER_CAPS } from "../lib/text-caps";
 import { getOrgId } from "../lib/tenant";
 import {
@@ -366,8 +367,18 @@ async function writeSupplierGroupOrgCode(
   }
 }
 
+// HK-04: a supplier's bank account is for the people who maintain suppliers
+// or pay them (SUPPLIER_BANK_READ). Inventory / Service Cases still read the
+// supplier list for their pickers, with the account blanked.
+function withoutBankUnless<T extends { bankAccount?: string }>(show: boolean, s: T): T {
+  return show ? s : { ...s, bankAccount: "" };
+}
+
 // GET /api/suppliers — list all suppliers + their materials
 app.get("/", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, SUPPLIERS_READ);
+  if (deniedRead) return deniedRead;
   const orgId = getOrgId(c);
   const [suppliers, materials] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM suppliers WHERE orgId = ? ORDER BY code")
@@ -386,8 +397,9 @@ app.get("/", async (c) => {
     if (arr) arr.push(m);
     else matsBySupplier.set(m.supplierId, [m]);
   }
+  const showBank = await hasAnyRead(c, SUPPLIER_BANK_READ);
   const data = (suppliers.results ?? []).map((s) =>
-    rowToSupplier(s, matsBySupplier.get(s.id) ?? []),
+    withoutBankUnless(showBank, rowToSupplier(s, matsBySupplier.get(s.id) ?? [])),
   );
   return c.json({ success: true, data });
 });
@@ -536,6 +548,9 @@ app.post("/", async (c) => {
 
 // GET /api/suppliers/:id — single supplier + materials
 app.get("/:id", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, SUPPLIERS_READ);
+  if (deniedRead) return deniedRead;
   const id = c.req.param("id");
   const [supplier, matsRes] = await Promise.all([
     c.var.DB.prepare("SELECT * FROM suppliers WHERE id = ?")
@@ -548,9 +563,10 @@ app.get("/:id", async (c) => {
   if (!supplier) {
     return c.json({ success: false, error: "Supplier not found" }, 404);
   }
+  const showBank = await hasAnyRead(c, SUPPLIER_BANK_READ);
   return c.json({
     success: true,
-    data: rowToSupplier(supplier, matsRes.results ?? []),
+    data: withoutBankUnless(showBank, rowToSupplier(supplier, matsRes.results ?? [])),
   });
 });
 

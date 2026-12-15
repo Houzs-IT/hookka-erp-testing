@@ -3384,7 +3384,7 @@
    "method": "POST",
    "path": "/api/cash-flow",
    "module": "cash-flow",
-   "file": "src/api/routes/cash-flow.ts:251",
+   "file": "src/api/routes/cash-flow.ts:255",
    "permissions": [
     "cash-flow:create"
    ],
@@ -4506,7 +4506,7 @@
    "method": "POST",
    "path": "/api/customers",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:401",
+   "file": "src/api/routes/customers.ts:405",
    "permissions": [
     "customers:create"
    ],
@@ -4543,7 +4543,7 @@
    "method": "DELETE",
    "path": "/api/customers/:id",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:850",
+   "file": "src/api/routes/customers.ts:857",
    "permissions": [
     "customers:delete"
    ],
@@ -4559,7 +4559,7 @@
    "method": "PUT",
    "path": "/api/customers/:id",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:566",
+   "file": "src/api/routes/customers.ts:573",
    "permissions": [
     "customers:update"
    ],
@@ -4610,7 +4610,7 @@
    "method": "POST",
    "path": "/api/customers/_backfill-snapshot-names",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:543",
+   "file": "src/api/routes/customers.ts:550",
    "permissions": [
     "customers:update"
    ],
@@ -5892,7 +5892,7 @@
    "method": "POST",
    "path": "/api/forecasts",
    "module": "forecasts",
-   "file": "src/api/routes/forecasts.ts:81",
+   "file": "src/api/routes/forecasts.ts:85",
    "permissions": [
     "forecasts:create"
    ],
@@ -5982,7 +5982,7 @@
    "method": "POST",
    "path": "/api/goods-in-transit",
    "module": "goods-in-transit",
-   "file": "src/api/routes/goods-in-transit.ts:121",
+   "file": "src/api/routes/goods-in-transit.ts:125",
    "permissions": [
     "goods-in-transit:create"
    ],
@@ -6022,7 +6022,7 @@
    "method": "DELETE",
    "path": "/api/goods-in-transit/:id",
    "module": "goods-in-transit",
-   "file": "src/api/routes/goods-in-transit.ts:369",
+   "file": "src/api/routes/goods-in-transit.ts:376",
    "permissions": [
     "goods-in-transit:delete"
    ],
@@ -6038,7 +6038,7 @@
    "method": "PUT",
    "path": "/api/goods-in-transit/:id",
    "module": "goods-in-transit",
-   "file": "src/api/routes/goods-in-transit.ts:260",
+   "file": "src/api/routes/goods-in-transit.ts:267",
    "permissions": [
     "goods-in-transit:update"
    ],
@@ -10649,7 +10649,7 @@
    "method": "POST",
    "path": "/api/price-history",
    "module": "price-history",
-   "file": "src/api/routes/price-history.ts:105",
+   "file": "src/api/routes/price-history.ts:109",
    "permissions": [
     "price-history:create"
    ],
@@ -11620,7 +11620,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1446",
+   "file": "src/api/routes/purchase-invoices.ts:1453",
    "permissions": [
     "purchase-invoices:create"
    ],
@@ -11672,7 +11672,7 @@
    "method": "DELETE",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3172",
+   "file": "src/api/routes/purchase-invoices.ts:3179",
    "permissions": [
     "purchase-invoices:delete"
    ],
@@ -11688,7 +11688,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2332",
+   "file": "src/api/routes/purchase-invoices.ts:2339",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11736,7 +11736,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id/received-date",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3091",
+   "file": "src/api/routes/purchase-invoices.ts:3098",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11754,7 +11754,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/resync-gl",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3540",
+   "file": "src/api/routes/purchase-invoices.ts:3547",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11770,7 +11770,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/source-document",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3129",
+   "file": "src/api/routes/purchase-invoices.ts:3136",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11789,7 +11789,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/unvoid",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3425",
+   "file": "src/api/routes/purchase-invoices.ts:3432",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11805,7 +11805,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/void",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3320",
+   "file": "src/api/routes/purchase-invoices.ts:3327",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11821,7 +11821,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/auto-grn-link-backfill",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1080",
+   "file": "src/api/routes/purchase-invoices.ts:1084",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11837,7 +11837,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/backfill-gl-postings",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2313",
+   "file": "src/api/routes/purchase-invoices.ts:2320",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11853,7 +11853,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/repair-gl-visibility",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2267",
+   "file": "src/api/routes/purchase-invoices.ts:2274",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -14468,7 +14468,7 @@
    "method": "POST",
    "path": "/api/stock-value",
    "module": "stock-value",
-   "file": "src/api/routes/stock-value.ts:72",
+   "file": "src/api/routes/stock-value.ts:76",
    "permissions": [
     "stock-value:create"
    ],
@@ -14486,7 +14486,7 @@
    "method": "PUT",
    "path": "/api/stock-value/:id",
    "module": "stock-value",
-   "file": "src/api/routes/stock-value.ts:185",
+   "file": "src/api/routes/stock-value.ts:192",
    "permissions": [
     "stock-value:update"
    ],
@@ -14511,7 +14511,7 @@
    "method": "POST",
    "path": "/api/supplier-materials",
    "module": "supplier-materials",
-   "file": "src/api/routes/supplier-materials.ts:222",
+   "file": "src/api/routes/supplier-materials.ts:226",
    "permissions": [
     "supplier-materials:create"
    ],
@@ -14542,7 +14542,7 @@
    "method": "DELETE",
    "path": "/api/supplier-materials/:id",
    "module": "supplier-materials",
-   "file": "src/api/routes/supplier-materials.ts:634",
+   "file": "src/api/routes/supplier-materials.ts:641",
    "permissions": [
     "supplier-materials:delete"
    ],
@@ -14558,7 +14558,7 @@
    "method": "PUT",
    "path": "/api/supplier-materials/:id",
    "module": "supplier-materials",
-   "file": "src/api/routes/supplier-materials.ts:442",
+   "file": "src/api/routes/supplier-materials.ts:449",
    "permissions": [
     "supplier-materials:update"
    ],
@@ -14794,7 +14794,7 @@
    "method": "POST",
    "path": "/api/suppliers",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:396",
+   "file": "src/api/routes/suppliers.ts:408",
    "permissions": [
     "suppliers:create"
    ],
@@ -14848,7 +14848,7 @@
    "method": "DELETE",
    "path": "/api/suppliers/:id",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:834",
+   "file": "src/api/routes/suppliers.ts:850",
    "permissions": [
     "suppliers:delete"
    ],
@@ -14864,7 +14864,7 @@
    "method": "PUT",
    "path": "/api/suppliers/:id",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:590",
+   "file": "src/api/routes/suppliers.ts:606",
    "permissions": [
     "suppliers:update"
    ],
@@ -14930,7 +14930,7 @@
    "method": "POST",
    "path": "/api/suppliers/_backfill-snapshot-names",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:568",
+   "file": "src/api/routes/suppliers.ts:584",
    "permissions": [
     "suppliers:update"
    ],
@@ -16243,7 +16243,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:894",
+   "file": "src/api/routes/working-hour-entries.ts:907",
    "permissions": [
     "attendance:create"
    ],
@@ -16259,7 +16259,7 @@
    "method": "DELETE",
    "path": "/api/working-hour-entries/:id",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1093",
+   "file": "src/api/routes/working-hour-entries.ts:1106",
    "permissions": [
     "attendance:delete"
    ],
@@ -16275,7 +16275,7 @@
    "method": "PUT",
    "path": "/api/working-hour-entries/:id",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1029",
+   "file": "src/api/routes/working-hour-entries.ts:1042",
    "permissions": [
     "attendance:update"
    ],
@@ -16291,7 +16291,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/bulk",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:959",
+   "file": "src/api/routes/working-hour-entries.ts:972",
    "permissions": [
     "attendance:create"
    ],
@@ -16341,7 +16341,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/nonprod-requests/:id/approve",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1219",
+   "file": "src/api/routes/working-hour-entries.ts:1232",
    "permissions": [
     "attendance:update"
    ],
@@ -16378,7 +16378,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/nonprod-requests/:id/reject",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1467",
+   "file": "src/api/routes/working-hour-entries.ts:1480",
    "permissions": [
     "attendance:update"
    ],
@@ -16397,7 +16397,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/nonprod-requests/:id/remove",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1533",
+   "file": "src/api/routes/working-hour-entries.ts:1546",
    "permissions": [
     "attendance:update"
    ],
@@ -16421,7 +16421,7 @@
    "method": "DELETE",
    "path": "/api/working-hour-entries/punch",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1077",
+   "file": "src/api/routes/working-hour-entries.ts:1090",
    "permissions": [
     "attendance:delete"
    ],

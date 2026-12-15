@@ -15,7 +15,8 @@ import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import { ensureUnitPricePrecision } from "../lib/unit-price-precision";
 import type { Env } from "../worker";
-import { requirePermission, requireFinance } from "../lib/rbac";
+import { requirePermission, requireFinance, requireAnyRead } from "../lib/rbac";
+import { PURCHASE_INVOICES_READ } from "../lib/read-gates";
 import { textCapError, PI_HEADER_CAPS, PI_ITEM_CAPS } from "../lib/text-caps";
 import { idempotent } from "../lib/idempotency";
 import { emitAudit } from "../lib/audit";
@@ -1008,6 +1009,9 @@ async function generatePiNo(db: D1Database): Promise<string> {
 //   ?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD  (filters invoiceDate)
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, PURCHASE_INVOICES_READ);
+  if (deniedRead) return deniedRead;
   const db = c.var.DB;
   // Opening the list is enough to widen the unit-price column. Cheap after the
   // first time (one catalogue read, no DDL), and it removes the dependency on
@@ -1099,6 +1103,9 @@ app.get("/auto-grn-preview", async (c) => {
 });
 
 app.get("/:id", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, PURCHASE_INVOICES_READ);
+  if (deniedRead) return deniedRead;
   const id = c.req.param("id");
   const db = c.var.DB;
   const row = await db

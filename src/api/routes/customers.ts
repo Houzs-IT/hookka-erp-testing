@@ -14,7 +14,8 @@ import {
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { checkCustomerDeleteLocked, lockedResponse } from "../lib/lock-helpers";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { CUSTOMERS_READ } from "../lib/read-gates";
 import { textCapError, CUSTOMER_CAPS } from "../lib/text-caps";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { getOrgId } from "../lib/tenant";
@@ -361,6 +362,9 @@ async function withNetOutstanding<T extends { id: string; outstandingSen: number
 }
 
 app.get("/", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, CUSTOMERS_READ);
+  if (deniedRead) return deniedRead;
   const orgId = getOrgId(c);
   await ensureCustomerCompanyColumn(c.var.DB);
   await ensureCustomerStageColumns(c.var.DB);
@@ -512,6 +516,9 @@ app.post("/", async (c) => {
 
 // GET /api/customers/:id — single customer + hubs
 app.get("/:id", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, CUSTOMERS_READ);
+  if (deniedRead) return deniedRead;
   const id = c.req.param("id");
   await ensureCustomerCompanyColumn(c.var.DB);
   const [cust, hubsRes] = await Promise.all([
