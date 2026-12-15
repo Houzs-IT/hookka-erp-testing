@@ -11,6 +11,8 @@ import { parseStickerData } from "@/lib/qr-utils";
 import { fetchJson } from "@/lib/fetch-json";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { workerCoversDept, isPickableWorker } from "@/lib/worker";
+import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
+import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 
 const WorkerListSchema = z.object({
   success: z.boolean(),
@@ -227,7 +229,12 @@ function ScannerPage() {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const handleCompleteScan = async () => {
+  // Upstream sequence lock (owner 2026-12-15): the server refused because an
+  // earlier step is open. Held here so the dialog can offer the audited
+  // release to the roles allowed to give it (the server decides who).
+  const [seqRefusal, setSeqRefusal] = useState<SequenceLockRefusal | null>(null);
+
+  const handleCompleteScan = async (unlockReason?: string) => {
     if (!lookupResult || !selectedWorkerId) return;
     setSubmitting(true);
     try {
@@ -241,6 +248,7 @@ function ScannerPage() {
         // backend's sticker-binding + FIFO logic rely on pieceNo to
         // route the scan to the right piece_pics slot.
         pieceNo: scannedPieceNo,
+        ...(unlockReason ? { unlock: { reason: unlockReason } } : {}),
       };
       const data = await fetchJson(endpoint, ScanCompleteSchema, {
         method: "POST",
@@ -257,6 +265,10 @@ function ScannerPage() {
           order: lookupResult.order,
           jobCard: data.data.jobCard as JobCard,
         });
+        setSeqRefusal(null);
+      } else if (asSequenceLockRefusal(data)) {
+        setSeqRefusal(asSequenceLockRefusal(data));
+        setSubmitResult({ kind: "error", message: data.error || "An earlier step is not finished." });
       } else {
         let msg = data.error || "Failed to record scan.";
         if (data.error === "Max 2 PICs already recorded for this job card") {
@@ -294,6 +306,17 @@ function ScannerPage() {
 
   return (
     <div className="max-w-lg mx-auto space-y-4 pb-8">
+      <SequenceUnlockDialog
+        refusal={seqRefusal}
+        subject={jc ? `${lookupResult?.order.poNo ?? ""} · ${jc.departmentName}` : undefined}
+        busy={submitting}
+        allowCompleteUpstream={false}
+        onCancel={() => setSeqRefusal(null)}
+        onChoose={(choice) => {
+          setSeqRefusal(null);
+          void handleCompleteScan(choice.reason);
+        }}
+      />
       {/* Header */}
       <div className="flex items-center gap-3">
         <Link to="/production">
@@ -490,7 +513,7 @@ function ScannerPage() {
 
               <Button
                 className="w-full h-16 text-lg font-bold bg-[#4F7C3A] hover:bg-[#4F7C3A] text-white rounded-xl shadow-lg"
-                onClick={handleCompleteScan}
+                onClick={() => void handleCompleteScan()}
                 disabled={!selectedWorkerId || submitting}
               >
                 <CheckCircle2 className="h-6 w-6 mr-3" />
