@@ -22,9 +22,19 @@
 type Obj = Record<string, unknown>;
 
 const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-// Values are matched exactly as sent (round 4): no trimming, and a number never stands in for the same
-// digits as text (7 vs "7") — a handler that compares them strictly would drop the line.
-const str = (v: unknown): string => (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : typeof v === "string" ? v : `${String(v)} (${typeof v})`);
+// Ids and codes are compared with String() on both sides, the way the handlers compare them
+// (grn.ts String(ex.id) === String(r.id), purchase-orders.ts String(it.id)), so 7 and "7" are the
+// same line. Never trimmed: a sent key with spaces around it is refused (spacedKeyError).
+const str = (v: unknown): string => (v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+/** A sent id / code / plain entry with spaces around it: the handler would store it as a new line and drop the real one. */
+function spacedKeyError(at: string, sent: unknown[], keys: string[]): string | null {
+  for (const x of sent) {
+    const vals = isPlain(x) ? keys.map((k) => [k, x[k]] as const) : [["entry", x] as const];
+    for (const [k, v] of vals) if (typeof v === "string" && v !== v.trim()) return `"${at}" has ${k} "${v}" with spaces around it — the ERP would store it as a new line and drop the real one. Send it exactly as it is now.`;
+  }
+  return null;
+}
 
 const ID_KEYS = ["id", "lineId", "itemId", "key"];
 const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name"];
@@ -63,6 +73,8 @@ export function linesDropError(current: unknown, next: unknown, where = "", opts
     if (!current.length) return null;
     if (!Array.isArray(next)) return `"${at}" would replace a list of ${current.length} with something else — dropping a line is a delete.`;
     if (!current.some(isPlain) && !next.some(isPlain)) {
+      const spaced = spacedKeyError(at, next, []);
+      if (spaced) return spaced;
       const gone = missing(current.map(str), next.map(str));
       return gone.length ? `"${at}" would drop ${list(gone)} — dropping an entry is a delete, and the AI connector never deletes. Send every entry there now.` : null;
     }
@@ -70,6 +82,8 @@ export function linesDropError(current: unknown, next: unknown, where = "", opts
     const sent = next.filter(isPlain);
     if (rows.length !== current.length) return `"${at}" mixes lines and plain values, so the AI cannot check that none is dropped — change it in the ERP.`;
     const idKey = ID_KEYS.find((k) => rows.some((r) => str(r[k])));
+    const spacedId = idKey ? spacedKeyError(at, sent, [idKey]) : null;
+    if (spacedId) return spacedId;
     const withId = idKey ? rows.filter((r) => str(r[idKey])) : [];
     const noId = idKey ? rows.filter((r) => !str(r[idKey])) : rows;
     if (idKey) {
@@ -89,6 +103,8 @@ export function linesDropError(current: unknown, next: unknown, where = "", opts
     }
     if (noId.length) {
       const codeKey = CODE_KEYS.find((k) => noId.every((r) => str(r[k])));
+      const spacedCode = codeKey ? spacedKeyError(at, sent, [codeKey]) : null;
+      if (spacedCode) return spacedCode;
       if (!codeKey) return `"${at}" has ${noId.length} line(s) with nothing to tell them apart (no id or code), so the AI cannot check that none is dropped — change it in the ERP.`;
       const newRows = idKey ? sent.filter((r) => !str(r[idKey])) : sent;
       const gone = missing(
