@@ -15,7 +15,7 @@ import {
   type SequenceBlocker,
   type SequenceCard,
 } from "../../lib/sequence-lock";
-import { enforcedSequenceBlockers, SEQUENCE_UNLOCK_ROLES } from "../../lib/sequence-lock-scope";
+import { coveringFabCut, enforcedSequenceBlockers, SEQUENCE_UNLOCK_ROLES } from "../../lib/sequence-lock-scope";
 import {
   validateUnlockReason,
   type UnlockReasonCode,
@@ -6233,6 +6233,7 @@ export async function gateJobCardSequence(
       .all<SequenceCard>();
     all = res.results ?? [];
   }
+  all = await withCoveringFabCut(db, productionOrderId, all);
 
   const blocked = moving
     .map((jc) => ({ jc, blockers: enforcedSequenceBlockers(jc, all as SequenceCard[]) }))
@@ -6323,6 +6324,63 @@ export function sequenceGuardIdsFor(card: SequenceCard, all: SequenceCard[]): st
   return enforcedSequenceBlockers({ ...card, status: "WAITING" }, asOpen).map((b) => b.id);
 }
 
+/**
+ * The order's cards plus the merged Fab Cut card(s) that cut its fabric when
+ * that card lives on ANOTHER order (a sofa set's Fab Cut sits on its first
+ * order only). Only orders with a Fab Sew card need it. See
+ * sequence-lock-scope.ts "Fabric Cutting -> Fabric Sewing across the Option C
+ * merge".
+ */
+export async function withCoveringFabCut(
+  db: D1Database,
+  productionOrderId: string,
+  cards: SequenceCard[],
+): Promise<SequenceCard[]> {
+  if (!productionOrderId) return cards;
+  if (!cards.some((x) => String(x.departmentCode ?? "").toUpperCase() === "FAB_SEW")) return cards;
+  const po = await db
+    .prepare(
+      `SELECT po.*,
+              (SELECT bt.baseModel FROM bom_templates bt
+                WHERE bt.productCode = po.productCode
+                ORDER BY CASE WHEN bt.versionStatus = 'ACTIVE' THEN 0 ELSE 1 END, bt.effectiveFrom DESC
+                LIMIT 1) AS "bomBaseModel"
+         FROM production_orders po WHERE po.id = ?`,
+    )
+    .bind(productionOrderId)
+    .first<Record<string, unknown>>();
+  if (!po) return cards;
+  const pick = (a: string, b: string) => {
+    const v = po[a] ?? po[b];
+    return v == null ? null : String(v);
+  };
+  const order = {
+    id: productionOrderId,
+    itemCategory: pick("itemCategory", "item_category"),
+    companySOId: pick("companySOId", "company_so_id"),
+    salesOrderId: pick("salesOrderId", "sales_order_id"),
+    companyCOId: pick("companyCOId", "company_co_id"),
+    consignmentOrderId: pick("consignmentOrderId", "consignment_order_id"),
+    fabricCode: pick("fabricCode", "fabric_code"),
+    productCode: pick("productCode", "product_code"),
+    baseModel: pick("bomBaseModel", "bombasemodel"),
+  };
+  const groupId = order.salesOrderId || order.consignmentOrderId || "";
+  const res = await db
+    .prepare(
+      `SELECT jc.id, jc.departmentCode, jc.status, jc.sequence, jc.wipKey, jc.branchKey
+         FROM job_cards jc
+         JOIN production_orders p ON p.id = jc.productionOrderId
+        WHERE jc.departmentCode = 'FAB_CUT'
+          AND (p.id = ? OR (? <> '' AND (p.salesOrderId = ? OR p.consignmentOrderId = ?)))`,
+    )
+    .bind(productionOrderId, groupId, groupId, groupId)
+    .all<SequenceCard>();
+  const have = new Set(cards.map((x) => x.id));
+  const extra = coveringFabCut(order, res.results ?? []).filter((x) => !have.has(x.id));
+  return extra.length ? [...cards, ...extra] : cards;
+}
+
 /** `AND NOT EXISTS (...)` for the guard ids, bound after the statement's own
  *  parameters. Empty ids = empty string. */
 export function sequenceGuardSql(guardIds: string[]): string {
@@ -6344,7 +6402,8 @@ export async function sequenceRaceRefusal(
     )
     .bind(jc.productionOrderId ?? "")
     .all<SequenceCard>();
-  const blockers = enforcedSequenceBlockers(jc, res.results ?? []);
+  const all = await withCoveringFabCut(db, jc.productionOrderId ?? "", res.results ?? []);
+  const blockers = enforcedSequenceBlockers(jc, all);
   return c.json(
     {
       success: false,

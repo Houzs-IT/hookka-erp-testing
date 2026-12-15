@@ -282,10 +282,11 @@ test("the grid derives the padlock from the SAME rule the server refuses with", 
   // Not a copy, not a department table — the shared pure function. A padlock
   // computed from a second implementation would eventually point at a cell the
   // server lets through, or miss one it does not.
-  assert.match(GRID, /import \{ enforcedSequenceBlockers[^}]*\} from "@\/api\/lib\/sequence-lock-scope";/);
+  assert.match(GRID, /import \{[^}]*\benforcedSequenceBlockers\b[^}]*\} from "@\/api\/lib\/sequence-lock-scope";/);
   assert.match(GRID, /const blockers = enforcedSequenceBlockers\(jc, cards\);/);
-  // Compared against its own PO's cards, and only for the dept on screen.
-  assert.match(GRID, /const cards = o\.jobCards as unknown as SequenceCard\[\];/);
+  // Compared against its own PO's cards (plus, for Fab Sew, the merged Fab Cut
+  // card that cut its fabric), and only for the dept on screen.
+  assert.match(GRID, /const own = o\.jobCards as unknown as SequenceCard\[\];/);
   assert.match(GRID, /if \(jc\.departmentCode !== activeTab\) continue;/);
 });
 

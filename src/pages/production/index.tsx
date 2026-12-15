@@ -49,7 +49,7 @@ import {
   type FgUnitMini,
 } from "@/lib/fg-stickers";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
-import { enforcedSequenceBlockers, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
+import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
 import { SequenceUnlockDialog } from "@/components/sequence-unlock-dialog";
 import { jcMinutesTotal } from "@/lib/job-card-minutes";
@@ -3498,12 +3498,27 @@ export default function ProductionPage({
   // is what the owner asked for: 「不可以写死的，应该是根据我的 BOM 的变化的」.
   //
   // Only the active dept's cards are evaluated — that is what the grid draws —
-  // and each is compared against its own PO's cards only.
+  // and each is compared against its own PO's cards, plus (for Fab Sew) the
+  // merged Fab Cut card that cut its fabric, which for a sofa set lives on the
+  // set's first order (sequence-lock-scope.ts coveringFabCut — the server
+  // gate reads the same).
   const blockersByJc = useMemo<Map<string, SequenceBlocker[]>>(() => {
     const out = new Map<string, SequenceBlocker[]>();
     if (!activeTab || activeTab === "ALL") return out;
+    const mergedFc: SequenceCard[] =
+      activeTab === "FAB_SEW"
+        ? orders.flatMap((o) => (o.jobCards as unknown as SequenceCard[]).filter(isMergedFabCut))
+        : [];
     for (const o of filteredOrders) {
-      const cards = o.jobCards as unknown as SequenceCard[];
+      const own = o.jobCards as unknown as SequenceCard[];
+      const cards = mergedFc.length
+        ? [
+            ...own,
+            ...coveringFabCut(o as unknown as Parameters<typeof coveringFabCut>[0], mergedFc).filter(
+              (fc) => !own.some((x) => x.id === fc.id),
+            ),
+          ]
+        : own;
       for (const jc of cards) {
         if (jc.departmentCode !== activeTab) continue;
         const blockers = enforcedSequenceBlockers(jc, cards);
@@ -3511,7 +3526,7 @@ export default function ProductionPage({
       }
     }
     return out;
-  }, [filteredOrders, activeTab]);
+  }, [filteredOrders, orders, activeTab]);
 
   // Dept-view rows: one row per JobCard in the selected dept, flattened
   // across all production orders. Matches the "Production Sheet" columns
