@@ -265,6 +265,16 @@ test("backend flags the contradicted line as not reconciling", async () => {
   assert.equal((await backendLine(LINES.itemised)).buildUpReconciles, true);
 });
 
+test("HK-0221: SO raised RM 500 -> RM 600 after invoicing prints the invoice's RM 500, build-up hidden", async () => {
+  const l = { charge: 50000, ex: { baseSen: 60000 } }; // invoice line not hand-edited; SO line now 600
+  const be = await backendLine(l);
+  assert.equal(be.unitSen, 50000, "charge printed = the invoice's own price");
+  assert.equal(be.buildUpReconciles, false);
+  assert.equal(pdfLine(l).priceSen, 50000);
+  assert.equal(pdfLine(l).priceBreakdown, undefined, "PDF hides the SO build-up");
+  assert.equal(screenShowsBuildUp(l), false, "screen hides it too");
+});
+
 test("Save Prices writes the lines the operator changed, and no others", () => {
   // Owner's rule, settled 2026-08-07: "Save Prices" means save MY edits, not
   // freeze every line at whatever it currently reads.

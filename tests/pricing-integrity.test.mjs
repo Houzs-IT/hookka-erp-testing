@@ -112,6 +112,23 @@ test("an invoice line below its SO line is reported", async () => {
   assert.equal(hit.amountSen, 24500, "RM 245 — the line found by hand on 2026-07-22");
 });
 
+test("HK-0221: an SO raised above its issued invoice is flagged INVOICE_BELOW_SO (pinned until Violet decides on a debit note)", async () => {
+  let sql = "";
+  const db = fakeDb({
+    invoiceRows: [
+      // SO line edited RM 500 -> RM 600 after INV-X was issued at RM 500, qty 2.
+      { invoiceNo: "INV-X", status: "SENT", companySOId: "SO-X", lineNo: 1, productCode: "BED-1", soUnitSen: 60000, invUnitSen: 50000, quantity: 2 },
+    ],
+  });
+  const spy = { prepare: (q) => { if (q.includes("invoice_items")) sql = q; return db.prepare(q); } };
+  const hit = (await checkPricingIntegrity(spy)).find((r) => r.kind === "INVOICE_BELOW_SO");
+  assert.equal(hit.amountSen, (60000 - 50000) * 2);
+  assert.match(hit.ref, /INV-X ← SO-X L1/);
+  // The row is selected by the plain price comparison; nothing excludes an SO edited after issue.
+  assert.match(sql, /COALESCE\(ii\.unitPriceSen,0\) < COALESCE\(soi\.unitPriceSen,0\)/);
+  assert.doesNotMatch(sql, /price_overrides/);
+});
+
 test("results are ordered worst-first", async () => {
   const out = await checkPricingIntegrity(
     fakeDb({

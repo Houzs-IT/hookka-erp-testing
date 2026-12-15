@@ -254,6 +254,26 @@ test("the two halves together bill exactly the delivery, no more and no less", a
   assert.equal(a.computedTotal + c.computedTotal, 140000, "4×RM100 + 2×RM500 — split billing must not change the money");
 });
 
+test("HK-0221: an SO price edited after the first invoice reaches the next invoice, not the issued one", async () => {
+  const { repriceSoItems } = await import(pathToFileURL(resolve(process.cwd(), "src/api/lib/so-price-edit.ts")).href);
+  const b = book();
+  const first = await raiseInvoice(b, "inv-1", [{ deliveryOrderItemId: "di-1", quantity: 4 }]);
+  assert.equal(first.computedTotal, 40000);
+
+  // PATCH /api/sales-orders/:id/prices on the undelivered TABLE line: RM 500 -> RM 600.
+  const table = b.soItems[1];
+  const r = repriceSoItems(
+    [{ id: "soi-t", lineNo: 2, basePriceSen: 50000, divanPriceSen: 0, legPriceSen: 0, totalHeightPriceSen: 0, specialOrderPriceSen: 0, discountSen: 0, ...table }],
+    [{ id: "soi-t", basePriceSen: 60000 }],
+  );
+  table.unitPriceSen = r.changed[0].unitPriceSen;
+
+  const second = await raiseInvoice(b, "inv-2", null);
+  assert.deepEqual(second.invItems.map((i) => [i.productCode, i.unitPriceSen]), [["TABLE", 60000]]);
+  assert.equal(second.computedTotal, 120000, "2 tables at the edited RM 600");
+  assert.deepEqual(first.invItems.map((i) => [i.productCode, i.unitPriceSen]), [["CHAIR", 10000]], "the issued invoice keeps its price");
+});
+
 test("a line can be billed in two goes, not just a whole line at a time", async () => {
   const b = book();
   await raiseInvoice(b, "inv-1", [{ deliveryOrderItemId: "di-1", quantity: 1 }]);
