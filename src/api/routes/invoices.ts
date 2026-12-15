@@ -27,6 +27,8 @@ import { customerScopeSql } from "../lib/customer-scope";
 import { computeInvoicePrintExtras } from "../lib/invoice-print-extras";
 import { INVOICEABLE_DO_STATUS } from "../../lib/invoiceable-do";
 import { invoiceLineUnitSen } from "../../lib/invoice-line-price";
+import { siEditFeedsRevenue } from "../lib/so-price-edit";
+import { soBackfillFromInvoicePrices } from "../lib/so-price-writeback";
 // Rollup: S3 won the audit/journal-hash signature change (batched into the
 // invoice txn via buildAuditStatement + buildJournalEntryStatements). S4's
 // pre-S3 emitAudit/appendJournalEntries variants are superseded. S4's
@@ -2681,6 +2683,9 @@ app.put("/:id", async (c) => {
       );
     }
 
+    // HK-0221: invoice lines whose price could not be written back to the SO.
+    let soPriceSkipped: string[] = [];
+
     // --- items replacement (optional) ---
     if (Array.isArray(body.items)) {
       // Wholesale line replacement is DRAFT-only. On a SENT/posted invoice it
@@ -2978,6 +2983,7 @@ app.put("/:id", async (c) => {
         .all<{ id: string; quantity: number; unitPriceSen: number; discountSen: number | null }>();
       let newSubtotal = 0;
       let touched = 0;
+      const linesAfterEdit: { invoiceItemId: string; unitPriceSen: number; edited: boolean }[] = [];
       for (const r of allRes.results ?? []) {
         const q = Number(r.quantity) || 0;
         const ed = editById.get(r.id);
@@ -3015,6 +3021,7 @@ app.put("/:id", async (c) => {
           // Line total = max(0, unit × qty − discount).
           const lineTotal = Math.max(0, unit * q - ed.discount);
           newSubtotal += lineTotal;
+          linesAfterEdit.push({ invoiceItemId: r.id, unitPriceSen: unit, edited: true });
           statements.push(
             c.var.DB.prepare(
               `UPDATE invoice_items SET
@@ -3039,9 +3046,22 @@ app.put("/:id", async (c) => {
           const existingDiscount = Number(r.discountSen) || 0;
           const existingUnit = Number(r.unitPriceSen) || 0;
           newSubtotal += Math.max(0, existingUnit * q - existingDiscount);
+          linesAfterEdit.push({ invoiceItemId: r.id, unitPriceSen: existingUnit, edited: false });
         }
       }
       if (touched > 0) {
+        // HK-0221 (Mr Lim, 14 Dec): the SO price is locked once invoiced, so the
+        // invoice price is written back onto the SO line (and so production
+        // revenue) on days 1-15 MYT only. From the 16th the invoice changes alone.
+        if (siEditFeedsRevenue(new Date())) {
+          const actor =
+            (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? "Invoice edit";
+          const back = await soBackfillFromInvoicePrices(
+            c.var.DB, linesAfterEdit, `Invoice ${existing.invoiceNo} price edit`, actor, now,
+          );
+          statements.push(...back.statements);
+          soPriceSkipped = back.skipped;
+        }
         // Phase 2 — an item edit re-derives the subtotal, so it re-derives
         // tax too (same rule as creation); totalSen stays GROSS. The
         // customer's outstanding moves by the gross delta in the same
@@ -3356,7 +3376,7 @@ app.put("/:id", async (c) => {
 
     const updated = await fetchInvoiceWithChildren(c.var.DB, id, getOrgId(c));
 
-    return c.json({ success: true, data: updated });
+    return c.json({ success: true, data: updated, ...(soPriceSkipped.length ? { soPriceSkipped } : {}) });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[PUT /api/invoices/:id] failed:", msg, err);

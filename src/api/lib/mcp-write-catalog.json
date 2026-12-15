@@ -6933,7 +6933,7 @@
    "method": "POST",
    "path": "/api/invoices",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1777",
+   "file": "src/api/routes/invoices.ts:1779",
    "permissions": [
     "invoices:create"
    ],
@@ -6954,7 +6954,7 @@
    "method": "DELETE",
    "path": "/api/invoices/:id",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:3374",
+   "file": "src/api/routes/invoices.ts:3394",
    "permissions": [
     "invoices:delete"
    ],
@@ -6970,7 +6970,7 @@
    "method": "PUT",
    "path": "/api/invoices/:id",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:2508",
+   "file": "src/api/routes/invoices.ts:2510",
    "permissions": [
     "invoices:update",
     "invoices:post",
@@ -7000,7 +7000,7 @@
    "method": "PUT",
    "path": "/api/invoices/:id/invoice-date",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:2463",
+   "file": "src/api/routes/invoices.ts:2465",
    "permissions": [
     "invoices:update"
    ],
@@ -7018,7 +7018,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-cancel-reversals",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:999",
+   "file": "src/api/routes/invoices.ts:1001",
    "permissions": [
     "invoices:update"
    ],
@@ -7034,7 +7034,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-customer-fields",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1007",
+   "file": "src/api/routes/invoices.ts:1009",
    "permissions": [
     "invoices:update"
    ],
@@ -7050,7 +7050,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-date-from-delivery",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1150",
+   "file": "src/api/routes/invoices.ts:1152",
    "permissions": [
     "invoices:update"
    ],
@@ -7066,7 +7066,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-po-links",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:744",
+   "file": "src/api/routes/invoices.ts:746",
    "permissions": [
     "invoices:update"
    ],
@@ -7082,7 +7082,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-so-item-links",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:863",
+   "file": "src/api/routes/invoices.ts:865",
    "permissions": [
     "invoices:update"
    ],
@@ -11843,7 +11843,7 @@
    "method": "POST",
    "path": "/api/sales-orders",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1783",
+   "file": "src/api/routes/sales-orders.ts:1784",
    "permissions": [
     "sales-orders:create"
    ],
@@ -11881,7 +11881,7 @@
    "method": "DELETE",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6265",
+   "file": "src/api/routes/sales-orders.ts:6242",
    "permissions": [
     "sales-orders:delete"
    ],
@@ -11897,7 +11897,7 @@
    "method": "PUT",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:3336",
+   "file": "src/api/routes/sales-orders.ts:3337",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11937,7 +11937,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/confirm",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:2548",
+   "file": "src/api/routes/sales-orders.ts:2549",
    "permissions": [
     "sales-orders:confirm"
    ],
@@ -11956,7 +11956,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/customer",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5326",
+   "file": "src/api/routes/sales-orders.ts:5327",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11976,7 +11976,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/dates",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5878",
+   "file": "src/api/routes/sales-orders.ts:5879",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11995,7 +11995,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/fabric",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6001",
+   "file": "src/api/routes/sales-orders.ts:6002",
    "permissions": [
     "sales-orders:update"
    ],
@@ -12014,7 +12014,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/hub",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:4635",
+   "file": "src/api/routes/sales-orders.ts:4636",
    "permissions": [
     "sales-orders:update"
    ],
@@ -12033,7 +12033,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/override-edit-lock",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1569",
+   "file": "src/api/routes/sales-orders.ts:1570",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -12047,7 +12047,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/prices",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6165",
+   "file": "src/api/routes/sales-orders.ts:6167",
    "permissions": [
     "sales-orders:update"
    ],
@@ -12066,7 +12066,7 @@
    "method": "POST",
    "path": "/api/sales-orders/backfill-hub-by-state",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:850",
+   "file": "src/api/routes/sales-orders.ts:851",
    "permissions": [
     "sales-orders:edit"
    ],
@@ -12082,7 +12082,7 @@
    "method": "POST",
    "path": "/api/sales-orders/batch-company",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6753",
+   "file": "src/api/routes/sales-orders.ts:6730",
    "permissions": [
     "sales-orders:update"
    ],
@@ -12102,7 +12102,7 @@
    "method": "POST",
    "path": "/api/sales-orders/check-customer-pos",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:788",
+   "file": "src/api/routes/sales-orders.ts:789",
    "permissions": [
     "sales-orders:read"
    ],
@@ -12118,7 +12118,7 @@
    "method": "POST",
    "path": "/api/sales-orders/copy-for-service-order",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6371",
+   "file": "src/api/routes/sales-orders.ts:6348",
    "permissions": [
     "sales-orders:create"
    ],

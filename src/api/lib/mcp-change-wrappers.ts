@@ -363,7 +363,8 @@ export async function buildSoPrices(deps: ChangeDeps, args: Obj): Promise<Built>
   if (!f.ok) return f;
   const so = docOf(f.body);
   const no = s(so.companySOId) || f.id;
-  const block = soPriceEditBlock(s(so.status));
+  // The SO page's own lock (GET /api/sales-orders/:id pricesLockReason: status, a live invoice); the PATCH checks again.
+  const block = s(so.pricesLockReason) || soPriceEditBlock(s(so.status), false);
   if (block) return bad(`${no}: ${block}`, 409);
   const stored = arr(so.items);
   const asked = arr(args.lines);

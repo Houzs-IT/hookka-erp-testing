@@ -833,9 +833,6 @@ export default function SalesOrderDetailPage() {
   const [pricesModalOpen, setPricesModalOpen] = useState(false);
   // Fabric swap (HK-0211) — must match PATCH /:id/fabric; the server checks the rest.
   const [fabricModalOpen, setFabricModalOpen] = useState(false);
-  const liveInvoiceNos = (orderResp?.success ? orderResp.linkedInvoices ?? [] : [])
-    .filter((i) => (i.status || "").toUpperCase() !== "CANCELLED")
-    .map((i) => i.invoiceNo);
   const canEditPrices = !!order && orderResp?.success === true && !orderResp.pricesLockReason;
 
   const customerLockReason = shippedDo
@@ -1764,7 +1761,6 @@ export default function SalesOrderDetailPage() {
           open={pricesModalOpen}
           endpoint={`/api/sales-orders/${order.id}/prices`}
           lines={order.items}
-          issuedInvoiceNos={liveInvoiceNos}
           onClose={() => setPricesModalOpen(false)}
           onSaved={(changed) => {
             setPricesModalOpen(false);
