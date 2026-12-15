@@ -68,7 +68,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |
 | `validateDebtorCode` | `src/api/routes/customers.ts:93` | Debtor-code validation on create/edit |
 | `rowToCustomer` | `src/api/routes/customers.ts:296` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
-| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:401 / 566` | Customer create / edit (+ column self-apply) |
+| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:419 / 590` | Customer create / edit (+ column self-apply) |
 | `resolvePrices` | `src/api/routes/customer-products.ts:99` | Merge master + per-customer prices |
 | `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1027` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
 | `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:945` | Bulk-assign SKUs to a customer |

@@ -22,7 +22,7 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { hasAnyRead, requireAnyRead, requirePermission } from "../lib/rbac";
+import { hasAnyGrant, requireAnyRead, requirePermission } from "../lib/rbac";
 import { SUPPLIERS_READ, SUPPLIER_BANK_READ } from "../lib/read-gates";
 import { textCapError, SUPPLIER_CAPS } from "../lib/text-caps";
 import { getOrgId } from "../lib/tenant";
@@ -397,7 +397,7 @@ app.get("/", async (c) => {
     if (arr) arr.push(m);
     else matsBySupplier.set(m.supplierId, [m]);
   }
-  const showBank = await hasAnyRead(c, SUPPLIER_BANK_READ);
+  const showBank = await hasAnyGrant(c, SUPPLIER_BANK_READ);
   const data = (suppliers.results ?? []).map((s) =>
     withoutBankUnless(showBank, rowToSupplier(s, matsBySupplier.get(s.id) ?? [])),
   );
@@ -563,7 +563,7 @@ app.get("/:id", async (c) => {
   if (!supplier) {
     return c.json({ success: false, error: "Supplier not found" }, 404);
   }
-  const showBank = await hasAnyRead(c, SUPPLIER_BANK_READ);
+  const showBank = await hasAnyGrant(c, SUPPLIER_BANK_READ);
   return c.json({
     success: true,
     data: withoutBankUnless(showBank, rowToSupplier(supplier, matsRes.results ?? [])),

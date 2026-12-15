@@ -170,3 +170,120 @@ test("HK-04: supplier bank account is blanked for a picker-only reader (R&D), ke
     assert.equal(qaRow.bankAccount, "ZZTEST BANK 000-111-222", `QA keeps it (${path || "list"})`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Review M2 (2026-12-16): role_read_only is seeded with EVERY read and its
+// legacy default is `*:read`, so a READ_ONLY account passed every gate above.
+// READ_ONLY_NEVER_READS (lib/read-gates.ts) is now refused to READ_ONLY-kind
+// accounts, and needs an explicit grant from anyone else.
+// ---------------------------------------------------------------------------
+
+/** emptyDb, but the role_permissions JOIN returns `grants` for any role. */
+function grantsDb(grants) {
+  const db = emptyDb();
+  const base = db.prepare;
+  db.prepare = (sql) => {
+    const st = base(sql);
+    if (/FROM role_permissions/i.test(sql)) {
+      st.all = async () => ({ results: grants.map(([resource, action]) => ({ resource, action })) });
+    }
+    return st;
+  };
+  return db;
+}
+
+async function callWith(db, routeFile, mount, path, role) {
+  const { default: routes } = await import(`../src/api/routes/${routeFile}`);
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("DB", db);
+    c.set("orgId", "zztest-org");
+    c.set("userRole", role);
+    await next();
+  });
+  app.route(mount, routes);
+  return app.request(`${mount}${path}`, {}, {}, ctx);
+}
+
+const RESTRICTED_CASES = [
+  ["cash-flow.ts", "/api/cash-flow", ""],
+  ["stock-value.ts", "/api/stock-value", ""],
+  ["forecasts.ts", "/api/forecasts", ""],
+  ["purchase-invoices.ts", "/api/purchase-invoices", ""],
+  ["working-hour-entries.ts", "/api/working-hour-entries", "?from=2026-12-01&to=2026-12-02"],
+  ["working-hour-entries.ts", "/api/working-hour-entries", "/summary?from=2026-12-01&to=2026-12-02"],
+];
+
+for (const [file, mount, path] of RESTRICTED_CASES) {
+  test(`HK-04 M2: READ_ONLY (legacy *:read) is refused GET ${mount}${path.split("?")[0]}`, async () => {
+    const res = await callWith(emptyDb(), file, mount, path, "READ_ONLY");
+    assert.equal(res.status, 403);
+  });
+  test(`HK-04 M2: STAFF is refused GET ${mount}${path.split("?")[0]} even with every read seeded`, async () => {
+    const every = ["cash-flow", "stock-value", "forecasts", "accounting", "purchase-invoices", "dashboard",
+      "attendance", "workers", "payroll", "production-orders", "scheduling"].map((r) => [r, "read"]);
+    const res = await callWith(grantsDb(every), file, mount, path, "STAFF");
+    assert.equal(res.status, 403);
+  });
+  test(`HK-04 M2: a table role with only a blanket *:read is refused GET ${mount}${path.split("?")[0]}`, async () => {
+    const res = await callWith(grantsDb([["*", "read"]]), file, mount, path, `ZZTEST_WILDCARD_${file}_${path.length}`);
+    assert.equal(res.status, 403);
+  });
+}
+
+test("HK-04 M2: a table role with an EXPLICIT accounting:read still reads cash-flow", async () => {
+  const res = await callWith(grantsDb([["accounting", "read"]]), "cash-flow.ts", "/api/cash-flow", "", "ZZTEST_FINANCE_EXPLICIT");
+  assert.ok(![401, 403].includes(res.status), `got ${res.status}`);
+});
+
+test("HK-04 M2: READ_ONLY still reads the non-finance masters (customers)", async () => {
+  const res = await callWith(emptyDb(), "customers.ts", "/api/customers", "", "READ_ONLY");
+  assert.ok(![401, 403].includes(res.status), `got ${res.status}`);
+});
+
+test("HK-04 M2: READ_ONLY never sees a supplier bank account", async () => {
+  for (const path of ["", "/zztest-sup-1"]) {
+    const j = await (await supplierCall(path, "READ_ONLY")).json();
+    const row = Array.isArray(j.data) ? j.data[0] : j.data;
+    assert.equal(row.name, "ZZTEST Supplier Sdn Bhd", "the row itself is still readable");
+    assert.equal(row.bankAccount, "", `bank blanked for READ_ONLY (${path || "list"})`);
+  }
+});
+
+function customerDb() {
+  const db = emptyDb();
+  const row = { id: "zztest-cust-1", code: "ZZTEST-C", name: "ZZTEST Customer", orgId: "zztest-org", bank_account: "ZZTEST BANK 999", isActive: 1 };
+  db.prepare = (sql) => {
+    const st = {
+      bind() {
+        return st;
+      },
+      async first() {
+        return /FROM customers WHERE id = \?/i.test(sql) ? { ...row } : null;
+      },
+      async all() {
+        return /FROM customers WHERE orgId = \?/i.test(sql) ? { results: [{ ...row }] } : { results: [] };
+      },
+      async run() {
+        return { success: true };
+      },
+    };
+    return st;
+  };
+  return db;
+}
+
+test("HK-04 M2: customer bank account — blank for READ_ONLY and Sales-readers, kept for Super Admin", async () => {
+  for (const path of ["", "/zztest-cust-1"]) {
+    for (const role of ["READ_ONLY", "QA"]) {
+      const res = await callWith(customerDb(), "customers.ts", "/api/customers", path, role);
+      if (res.status === 403) continue; // not a reader at all — nothing to leak
+      const j = await res.json();
+      const row = Array.isArray(j.data) ? j.data[0] : j.data;
+      assert.equal(row.bankAccount, "", `${role} must not see the customer bank account (${path || "list"})`);
+    }
+    const sa = await (await callWith(customerDb(), "customers.ts", "/api/customers", path, "SUPER_ADMIN")).json();
+    const saRow = Array.isArray(sa.data) ? sa.data[0] : sa.data;
+    assert.equal(saRow.bankAccount, "ZZTEST BANK 999");
+  }
+});

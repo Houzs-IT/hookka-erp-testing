@@ -14,8 +14,8 @@ import {
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { checkCustomerDeleteLocked, lockedResponse } from "../lib/lock-helpers";
-import { requirePermission, requireAnyRead } from "../lib/rbac";
-import { CUSTOMERS_READ } from "../lib/read-gates";
+import { requirePermission, requireAnyRead, hasAnyGrant, hasPermission } from "../lib/rbac";
+import { CUSTOMERS_READ, CUSTOMER_BANK_READ, READ_ONLY_KIND_ROLES } from "../lib/read-gates";
 import { textCapError, CUSTOMER_CAPS } from "../lib/text-caps";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { getOrgId } from "../lib/tenant";
@@ -361,6 +361,19 @@ async function withNetOutstanding<T extends { id: string; outstandingSen: number
   });
 }
 
+// HK-04 review (2026-12-16): a customer's bank account is shown only to
+// accounting / payments (explicit grant) or whoever may edit the customer
+// master; never to a READ_ONLY-kind account. Everyone else gets it blanked.
+async function canSeeCustomerBank(c: Parameters<typeof hasAnyGrant>[0]): Promise<boolean> {
+  if (await hasAnyGrant(c, CUSTOMER_BANK_READ)) return true;
+  const role = String((c as unknown as { get: (k: string) => unknown }).get("userRole") ?? "").toUpperCase();
+  if (READ_ONLY_KIND_ROLES.has(role)) return false;
+  return hasPermission(c, "customers", "update");
+}
+function withoutCustomerBankUnless<T extends { bankAccount?: string }>(show: boolean, row: T): T {
+  return show ? row : { ...row, bankAccount: "" };
+}
+
 app.get("/", async (c) => {
   // HK-04: read gate — see lib/read-gates.ts for who may read this.
   const deniedRead = await requireAnyRead(c, CUSTOMERS_READ);
@@ -393,8 +406,9 @@ app.get("/", async (c) => {
     if (arr) arr.push(h);
     else hubsByCustomer.set(h.customerId, [h]);
   }
+  const showBank = await canSeeCustomerBank(c);
   const base = (customers.results ?? []).map((r) =>
-    rowToCustomer(r, hubsByCustomer.get(r.id) ?? []),
+    withoutCustomerBankUnless(showBank, rowToCustomer(r, hubsByCustomer.get(r.id) ?? [])),
   );
   // The Ctrl+K palette (?search=) only needs names — skip the receipts read.
   const data = q ? base : await withNetOutstanding(c.var.DB, orgId, base);
@@ -532,7 +546,10 @@ app.get("/:id", async (c) => {
   if (!cust) {
     return c.json({ success: false, error: "Customer not found" }, 404);
   }
-  const [data] = await withNetOutstanding(c.var.DB, getOrgId(c), [rowToCustomer(cust, hubsRes.results ?? [])]);
+  const showBank = await canSeeCustomerBank(c);
+  const [data] = await withNetOutstanding(c.var.DB, getOrgId(c), [
+    withoutCustomerBankUnless(showBank, rowToCustomer(cust, hubsRes.results ?? [])),
+  ]);
   return c.json({ success: true, data });
 });
 

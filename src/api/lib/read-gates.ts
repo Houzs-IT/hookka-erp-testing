@@ -12,6 +12,49 @@
 // that module's resource here, or its users will see a 403.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// HK-04 review M2 (2026-12-16): the READ-ONLY kind of account.
+//
+// role_read_only is seeded with EVERY read permission (0045_rbac.sql), and its
+// legacy default is `*:read`, so a READ_ONLY / STAFF / USER account used to pass
+// every gate above. The modules below are the ones such an account must never
+// read, whatever role_permissions or a blanket `*:read` says. This is the ONE
+// list to edit to widen or narrow that — the owner's call.
+//
+//   • An endpoint whose OWN resource (first in its list) is here refuses a
+//     READ_ONLY-kind account outright.
+//   • For every other role, a resource here needs an EXPLICIT grant
+//     ("accounting:read" / "accounting:*"); a blanket `*:read` does not count.
+//   • Bank accounts (suppliers, customers) are never shown to a READ_ONLY-kind
+//     account.
+// ---------------------------------------------------------------------------
+
+/**
+ * Role texts treated as read-only accounts (STAFF / USER are mapped to
+ * role_read_only by 0045). Any other role whose only reach is a blanket
+ * `*:read` is treated the same way (lib/rbac.ts isReadOnlyKind).
+ */
+export const READ_ONLY_KIND_ROLES: ReadonlySet<string> = new Set(["READ_ONLY", "STAFF", "USER"]);
+
+/** Modules a READ_ONLY-kind account never reads (finance, purchasing prices, payroll / HR). */
+export const READ_ONLY_NEVER_READS: ReadonlySet<string> = new Set([
+  // Finance
+  "accounting",
+  "payments",
+  "cash-flow",
+  "stock-value",
+  "cost-ledger",
+  "forecasts",
+  // Purchasing prices
+  "purchase-invoices",
+  // Payroll / HR
+  "payroll",
+  "payslips",
+  "attendance",
+  "working-hour-entries",
+  "worker-penalties",
+]);
+
 /** GET /api/cash-flow — ledger lines, bank accounts and transactions. */
 export const CASH_FLOW_READ = ["cash-flow", "accounting"] as const;
 
@@ -61,6 +104,13 @@ export const SUPPLIERS_READ = [
  * SUPPLIERS_READ gets the row with bankAccount blanked.
  */
 export const SUPPLIER_BANK_READ = ["suppliers", "accounting", "payments"] as const;
+
+/**
+ * Who sees a CUSTOMER's bank account (customers.ts): accounting, or whoever
+ * may edit the customer master. Read with hasAnyGrant (an explicit grant, never
+ * a READ_ONLY-kind account).
+ */
+export const CUSTOMER_BANK_READ = ["accounting", "payments"] as const;
 
 /** GET /api/price-history — supplier price history (supplier detail page). */
 export const PRICE_HISTORY_READ = [
