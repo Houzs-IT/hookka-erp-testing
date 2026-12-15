@@ -6,13 +6,28 @@
 // ---------------------------------------------------------------------------
 import { calculateUnitPrice, calculateLineTotal } from "../../lib/pricing";
 
-// HK-0221: INVOICED stays open; production revenue reads SO line prices.
-const PRICE_FROZEN_STATUSES = new Set(["CLOSED", "CANCELLED"]);
+/** Once invoiced the price is on a customer document; change it there. */
+const PRICE_FROZEN_STATUSES = new Set(["INVOICED", "CLOSED", "CANCELLED"]);
 
-export function soPriceEditBlock(status: string): string | null {
-  return PRICE_FROZEN_STATUSES.has(status)
-    ? `This order is ${status} — prices can no longer be changed.`
-    : null;
+export function soPriceEditBlock(status: string, hasInvoice: boolean): string | null {
+  if (PRICE_FROZEN_STATUSES.has(status)) {
+    return `This order is ${status} — prices can no longer be changed.`;
+  }
+  if (hasInvoice) {
+    return "An invoice already exists for this order — change the price on the invoice instead.";
+  }
+  return null;
+}
+
+const MYT_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * HK-0221 (Mr Lim, 14 Dec): an invoice price edit is written back onto the SO
+ * line, and so into production revenue, only on days 1-15 of the month in
+ * Malaysia time. From the 16th the invoice changes alone.
+ */
+export function siEditFeedsRevenue(now: Date): boolean {
+  return new Date(now.getTime() + MYT_OFFSET_MS).getUTCDate() <= 15;
 }
 
 export interface StoredPriceItem {
