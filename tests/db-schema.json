@@ -3580,6 +3580,9 @@
     "role_id",
     "totp_enrolled_at",
     "totp_last_step",
+    "totp_pending_expires",
+    "totp_pending_recovery",
+    "totp_pending_secret",
     "totp_recovery_hashes",
     "totp_reenroll_until",
     "totp_secret"

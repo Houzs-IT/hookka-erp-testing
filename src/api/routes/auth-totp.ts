@@ -53,6 +53,11 @@ import {
   verifyStepUpPassword,
   grantRecoveryReenroll,
   claimRecoveryReenroll,
+  recoveryReenrollLive,
+  startPendingSetup,
+  readPendingSetup,
+  commitPendingSetup,
+  clearPendingSetup,
   isSetupSessionToken,
   newSessionToken,
 } from "../lib/totp-guard";
@@ -195,13 +200,9 @@ app.post("/enroll", async (c) => {
   const otpauth = enrollUrl(user.email, secret, TOTP_ISSUER);
   const { plaintext, hashes } = await generateRecoveryCodes(userId, 8);
 
-  // Persist the in-flight secret + recovery hashes. totpEnrolledAt stays null
-  // until /verify confirms the user can produce a real code.
-  await c.var.DB.prepare(
-    "UPDATE users SET totpSecret = ?, totpRecoveryHashes = ?, totpEnrolledAt = NULL WHERE id = ?",
-  )
-    .bind(secret, JSON.stringify(hashes), userId)
-    .run();
+  // Park the in-flight secret + recovery hashes as a PENDING setup. The live
+  // columns are untouched until /verify proves a code (HK-08 re-review #3).
+  await startPendingSetup(c.var.DB, userId, secret, JSON.stringify(hashes));
 
   // Sprint 2 task 5 — audit TOTP enrollment kickoff. Snapshot only the fact
   // that an enrollment started — never the secret or recovery codes.
@@ -240,24 +241,27 @@ app.post("/verify", async (c) => {
   )
     .bind(userId)
     .first<UserRow>();
-  if (!user || !user.totpSecret) {
+  if (!user) return c.json({ success: false, error: "User not found" }, 404);
+  if (user.totpEnrolledAt) {
+    return c.json({ success: false, error: "TOTP already enrolled." }, 409);
+  }
+  const pending = await readPendingSetup(c.var.DB, userId);
+  if (!pending || !pending.recoveryHashesJson) {
     return c.json(
-      { success: false, error: "No pending TOTP enrollment" },
+      { success: false, error: "No pending TOTP enrollment (or it expired). Start again." },
       400,
     );
   }
 
-  const verifyStep = await matchTotpStep(user.totpSecret, code, 1);
+  const verifyStep = await matchTotpStep(pending.secret, code, 1);
   if (verifyStep === null || !(await claimTotpStep(c.var.DB, userId, verifyStep))) {
     return c.json({ success: false, error: "code invalid" }, 401);
   }
 
   const nowIso = new Date().toISOString();
-  await c.var.DB.prepare(
-    "UPDATE users SET totpEnrolledAt = ? WHERE id = ?",
-  )
-    .bind(nowIso, userId)
-    .run();
+  if (!(await commitPendingSetup(c.var.DB, userId, pending.secret, pending.recoveryHashesJson))) {
+    return c.json({ success: false, error: "Setup expired. Start again." }, 409);
+  }
 
   // Sprint 2 task 5 — audit completed TOTP enrollment. From here on the
   // user MUST present a TOTP code on /login.
@@ -498,8 +502,10 @@ app.post("/setup-start", async (c) => {
   // Already enrolled? Only right after a recovery-code sign-in (lost phone):
   // then the person may bind a new authenticator (HK-08 re-review). Otherwise
   // force the rotation path so the old secret doesn't silently survive.
-  if (user.totpEnrolledAt && (await claimRecoveryReenroll(c.var.DB, userId))) {
-    await emitAudit(c, { resource: "auth-totp", resourceId: userId, action: "totp.recovery-reenroll" }).catch(() => undefined);
+  // The window is only checked here; the confirm burns it in the same UPDATE
+  // that swaps the new secret in, so an abandoned setup costs nothing.
+  if (user.totpEnrolledAt && (await recoveryReenrollLive(c.var.DB, userId))) {
+    await emitAudit(c, { resource: "auth-totp", resourceId: userId, action: "totp.recovery-reenroll-start" }).catch(() => undefined);
   } else if (user.totpEnrolledAt) {
     return c.json(
       {
@@ -521,14 +527,11 @@ app.post("/setup-start", async (c) => {
   // be sent to an external QR service (security review 2026-12-16). The setup
   // page draws the QR locally from otpauthUrl (lib/qr-utils getQRCodeDataURL).
 
-  // Persist the pending secret. totpEnrolledAt stays NULL — /setup-confirm
-  // flips it once the user proves they can produce a code.
+  // Park the new secret as a PENDING setup (HK-08 re-review #3). The live
+  // secret, enrolment and recovery codes are untouched: abandoning here leaves
+  // the account exactly as it was. /setup-confirm swaps it in after a code.
   try {
-    await c.var.DB.prepare(
-      "UPDATE users SET totpSecret = ?, totpEnrolledAt = NULL WHERE id = ?",
-    )
-      .bind(secret, userId)
-      .run();
+    await startPendingSetup(c.var.DB, userId, secret, null);
   } catch (err) {
     console.warn(
       "[auth-totp/setup-start] DB write failed:",
@@ -582,21 +585,24 @@ app.post("/setup-confirm", async (c) => {
   const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(userId)
     .first<UserRow>();
-  if (!user || !user.totpSecret) {
+  if (!user) return c.json({ success: false, error: "User not found" }, 404);
+  const pending = await readPendingSetup(c.var.DB, userId);
+  if (!pending) {
     return c.json(
       {
         success: false,
-        error: "Setup hasn't been started yet. Refresh and try again.",
+        error: "Setup hasn't been started yet, or it expired. Start again.",
       },
       400,
     );
   }
-  if (user.totpEnrolledAt) {
+  const replacing = !!user.totpEnrolledAt;
+  if (replacing && !(await recoveryReenrollLive(c.var.DB, userId))) {
     return c.json({ success: false, error: "Two-factor sign-in is already on." }, 409);
   }
 
-  // The code must be right AND its 30-second step not used before.
-  const confirmStep = await matchTotpStep(user.totpSecret, code, 1);
+  // The code must be right (from the NEW secret) AND its step not used before.
+  const confirmStep = await matchTotpStep(pending.secret, code, 1);
   if (confirmStep === null || !(await claimTotpStep(c.var.DB, userId, confirmStep))) {
     return c.json({ success: false, error: "Wrong code, try again" }, 400);
   }
@@ -606,11 +612,12 @@ app.post("/setup-confirm", async (c) => {
   const { plaintext: recoveryCodes, hashes } = await generateRecoveryCodes(userId, 8);
   const nowIso = new Date().toISOString();
   try {
-    await c.var.DB.prepare(
-      "UPDATE users SET totpEnrolledAt = ?, totpRecoveryHashes = ? WHERE id = ?",
-    )
-      .bind(nowIso, JSON.stringify(hashes), userId)
-      .run();
+    // One conditional UPDATE: new secret + enrolment + new recovery codes in,
+    // pending columns and the recovery-sign-in window out. The old secret and
+    // the old recovery codes stop working only here.
+    if (!(await commitPendingSetup(c.var.DB, userId, pending.secret, JSON.stringify(hashes)))) {
+      return c.json({ success: false, error: "Setup expired. Start again." }, 409);
+    }
   } catch (err) {
     console.warn(
       "[auth-totp/setup-confirm] DB write failed:",
@@ -629,7 +636,7 @@ app.post("/setup-confirm", async (c) => {
     await emitAudit(c, {
       resource: "auth-totp",
       resourceId: userId,
-      action: "totp-enabled",
+      action: replacing ? "totp.recovery-reenroll" : "totp-enabled",
       after: { enabledAt: nowIso },
     });
   } catch {
@@ -734,6 +741,7 @@ app.post("/disable", async (c) => {
   )
     .bind(userId)
     .run();
+  await clearPendingSetup(c.var.DB, userId).catch(() => undefined);
 
   // Sprint 2 task 5 — audit TOTP disable. Compliance-critical: the journal
   // must show every step from a 2FA-protected account back to a 1-factor

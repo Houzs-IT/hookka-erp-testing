@@ -3007,7 +3007,7 @@
    "method": "POST",
    "path": "/api/auth/totp/disable",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:689",
+   "file": "src/api/routes/auth-totp.ts:696",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3024,7 +3024,7 @@
    "method": "POST",
    "path": "/api/auth/totp/dismiss-prompt",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:667",
+   "file": "src/api/routes/auth-totp.ts:674",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -3038,7 +3038,7 @@
    "method": "POST",
    "path": "/api/auth/totp/enroll",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:168",
+   "file": "src/api/routes/auth-totp.ts:173",
    "permissions": [],
    "bodyKeys": [
     "password"
@@ -3054,7 +3054,7 @@
    "method": "POST",
    "path": "/api/auth/totp/login-verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:286",
+   "file": "src/api/routes/auth-totp.ts:290",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3087,7 +3087,7 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-confirm",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:566",
+   "file": "src/api/routes/auth-totp.ts:569",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3116,7 +3116,7 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-start",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:484",
+   "file": "src/api/routes/auth-totp.ts:488",
    "permissions": [],
    "bodyKeys": [
     "password"
@@ -3132,7 +3132,7 @@
    "method": "POST",
    "path": "/api/auth/totp/verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:226",
+   "file": "src/api/routes/auth-totp.ts:227",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -15351,7 +15351,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:1058",
+   "file": "src/api/routes/users.ts:1061",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15392,7 +15392,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1308",
+   "file": "src/api/routes/users.ts:1311",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15409,7 +15409,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1253",
+   "file": "src/api/routes/users.ts:1256",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

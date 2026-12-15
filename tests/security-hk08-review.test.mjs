@@ -123,6 +123,31 @@ function makeDb(users, { attemptsBroken = false } = {}) {
           u.totpRecoveryHashes = next;
           return { id: uid };
         }
+        if (/^SELECT totp_pending_secret AS ps/i.test(s)) {
+          const u = find(b[0]);
+          return u ? { ps: u.totp_pending_secret ?? null, pe: u.totp_pending_expires ?? null, pr: u.totp_pending_recovery ?? null } : null;
+        }
+        if (/^SELECT totp_reenroll_until AS ru/i.test(s)) {
+          const u = find(b[0]);
+          return u ? { ru: u.totp_reenroll_until ?? null } : null;
+        }
+        if (/^UPDATE users SET totpSecret = totp_pending_secret/i.test(s)) {
+          const [enrolledAt, hashes, uid, secret, now, now2] = b;
+          const u = find(uid);
+          if (!u || u.totp_pending_secret !== secret || !(u.totp_pending_expires > now)) return null;
+          if (u.totpEnrolledAt && !(u.totp_reenroll_until && u.totp_reenroll_until > now2)) return null;
+          Object.assign(u, {
+            totpSecret: u.totp_pending_secret,
+            totpEnrolledAt: enrolledAt,
+            totpRecoveryHashes: hashes,
+            totp_pending_secret: null,
+            totp_pending_expires: null,
+            totp_pending_recovery: null,
+            totp_reenroll_until: null,
+          });
+          userUpdates.push(["swapped", uid]);
+          return { id: uid };
+        }
         if (/^UPDATE users SET totp_reenroll_until = NULL/i.test(s)) {
           const [uid, now] = b;
           const u = find(uid);
@@ -174,6 +199,12 @@ function makeDb(users, { attemptsBroken = false } = {}) {
         } else if (/DELETE FROM totp_attempts/i.test(s)) attempts.delete(b[0]);
         else if (/INSERT INTO audit_events/i.test(s)) audits.push({ resourceId: b[5], action: b[6], after: b[8] });
         else if (/^UPDATE users SET totp_reenroll_until = \?/i.test(s)) find(b[1]).totp_reenroll_until = b[0];
+        else if (/^UPDATE users SET totp_pending_secret = \?/i.test(s)) {
+          Object.assign(find(b[3]), { totp_pending_secret: b[0], totp_pending_expires: b[1], totp_pending_recovery: b[2] });
+          userUpdates.push(["pending-start", b[3]]);
+        } else if (/^UPDATE users SET totp_pending_secret = NULL/i.test(s)) {
+          Object.assign(find(b[0]), { totp_pending_secret: null, totp_pending_expires: null, totp_pending_recovery: null });
+        }
         else if (/^UPDATE users SET totpSecret = \?, totpEnrolledAt = NULL/i.test(s)) {
           Object.assign(find(b[1]), { totpSecret: b[0], totpEnrolledAt: null });
           userUpdates.push(["setup-start", b[1]]);
@@ -604,10 +635,10 @@ test("re-review 5: a recovery-code sign-in lets the person set up a new phone, o
   const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
   const start = await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx);
   assert.equal(start.status, 200, "re-enroll allowed right after the recovery sign-in");
-  assert.ok(m.audits.some((a) => a.action === "totp.recovery-reenroll"));
   const { secret } = await start.json();
   const done = await app.request("/api/auth/totp/setup-confirm", json({ code: await nowCode(secret), password: PASSWORD }), {}, ctx);
   assert.equal(done.status, 200);
+  assert.ok(m.audits.some((a) => a.action === "totp.recovery-reenroll"));
   assert.equal((await done.json()).recoveryCodes.length, 8, "fresh recovery codes");
   // Single-use: no second rotation from the same sign-in.
   const again = await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx);
@@ -651,4 +682,100 @@ test("re-review 6: the break-glass doc clears every totp column and writes an au
   assert.match(doc, /'totp\.admin-reset'/);
   assert.match(doc, /WHERE id = '<USER_ID>'/);
   assert.doesNotMatch(doc, /otpauth:\/\/|[A-Z2-7]{32}/, "no secret in the doc");
+});
+
+// ---- Re-review #3: setup never touches the live 2FA until it is confirmed ----
+
+const connectCall = (m, body) => {
+  const env = { CONNECT_LOGIN_KEY: "zztest-connect-key-not-real" };
+  return mount(connectRoute, "/api/connect", m.db).request(
+    "/api/connect/verify-login",
+    json(body, { authorization: `Bearer ${env.CONNECT_LOGIN_KEY}` }),
+    env,
+    ctx,
+  );
+};
+
+for (const role of ["SUPER_ADMIN", "SALES"]) {
+  test(`re-review 3: an abandoned re-enroll leaves the old 2FA in force (${role})`, async () => {
+    const users = [await enrolledUser({ role, totp_reenroll_until: "2099-01-01T00:00:00.000Z" })];
+    const oldSecret = users[0].totpSecret;
+    const oldHashes = users[0].totpRecoveryHashes;
+    const m = makeDb(users);
+    const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+    const start = await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx);
+    assert.equal(start.status, 200);
+    // ... and the person walks away.
+    assert.equal(users[0].totpSecret, oldSecret, "live secret untouched");
+    assert.ok(users[0].totpEnrolledAt, "still enrolled");
+    assert.equal(users[0].totpRecoveryHashes, oldHashes, "recovery codes untouched");
+
+    const { body } = await login(users, m.db);
+    assert.equal(body.totpRequired, true, "password alone does not sign in");
+    assert.equal(m.sessions.size, 0);
+    const c1 = await (await connectCall(m, { email: users[0].email, password: PASSWORD })).json();
+    assert.equal(c1.twoStep, true, "Connect still asks for the code");
+    assert.equal(c1.ok, undefined);
+
+    // The OLD authenticator still signs in.
+    const t = await pendingLib.issuePendingTotpToken(m.db, "zz-user");
+    const ok = await verify(m, { userId: "zz-user", code: await nowCode(oldSecret), pendingToken: t });
+    assert.equal(ok.status, 200);
+  });
+}
+
+test("re-review 3: confirming swaps the secret in and retires the old code and recovery codes", async () => {
+  const users = [await enrolledUser({ totp_reenroll_until: "2099-01-01T00:00:00.000Z" })];
+  const oldSecret = users[0].totpSecret;
+  const m = makeDb(users);
+  const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+  const { secret } = await (await app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx)).json();
+  assert.notEqual(secret, oldSecret);
+  // A code from the OLD secret does not confirm the new one.
+  const wrong = await app.request("/api/auth/totp/setup-confirm", json({ code: await nowCode(oldSecret, 1), password: PASSWORD }), {}, ctx);
+  assert.equal(wrong.status, 400);
+  const done = await app.request("/api/auth/totp/setup-confirm", json({ code: await nowCode(secret), password: PASSWORD }), {}, ctx);
+  assert.equal(done.status, 200, await done.clone().text());
+  assert.equal(users[0].totpSecret, secret, "new secret is live");
+  assert.equal(users[0].totp_pending_secret, null, "pending cleared");
+  assert.equal(users[0].totp_reenroll_until, null, "window burned");
+
+  const t1 = await pendingLib.issuePendingTotpToken(m.db, "zz-user");
+  const oldCode = await verify(m, { userId: "zz-user", code: await nowCode(oldSecret, -1), pendingToken: t1 });
+  assert.notEqual(oldCode.status, 200, "old authenticator retired");
+  const t2 = await pendingLib.issuePendingTotpToken(m.db, "zz-user");
+  const oldRecovery = await verify(m, { userId: "zz-user", code: "ZZRECOVERY01", pendingToken: t2 });
+  assert.notEqual(oldRecovery.status, 200, "old recovery code retired");
+});
+
+test("re-review 3: an expired setup cannot be confirmed", async () => {
+  const users = [zzUser({ role: "SALES" })];
+  const m = makeDb(users);
+  const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+  const t0 = "2026-12-16T09:00:00.000Z";
+  const start = await at(t0, () => app.request("/api/auth/totp/setup-start", json({ password: PASSWORD }), {}, ctx));
+  const { secret } = await start.json();
+  const late = "2026-12-16T09:31:00.000Z";
+  const res = await at(late, async () =>
+    app.request("/api/auth/totp/setup-confirm", json({ code: await nowCode(secret), password: PASSWORD }), {}, ctx),
+  );
+  assert.equal(res.status, 400);
+  assert.equal(users[0].totpEnrolledAt, null);
+  assert.equal(users[0].totpSecret, null, "the expired secret never became live");
+});
+
+test("re-review 3: the legacy /enroll path also waits for /verify before touching the live 2FA", async () => {
+  const users = [zzUser({ role: "SALES" })];
+  const m = makeDb(users);
+  const app = mount(totpRoute, "/api/auth/totp", m.db, users[0]);
+  const res = await app.request("/api/auth/totp/enroll", json({ password: PASSWORD }), {}, ctx);
+  assert.equal(res.status, 200);
+  const { data } = await res.json();
+  assert.equal(users[0].totpSecret, null, "nothing live yet");
+  assert.equal(users[0].totpRecoveryHashes, null);
+  const v = await app.request("/api/auth/totp/verify", json({ code: await nowCode(data.secret), password: PASSWORD }), {}, ctx);
+  assert.equal(v.status, 200, await v.clone().text());
+  assert.equal(users[0].totpSecret, data.secret);
+  assert.ok(users[0].totpEnrolledAt);
+  assert.equal(JSON.parse(users[0].totpRecoveryHashes).length, 8);
 });

@@ -1,10 +1,10 @@
 # Break-glass: clear one person's two-factor sign-in
 
-> **Last verified: 2026-12-16** (branch `fix/security-hk-02-08`, PR #1768): written against `src/api/lib/totp-guard.ts`, `src/api/routes/auth-totp.ts` and `src/api/routes/users.ts` at this commit.
+> **Last verified: 2026-12-16** (branch `fix/security-hk-02-08`, PR #1768): written against `src/api/lib/totp-guard.ts` (incl. the pending-setup columns), `src/api/routes/auth-totp.ts` and `src/api/routes/users.ts` at this commit.
 
 Use this **only** when nobody can fix the problem in the app:
 
-1. **Self-service first.** A person who still has a recovery code signs in with password + recovery code. Hookka then opens a 15-minute window in which they can set up a new phone on `/setup-2fa`, or turn 2FA off, with their password only (`grantRecoveryReenroll` / `claimRecoveryReenroll` in `src/api/lib/totp-guard.ts`).
+1. **Self-service first.** A person who still has a recovery code signs in with password + recovery code. Hookka then opens a 15-minute window in which they can set up a new phone on `/setup-2fa`, or turn 2FA off, with their password only (`grantRecoveryReenroll` / `claimRecoveryReenroll` in `src/api/lib/totp-guard.ts`). A new phone replaces the old one only when its first code is confirmed (`startPendingSetup` / `commitPendingSetup`); an abandoned setup leaves the old 2FA and recovery codes working.
 2. **Another Super Admin** uses Settings → Users → **Reset 2FA**. This needs their own current authenticator code and cannot target themselves (`POST /api/users/:id/reset-2fa`).
 3. **Break-glass (this page):** every Super Admin is locked out at once, for example the last one lost both phone and recovery codes.
 
@@ -30,7 +30,10 @@ UPDATE users
        totp_enrolled_at     = NULL,
        totp_recovery_hashes = NULL,
        totp_last_step       = NULL,
-       totp_reenroll_until  = NULL
+       totp_reenroll_until  = NULL,
+       totp_pending_secret  = NULL,
+       totp_pending_expires = NULL,
+       totp_pending_recovery = NULL
  WHERE id = '<USER_ID>';
 
 -- 3. Sign them out everywhere (the next sign-in sets 2FA up again).

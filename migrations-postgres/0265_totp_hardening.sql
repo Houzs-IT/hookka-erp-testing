@@ -15,6 +15,12 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS privileged_since TEXT;
 -- totp_reenroll_until: after a recovery-code sign-in, until when the person
 -- may set up a new authenticator / turn 2FA off themselves (single-use).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_reenroll_until TEXT;
+-- totp_pending_*: a 2FA setup in progress. The new secret (stored like
+-- totp_secret) waits here until the person proves a code; only then is it
+-- swapped in. Until then the existing 2FA and recovery codes stay in force.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_recovery TEXT;
 CREATE TABLE IF NOT EXISTS totp_attempts (
   user_id TEXT PRIMARY KEY,
   window_start TEXT NOT NULL,

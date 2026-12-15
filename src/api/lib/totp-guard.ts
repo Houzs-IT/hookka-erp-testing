@@ -109,6 +109,9 @@ export function ensureTotpGuardSchema(db: Db): Promise<void> {
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS privileged_since TEXT",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_reenroll_until TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_recovery TEXT",
         `CREATE TABLE IF NOT EXISTS totp_attempts (
            user_id TEXT PRIMARY KEY,
            window_start TEXT NOT NULL,
@@ -333,4 +336,97 @@ export async function claimRecoveryReenroll(db: Db, userId: string, nowMs: numbe
     .bind(userId, new Date(nowMs).toISOString())
     .first();
   return !!row;
+}
+
+/** Is the recovery-sign-in window open? (Read only; the swap burns it.) */
+export async function recoveryReenrollLive(db: Db, userId: string, nowMs: number = Date.now()): Promise<boolean> {
+  await ensureTotpGuardSchema(db);
+  const row = await db
+    .prepare("SELECT totp_reenroll_until AS ru FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ ru?: string | null }>();
+  return !!row?.ru && row.ru > new Date(nowMs).toISOString();
+}
+
+// ----- 6. Pending setup (HK-08 re-review #3) --------------------------------
+//
+// Starting a 2FA setup never touches the live secret. The new secret waits in
+// totp_pending_secret until the person proves a code from it; the confirm then
+// swaps it in with fresh recovery codes in ONE conditional UPDATE. Abandoning a
+// setup therefore leaves the account exactly as it was — the old authenticator
+// and recovery codes keep working, and the account never drops to password-only.
+
+/** How long a started setup may be confirmed. */
+export const TOTP_PENDING_SETUP_MS = 30 * 60 * 1000;
+
+export async function startPendingSetup(
+  db: Db,
+  userId: string,
+  secret: string,
+  recoveryHashesJson: string | null,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  await ensureTotpGuardSchema(db);
+  await db
+    .prepare(
+      "UPDATE users SET totp_pending_secret = ?, totp_pending_expires = ?, totp_pending_recovery = ? WHERE id = ?",
+    )
+    .bind(secret, new Date(nowMs + TOTP_PENDING_SETUP_MS).toISOString(), recoveryHashesJson, userId)
+    .run();
+}
+
+/** The live pending setup, or null when none was started or it has expired. */
+export async function readPendingSetup(
+  db: Db,
+  userId: string,
+  nowMs: number = Date.now(),
+): Promise<{ secret: string; recoveryHashesJson: string | null } | null> {
+  await ensureTotpGuardSchema(db);
+  const row = await db
+    .prepare(
+      "SELECT totp_pending_secret AS ps, totp_pending_expires AS pe, totp_pending_recovery AS pr FROM users WHERE id = ?",
+    )
+    .bind(userId)
+    .first<{ ps?: string | null; pe?: string | null; pr?: string | null }>();
+  if (!row?.ps || !row.pe || !(row.pe > new Date(nowMs).toISOString())) return null;
+  return { secret: row.ps, recoveryHashesJson: row.pr ?? null };
+}
+
+/**
+ * Swap the pending secret in, atomically: only if it is still the one the code
+ * was checked against, not expired, and — for an account that already has 2FA —
+ * only inside a live recovery-sign-in window (burned here). True on success.
+ */
+export async function commitPendingSetup(
+  db: Db,
+  userId: string,
+  secret: string,
+  recoveryHashesJson: string,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  await ensureTotpGuardSchema(db);
+  const nowIso = new Date(nowMs).toISOString();
+  const row = await db
+    .prepare(
+      `UPDATE users SET totpSecret = totp_pending_secret, totpEnrolledAt = ?, totpRecoveryHashes = ?,
+              totp_pending_secret = NULL, totp_pending_expires = NULL, totp_pending_recovery = NULL,
+              totp_reenroll_until = NULL
+        WHERE id = ? AND totp_pending_secret = ? AND totp_pending_expires > ?
+          AND (totpEnrolledAt IS NULL OR totp_reenroll_until > ?)
+        RETURNING id`,
+    )
+    .bind(nowIso, recoveryHashesJson, userId, secret, nowIso, nowIso)
+    .first();
+  return !!row;
+}
+
+/** Drop any setup in progress (2FA turned off / reset). */
+export async function clearPendingSetup(db: Db, userId: string): Promise<void> {
+  await ensureTotpGuardSchema(db);
+  await db
+    .prepare(
+      "UPDATE users SET totp_pending_secret = NULL, totp_pending_expires = NULL, totp_pending_recovery = NULL WHERE id = ?",
+    )
+    .bind(userId)
+    .run();
 }

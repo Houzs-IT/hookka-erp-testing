@@ -881,6 +881,9 @@ app.post("/:id/reset-2fa", async (c) => {
     )
     .bind(id)
     .run();
+  // A setup they had started must not survive the reset either.
+  const { clearPendingSetup } = await import("../lib/totp-guard");
+  await clearPendingSetup(c.var.DB, id).catch(() => undefined);
   const { purgeUserSessions } = await import("../lib/auth-middleware");
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
   await emitAudit(c, {
