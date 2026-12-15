@@ -168,7 +168,7 @@ export function useOpsData(a: { periodKey: string; period: Period; sub: "overvie
   const directShare = useMemo(() => new Map(labour.months.map((lm) => [lm.ym, lm.totalSen > 0 ? lm.split.directSen / lm.totalSen : 1])), [labour.months]);
 
   // ---- Purchasing -----------------------------------------------------------
-  const pis = useCachedJson<{ data?: Pi[] }>(outOn && access.invoices ? "/api/purchase-invoices" : null);
+  const pis = useCachedJson<{ data?: Pi[] }>(outOn && access.invoices ? "/api/purchase-invoices/dashboard-summary" : null);
   const pisS = slotStatus(pis as Slot<{ data?: Pi[] }>, access.invoices);
 
   const refresh = () => {

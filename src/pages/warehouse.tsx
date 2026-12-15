@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from "react";
+import { escapeHtml } from "@/lib/html-escape";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -6,6 +7,9 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { getQRCodeDataURL, rackScanUrl, itemQrValue } from "@/lib/qr-utils";
+import { fetchRackQrToken, fetchRackQrTokens } from "@/lib/rack-qr-tokens";
+import { getCurrentUser } from "@/lib/auth";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   Warehouse, Grid3X3, Package, MapPin, LayoutGrid,
   ArrowDownToLine, ArrowUpFromLine, History, X, ArrowRightLeft,
@@ -171,6 +175,7 @@ export default function WarehousePage() {
   const itemQrGuard = useFormDiscardGuard({ itemQrName, itemQrCode }, { open: showItemQrForm, onClose: () => setShowItemQrForm(false) });
   const createRackGuard = useFormDiscardGuard({ newRackName, newRackPosition }, { open: showCreateRack, busy: creatingRack, onClose: () => setShowCreateRack(false) });
   const { toast } = useToast();
+  const { confirm } = useConfirm();
 
   // Small helper to assert a fetch succeeded before trusting its JSON body.
   // Warehouse mutations chain 2-3 calls (rack assign → movement log → PO
@@ -433,14 +438,42 @@ export default function WarehousePage() {
     }
   };
 
-  // Print a single rack's QR sticker. Encodes the PUBLIC scan URL (`/r/<id>`)
+  // Print a single rack's QR sticker. Encodes the PUBLIC scan URL (`/r/<token>`)
   // so a NORMAL phone camera opens this rack's stock-in page — no in-app scanner
   // needed. Mirrors the delivery-QR / department-poster print pattern: build a
   // hi-res data URL, open a blank window, write a self-contained sticker, then
   // print() after a short settle delay (runs from a click gesture, so no
   // pop-up-blocker trip).
+  // HK-02 review: Super Admin can replace a rack's QR token (a leaked QR photo).
+  // The old printed QR stops working at once; print the new one.
+  const handleRotateRackQr = async (slot: RackLocation) => {
+    if (
+      !(await confirm({
+        title: "Replace rack QR",
+        message: `Replace the QR code of ${slot.rack}? The QR already stuck on the rack will stop working; print and stick the new one.`,
+        confirmLabel: "Replace QR",
+        tone: "danger",
+      }))
+    )
+      return;
+    const res = await fetch(`/api/warehouse/racks/${encodeURIComponent(slot.id)}/rotate-qr-token`, { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+    if (!res.ok || !json.success) {
+      toast.error(json.error ?? "Could not replace the rack QR");
+      return;
+    }
+    toast.success("Rack QR replaced — print the new one");
+    await handlePrintRackQr(slot);
+  };
+
   const handlePrintRackQr = async (slot: RackLocation) => {
-    const qrDataUrl = await getQRCodeDataURL(rackScanUrl(slot.id), 600).catch(() => null);
+    // HK-02: the QR encodes the rack's unguessable public token, not its id.
+    const token = await fetchRackQrToken(slot.id).catch(() => null);
+    if (!token) {
+      toast.error("Failed to generate rack QR");
+      return;
+    }
+    const qrDataUrl = await getQRCodeDataURL(rackScanUrl(token), 600).catch(() => null);
     if (!qrDataUrl) {
       toast.error("Failed to generate rack QR");
       return;
@@ -454,8 +487,7 @@ export default function WarehousePage() {
     // when it carries something distinct from the rack name itself.
     const locationLabel =
       slot.position && slot.position !== slot.rack ? slot.position : "";
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Rack QR — ${esc(slot.rack)}</title>
 <style>
@@ -484,7 +516,7 @@ export default function WarehousePage() {
   };
 
   // Batch-print EVERY rack's public-scan QR onto one sheet (a CSS-grid of
-  // tiles, each = rack label + its `/r/<id>` QR). Same print mechanics as
+  // tiles, each = rack label + its `/r/<token>` QR). Same print mechanics as
   // handlePrintRackQr — local data URLs (no network round-trip), blank window,
   // self-contained doc, print() after a short settle delay — looped over the
   // already-loaded rackLocations so the owner can label every rack in one go.
@@ -499,10 +531,16 @@ export default function WarehousePage() {
     try {
       // Generate all QRs locally FIRST (getQRCodeDataURL never hits the network,
       // so a 20-rack batch is fine), then write one sheet with every tile.
+      // HK-02: every QR encodes the rack's public token (one authed round-trip).
+      const tokens = await fetchRackQrTokens(rackLocations.map((l) => l.id)).catch(
+        () => ({}) as Record<string, string>,
+      );
       const tiles = await Promise.all(
         rackLocations.map(async (l) => ({
           rack: l.rack,
-          qr: await getQRCodeDataURL(rackScanUrl(l.id), 600).catch(() => null),
+          qr: tokens[l.id]
+            ? await getQRCodeDataURL(rackScanUrl(tokens[l.id]), 600).catch(() => null)
+            : null,
         })),
       );
       const ready = tiles.filter((t) => t.qr);
@@ -515,8 +553,7 @@ export default function WarehousePage() {
         toast.error("Please allow pop-ups to print");
         return;
       }
-      const esc = (s: string) =>
-        s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
       const tilesHtml = ready
         .map(
           (t) => `  <div class="tile">
@@ -578,8 +615,7 @@ ${tilesHtml}
       toast.error("Please allow pop-ups to print");
       return;
     }
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Item QR — ${esc(name)}</title>
 <style>
@@ -1018,6 +1054,16 @@ ${tilesHtml}
               >
                 <QrCode className="h-4 w-4" /> Print Rack QR
               </Button>
+              {getCurrentUser()?.role === "SUPER_ADMIN" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleRotateRackQr(selectedSlot)}
+                  title="Replace this rack's QR code (the old one stops working)"
+                >
+                  Replace QR
+                </Button>
+              )}
               <div className="flex gap-2">
                 <Button
                   variant="destructive"

@@ -429,7 +429,7 @@ export function RdDetailScreen() {
               badges: [h.employmentType === "PART_TIME" ? { l: "Part-time", t: "br" } : { l: "Full-time", t: "info" }],
               date: h.workDate ? fmtDate(h.workDate) : "",
               title: hrs(h.hours),
-              amts: [{ k: "Labour cost", v: h.employmentType === "PART_TIME" ? "Part-time fixed" : rm(h.autoCostSen) }],
+              amts: [{ k: "Labour cost", v: h.employmentType === "PART_TIME" ? "Part-time fixed" : h.autoCostSen == null ? "—" : rm(h.autoCostSen) }],
               lines: h.notes ? [{ k: "Notes", v: h.notes }] : null,
             }}
           />

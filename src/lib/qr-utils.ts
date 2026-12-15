@@ -4,14 +4,10 @@
 import QRCode from "qrcode";
 import { appOrigin, canonicalizeOrigin } from "./app-origin";
 
-/**
- * Generate a QR code image URL using the free qrserver.com API.
- * Kept as a fallback; prefer `getQRCodeDataURL` below for batch prints,
- * which generates locally and avoids hundreds of network round-trips.
- */
-export function getQRCodeUrl(data: string, size: number = 150): string {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
-}
+// Every QR is drawn locally (the `qrcode` package, MIT). There is no external
+// QR-image service anywhere in the app: a QR's payload can be a credential (a
+// TOTP secret, a public scan token), and an image URL would hand it to a third
+// party (security review 2026-12-16; tests/no-external-qr-host.test.mjs).
 
 /**
  * Generate a QR code as a base64 data URL entirely on the client.

@@ -30,6 +30,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
 import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware";
+import { isSetupSessionToken } from "../lib/totp-guard";
 import { classifyPath, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { maskLoginLinksDeep } from "../lib/mail-outbox-mask";
 import { CATALOG, moduleSwitches } from "../lib/mcp-change";
@@ -217,6 +218,10 @@ type SessionUser = { userId: string; role: string; name: string; orgId: string |
 async function sessionUser(c: Context<Env>): Promise<SessionUser | null> {
   const token = readCookie(c.req.header("cookie"), SESSION_COOKIE);
   if (!token) return null;
+  // HK-08 review: a SETUP-ONLY session (privileged account that has not set
+  // 2FA up) may do nothing but set 2FA up — it must not authorise an AI app.
+  // This route runs before authMiddleware, so the check is repeated here.
+  if (isSetupSessionToken(token)) return null;
   const r = await c.var.DB.prepare(
     `SELECT s.userId AS userId, s.expiresAt AS expiresAt, u.role AS role, u.isActive AS isActive,
             u.orgId AS orgId, u.displayName AS displayName, u.email AS email

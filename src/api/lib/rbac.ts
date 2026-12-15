@@ -28,6 +28,7 @@ import { permissionsForRole, dashboardTabsForRole, dashboardReadsForRole } from 
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { getUserOverride } from "./user-permissions";
+import { READ_ONLY_KIND_ROLES, READ_ONLY_NEVER_READS } from "./read-gates";
 
 const PERM_CACHE_TTL_S = 300;
 // In-isolate memo for role→permission sets (perf audit 2026-07-31). 5s TTL,
@@ -254,7 +255,7 @@ export async function requirePermission(
     );
     set = new Set(LEGACY_ROLE_DEFAULTS[role] ?? []);
   }
-  if (!permitted(set, resource, action)) {
+  if (!allows(role, set, resource, action)) {
     return c.json(
       {
         success: false,
@@ -306,6 +307,18 @@ export async function hasPermission(
     // is a cosmetic problem; showing one is the thing being prevented.
     return false;
   }
+  return allows(role, set, resource, action);
+}
+
+/**
+ * The one permission test behind requirePermission and hasPermission. A READ
+ * goes through readGranted (HK-04 review): a resource in READ_ONLY_NEVER_READS
+ * is never read by a READ_ONLY-kind account and needs an explicit grant from
+ * anyone else, whatever wildcard or seeded row the set holds. Every other
+ * action: the normal wildcard match.
+ */
+function allows(role: string, set: PermSet, resource: string, action: string): boolean {
+  if (action === "read") return readGranted(role, set, resource);
   return permitted(set, resource, action);
 }
 
@@ -416,4 +429,115 @@ export async function requireReadOrDashboardTab(
   const role = (c as unknown as { get: (k: string) => string | undefined }).get("userRole");
   if (dashboardTabsForRole(role ?? "")?.includes(tab)) return null;
   return requirePermission(c, resource, "read");
+}
+
+/** Resolve the caller's role + permission set once; null role → 401. */
+async function readContext(
+  c: Context<Env>,
+  label: string,
+): Promise<{ role: string; set: PermSet } | { role: null }> {
+  const role = (
+    c as unknown as { get: (k: string) => string | undefined }
+  ).get("userRole")?.toUpperCase();
+  if (!role) return { role: null };
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return { role, set: new Set(["*:*"]) };
+  try {
+    return { role, set: await getEffectivePermissions(c, role) };
+  } catch (err) {
+    console.warn(
+      `[rbac] permission lookup threw for role=${role} ${label} — denying unless the role has a legacy default. err=${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    return { role, set: new Set(LEGACY_ROLE_DEFAULTS[role] ?? []) };
+  }
+}
+
+/**
+ * Does `set` grant read on `resource` for `role`? A resource in
+ * READ_ONLY_NEVER_READS (read-gates.ts, HK-04 review M2) is never read by a
+ * READ_ONLY-kind account and needs an explicit grant from anyone else — a
+ * blanket `*:read` does not count. Everything else: the normal wildcard match.
+ */
+/**
+ * A READ_ONLY-kind account: a role text in READ_ONLY_KIND_ROLES, or any role
+ * whose only reach is a blanket `*:read` (what role_read_only / STAFF / an
+ * unknown role resolve to).
+ */
+function isReadOnlyKind(role: string, set: PermSet): boolean {
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return false;
+  return READ_ONLY_KIND_ROLES.has(role) || (set.has("*:read") && !set.has("*:*"));
+}
+
+function readGranted(role: string, set: PermSet, resource: string): boolean {
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return true;
+  if (READ_ONLY_NEVER_READS.has(resource)) {
+    if (isReadOnlyKind(role, set)) return false;
+    return set.has(`${resource}:read`) || set.has(`${resource}:*`) || set.has("*:*");
+  }
+  return permitted(set, resource, "read");
+}
+
+/**
+ * Read gate for an endpoint that several modules' screens draw on (HK-04,
+ * security audit 2026-12-15). Allowed when the caller holds `read` on ANY of
+ * `resources` — the endpoint's own resource first, then the modules whose
+ * pages fetch it (a purchase invoice is read from Procurement, Accounting and
+ * Supplier Payments alike). Everyone else gets the same 403 as
+ * requirePermission, naming the endpoint's own resource. Same fail-closed
+ * rules: no role → 401, SUPER_ADMIN / ADMIN pass, a lookup failure falls back
+ * to the role's legacy default only.
+ */
+export async function requireAnyRead(
+  c: Context<Env>,
+  resources: readonly string[],
+): Promise<Response | null> {
+  const ctx = await readContext(c, `anyOf=${resources.join(",")}`);
+  if (ctx.role === null) {
+    return c.json({ success: false, error: "Unauthorized" }, 401);
+  }
+  const { role, set } = ctx;
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return null;
+  // The endpoint's own resource is one a READ_ONLY-kind account never reads.
+  const own = resources[0];
+  const refusedOutright = isReadOnlyKind(role, set) && READ_ONLY_NEVER_READS.has(own);
+  if (!refusedOutright && resources.some((r) => readGranted(role, set, r))) return null;
+  return c.json(
+    {
+      success: false,
+      error: "Forbidden",
+      missingPermission: `${own}:read`,
+      role,
+    },
+    403,
+  );
+}
+
+/** Boolean form of requireAnyRead — for dropping a FIELD, not the response. */
+export async function hasAnyRead(
+  c: Context<Env>,
+  resources: readonly string[],
+): Promise<boolean> {
+  const ctx = await readContext(c, `anyOf=${resources.join(",")}`);
+  if (ctx.role === null) return false;
+  return resources.some((r) => readGranted(ctx.role as string, ctx.set, r));
+}
+
+/**
+ * Strict field gate for the most sensitive fields (bank accounts — HK-04
+ * review M2): never a READ_ONLY-kind account, and only an EXPLICIT grant on
+ * one of `resources` (a blanket `*:read` does not count).
+ */
+export async function hasAnyGrant(
+  c: Context<Env>,
+  resources: readonly string[],
+): Promise<boolean> {
+  const ctx = await readContext(c, `grant=${resources.join(",")}`);
+  if (ctx.role === null) return false;
+  const { role, set } = ctx;
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return true;
+  if (isReadOnlyKind(role, set)) return false;
+  return resources.some(
+    (r) => set.has(`${r}:read`) || set.has(`${r}:*`) || set.has("*:*"),
+  );
 }

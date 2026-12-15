@@ -131,8 +131,8 @@ const CASES = [
   {
     name: "login-verify: stop burning the pending token (replayable)",
     file: TOTP_ROUTE,
-    from: "  await consumePendingTotpToken(c.var.DB, userId);",
-    to: "  void 0;",
+    from: "  if (!(await claimPendingTotpToken(c.var.DB, userId, pendingToken))) {",
+    to: "  if (false) {",
     testFile: TOTP_TEST,
   },
   {

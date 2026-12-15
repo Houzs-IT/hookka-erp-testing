@@ -216,16 +216,16 @@ type LoginResponse =
         // treated as "no prompt" — backward-compat for any older response.
         totpPromptRequired?: boolean;
         severity?: "soft" | "info" | "hard";
+        // Signed in with a recovery code (lost phone): offer a new
+        // authenticator right away (HK-08 re-review — self-service recovery).
+        recoveryReenroll?: boolean;
       };
     }
-  // 2FA hard-gate shape: success WITHOUT a `data` blob (the server returns just
-  // userId, expecting a login-verify step that was never built — see
-  // BUG-2026-08-04-006). Modelled so the handler must account for it instead of
-  // blindly reading json.data.user and crashing.
+  // 2FA step-1 shape: success WITHOUT a `data` blob — the password was right
+  // and the account has 2FA, so the code step below runs (HK-08, 2026-12-15).
   // `pendingToken` is the server's proof that the password step passed; the
-  // step-2 screen (when it is finally built) must send it back to
-  // /api/auth/totp/login-verify, which refuses without it. See
-  // src/api/lib/totp-pending.ts (BUG-2026-08-13-101).
+  // code step sends it back to /api/auth/totp/login-verify, which refuses
+  // without it. See src/api/lib/totp-pending.ts (BUG-2026-08-13-101).
   | { success: true; totpRequired: true; userId: string; pendingToken?: string }
   | { success: false; error?: string };
 
@@ -243,6 +243,10 @@ export default function LoginPage() {
   // (brutal in incognito) → "mysteriously logged out" (owner 2026-06-27, staging).
   // Defaulting to a persistent 7-day session is the expected behaviour anyway.
   const [rememberMe, setRememberMe] = useState(true);
+  // HK-08: the second sign-in step for an account with 2FA. Set when the
+  // password step answers { totpRequired, userId, pendingToken }.
+  const [totpStep, setTotpStep] = useState<{ userId: string; pendingToken: string } | null>(null);
+  const [totpCode, setTotpCode] = useState("");
 
   // Mobile (< lg / 1024px) renders the owner's phone-first design; desktop
   // keeps the existing premium split-panel. Both share the SAME form state +
@@ -351,23 +355,85 @@ export default function LoginPage() {
         );
         return;
       }
-      // 2FA hard-gate response ({ success:true, totpRequired, userId }) carries
-      // no `data`. The login-verify step isn't built (BUG-2026-08-04-006), so
-      // handle it explicitly instead of crashing on json.data.user. The server
-      // gate is currently disabled, but a stale worker / future re-enable must
-      // never white-screen the login page again.
-      if ("totpRequired" in json || !("data" in json) || !json.data?.user) {
-        setError(
-          "Two-factor sign-in isn't available yet. Ask an admin to reset your 2FA, then sign in with your password.",
-        );
+      // 2FA step 1 passed ({ success:true, totpRequired, userId, pendingToken }):
+      // no session yet — ask for the code (HK-08).
+      if ("totpRequired" in json) {
+        if (!json.pendingToken) {
+          setError("Sign-in could not continue. Please try again.");
+          return;
+        }
+        setTotpCode("");
+        setTotpStep({ userId: json.userId, pendingToken: json.pendingToken });
         return;
       }
+      if (!("data" in json) || !json.data?.user) {
+        setError("Login failed. Please try again.");
+        return;
+      }
+      await finishLogin(json.data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Network error. Please try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Step 2 for an account with 2FA: the 6-digit code from the authenticator
+  // app, or a recovery code. Issues the session on success.
+  const handleTotpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!totpStep) return;
+    setError(null);
+    const code = totpCode.trim();
+    if (!code) {
+      setError("Enter the code from your authenticator app.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch("/api/auth/totp/login-verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ ...totpStep, code, rememberMe }),
+      });
+      const json = (await res.json()) as LoginResponse;
+      if (!res.ok || !json.success || !("data" in json) || !json.data?.user) {
+        const msg = ("error" in json && json.error) || "Wrong code. Please try again.";
+        setError(msg === "Invalid credentials" ? "Wrong code. Please try again." : msg);
+        // A timed-out step 1 cannot be retried with a code — back to the password.
+        if (/password again/i.test(msg)) {
+          setTotpStep(null);
+          setPassword("");
+        }
+        return;
+      }
+      await finishLogin(json.data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Network error. Please try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // After a session is issued (password-only, or password + 2FA code).
+  const finishLogin = async (data: Extract<LoginResponse, { data: unknown }>["data"]) => {
+    {
       // Sprint 7: only the user blob lands in client storage; the session
       // token stays in the HttpOnly cookie and the CSRF token is read off
       // its non-HttpOnly cookie sibling on each mutating request. `rememberMe`
       // routes the blob to localStorage (persistent) or sessionStorage
       // (cleared on browser close) to mirror the cookie's persistence.
-      setAuth({ user: json.data.user, rememberMe });
+      setAuth({ user: data.user, rememberMe });
+
+      if (data.recoveryReenroll) {
+        navigate("/setup-2fa", { replace: true, state: { severity: "soft", reenroll: true } });
+        return;
+      }
 
       // 2026-05-27 — Soft 2FA prompt. The server flags SUPER_ADMIN logins
       // that haven't enrolled yet with a severity. We branch BEFORE the
@@ -375,8 +441,8 @@ export default function LoginPage() {
       // sees a one-time confirm prompt (soft) instead of going straight
       // to the dashboard. severity = "info" stays silent here — the
       // dashboard will render a small banner; that's the spec.
-      if (json.data.totpPromptRequired) {
-        const sev = json.data.severity ?? "soft";
+      if (data.totpPromptRequired) {
+        const sev = data.severity ?? "soft";
         if (sev === "hard") {
           // Newly-minted super admin past the cutoff. Force setup —
           // /setup-2fa hides "Skip" when navigated with this state.
@@ -420,14 +486,59 @@ export default function LoginPage() {
       }
 
       goTo(await landingPage());
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Network error. Please try again.",
-      );
-    } finally {
-      setLoading(false);
     }
   };
+
+  // ----- 2FA code step (HK-08) — same screen on phone and desktop -----
+  if (totpStep) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#F7F5F2] px-4">
+        <form
+          onSubmit={handleTotpSubmit}
+          className="w-full max-w-sm rounded-xl border border-[#E2DDD8] bg-white p-6 shadow-sm space-y-4"
+        >
+          <div className="flex items-center gap-2 text-[#1F1D1B]">
+            <Lock className="h-5 w-5 text-[#6B5C32]" />
+            <h1 className="text-lg font-semibold">Two-factor sign-in</h1>
+          </div>
+          <p className="text-sm text-[#6B7280]">
+            Enter the 6-digit code from your authenticator app. If you have lost your phone, enter one of your
+            recovery codes, or ask a Super Admin to reset your two-factor sign-in.
+          </p>
+          <input
+            autoFocus
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-label="Authentication code"
+            value={totpCode}
+            onChange={(e) => setTotpCode(e.target.value)}
+            placeholder="123456"
+            maxLength={32}
+            className="w-full rounded-md border border-[#E2DDD8] px-3 py-2 text-center text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-[#6B5C32]"
+          />
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full rounded-md bg-[#6B5C32] py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {loading ? "Checking…" : "Verify"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTotpStep(null);
+              setTotpCode("");
+              setError(null);
+            }}
+            className="w-full text-sm text-[#6B7280] underline"
+          >
+            Back to sign in
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   // ----- MOBILE branch (< lg) — owner's phone-first design -----
   if (isMobile) {

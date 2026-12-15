@@ -15,7 +15,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { FORECASTS_READ } from "../lib/read-gates";
 import { todayYmdMY } from "../../lib/utils";
 
 const app = new Hono<Env>();
@@ -54,6 +55,9 @@ function genId(): string {
 
 // GET /api/forecasts?productId=xxx&period=2026-05
 app.get("/", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, FORECASTS_READ);
+  if (deniedRead) return deniedRead;
   const productId = c.req.query("productId");
   const period = c.req.query("period");
 

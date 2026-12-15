@@ -586,7 +586,7 @@ export const SCREENS: ScreenEntry[] = [
     path: "/setup-2fa",
     title: "Two-factor sign-in setup",
     purpose: "Turn on two-factor sign-in with an authenticator app (scan the code, enter the 6-digit number).",
-    sidebar: "Not in the sidebar — offered after sign-in when two-factor is not on yet.",
+    sidebar: "Not in the sidebar — offered after sign-in when two-factor is not on yet (Super Admin, Admin and Finance are asked to set it up). Lost your phone? Use a recovery code, or ask a Super Admin to reset it in Settings → Users (Reset 2FA).",
     sections: [],
     actions: [
       { label: "Turn on two-factor sign-in", kind: "button", does: "Confirms the authenticator code (POST /api/auth/totp/setup-confirm).", sideEffects: "Future sign-ins ask for a code." },

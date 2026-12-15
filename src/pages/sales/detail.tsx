@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
+import { escapeHtml } from "@/lib/html-escape";
 import { useToast } from "@/components/ui/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useNavigate, useParams } from "react-router-dom";
@@ -1947,7 +1948,7 @@ export default function SalesOrderDetailPage() {
                         const w = window.open();
                         if (w) {
                           w.document.write(
-                            `<html><head><title>Original PO — ${order.customerPOId || order.companySOId}</title></head><body style="margin:0;background:#222;text-align:center"><img src="${img}" style="max-width:100%;height:auto"/></body></html>`,
+                            `<html><head><title>Original PO — ${escapeHtml(order.customerPOId || order.companySOId)}</title></head><body style="margin:0;background:#222;text-align:center"><img src="${escapeHtml(img)}" style="max-width:100%;height:auto"/></body></html>`,
                           );
                         }
                       }}

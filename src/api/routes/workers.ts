@@ -9,7 +9,8 @@ import { canUseWorkerApp, employedOnParams, employedOnSql } from "../../lib/empl
 import { syncWorkerPayroll } from "../lib/worker-payroll-sync";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, hasAnyRead, hasPermission } from "../lib/rbac";
+import { WORKER_PAY_READ } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { normalizePaymentMethod } from "../../lib/payment-method";
 import { ensurePaymentColumns } from "../lib/payment-columns";
@@ -260,6 +261,73 @@ function genId(): string {
   return `worker-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+// HK-04 review (2026-12-16): pay fields go only to payroll / payslips readers.
+// Everyone else with workers:read (the production screens that list people)
+// gets the worker without them. Fields are REMOVED, not zeroed, so a PUT from
+// such a screen keeps the stored values (the update merges body ?? existing).
+const WORKER_PAY_FIELDS = [
+  "basicSalarySen",
+  "dailyRateSen",
+  "otMultiplier",
+  "efficiencyAllowanceSen",
+  "efficiencyThresholdPct",
+  "leadershipAllowanceSen",
+  "taxResidency",
+  "taxCategory",
+  "taxChildReliefSen",
+  "epfEnabled",
+  "socsoEnabled",
+  "eisEnabled",
+  "pcbEnabled",
+  "paymentMethod",
+  "bankName",
+  "bankAccount",
+] as const;
+
+/**
+ * HK-04 re-review: writing pay fields needs payroll:update (not just
+ * workers:update). Returns a 403 to send when `body` carries any pay field and
+ * the caller may not set pay, else null.
+ */
+async function payWriteDenied(
+  c: Context<Env>,
+  body: unknown,
+  current?: Record<string, unknown>,
+): Promise<Response | null> {
+  if (!body || typeof body !== "object") return null;
+  const b = body as Record<string, unknown>;
+  // On an edit, a pay value sent back unchanged (the whole form round-trips)
+  // is not a pay change; only a different value needs payroll access.
+  const norm = (v: unknown) =>
+    v === undefined || v === null || v === "" ? "" : typeof v === "boolean" ? (v ? "1" : "0") : String(v);
+  const sent = WORKER_PAY_FIELDS.filter(
+    (f) => b[f] !== undefined && b[f] !== null && (!current || norm(b[f]) !== norm(current[f])),
+  );
+  if (sent.length === 0) return null;
+  if (await hasPermission(c, "payroll", "update")) return null;
+  return c.json(
+    {
+      success: false,
+      error: "Changing pay, tax or bank details needs payroll access.",
+      missingPermission: "payroll:update",
+      fields: sent,
+    },
+    403,
+  );
+}
+
+/** The pay-gated view of a worker for THIS caller. */
+async function workerFor(c: Context<Env>, w: ReturnType<typeof rowToWorker>) {
+  return withoutPayUnless(await hasAnyRead(c, WORKER_PAY_READ), w);
+}
+
+function withoutPayUnless<T extends Record<string, unknown>>(show: boolean, w: T): T {
+  if (show) return w;
+  const out: Record<string, unknown> = { ...w };
+  for (const f of WORKER_PAY_FIELDS) delete out[f];
+  return out as T;
+}
+
 // GET /api/workers?departmentId=dept-1
 //   ?departmentCode=FAB_CUT — alternative when caller has the code (e.g.
 //   the Service Case root-cause form picks dept by code, not id).
@@ -284,7 +352,8 @@ app.get("/", async (c) => {
     stmt = c.var.DB.prepare("SELECT * FROM workers ORDER BY empNo");
   }
   const res = await stmt.all<WorkerRow>();
-  const data = (res.results ?? []).map(rowToWorker);
+  const showPay = await hasAnyRead(c, WORKER_PAY_READ);
+  const data = (res.results ?? []).map((r) => withoutPayUnless(showPay, rowToWorker(r)));
   return c.json({ success: true, data, total: data.length });
 });
 
@@ -296,6 +365,8 @@ app.post("/", async (c) => {
   if (denied) return denied;
   try {
     const body = await c.req.json();
+    const payDenied = await payWriteDenied(c, body);
+    if (payDenied) return payDenied;
     const {
       name,
       empNo,
@@ -466,7 +537,7 @@ app.post("/", async (c) => {
     // Onboarding reaches payroll on its own: months already generated (and not
     // approved) get this worker's payslip from the join month on.
     const payrollSync = await syncWorkerPayroll(c, id, { fromPeriod: joinDate.slice(0, 7) });
-    return c.json({ success: true, data: rowToWorker(created), payrollSync }, 201);
+    return c.json({ success: true, data: await workerFor(c, rowToWorker(created)), payrollSync }, 201);
   } catch (e) {
     return c.json(
       { success: false, error: e instanceof Error ? e.message : "Invalid request body" },
@@ -487,7 +558,8 @@ app.get("/:id", async (c) => {
   if (!row) {
     return c.json({ success: false, error: "Worker not found" }, 404);
   }
-  return c.json({ success: true, data: rowToWorker(row) });
+  const showPay = await hasAnyRead(c, WORKER_PAY_READ);
+  return c.json({ success: true, data: withoutPayUnless(showPay, rowToWorker(row)) });
 });
 
 // PUT /api/workers/:id — update
@@ -511,6 +583,8 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "Worker not found" }, 404);
     }
     const body = await c.req.json();
+    const payDenied = await payWriteDenied(c, body, rowToWorker(existing) as Record<string, unknown>);
+    if (payDenied) return payDenied;
 
     // If departmentId changes, re-resolve departmentCode from the departments table.
     let nextDepartmentCode = existing.departmentCode;
@@ -911,7 +985,7 @@ app.put("/:id", async (c) => {
     const affected = months.filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
     const payrollSync =
       affected.length > 0 ? await syncWorkerPayroll(c, id, { fromPeriod: affected[0], recomputePeriod }) : null;
-    return c.json({ success: true, data: rowToWorker(updated), payrollSync });
+    return c.json({ success: true, data: await workerFor(c, rowToWorker(updated)), payrollSync });
   } catch (e) {
     // Was a bare "Invalid request body" with the real cause thrown away —
     // matched the DB error to nothing and cost a diagnosis round-trip on
@@ -994,7 +1068,7 @@ app.delete("/:id", async (c) => {
     // state without another round-trip.
     return c.json({
       success: true,
-      data: { ...rowToWorker(existing), status: "DELETED" },
+      data: { ...(await workerFor(c, rowToWorker(existing))), status: "DELETED" },
     });
   }
 
@@ -1026,8 +1100,8 @@ app.delete("/:id", async (c) => {
   return c.json({
     success: true,
     data: updated
-      ? rowToWorker(updated)
-      : { ...rowToWorker(existing), status: "INACTIVE" },
+      ? await workerFor(c, rowToWorker(updated))
+      : { ...(await workerFor(c, rowToWorker(existing))), status: "INACTIVE" },
     payrollSync,
   });
 });
@@ -1258,6 +1332,10 @@ async function resyncCurrentSalary(c: Context<Env>, workerId: string): Promise<v
 app.get("/:id/salary-history", async (c) => {
   const denied = await requirePermission(c, "workers", "read");
   if (denied) return denied;
+  // HK-04 re-review: salary history is pay — payroll / payslips readers only.
+  if (!(await hasAnyRead(c, WORKER_PAY_READ))) {
+    return c.json({ success: false, error: "Forbidden", missingPermission: "payroll:read" }, 403);
+  }
   const id = c.req.param("id");
   const res = await c.var.DB.prepare(
     "SELECT id, basicSalarySen, effectiveFrom, note FROM worker_salary_history WHERE workerId = ? ORDER BY effectiveFrom DESC, createdAt DESC",
@@ -1279,6 +1357,8 @@ app.get("/:id/salary-history", async (c) => {
 app.post("/:id/salary-history", async (c) => {
   const denied = await requirePermission(c, "workers", "update");
   if (denied) return denied;
+  const payDenied = await requirePermission(c, "payroll", "update");
+  if (payDenied) return payDenied;
   const id = c.req.param("id");
   let body: { effectiveFrom?: unknown; basicSalarySen?: unknown; note?: unknown };
   try {
@@ -1320,6 +1400,10 @@ app.post("/:id/salary-history", async (c) => {
 app.get("/salary/effective", async (c) => {
   const denied = await requirePermission(c, "workers", "read");
   if (denied) return denied;
+  // HK-04 re-review: effective salaries are pay — payroll / payslips readers only.
+  if (!(await hasAnyRead(c, WORKER_PAY_READ))) {
+    return c.json({ success: false, error: "Forbidden", missingPermission: "payroll:read" }, 403);
+  }
   const period = c.req.query("period") ?? "";
   if (!/^\d{4}-\d{2}$/.test(period)) {
     return c.json({ success: false, error: "period (YYYY-MM) required" }, 400);
@@ -1375,6 +1459,8 @@ app.get("/salary/effective", async (c) => {
 app.delete("/:id/salary-history/:rowId", async (c) => {
   const denied = await requirePermission(c, "workers", "update");
   if (denied) return denied;
+  const payDenied = await requirePermission(c, "payroll", "update");
+  if (payDenied) return payDenied;
   const id = c.req.param("id");
   const rowId = c.req.param("rowId");
   await c.var.DB.prepare("DELETE FROM worker_salary_history WHERE id = ? AND workerId = ?")

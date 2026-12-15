@@ -81,7 +81,7 @@ export function CostingPanel({ period, costByDay, onPeriodChange }: { period: Pe
   const prodRev = useProductionRevenue(months);
   const revByDay = prodRev?.byDay ?? null;
   const { byWorkerDay, months: labourMonths, ready: labourReady } = useLabourCost(from, to, canLabour);
-  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices");
+  const { data: piResp } = useCachedJson<{ data?: Pi[] }>("/api/purchase-invoices/dashboard-summary");
   // P&L raw materials by month: this financial year, and the one before when
   // the 3-month window reaches back into it.
   const { data: csNow } = useCachedJson<CostStructure>("/api/accounting/cost-structure");

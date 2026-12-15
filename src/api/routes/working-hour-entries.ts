@@ -24,7 +24,8 @@ import { loadDeptRevenue } from "../lib/dept-revenue";
 import { getOrgId } from "../lib/tenant";
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { WORKING_HOURS_READ, WORKING_HOURS_SUMMARY_READ } from "../lib/read-gates";
 import { ensureDeptScanEvents, liveTimedSegments } from "../lib/punch-autofill";
 import { ensureDeductionSourceColumn } from "../lib/attendance-deduct";
 import { isPayrollLocked, PAYROLL_LOCKED_ERROR, punchCleanupStatements } from "../lib/remove-worker-day";
@@ -340,6 +341,9 @@ app.get("/production-revenue", async (c) => {
 //   { workerId, totalHours, byDept: { FAB_CUT: 9, ... }, daysWithEntries }
 // ---------------------------------------------------------------------------
 app.get("/summary", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, WORKING_HOURS_SUMMARY_READ);
+  if (deniedRead) return deniedRead;
   const from = c.req.query("from");
   const to = c.req.query("to");
   if (!from || !to) {
@@ -478,6 +482,9 @@ app.get("/summary", async (c) => {
 // Planning page filters them out.
 // ---------------------------------------------------------------------------
 app.get("/dept-category-summary", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, WORKING_HOURS_SUMMARY_READ);
+  if (deniedRead) return deniedRead;
   const from = c.req.query("from");
   const to = c.req.query("to");
   if (!from || !to) {
@@ -568,6 +575,9 @@ app.get("/dept-category-summary", async (c) => {
 // Output values are in sen (raw integer, /100 in UI).
 // ---------------------------------------------------------------------------
 app.get("/daily-breakdown", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, WORKING_HOURS_READ);
+  if (deniedRead) return deniedRead;
   const from = c.req.query("from");
   const to = c.req.query("to");
   const rawCat = (c.req.query("category") ?? "").trim().toUpperCase();
@@ -856,6 +866,9 @@ app.get("/live-segments", async (c) => {
 });
 
 app.get("/", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, WORKING_HOURS_READ);
+  if (deniedRead) return deniedRead;
   const attendanceId = c.req.query("attendanceId");
   const date = c.req.query("date");
   const workerId = c.req.query("workerId");

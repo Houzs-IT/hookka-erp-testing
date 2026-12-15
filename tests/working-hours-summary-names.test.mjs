@@ -27,6 +27,13 @@ function makeDb() {
       // department back snake_cased, so the handler must read both keys.
       return [{ id: 'w1', name: 'YE LI SOE', department_code: 'WOOD_CUT' }];
     }
+    // PRODUCTION is a table-defined role: its grants come from role_permissions.
+    // Since HK-04 (2026-12-15) /summary needs read on attendance / workers /
+    // payroll / scheduling / production-orders / dashboard; PRODUCTION reads it
+    // through production-orders (its own module).
+    if (/FROM role_permissions/.test(sql)) {
+      return [{ resource: 'production-orders', action: 'read' }];
+    }
     return []; // snapshot bookkeeping: no fresh snapshot, nothing to write
   };
   return {

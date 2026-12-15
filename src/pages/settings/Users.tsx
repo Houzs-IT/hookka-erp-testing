@@ -52,6 +52,7 @@ import {
   RefreshCw,
   Trash2,
   KeyRound,
+  ShieldOff,
   CheckCircle2,
   XCircle,
   Ban,
@@ -863,6 +864,32 @@ export default function UsersPage() {
     }
   };
 
+  // HK-08 (2026-12-15): 2FA is required at sign-in again, so a lost phone
+  // needs a way back in. Super Admin clears the person's 2FA; they sign in
+  // with the password and set it up again.
+  const resetTwoFactor = async (u: UserRow) => {
+    if (
+      !(await confirm({
+        title: "Reset two-factor sign-in",
+        message: `Turn off two-factor sign-in for ${u.email}? They will sign in with their password only and should set it up again. Their sessions will be signed out.`,
+        confirmLabel: "Reset 2FA",
+        tone: "danger",
+      }))
+    )
+      return;
+    // HK-08 review: step-up — the Super Admin's own current authenticator code.
+    const code = window.prompt("Enter the 6-digit code from YOUR authenticator app to confirm:");
+    if (!code) return;
+    const res = await fetch(`/api/users/${u.id}/reset-2fa`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code.replace(/\s+/g, "") }),
+    });
+    const json = (await res.json()) as ApiEnvelope;
+    if (json.success) showFlash("ok", `Two-factor sign-in reset for ${u.email}`);
+    else showFlash("err", json.error ?? "Failed to reset two-factor sign-in");
+  };
+
   const deleteUser = async (u: UserRow) => {
     if (u.id === currentUser?.id) {
       showFlash("err", "You can't delete your own account");
@@ -1655,6 +1682,19 @@ export default function UsersPage() {
             >
               <KeyRound className="h-3.5 w-3.5" />
             </Button>
+            {u.id !== currentUser?.id && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(e) => {
+                e.stopPropagation();
+                void resetTwoFactor(u);
+              }}
+              title="Reset 2FA"
+            >
+              <ShieldOff className="h-3.5 w-3.5" />
+            </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"

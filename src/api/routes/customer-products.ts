@@ -23,7 +23,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyGrant } from "../lib/rbac";
+import { CUSTOMER_PRICES_READ, SELLING_PRICE_GRANT } from "../lib/read-gates";
 import { getOrgId } from "../lib/tenant";
 import { resolveProductPriceAsOf } from "./products";
 import { todayYmdMY } from "../../lib/utils";
@@ -157,7 +158,9 @@ export async function stripCustomerSellingPrice<T>(
   c: Context<Env>,
   rows: T[],
 ): Promise<T[]> {
-  if (await hasPermission(c, "product-pricing", "read")) return rows;
+  // HK-04 review: an explicit product-pricing grant — a READ_ONLY-kind
+  // account's blanket `*:read` no longer reveals customer selling prices.
+  if (await hasAnyGrant(c, SELLING_PRICE_GRANT)) return rows;
   return rows.map((row) => {
     if (!row || typeof row !== "object") return row;
     const out = { ...(row as Record<string, unknown>) };
@@ -574,6 +577,8 @@ app.post("/", async (c) => {
 
 // GET /:customerProductId/price-history
 app.get("/:customerProductId/price-history", async (c) => {
+  const denied = await requireAnyRead(c, CUSTOMER_PRICES_READ);
+  if (denied) return denied;
   const cpId = c.req.param("customerProductId");
   const res = await c.var.DB.prepare(
     `SELECT * FROM customer_product_prices
@@ -1418,6 +1423,8 @@ export async function resolveCustomerPricesAsOfBatch(
 }
 
 app.get("/price-for/:productId/:customerId", async (c) => {
+  const denied = await requireAnyRead(c, CUSTOMER_PRICES_READ);
+  if (denied) return denied;
   const productId = c.req.param("productId");
   const customerId = c.req.param("customerId");
   const data = await resolveCustomerPrice(c.var.DB, productId, customerId);

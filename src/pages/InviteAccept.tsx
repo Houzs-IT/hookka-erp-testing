@@ -112,6 +112,13 @@ export default function InviteAcceptPage() {
       // off its non-HttpOnly cookie sibling. accept-invite issues a
       // persistent cookie, so keep the blob in localStorage to match —
       // a freshly-onboarded user shouldn't be logged out on browser close.
+      // HK-08 review: a privileged account (Super Admin / Admin / Finance)
+      // gets a setup-only session — straight to two-factor setup.
+      if ((json.data as { setupRequired?: boolean }).setupRequired) {
+        setAuth({ user: json.data.user, rememberMe: false });
+        navigate("/setup-2fa", { replace: true, state: { severity: "hard" } });
+        return;
+      }
       setAuth({ user: json.data.user, rememberMe: true });
       navigate("/", { replace: true });
     } catch (err) {

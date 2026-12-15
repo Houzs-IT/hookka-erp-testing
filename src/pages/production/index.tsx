@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
+import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
 import { usePermissions } from "@/lib/use-permission";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -1757,7 +1758,7 @@ export default function ProductionPage({
     totalPieces: number;
     // Raw data the QR should encode (a URL to /production/scan). Preview
     // tiles render this through <QRImg> which generates the PNG in-browser
-    // — no api.qrserver.com round-trips, so scrolling the preview grid
+    // — no external QR-service round-trips, so scrolling the preview grid
     // doesn't stall the page.
     qrPayload: string;
     // Pre-rendered base64 PNG populated only when Print is clicked. Kept
@@ -4542,8 +4543,7 @@ export default function ProductionPage({
   // Job Card sticker flow, so their cards must NEVER appear in the Job Card
   // tile grid (one dept never carries both sticker types).
   //
-  // The preview uses the external qrserver.com URL (only a handful of tiles
-  // are visible at once, so rate-limits are not a concern). The batch-print
+  // The preview tiles draw their QR locally (QRImg). The batch-print
   // path in `handlePrintJobCardStickers` regenerates every QR locally via
   // `getQRCodeDataURL` so the print preview does NOT depend on hundreds of
   // external HTTP calls completing in time.
@@ -5882,13 +5882,13 @@ export default function ProductionPage({
         if (o.legHeightInches != null) details.push(`LG ${o.legHeightInches}"`);
         if (o.gapInches != null) details.push(`GP ${o.gapInches}"`);
         return `<tr>
-          <td class="so">${o.poNo || ""}</td>
-          <td class="prod"><b>${o.productCode || ""}</b><br/><small>${details.join(" · ")}</small></td>
-          <td>${o.customerName || ""}</td>
-          <td class="so">${o.customerPOId || ""}</td>
-          <td class="num">${o.quantity || ""}</td>
-          <td>${fmt(o.customerDeliveryDate || "")}</td>
-          <td>${fmt(o.hookkaExpectedDD || "")}</td>
+          <td class="so">${escapeHtmlShared(o.poNo || "")}</td>
+          <td class="prod"><b>${escapeHtmlShared(o.productCode || "")}</b><br/><small>${details.map((x) => escapeHtmlShared(x)).join(" · ")}</small></td>
+          <td>${escapeHtmlShared(o.customerName || "")}</td>
+          <td class="so">${escapeHtmlShared(o.customerPOId || "")}</td>
+          <td class="num">${escapeHtmlShared(o.quantity || "")}</td>
+          <td>${escapeHtmlShared(fmt(o.customerDeliveryDate || ""))}</td>
+          <td>${escapeHtmlShared(fmt(o.hookkaExpectedDD || ""))}</td>
           ${cells}
         </tr>`;
       }).join("");
@@ -5903,7 +5903,7 @@ export default function ProductionPage({
               <th class="num">Qty</th>
               <th>Cust DD</th>
               <th>Our DD</th>
-              ${DEPARTMENTS.map((d) => `<th class="m">${d.name}</th>`).join("")}
+              ${DEPARTMENTS.map((d) => `<th class="m">${escapeHtmlShared(d.name)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
@@ -6192,7 +6192,7 @@ export default function ProductionPage({
     // inside the dept branch above) are included alongside the
     // page-level chips collected at the top.
     const filterLine = filterBits.length
-      ? `<div class="filters">Filters — ${filterBits.join(" · ")}</div>`
+      ? `<div class="filters">Filters — ${filterBits.map((b) => escapeHtmlShared(b)).join(" · ")}</div>`
       : "";
 
     // Tier-based font/padding scaling so the printout fills A4 landscape
@@ -6228,7 +6228,7 @@ export default function ProductionPage({
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${escapeHtmlShared(title)}</title>
   <style>
     /* A4 landscape — matches on-screen listing. White-only to save ink. */
     @page { size: A4 landscape; margin: 8mm; background: #ffffff; }
@@ -6339,7 +6339,7 @@ export default function ProductionPage({
   <div class="header">
     <div class="brand">HOOKKA<small>Furniture Manufacturing</small></div>
     <div class="meta">
-      <div class="t">${title}</div>
+      <div class="t">${escapeHtmlShared(title)}</div>
       <div>Generated: ${today} · ${rowCount} item(s)</div>
     </div>
   </div>
@@ -6661,14 +6661,14 @@ export default function ProductionPage({
     // covers both page-level chips (top of function) and grid-level chips
     // (appended inside the dept branch above).
     const filterLine = filterBits.length
-      ? `<div class="filters">Filters — ${filterBits.join(" · ")}</div>`
+      ? `<div class="filters">Filters — ${filterBits.map((b) => escapeHtmlShared(b)).join(" · ")}</div>`
       : "";
 
     const html = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${escapeHtmlShared(title)}</title>
   <style>
     /* A4 landscape — matches on-screen listing. White-only to save ink. */
     @page { size: A4 landscape; margin: 8mm; background: #ffffff; }
@@ -6753,7 +6753,7 @@ export default function ProductionPage({
   <div class="header">
     <div class="brand">HOOKKA<small>Furniture Manufacturing</small></div>
     <div class="meta">
-      <div class="t">${title}</div>
+      <div class="t">${escapeHtmlShared(title)}</div>
       <div>Generated: ${today} · ${mergedCount} unique item(s)</div>
     </div>
   </div>

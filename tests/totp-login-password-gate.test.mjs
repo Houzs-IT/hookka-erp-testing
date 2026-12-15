@@ -65,6 +65,7 @@ function phIndex(sql, col) {
 function makeDb(users, { strictDdl = false } = {}) {
   const sessions = new Map();
   const pendings = new Map(); // token_hash -> { user_id, expires_at }
+  const attempts = new Map(); // user_id -> count
   let pendingTableCreated = false;
   const requireTable = (what) => {
     if (strictDdl) {
@@ -81,6 +82,36 @@ function makeDb(users, { strictDdl = false } = {}) {
         return api;
       },
       async first() {
+        // HK-08 review: the atomic statements (… RETURNING) are modelled for
+        // real, so a test cannot pass by a stub saying "yes" to everything.
+        if (/INSERT INTO totp_attempts/i.test(s)) {
+          const [uid] = bound;
+          const n = (attempts.get(uid) ?? 0) + 1;
+          attempts.set(uid, n);
+          return { attempts: n };
+        }
+        if (/UPDATE users SET totp_last_step/i.test(s)) {
+          const [step, uid] = bound;
+          const u = users.find((x) => x.id === uid);
+          if (!u) return null;
+          if (u.totp_last_step != null && !(u.totp_last_step < step)) return null;
+          u.totp_last_step = step;
+          return { id: uid };
+        }
+        if (/UPDATE users SET totpRecoveryHashes/i.test(s) && /RETURNING/i.test(s)) {
+          const [next, uid, prev] = bound;
+          const u = users.find((x) => x.id === uid);
+          if (!u || u.totpRecoveryHashes !== prev) return null;
+          u.totpRecoveryHashes = next;
+          return { id: uid };
+        }
+        if (/DELETE FROM totp_pending_logins/i.test(s) && /RETURNING/i.test(s)) {
+          const [hash, uid] = bound;
+          const row = pendings.get(hash);
+          if (!row || row.user_id !== uid) return null;
+          pendings.delete(hash);
+          return { token_hash: hash };
+        }
         if (/FROM users/i.test(s)) {
           if (/LOWER\(email\)/i.test(s)) {
             const t = String(bound[0] || "").toLowerCase();
@@ -409,10 +440,14 @@ test("login-verify gates on the CALL, not on the identifier merely appearing", (
   // The gate must sit BEFORE the code is verified, or a refused request still
   // burns a recovery code.
   assert.ok(
-    handler.indexOf("checkPendingTotpToken") < handler.indexOf("verifyRecoveryCode"),
-    "the pending check must precede the recovery-code path",
+    handler.indexOf("checkPendingTotpToken") < handler.indexOf("verifySecondFactor"),
+    "the pending check must precede the code / recovery-code path",
   );
-  assert.match(handler, /await consumePendingTotpToken\(c\.var\.DB, userId\)/);
-  // The throttle stays.
-  assert.match(handler, /checkLoginRateLimit\(c, rlKey\)/);
+  assert.match(handler, /await claimPendingTotpToken\(c\.var\.DB, userId, pendingToken\)/);
+  // The throttle stays — and (HK-08 review) counts only after the pending check.
+  assert.match(handler, /await totpThrottle\(c, userId\)/);
+  assert.ok(
+    handler.indexOf("checkPendingTotpToken") < handler.indexOf("totpThrottle"),
+    "attempts are counted only once the password step is proven",
+  );
 });

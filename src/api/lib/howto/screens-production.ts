@@ -722,7 +722,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/worker/login",
     title: "Worker Portal — Sign in",
-    purpose: "Worker sign-in with employee number + 6-digit PIN, first-time PIN setup and forgotten-PIN reset. No ERP user account is involved.",
+    purpose: "Worker sign-in with employee number + 6-digit PIN, and change of PIN with the current PIN. The first PIN and a forgotten PIN come from HR / the office (Employees → Set PIN). No ERP user account is involved.",
     sidebar: "Not in the ERP sidebar. On the phone open the ERP website at /worker/login (add it to the home screen).",
     sections: ["Sign in", "First-time setup", "Reset PIN", "Employee No", "PIN"],
     actions: [
@@ -732,16 +732,11 @@ export const SCREENS: ScreenEntry[] = [
         does: "Type your employee number from HR, then tap the 6 PIN digits on the keypad; the app signs in by itself after the 6th digit (POST /api/worker-auth/login). Backspace deletes a digit.",
         sideEffects: "Too many wrong tries in a short time locks the employee number for a while.",
       },
-      { label: "Forgot PIN?", kind: "link", does: "Opens Reset PIN: Employee No, Last 4 digits of your phone, New PIN, Confirm PIN." },
+      { label: "Forgot PIN?", kind: "link", does: "Opens Reset PIN: Employee No, Current PIN, New PIN, Confirm PIN. A worker who has forgotten the PIN asks HR / the office to reset it." },
       {
         label: "Set new PIN",
         kind: "button",
-        does: "Resets the PIN via POST /api/worker-auth/reset-pin — the last 4 digits must match the phone number HR has on file.",
-      },
-      {
-        label: "Sign in",
-        kind: "button",
-        does: "On First-time setup (no PIN on file yet): saves the New PIN / Confirm PIN and signs in (POST /api/worker-auth/login).",
+        does: "Changes the PIN via POST /api/worker-auth/reset-pin — the Current PIN must be right.",
       },
       { label: "Back", kind: "button", does: "Returns from setup / reset to the sign-in screen." },
       { label: "Change language", kind: "menu", does: "Top-right globe: English, Bahasa Melayu, 中文 or Burmese for the whole worker app (stored on this phone)." },
@@ -964,16 +959,16 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/r/:rackId",
     title: "Rack Stock-In (rack QR)",
-    purpose: "Public page opened by scanning a physical rack's QR: scan items into the rack and stock them in, and see what is in the rack now. No login.",
+    purpose: "Public page opened by scanning a physical rack's QR: scan items into the rack and stock them in, and see what is in the rack now. No login. The QR carries a secret token, not the rack number; a rack QR printed before 2026-12-15 only opens for a logged-in staff member and should be reprinted from Warehouse.",
     sidebar: "Not in the sidebar — scan the QR label on the rack with a phone camera.",
     sections: ["Rack Stock-In", "Items to stock in", "In this rack now"],
     actions: [
-      { label: "Scan items", kind: "button", does: "Opens the camera to scan item stickers into the list (GET /api/public/rack-qr/:rackId/item)." },
+      { label: "Scan items", kind: "button", does: "Opens the camera to scan item stickers into the list (GET /api/public/rack-qr/:token/item)." },
       { label: "Move here", kind: "button", does: "When a scanned item already sits on another rack: moves it to this rack (Skip leaves it)." },
       {
         label: "Stock In",
         kind: "button",
-        does: "Tap twice to confirm; posts the list to /api/public/rack-qr/:rackId/stock-in.",
+        does: "Tap twice to confirm; posts the list to /api/public/rack-qr/:token/stock-in.",
         sideEffects: "Puts the items on this rack in stock.",
       },
       { label: "Cancel", kind: "button", does: "Backs out of the confirm." },

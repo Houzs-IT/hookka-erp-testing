@@ -37,7 +37,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
   - Per-customer hubs → `src/api/routes/customer-hubs.ts` (75) · quotation pricing → `src/api/routes/customer-quotation.ts` (268)
   - User accounts (SUPER_ADMIN gate) → `src/api/routes/users.ts` (1037)
   - Office auth → `src/api/routes/auth.ts` (1235) + `auth-oauth.ts` (240) / `auth-totp.ts` (612)
-  - Factory-worker auth (separate system) → `src/api/routes/worker-auth.ts` (349)
+  - Factory-worker auth (separate system) → `src/api/routes/worker-auth.ts` (388)
   - Mail engine → `src/api/routes/mail-center.ts` (2476) · files → `files.ts` (571) · KV → `kv-config.ts` (117)
 
 ## Data model
@@ -54,7 +54,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 3. **Maintenance/combo config snapshot** — `app.post("/:customerId/copy-from-master")` `customer-maintenance.ts:30` (the file's ONLY endpoint). It (a) checks the customer exists, (b) reads `kv_config['variants-config']` and refuses if it is missing (404) or malformed JSON (500, guard `:66-73`), (c) upserts it to `kv_config['variants-config:<customerId>']` (`:81-89`), then (d) mirrors every `maintenance_config_history` row with `scope='master'` into `scope='customer:<customerId>'`, skipping `(effective_from, config)` pairs that already exist and batching 50 inserts at a time (`:91-171`). Returns `mirroredHistoryRows`.
 4. **Office login/session** — `app.post("/login")` `auth.ts:149` issues a `user_sessions` row; `/me` `:491`, `/me/permissions` `:521`; password reset and invite-accept handlers live further down the same file. OAuth (`auth-oauth.ts`) / TOTP (`auth-totp.ts`) are bolt-ons.
 5. **Account admin (SUPER_ADMIN-gated)** — every one of the EIGHT mutating handlers in `users.ts` calls `requireSuperAdmin(c)` (imported from `../lib/rbac`, `:20`). Gate → handler, verified pairwise: `:166`→`POST /backfill-org-from-aliases` (`:165`), `:259`→`POST /` create (`:253`), `:361`→`PUT /:id` (`:350`), `:556`→`DELETE /:id` (`:551`), `:633`→`POST /:id/reset-password` (`:627`), `:778`→`POST /invite` (`:772`), `:941`→`POST /invites/:token/resend` (`:938`), `:996`→`DELETE /invites/:token` (`:993`). The three GETs (`:224`, `:917`, `:1023`) are not gated by it.
-6. **Factory-worker auth (separate)** — `worker-auth.ts` PIN login `:124`, reset-pin `:241`, logout `:297`, me `:312`. NOT interchangeable with office auth; has a 'default-protect' invariant.
+6. **Factory-worker auth (separate)** — `worker-auth.ts` PIN login `:132`, reset-pin `:252`, logout `:326`, me `:341`. NOT interchangeable with office auth; has a 'default-protect' invariant.
 
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
@@ -68,7 +68,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `UsersPage` | `src/pages/settings/Users.tsx:234` | Users/Org/Mailbox tab shell |
 | `validateDebtorCode` | `src/api/routes/customers.ts:93` | Debtor-code validation on create/edit |
 | `rowToCustomer` | `src/api/routes/customers.ts:296` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
-| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:401 / 566` | Customer create / edit (+ column self-apply) |
+| `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:419 / 590` | Customer create / edit (+ column self-apply) |
 | `resolvePrices` | `src/api/routes/customer-products.ts:99` | Merge master + per-customer prices |
 | `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1027` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
 | `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:945` | Bulk-assign SKUs to a customer |
@@ -76,7 +76,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
 | `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
-| `app.post("/login")` | `src/api/routes/worker-auth.ts:124` | Factory-worker PIN login (separate system) |
+| `app.post("/login")` | `src/api/routes/worker-auth.ts:132` | Factory-worker PIN login (separate system) |
 
 ## Gotchas
 - **Free-text length caps (2026-11-08).** Customers `POST /` + `PUT /:id` run `textCapError(body, CUSTOMER_CAPS)` (`src/api/lib/text-caps.ts`): name / contact name / email / bank account ≤ 200, phone / SSM no. ≤ 100, company address ≤ 1000 — a 400 names the field. `deliveryHubs` and `oemMarking` (JSON) are not capped. Test: `tests/text-caps.test.mjs`.
@@ -98,7 +98,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 - **Adjust per-customer pricing** → backend in `customer-products.ts` (prices `:434`, bulk-assign `:743`, copy-from-master `:833`, resolve `:1004`); FE in `CustomerProductsPanel` (`customers.tsx:205`) — mirror the Products bulk-edit pattern. Test `tests/customer-quotation-batched.test.mjs` (it is the one that actually pins `customer-products.ts`'s batched resolver + `FROM customer_product_prices`). `tests/customer-notify.test.mjs` is about DO/invoice/CN dispatch EMAIL templates and does not touch pricing.
 - **Change account/RBAC rules** → keep the `requireSuperAdmin(c)` gate on every `users.ts` mutation and the matching UI hide in `Users.tsx`; verify with `tests/worker-auth-default-protect.test.mjs`.
 - **Touch customer hubs** → `customer-hubs.ts` (75 lines — read it whole) + the master hub config; re-run `tests/hub-cascade-completeness.test.mjs` and `tests/service-hub-chain.test.mjs`.
-- **Touch worker auth** → `worker-auth.ts` (login `:124`, reset-pin `:241`); preserve the default-protect invariant (`tests/worker-auth-default-protect.test.mjs`).
+- **Touch worker auth** → `worker-auth.ts` (login `:132`, reset-pin `:252`); preserve the default-protect invariant (`tests/worker-auth-default-protect.test.mjs`).
 
 ## Related modules
 [[sales]] [[delivery]] [[accounting]] [[procurement]] [[production]]

@@ -5,9 +5,10 @@
 //
 // Routes:
 //   POST /enroll           — auth-required. Generates a fresh secret +
-//                             recovery codes, returns the otpauth URL,
-//                             a QR-code image URL (qrserver.com proxy), and
-//                             the plaintext recovery codes (shown ONCE).
+//                             recovery codes, returns the otpauth URL
+//                             (the client draws the QR locally — the secret
+//                             never goes to a third party) and the
+//                             plaintext recovery codes (shown ONCE).
 //                             Does NOT mark the user as enrolled — they
 //                             must confirm by submitting a real code.
 //   POST /verify           — auth-required. Body { code }. If TOTP code
@@ -31,21 +32,40 @@
 // re-enrollment overwrites it. Recovery codes are generated at this stage
 // too (they share the user's enrollment lifecycle).
 // ---------------------------------------------------------------------------
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
 import {
   generateSecret,
-  verifyTotp,
   enrollUrl,
   generateRecoveryCodes,
-  verifyRecoveryCode,
   hashRecoveryCode,
 } from "../lib/totp";
 import { verifyPassword } from "../lib/password";
+import { checkLoginRateLimit } from "../lib/rate-limit";
 import {
-  checkLoginRateLimit,
-  clearLoginRateLimit,
-} from "../lib/rate-limit";
+  TOTP_MAX_ATTEMPTS,
+  countTotpAttempt,
+  clearTotpAttempts,
+  verifySecondFactor,
+  matchTotpStep,
+  claimTotpStep,
+  claimPendingTotpToken,
+  verifyStepUpPassword,
+  grantRecoveryReenroll,
+  claimRecoveryReenroll,
+  recoveryReenrollLive,
+  startPendingSetup,
+  readPendingSetup,
+  commitPendingSetup,
+  clearAllTotp,
+  isSetupSessionToken,
+  newSessionToken,
+} from "../lib/totp-guard";
+import {
+  readCookie,
+  SESSION_COOKIE,
+  invalidateSessionCache,
+} from "../lib/auth-middleware";
 import { emitAudit } from "../lib/audit";
 import { stampSessionDevice } from "../lib/user-sessions";
 import {
@@ -80,11 +100,82 @@ function ctxUserId(c: unknown): string | undefined {
     | undefined;
 }
 
+type Ctx = Context<Env>;
+
+/**
+ * HK-08 review: the code-attempt throttle — an ATOMIC counter in the database
+ * (lib/totp-guard.ts countTotpAttempt). Fails CLOSED: if the counter cannot be
+ * written, the attempt is refused.
+ */
+async function totpThrottle(c: Ctx, userId: string): Promise<Response | null> {
+  let n: number;
+  try {
+    n = await countTotpAttempt(c.var.DB, userId);
+  } catch (err) {
+    console.warn(
+      "[auth-totp] attempt counter failed — refusing:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return c.json(
+      { success: false, error: "Sign-in service is busy right now — please try again in a moment." },
+      503,
+    );
+  }
+  if (n > TOTP_MAX_ATTEMPTS) {
+    return c.json(
+      { success: false, error: "Too many attempts. Please wait 15 minutes and try again." },
+      429,
+    );
+  }
+  return null;
+}
+
+/**
+ * HK-08 review: step-up — the signed-in user re-enters their PASSWORD before
+ * binding or confirming an authenticator, so a stolen / left-open session
+ * cannot attach the thief's phone. Audited either way; throttled per user.
+ */
+async function requirePasswordStepUp(
+  c: Ctx,
+  userId: string,
+  password: unknown,
+  step: string,
+): Promise<Response | null> {
+  const rl = await checkLoginRateLimit(c, `stepup:${userId}`);
+  if (rl) return rl;
+  const ok = await verifyStepUpPassword(c.var.DB, userId, password);
+  await emitAudit(c, {
+    resource: "auth-totp",
+    resourceId: userId,
+    action: ok ? "totp.step-up" : "totp.step-up.fail",
+    after: { step },
+  }).catch(() => undefined);
+  if (!ok) {
+    return c.json(
+      { success: false, error: "Enter your current password to continue.", stepUpRequired: true },
+      // 403, not 401: the web client treats any 401 as "signed out".
+      403,
+    );
+  }
+  return null;
+}
+
+/** The session token this request came in on (cookie first, then bearer). */
+function currentSessionToken(c: Ctx): string | null {
+  const fromCookie = readCookie(c.req.header("cookie"), SESSION_COOKIE);
+  if (fromCookie) return fromCookie;
+  const m = (c.req.header("authorization") || "").match(/^Bearer\s+(.+)$/i);
+  return m ? m[1].trim() : null;
+}
+
 // ----- POST /api/auth/totp/enroll ------------------------------------------
-// Auth-required. Body: {}.  Returns {otpauthUrl, qrUrl, recoveryCodes}.
+// Auth-required. Body: {}.  Returns {otpauthUrl, recoveryCodes}.
 app.post("/enroll", async (c) => {
   const userId = ctxUserId(c);
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
+  const enrollBody = (await c.req.json().catch(() => ({}))) as { password?: string };
+  const enrollDenied = await requirePasswordStepUp(c, userId, enrollBody.password, "enroll");
+  if (enrollDenied) return enrollDenied;
 
   const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(userId)
@@ -107,16 +198,11 @@ app.post("/enroll", async (c) => {
 
   const secret = generateSecret();
   const otpauth = enrollUrl(user.email, secret, TOTP_ISSUER);
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauth)}`;
   const { plaintext, hashes } = await generateRecoveryCodes(userId, 8);
 
-  // Persist the in-flight secret + recovery hashes. totpEnrolledAt stays null
-  // until /verify confirms the user can produce a real code.
-  await c.var.DB.prepare(
-    "UPDATE users SET totpSecret = ?, totpRecoveryHashes = ?, totpEnrolledAt = NULL WHERE id = ?",
-  )
-    .bind(secret, JSON.stringify(hashes), userId)
-    .run();
+  // Park the in-flight secret + recovery hashes as a PENDING setup. The live
+  // columns are untouched until /verify proves a code (HK-08 re-review #3).
+  await startPendingSetup(c.var.DB, userId, secret, JSON.stringify(hashes));
 
   // Sprint 2 task 5 — audit TOTP enrollment kickoff. Snapshot only the fact
   // that an enrollment started — never the secret or recovery codes.
@@ -130,7 +216,6 @@ app.post("/enroll", async (c) => {
     success: true,
     data: {
       otpauthUrl: otpauth,
-      qrUrl,
       secret, // shown so users can type it manually if QR scan fails
       recoveryCodes: plaintext, // ⚠️ shown ONCE
     },
@@ -143,33 +228,40 @@ app.post("/verify", async (c) => {
   const userId = ctxUserId(c);
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
 
-  const body = (await c.req.json().catch(() => ({}))) as { code?: string };
+  const body = (await c.req.json().catch(() => ({}))) as { code?: string; password?: string };
   const code = (body.code || "").trim();
   if (!/^\d{6}$/.test(code)) {
     return c.json({ success: false, error: "code must be 6 digits" }, 400);
   }
+  const verifyDenied = await requirePasswordStepUp(c, userId, body.password, "verify");
+  if (verifyDenied) return verifyDenied;
 
   const user = await c.var.DB.prepare(
     "SELECT * FROM users WHERE id = ?",
   )
     .bind(userId)
     .first<UserRow>();
-  if (!user || !user.totpSecret) {
+  if (!user) return c.json({ success: false, error: "User not found" }, 404);
+  if (user.totpEnrolledAt) {
+    return c.json({ success: false, error: "TOTP already enrolled." }, 409);
+  }
+  const pending = await readPendingSetup(c.var.DB, userId);
+  if (!pending || !pending.recoveryHashesJson) {
     return c.json(
-      { success: false, error: "No pending TOTP enrollment" },
+      { success: false, error: "No pending TOTP enrollment (or it expired). Start again." },
       400,
     );
   }
 
-  const ok = await verifyTotp(user.totpSecret, code, 1);
-  if (!ok) return c.json({ success: false, error: "code invalid" }, 401);
+  const verifyStep = await matchTotpStep(pending.secret, code, 1);
+  if (verifyStep === null || !(await claimTotpStep(c.var.DB, userId, verifyStep))) {
+    return c.json({ success: false, error: "code invalid" }, 401);
+  }
 
   const nowIso = new Date().toISOString();
-  await c.var.DB.prepare(
-    "UPDATE users SET totpEnrolledAt = ? WHERE id = ?",
-  )
-    .bind(nowIso, userId)
-    .run();
+  if (!(await commitPendingSetup(c.var.DB, userId, pending.secret, pending.recoveryHashesJson))) {
+    return c.json({ success: false, error: "Setup expired. Start again." }, 409);
+  }
 
   // Sprint 2 task 5 — audit completed TOTP enrollment. From here on the
   // user MUST present a TOTP code on /login.
@@ -213,21 +305,14 @@ app.post("/login-verify", async (c) => {
     );
   }
 
-  // Brute-force throttle — 10 attempts / 15 min keyed on userId. The TOTP
-  // search-space is only 10^6 so a 1000-attempts/sec script would brute the
-  // window in <1s without this gate.
-  const rlKey = `totp:${userId}`;
-  const rlDenied = await checkLoginRateLimit(c, rlKey);
-  if (rlDenied) return rlDenied;
-
   // Step 1 must have happened, for THIS user, within the last five minutes.
-  // Checked before anything is read about the user so a caller without the
-  // token learns nothing beyond "no" — and still spends rate-limit budget.
+  // Checked before anything is read about the user, and BEFORE the attempt
+  // counter (HK-08 review): a caller without the password cannot spend this
+  // user's attempts, so nobody can lock a Super Admin out without the password.
   //
   // The row is NOT burned here. A mistyped 6-digit code would otherwise cost
-  // the operator their password step, and a gate that punishes typos is a gate
-  // that gets switched back off; the 10-attempts-per-15-minutes throttle above
-  // already bounds the retries. It is burned below, once a session exists.
+  // the operator their password step; the attempt counter below bounds the
+  // retries. It is burned (atomically) once the code is right.
   let pending: Awaited<ReturnType<typeof checkPendingTotpToken>>;
   try {
     pending = await checkPendingTotpToken(c.var.DB, userId, pendingToken);
@@ -267,6 +352,11 @@ app.post("/login-verify", async (c) => {
     );
   }
 
+  // Brute-force throttle (HK-08 review): an ATOMIC per-user counter in the
+  // database (lib/totp-guard.ts), 10 codes / 15 min. Fails CLOSED.
+  const throttled = await totpThrottle(c, userId);
+  if (throttled) return throttled;
+
   const user = await c.var.DB.prepare(
     "SELECT * FROM users WHERE id = ?",
   )
@@ -280,30 +370,10 @@ app.post("/login-verify", async (c) => {
     return c.json({ success: false, error: "Account disabled" }, 403);
   }
 
-  const trimmed = code.trim().toUpperCase();
-  let ok = false;
-
-  if (/^\d{6}$/.test(trimmed)) {
-    ok = await verifyTotp(user.totpSecret, trimmed, 1);
-  } else {
-    // Recovery code path. Match against the stored hash list, BURN the hash
-    // on success so the same code can't be re-used.
-    const hashes: string[] = user.totpRecoveryHashes
-      ? (JSON.parse(user.totpRecoveryHashes) as string[])
-      : [];
-    const idx = await verifyRecoveryCode(userId, trimmed, hashes);
-    if (idx >= 0) {
-      ok = true;
-      const remaining = hashes.filter((_, i) => i !== idx);
-      await c.var.DB.prepare(
-        "UPDATE users SET totpRecoveryHashes = ? WHERE id = ?",
-      )
-        .bind(JSON.stringify(remaining), userId)
-        .run();
-    }
-  }
-
-  if (!ok) {
+  // A 6-digit TOTP is accepted once per 30-second step (no replay); a recovery
+  // code is burned atomically (lib/totp-guard.ts verifySecondFactor).
+  const factor = await verifySecondFactor(c.var.DB, user, code);
+  if (!factor.ok) {
     // Sprint 2 task 5 — audit failed login-verify so brute-force runs are
     // visible in the journal even when the rate limiter caps them.
     await emitAudit(c, {
@@ -312,6 +382,18 @@ app.post("/login-verify", async (c) => {
       action: "totp.login-verify.fail",
     });
     return c.json({ success: false, error: "Invalid credentials" }, 401);
+  }
+
+  // One password step, one session: burn THIS pending token atomically. A
+  // second request racing with the same token loses here.
+  if (!(await claimPendingTotpToken(c.var.DB, userId, pendingToken))) {
+    return c.json(
+      {
+        success: false,
+        error: "That sign-in attempt timed out. Please enter your password again.",
+      },
+      401,
+    );
   }
 
   // Issue session — same shape as /api/auth/login.
@@ -334,16 +416,20 @@ app.post("/login-verify", async (c) => {
   // never blocks sign-in). See lib/user-sessions.ts.
   await stampSessionDevice(c, sessionToken);
 
-  // Burn the pending token (and any sibling left by an earlier password
-  // attempt) now that the session exists — one password step, one session.
+  // Sweep any sibling pending rows left by earlier password attempts.
   await consumePendingTotpToken(c.var.DB, userId);
+  await clearTotpAttempts(c.var.DB, userId);
 
-  // Reset the rate-limit counter on success. waitUntil is best-effort —
-  // executionCtx getter throws outside Worker isolates (tests, local node).
-  try {
-    c.executionCtx.waitUntil(clearLoginRateLimit(c, rlKey));
-  } catch {
-    void clearLoginRateLimit(c, rlKey).catch(() => {});
+  // Signed in with a RECOVERY code (lost phone): open the short self-service
+  // window to set up a new authenticator (HK-08 re-review — no lockout).
+  let reenroll = false;
+  if (factor.method === "recovery") {
+    try {
+      await grantRecoveryReenroll(c.var.DB, userId);
+      reenroll = true;
+    } catch (err) {
+      console.warn("[auth-totp/login-verify] re-enroll grant failed:", err instanceof Error ? err.message : String(err));
+    }
   }
 
   // Sprint 2 task 5 — audit successful login-verify. Pairs with the .fail
@@ -352,7 +438,7 @@ app.post("/login-verify", async (c) => {
     resource: "auth-totp",
     resourceId: userId,
     action: "totp.login-verify",
-    after: { role: user.role },
+    after: { role: user.role, method: factor.method },
   });
 
   // Sprint 7: set the two auth cookies; body keeps user + csrfToken only.
@@ -368,6 +454,7 @@ app.post("/login-verify", async (c) => {
         displayName: user.displayName ?? "",
       },
       csrfToken,
+      ...(reenroll ? { recoveryReenroll: true } : {}),
     },
   });
 });
@@ -401,15 +488,25 @@ app.post("/login-verify", async (c) => {
 app.post("/setup-start", async (c) => {
   const userId = ctxUserId(c);
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
+  // HK-08 review: step-up — re-enter the password before an authenticator
+  // can be bound to this account.
+  const startBody = (await c.req.json().catch(() => ({}))) as { password?: string };
+  const startDenied = await requirePasswordStepUp(c, userId, startBody.password, "setup-start");
+  if (startDenied) return startDenied;
 
   const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(userId)
     .first<UserRow>();
   if (!user) return c.json({ success: false, error: "User not found" }, 404);
 
-  // Already enrolled? Force the rotation path so the old secret doesn't
-  // silently survive. Matches /enroll's defensive behaviour.
-  if (user.totpEnrolledAt) {
+  // Already enrolled? Only right after a recovery-code sign-in (lost phone):
+  // then the person may bind a new authenticator (HK-08 re-review). Otherwise
+  // force the rotation path so the old secret doesn't silently survive.
+  // The window is only checked here; the confirm burns it in the same UPDATE
+  // that swaps the new secret in, so an abandoned setup costs nothing.
+  if (user.totpEnrolledAt && (await recoveryReenrollLive(c.var.DB, userId))) {
+    await emitAudit(c, { resource: "auth-totp", resourceId: userId, action: "totp.recovery-reenroll-start" }).catch(() => undefined);
+  } else if (user.totpEnrolledAt) {
     return c.json(
       {
         success: false,
@@ -426,19 +523,15 @@ app.post("/setup-start", async (c) => {
   // flow defers them to a future enhancement per spec).
   const secret = generateSecret();
   const otpauthUrl = enrollUrl(user.email, secret, TOTP_ISSUER);
-  // qrserver.com is a public QR image proxy — no API key, no SDK. The FE
-  // could compute this on its own but doing it server-side keeps the QR
-  // URL out of the browser's URL bar and lets us swap providers later.
-  const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(otpauthUrl)}`;
+  // No QR image URL: the otpauth URL carries the TOTP SECRET, so it must never
+  // be sent to an external QR service (security review 2026-12-16). The setup
+  // page draws the QR locally from otpauthUrl (lib/qr-utils getQRCodeDataURL).
 
-  // Persist the pending secret. totpEnrolledAt stays NULL — /setup-confirm
-  // flips it once the user proves they can produce a code.
+  // Park the new secret as a PENDING setup (HK-08 re-review #3). The live
+  // secret, enrolment and recovery codes are untouched: abandoning here leaves
+  // the account exactly as it was. /setup-confirm swaps it in after a code.
   try {
-    await c.var.DB.prepare(
-      "UPDATE users SET totpSecret = ?, totpEnrolledAt = NULL WHERE id = ?",
-    )
-      .bind(secret, userId)
-      .run();
+    await startPendingSetup(c.var.DB, userId, secret, null);
   } catch (err) {
     console.warn(
       "[auth-totp/setup-start] DB write failed:",
@@ -466,7 +559,6 @@ app.post("/setup-start", async (c) => {
     success: true,
     secret,
     otpauthUrl,
-    qrCodeUrl,
   });
 });
 
@@ -478,7 +570,7 @@ app.post("/setup-confirm", async (c) => {
   const userId = ctxUserId(c);
   if (!userId) return c.json({ success: false, error: "Unauthorized" }, 401);
 
-  const body = (await c.req.json().catch(() => ({}))) as { code?: string };
+  const body = (await c.req.json().catch(() => ({}))) as { code?: string; password?: string };
   const code = (body.code || "").trim();
   if (!/^\d{6}$/.test(code)) {
     return c.json(
@@ -486,32 +578,46 @@ app.post("/setup-confirm", async (c) => {
       400,
     );
   }
+  // HK-08 review: step-up on the confirm too.
+  const confirmDenied = await requirePasswordStepUp(c, userId, body.password, "setup-confirm");
+  if (confirmDenied) return confirmDenied;
 
   const user = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(userId)
     .first<UserRow>();
-  if (!user || !user.totpSecret) {
+  if (!user) return c.json({ success: false, error: "User not found" }, 404);
+  const pending = await readPendingSetup(c.var.DB, userId);
+  if (!pending) {
     return c.json(
       {
         success: false,
-        error: "Setup hasn't been started yet. Refresh and try again.",
+        error: "Setup hasn't been started yet, or it expired. Start again.",
       },
       400,
     );
   }
+  const replacing = !!user.totpEnrolledAt;
+  if (replacing && !(await recoveryReenrollLive(c.var.DB, userId))) {
+    return c.json({ success: false, error: "Two-factor sign-in is already on." }, 409);
+  }
 
-  const ok = await verifyTotp(user.totpSecret, code, 1);
-  if (!ok) {
+  // The code must be right (from the NEW secret) AND its step not used before.
+  const confirmStep = await matchTotpStep(pending.secret, code, 1);
+  if (confirmStep === null || !(await claimTotpStep(c.var.DB, userId, confirmStep))) {
     return c.json({ success: false, error: "Wrong code, try again" }, 400);
   }
 
+  // Recovery codes (shown ONCE): the way back in on a lost phone without
+  // waiting for a Super Admin.
+  const { plaintext: recoveryCodes, hashes } = await generateRecoveryCodes(userId, 8);
   const nowIso = new Date().toISOString();
   try {
-    await c.var.DB.prepare(
-      "UPDATE users SET totpEnrolledAt = ? WHERE id = ?",
-    )
-      .bind(nowIso, userId)
-      .run();
+    // One conditional UPDATE: new secret + enrolment + new recovery codes in,
+    // pending columns and the recovery-sign-in window out. The old secret and
+    // the old recovery codes stop working only here.
+    if (!(await commitPendingSetup(c.var.DB, userId, pending.secret, JSON.stringify(hashes)))) {
+      return c.json({ success: false, error: "Setup expired. Start again." }, 409);
+    }
   } catch (err) {
     console.warn(
       "[auth-totp/setup-confirm] DB write failed:",
@@ -530,14 +636,34 @@ app.post("/setup-confirm", async (c) => {
     await emitAudit(c, {
       resource: "auth-totp",
       resourceId: userId,
-      action: "totp-enabled",
+      action: replacing ? "totp.recovery-reenroll" : "totp-enabled",
       after: { enabledAt: nowIso },
     });
   } catch {
     /* swallow */
   }
 
-  return c.json({ success: true, enabledAt: nowIso });
+  // A SETUP-ONLY session (HK-08 review) has done its one job: swap it for a
+  // full session. Password (login + step-up) and the new code are both proven.
+  const current = currentSessionToken(c);
+  if (current && isSetupSessionToken(current)) {
+    const fullToken = newSessionToken("full");
+    const csrfToken = crypto.randomUUID();
+    const now = new Date();
+    await c.var.DB.batch([
+      c.var.DB.prepare("DELETE FROM user_sessions WHERE token = ?").bind(current),
+      c.var.DB
+        .prepare("INSERT INTO user_sessions (token, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)")
+        .bind(fullToken, userId, now.toISOString(), new Date(now.getTime() + SESSION_TTL_MS).toISOString()),
+    ]);
+    await invalidateSessionCache(c.env.SESSION_CACHE, current).catch(() => undefined);
+    await stampSessionDevice(c, fullToken);
+    c.header("Set-Cookie", sessionCookieHeader(fullToken, false), { append: true });
+    c.header("Set-Cookie", csrfCookieHeader(csrfToken, false), { append: true });
+    return c.json({ success: true, enabledAt: nowIso, recoveryCodes, csrfToken, sessionUpgraded: true });
+  }
+
+  return c.json({ success: true, enabledAt: nowIso, recoveryCodes });
 });
 
 // ----- POST /api/auth/totp/dismiss-prompt ----------------------------------
@@ -573,6 +699,7 @@ app.post("/disable", async (c) => {
 
   const body = (await c.req.json().catch(() => ({}))) as {
     password?: string;
+    code?: string;
   };
   if (!body.password) {
     return c.json(
@@ -580,6 +707,8 @@ app.post("/disable", async (c) => {
       400,
     );
   }
+  // HK-08 review: turning 2FA off also needs the CURRENT authenticator code
+  // (or a recovery code / a fresh recovery sign-in — checked below).
 
   const user = await c.var.DB.prepare(
     "SELECT * FROM users WHERE id = ?",
@@ -592,12 +721,23 @@ app.post("/disable", async (c) => {
   if (!ok) {
     return c.json({ success: false, error: "Invalid password" }, 401);
   }
+  let disableMethod = "none";
+  if (user.totpEnrolledAt) {
+    const throttled = await totpThrottle(c, userId);
+    if (throttled) return throttled;
+    // The current code, or (HK-08 re-review: no lockout) a recovery code, or
+    // the self-service window opened by a recovery-code sign-in.
+    const factor = await verifySecondFactor(c.var.DB, user, body.code ?? "", { allowRecovery: true });
+    if (factor.ok) disableMethod = factor.method ?? "totp";
+    else if (await claimRecoveryReenroll(c.var.DB, userId)) disableMethod = "recovery-sign-in";
+    else {
+      await emitAudit(c, { resource: "auth-totp", resourceId: userId, action: "totp.disable.fail" }).catch(() => undefined);
+      return c.json({ success: false, error: "Wrong code, try again" }, 403);
+    }
+  }
 
-  await c.var.DB.prepare(
-    "UPDATE users SET totpSecret = NULL, totpEnrolledAt = NULL, totpRecoveryHashes = NULL WHERE id = ?",
-  )
-    .bind(userId)
-    .run();
+  // One statement: live 2FA, any pending setup and the recovery window together.
+  await clearAllTotp(c.var.DB, userId);
 
   // Sprint 2 task 5 — audit TOTP disable. Compliance-critical: the journal
   // must show every step from a 2FA-protected account back to a 1-factor
@@ -606,6 +746,7 @@ app.post("/disable", async (c) => {
     resource: "auth-totp",
     resourceId: userId,
     action: "totp.disable",
+    after: { method: disableMethod },
   });
 
   return c.json({ success: true });

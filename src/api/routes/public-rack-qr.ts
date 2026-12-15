@@ -7,15 +7,17 @@
 // the token IS the credential, there is no session, and only a minimal,
 // price-free view is exposed.
 //
-//   GET  /api/public/rack-qr/:rackId             → { rackId, rackLabel, itemCount }
-//   GET  /api/public/rack-qr/:rackId/item?code=… → resolve a scanned sticker to a PO
-//   POST /api/public/rack-qr/:rackId/stock-in    → write the batch (move-aware, idempotent)
+//   GET  /api/public/rack-qr/:token             → { rackId, rackLabel, itemCount, items }
+//   GET  /api/public/rack-qr/:token/item?code=… → resolve a scanned sticker to a PO
+//   POST /api/public/rack-qr/:token/stock-in    → write the batch (move-aware, idempotent)
 //
 // Security model (the token IS the credential):
-//   • The token is the plain rack_locations.id. Stock-in is additive / low-risk
-//     and the existing worker endpoint (POST /api/worker/rack-bulk-stock-in)
-//     already accepts a bare rackLocationId, so a plain id is the same trust
-//     level — there is nothing price/customer-sensitive to leak via a rack.
+//   • HK-02 (2026-12-15): the token is the rack's random 64-hex qr_token
+//     (lib/rack-qr-token.ts), minted only by the authed
+//     POST /api/warehouse/rack-qr-tokens when the office prints the rack QR.
+//     It used to be the plain rack_locations.id ("Rack 1", "Rack 2", …), which
+//     anyone could guess to read customer names / POs and post stock moves.
+//     A bare rack id now 404s here.
 //   • Exposure is limited to the rack LABEL + a current item COUNT, and (for a
 //     resolved item) the production order's number + product name. No prices,
 //     no customers, no addresses.
@@ -55,6 +57,7 @@ import { packingPieceIdentity } from "../lib/packing-piece-identity";
 import { ensurePiecePicsRackingColumn, rackCartonRiders } from "../lib/packing-rack-write";
 import { resolveCard as resolvePackingCardByToken } from "./public-rack-write";
 import { todayYmdMY } from "../../lib/utils";
+import { findRackByQrToken } from "../lib/rack-qr-token";
 
 const app = new Hono<Env>();
 
@@ -205,15 +208,15 @@ export function buildRackStockInStatements(
 
 type RackRow = { id: string; rack: string };
 
-// Resolve a rack by its id (the scanned token). Returns null → caller 404s.
+// Resolve a rack by its public QR token (HK-02). Only a 64-hex token minted by
+// the authed POST /api/warehouse/rack-qr-tokens resolves; a bare rack id (the
+// old, guessable credential) returns null → the caller 404s. Every handler
+// below works off the RESOLVED rack.id from here on, never the URL segment.
 async function findRack(
   db: D1Database,
-  rackId: string,
+  token: string,
 ): Promise<RackRow | null> {
-  return db
-    .prepare("SELECT id, rack FROM rack_locations WHERE id = ? LIMIT 1")
-    .bind(rackId)
-    .first<RackRow>();
+  return findRackByQrToken(db, token);
 }
 
 // Resolve a PACKING-sentinel sticker (op=FG-PACKING&po=<poNo>&pn=<label>) to the
@@ -380,13 +383,14 @@ async function currentRackOfPiece(
   };
 }
 
-// GET /api/public/rack-qr/:rackId — minimal rack summary for the scan page.
-app.get("/:rackId", async (c: Context<Env>) => {
-  const rackId = (c.req.param("rackId") || "").trim();
-  if (!rackId) return c.json({ error: "rack not found" }, 404);
+// GET /api/public/rack-qr/:token — minimal rack summary for the scan page.
+app.get("/:token", async (c: Context<Env>) => {
+  const token = (c.req.param("token") || "").trim();
+  if (!token) return c.json({ error: "rack not found" }, 404);
   try {
-    const rack = await findRack(c.var.DB, rackId);
+    const rack = await findRack(c.var.DB, token);
     if (!rack) return c.json({ error: "rack not found" }, 404);
+    const rackId = rack.id;
     const countRow = await c.var.DB.prepare(
       "SELECT COUNT(*) AS n FROM rack_items WHERE rackLocationId = ?",
     )
@@ -400,19 +404,16 @@ app.get("/:rackId", async (c: Context<Env>) => {
     let items: Array<{
       description: string;
       salesOrderNo: string;
-      customerName: string;
-      customerPO: string;
       stockedInDate: string;
     }> = [];
     try {
-      // Owner 2026-06-25: each item must identify WHAT (description + our SO),
-      // WHOSE (customer name), and the customer's PO. customerName / customerPOId
-      // are snapshot columns on production_orders (set at create), so a plain
-      // join surfaces them with no extra lookup.
+      // Each item shows WHAT (description + our SO). HK-02 review (2026-12-16):
+      // the customer name and the customer's PO are NOT sent on this public,
+      // login-free page — a QR photo would otherwise leak who buys what. Staff
+      // see them in the warehouse screens after signing in.
       const itemsRes = await c.var.DB.prepare(
         `SELECT ri.productName AS description, ri.notes AS notes,
-                ri.stockedInDate AS stockedInDate, po.salesOrderNo AS salesOrderNo,
-                po.customerName AS customerName, po.customerPOId AS customerPO
+                ri.stockedInDate AS stockedInDate, po.salesOrderNo AS salesOrderNo
            FROM rack_items ri
            LEFT JOIN production_orders po ON po.id = ri.productionOrderId
           WHERE ri.rackLocationId = ?
@@ -424,16 +425,12 @@ app.get("/:rackId", async (c: Context<Env>) => {
           notes: string | null;
           stockedInDate: string | null;
           salesOrderNo: string | null;
-          customerName: string | null;
-          customerPO: string | null;
         }>();
       items = (itemsRes.results ?? []).map((r) => ({
         description: (r.description || "").trim() || "Item",
         salesOrderNo:
           (r.salesOrderNo || "").trim() ||
           (r.notes || "").replace(/^SO\s+/i, "").trim(),
-        customerName: (r.customerName || "").trim(),
-        customerPO: (r.customerPO || "").trim(),
         stockedInDate: (r.stockedInDate || "").trim(),
       }));
     } catch (e) {
@@ -446,17 +443,17 @@ app.get("/:rackId", async (c: Context<Env>) => {
       items,
     });
   } catch (err) {
-    console.error("[GET /api/public/rack-qr/:rackId] failed:", err);
+    console.error("[GET /api/public/rack-qr/:token] failed:", err);
     return c.json({ error: "rack not found" }, 404);
   }
 });
 
-// GET /api/public/rack-qr/:rackId/item?code=<encoded raw scanned string>
+// GET /api/public/rack-qr/:token/item?code=<encoded raw scanned string>
 // Resolves a scanned sticker (manual HKITEM, FG/production QR URL, bare poNo /
 // PO id / job-card id, or a Code 128 schedule token) to its production order +
 // where it currently sits, so the page can show the item and warn on a move.
-app.get("/:rackId/item", async (c: Context<Env>) => {
-  const rackId = (c.req.param("rackId") || "").trim();
+app.get("/:token/item", async (c: Context<Env>) => {
+  const token = (c.req.param("token") || "").trim();
   const notFound = {
     found: false,
     productionOrderId: null,
@@ -471,7 +468,7 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
     currentRackLabel: null,
   };
   try {
-    const rack = await findRack(c.var.DB, rackId);
+    const rack = await findRack(c.var.DB, token);
     if (!rack) return c.json({ error: "rack not found" }, 404);
 
     const code = (c.req.query("code") || "").trim();
@@ -616,12 +613,12 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
       currentRackLabel: cur.currentRackLabel,
     });
   } catch (err) {
-    console.error("[GET /api/public/rack-qr/:rackId/item] failed:", err);
+    console.error("[GET /api/public/rack-qr/:token/item] failed:", err);
     return c.json(notFound);
   }
 });
 
-// POST /api/public/rack-qr/:rackId/stock-in
+// POST /api/public/rack-qr/:token/stock-in
 // body { items: [{ productionOrderId, productName, description, poNo, salesOrderNo, qty }] }
 // PER-PIECE: every entry is one UNIQUE scanned sticker, so this writes ONE
 // rack_items row per entry (qty forced to 1) — never an aggregated ×N line. Each
@@ -631,11 +628,12 @@ app.get("/:rackId/item", async (c: Context<Env>) => {
 // rack is MOVED — the old rack_items row(s) are deleted first, in the SAME
 // atomic batch. Manual items (productionOrderId null) always add. The page
 // already de-dups a re-scanned sticker, so each posted piece is distinct.
-app.post("/:rackId/stock-in", async (c: Context<Env>) => {
-  const rackId = (c.req.param("rackId") || "").trim();
+app.post("/:token/stock-in", async (c: Context<Env>) => {
+  const token = (c.req.param("token") || "").trim();
   try {
-    const rack = await findRack(c.var.DB, rackId);
+    const rack = await findRack(c.var.DB, token);
     if (!rack) return c.json({ error: "rack not found" }, 404);
+    const rackId = rack.id;
 
     const body = (await c.req.json().catch(() => ({}))) as {
       items?: Array<{
@@ -842,7 +840,7 @@ app.post("/:rackId/stock-in", async (c: Context<Env>) => {
 
     return c.json({ ok: true, count: items.length });
   } catch (err) {
-    console.error("[POST /api/public/rack-qr/:rackId/stock-in] failed:", err);
+    console.error("[POST /api/public/rack-qr/:token/stock-in] failed:", err);
     return c.json({ error: "Could not stock in. Please try again." }, 500);
   }
 });

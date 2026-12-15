@@ -166,7 +166,7 @@ export const ERRORS: ErrorEntry[] = [
     module: "Worker app login",
     meaning: "The 6-digit worker PIN is not correct.",
     cause: "The PIN typed does not match the PIN saved for this employee number.",
-    fix: "Re-enter the PIN. If forgotten, use Forgot PIN (needs the last 4 digits of your phone number) or ask your supervisor / HR to reset it.",
+    fix: "Re-enter the PIN. If forgotten, ask HR / the office to reset it (Employees → Set PIN). Change PIN on the sign-in screen needs your current PIN.",
     keywords: ["PIN", "密码", "工人登录", "salah PIN"],
   },
   {
@@ -175,7 +175,7 @@ export const ERRORS: ErrorEntry[] = [
     module: "Worker app login",
     meaning: "Your old PIN must be replaced with a new 6-digit PIN before you can sign in.",
     cause: "PINs from the old 4-digit era are flagged must_reset; the app then shows the reset-PIN screen.",
-    fix: "Follow the reset-PIN screen (you need the last 4 digits of your registered phone). If it fails, ask HR to check your phone number.",
+    fix: "Tap Forgot PIN? and enter your old PIN as Current PIN, then choose a new 6-digit PIN. If you no longer know the old PIN, ask HR / the office to reset it.",
     keywords: ["reset PIN", "重设PIN"],
   },
   {
@@ -188,13 +188,13 @@ export const ERRORS: ErrorEntry[] = [
     keywords: ["PIN"],
   },
   {
-    id: "worker-phone-last4",
-    match: "Phone last-4 does not match",
+    id: "worker-ask-hr-for-pin",
+    match: "Please ask HR / the office to reset your PIN.",
     module: "Worker app login",
-    meaning: "The last 4 phone digits you typed do not match the number on your employee record.",
-    cause: "PIN reset checks the last 4 digits against the phone saved on the worker record; a blank or old number fails.",
-    fix: "Ask HR to update your phone number on your worker record, then reset the PIN again.",
-    keywords: ["phone", "电话", "telefon"],
+    meaning: "The worker app cannot set or reset this PIN by itself.",
+    cause: "Since 2026-12-15 (security fix HK-03) the first PIN and a forgotten PIN are issued by HR / the office; the phone's last 4 digits are no longer accepted.",
+    fix: "HR / the office opens Employees, picks the worker and uses Set PIN, then gives the worker the PIN.",
+    keywords: ["PIN", "reset PIN", "HR", "重设PIN"],
   },
   {
     id: "worker-account-inactive",

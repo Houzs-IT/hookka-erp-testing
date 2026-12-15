@@ -11,7 +11,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { CASH_FLOW_READ } from "../lib/read-gates";
 
 const app = new Hono<Env>();
 
@@ -151,6 +152,9 @@ async function safeAll<T>(db: D1Database, sql: string): Promise<T[]> {
 // GET /api/cash-flow
 // ---------------------------------------------------------------------------
 app.get("/", async (c) => {
+  // HK-04: read gate — see lib/read-gates.ts for who may read this.
+  const deniedRead = await requireAnyRead(c, CASH_FLOW_READ);
+  if (deniedRead) return deniedRead;
   // bank_accounts / bank_transactions are a legacy-only pair that was never
   // created in the Supabase schema — guard them like the rest so the page
   // loads (empty bank data) instead of 500-ing the whole response.

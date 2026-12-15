@@ -75,7 +75,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 | `ensureDupCodesUnlocked` | `raw-materials.ts:47` | Keeps dup-code index OFF at runtime |
 | FG units list / scan | `fg-units.ts:563 / 1047` | Lifecycle; `backfill-*` one-shots `:670/:796` |
 | Fabric tracking CRUD | `fabric-tracking.ts:133/278/358` | list/POST/DELETE; `wipeFabricSnapshot` `:22` |
-| Warehouse racks + movements | `warehouse.ts:248/298/497` | `computeRackStatus` `:91`, `replaceRackItems` `:204` |
+| Warehouse racks + movements | `warehouse.ts:251/301/532` | `computeRackStatus` `:94`, `replaceRackItems` `:207` |
 | `POST /` (adjustment) | `stock-adjustments.ts:209` | Writes adjustment + movement together |
 | Stock value snapshots | `stock-value.ts:58/72/185` | list/POST/PUT valuation |
 
@@ -85,7 +85,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 - **Dup-code unique index is intentionally OFF.** `ensureDupCodesUnlocked` (`raw-materials.ts:47`) keeps it off for distinct items sharing a code (BO315-21/23, 9MM AA/AB). `_unlock`/`_relock` (`:707` and just below) are one-shots — don't relock without owner sign-off.
 - **fg-units one-shots + public SINGLE-UNIT GET.** `backfill-dedupe-fg-units` (`:670`) / `backfill-hub` (`:796`) are migration endpoints. **Only `GET /:id` is auth-bypassed** — `FG_UNIT_PUBLIC_GET_RE = /^/api/fg-units/[^/]+$/` (`auth-middleware.ts:128`), whose comment says it outright: *"only the single-unit GET is public … otherwise anyone on the internet can dump inventory"*. It soft-auths to pick a stripped public shape vs the full one. `GET /` and every write require auth (`GET /` calls `getOrgId(c)`, which throws without a session). COMPLETED / non-PENDING `fg_units` are inviolate.
 - **Adjustments write two tables together.** `stock_adjustments` + `stock_movements` are inserted in one batch inside `POST /` (`stock-adjustments.ts:209`); keep `unitCostSen`/`caseId` on the adjustment. Runtime `ensureStockAdjustmentColumns` (`:89`) self-applies `caseid`.
-- **`rack_items` has TWO writers.** The `/r/` rack-QR stock-in AND `applyPackingRack` (`src/api/lib/packing-rack-write.ts`) both mirror rows; they share `packingPieceIdentity` (`src/api/lib/packing-piece-identity.ts`) so they converge on ONE row. Don't introduce a third identity formula. Status recomputed on read/write via `computeRackStatus` (`warehouse.ts:91`).
+- **`rack_items` has TWO writers.** The `/r/` rack-QR stock-in AND `applyPackingRack` (`src/api/lib/packing-rack-write.ts`) both mirror rows; they share `packingPieceIdentity` (`src/api/lib/packing-piece-identity.ts`) so they converge on ONE row. Don't introduce a third identity formula. Status recomputed on read/write via `computeRackStatus` (`warehouse.ts:94`).
 - **`_fabric-cascade.ts` is not mounted** — underscore-prefixed internal helper, not a Hono router (covered by `tests/cascade-fc-aggregator.test.mjs`).
 - **`fg-stock` snapshot table is runtime-created** — migration files are inert on deploy, so the `CREATE TABLE IF NOT EXISTS` at `inventory.ts:548` is awaited before `withSnapshot`.
 - **`index.tsx` has a LOCAL `Product` type** differing from `@/types` Product — watch category typing under strict tsc.
@@ -99,7 +99,7 @@ Read-mostly stock visibility across the three stages of manufacturing: **Finishe
 - **Change how FG stock counts** → edit the `/fg-stock` snapshot source (`inventory.ts:537`) AND shared `@/lib/fg-stock` (kept byte-identical to the old client rule); verify with `tests/production-wip-producer-output.test.mjs`.
 - **Change WIP derivation** → the server view (`inventory-wip.ts:159`) and the client `deriveWIPFromPO` (`index.tsx:333`) must stay in lockstep; sofa merge in `mergeSofaWIPSets` (`:556`).
 - **Add an adjustment reason/type** → extend `VALID_TYPES`/`VALID_REASONS` and the POST handler (`stock-adjustments.ts:209`); keep the dual `stock_adjustments`+`stock_movements` write.
-- **Touch warehouse racks** → `warehouse.ts` (racks POST `:298`, movements POST `:497`); go through `replaceRackItems` (`:204`) + `computeRackStatus` (`:91`); never bypass `packingPieceIdentity`.
+- **Touch warehouse racks** → `warehouse.ts` (racks POST `:301`, movements POST `:532`); go through `replaceRackItems` (`:207`) + `computeRackStatus` (`:94`); never bypass `packingPieceIdentity`.
 
 ## Related modules
 [[production]] [[procurement]] [[accounting]] [[sales]] [[delivery]]

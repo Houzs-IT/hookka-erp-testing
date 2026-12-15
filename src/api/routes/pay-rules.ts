@@ -7,7 +7,8 @@
 // ---------------------------------------------------------------------------
 import { Hono, type Context } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead } from "../lib/rbac";
+import { WORKER_PAY_READ } from "../lib/read-gates";
 import {
   DEFAULT_PAY_RULES,
   normalizePayRules,
@@ -47,7 +48,9 @@ async function wipePayRuleSnapshots(c: Context<Env>) {
 }
 
 app.get("/", async (c) => {
-  const denied = await requirePermission(c, "payslips", "read");
+  // HK-04 review: payslips / payroll readers only — never a READ_ONLY-kind
+  // account (requirePermission alone let a blanket `*:read` through).
+  const denied = await requireAnyRead(c, ["payslips", ...WORKER_PAY_READ.filter((r) => r !== "payslips")]);
   if (denied) return denied;
   const versions = await loadPayRuleVersions(c.var.DB);
   const today = todayYmdMY();

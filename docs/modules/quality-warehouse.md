@@ -62,9 +62,9 @@ is enforced by hand in the handler, not by the middleware.
    template per slot; the `scheduledSlotAt` dedupe set (`:1710`) makes re-triggers idempotent.
 2. **QC inspect → complete** — `POST /:id/start` (`qc-pending.ts:1969`) → `POST /:id/complete` (`:2409`)
    records PASS/FAIL/NA per item and writes one `qc_tags` row per FAIL — those tags stay hidden.
-3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:rackId/stock-in` (`public-rack-qr.ts:633`)
-   → `findRack` (`:208`) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
-   `buildRackStockInStatements` (`:128`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
+3. **Rack stock-in (public `/r/`)** — `POST /api/public/rack-qr/:token/stock-in` (`public-rack-qr.ts:638`)
+   → `findRack` (`:215`, resolves the 64-hex `qr_token` only — HK-02) → PER-PIECE: each scanned sticker = one `rack_items` row, qty forced to 1 →
+   `buildRackStockInStatements` (`:132`) is move-aware + idempotent (also touches `fg_units`/`job_cards`).
 4. **Piece-sticker → rack (public `/p/`)** — `POST /api/public/rack-write/:token/rack` (`public-rack-write.ts:228`)
    → `resolveCard` (`:80`, archive-aware) → `applyPackingRack` (`packing-rack-write.ts:71`) sets/clears the
    rackingNumber AND mirrors `rack_items`. Both `/r/` and `/p/` (plus office + worker) build the move-match
@@ -84,11 +84,11 @@ is enforced by hand in the handler, not by the middleware.
 | `POST /:id/complete` | `src/api/routes/qc-pending.ts:2409` | Record results + write qc_tags on FAIL |
 | `POST /` (inspection create) | `src/api/routes/qc-inspections.ts:263` | Ad-hoc QC inspection CRUD |
 | `POST /` (template create) | `src/api/routes/qc-templates.ts:164` | Checklist template + items |
-| `GET /` (racks list) | `src/api/routes/warehouse.ts:248` | Rack grid + occupancy read |
-| `replaceRackItems` | `src/api/routes/warehouse.ts:204` | Rewrite a rack's `rack_items` set |
-| `POST /movements` | `src/api/routes/warehouse.ts:497` | Stock in/out movement ledger write |
-| `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:128` | Move-aware idempotent per-piece stock-in |
-| `POST /:rackId/stock-in` | `src/api/routes/public-rack-qr.ts:633` | Public rack QR stock-in handler |
+| `GET /` (racks list) | `src/api/routes/warehouse.ts:251` | Rack grid + occupancy read |
+| `replaceRackItems` | `src/api/routes/warehouse.ts:207` | Rewrite a rack's `rack_items` set |
+| `POST /movements` | `src/api/routes/warehouse.ts:553` | Stock in/out movement ledger write |
+| `buildRackStockInStatements` | `src/api/routes/public-rack-qr.ts:132` | Move-aware idempotent per-piece stock-in |
+| `POST /:token/stock-in` | `src/api/routes/public-rack-qr.ts:638` | Public rack QR stock-in handler (token = the rack's 64-hex `qr_token`, HK-02) |
 | `resolveCard` | `src/api/routes/public-rack-write.ts:80` | Archive-aware token → packing card |
 | `POST /:token/rack` | `src/api/routes/public-rack-write.ts:228` | Public `/p/` set/clear rackingNumber |
 | `POST /:token/advance` | `src/api/routes/public-do-qr.ts:715` | Public DO forward transition (dispatch/deliver) |
@@ -97,11 +97,11 @@ is enforced by hand in the handler, not by the middleware.
 | `ensurePiecePicsRackingColumn` | `src/api/lib/packing-rack-write.ts:35` | Shared mig-0192 DDL self-apply |
 | `packingPieceIdentity` | `src/api/lib/packing-piece-identity.ts:48` | Shared description + notes move-match key |
 | `POST /login` | `src/api/routes/auth.ts:148` | Session + CSRF cookie issue (TOTP-aware) |
-| `GET /me/permissions` | `src/api/routes/auth.ts:529` | Effective permission set for the FE |
+| `GET /me/permissions` | `src/api/routes/auth.ts:492` | Effective permission set for the FE |
 | `authMiddleware` | `src/api/lib/auth-middleware.ts` | Auth gate + double-submit CSRF |
 | `PUBLIC_PREFIXES` | `src/api/lib/auth-middleware.ts:66` | Prefix allow-list that bypasses the gate |
 | `requirePermission` | `src/api/lib/rbac.ts:212` | Per-resource:action RBAC (ADMIN/SUPER_ADMIN bypass; an account's own list from `user_permissions` before its role; fails CLOSED on a thrown lookup) |
-| `requireSuperAdmin` | `src/api/lib/rbac.ts:312` | Hard SUPER_ADMIN-only gate for account mgmt |
+| `requireSuperAdmin` | `src/api/lib/rbac.ts:325` | Hard SUPER_ADMIN-only gate for account mgmt |
 
 ## Gotchas
 - **`public-rack-qr.ts` / `public-rack-write.ts` / `public-do-qr.ts` are auth-BYPASSED** via `PUBLIC_PREFIXES`

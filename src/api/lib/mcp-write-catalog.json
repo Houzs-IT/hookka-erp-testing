@@ -1,14 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 781,
-  "normal": 232,
+  "routes": 784,
+  "normal": 234,
   "high": 257,
-  "never": 292,
+  "never": 293,
   "neverDelete": 126,
   "neverDeletesRows": 9,
-  "noOwnAudit": 472,
-  "afterOnlyAudit": 149,
+  "noOwnAudit": 473,
+  "afterOnlyAudit": 151,
   "noBeforeReader": 81
  },
  "routes": [
@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1294",
+   "file": "src/api/routes/auth.ts:1256",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -2859,7 +2859,7 @@
    "method": "POST",
    "path": "/api/auth/change-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:692",
+   "file": "src/api/routes/auth.ts:654",
    "permissions": [],
    "bodyKeys": [
     "newPassword",
@@ -2888,7 +2888,7 @@
    "method": "POST",
    "path": "/api/auth/forgot-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:824",
+   "file": "src/api/routes/auth.ts:786",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -2902,7 +2902,7 @@
    "method": "POST",
    "path": "/api/auth/login",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:154",
+   "file": "src/api/routes/auth.ts:155",
    "permissions": [],
    "bodyKeys": [
     "email",
@@ -2920,7 +2920,7 @@
    "method": "POST",
    "path": "/api/auth/logout",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:467",
+   "file": "src/api/routes/auth.ts:429",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -2946,7 +2946,7 @@
    "method": "POST",
    "path": "/api/auth/reset-password",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:984",
+   "file": "src/api/routes/auth.ts:946",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -3007,9 +3007,10 @@
    "method": "POST",
    "path": "/api/auth/totp/disable",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:570",
+   "file": "src/api/routes/auth-totp.ts:696",
    "permissions": [],
    "bodyKeys": [
+    "code",
     "password"
    ],
    "readsBody": true,
@@ -3023,7 +3024,7 @@
    "method": "POST",
    "path": "/api/auth/totp/dismiss-prompt",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:548",
+   "file": "src/api/routes/auth-totp.ts:674",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -3037,11 +3038,13 @@
    "method": "POST",
    "path": "/api/auth/totp/enroll",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:85",
+   "file": "src/api/routes/auth-totp.ts:173",
    "permissions": [],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "password"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
@@ -3051,7 +3054,7 @@
    "method": "POST",
    "path": "/api/auth/totp/login-verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:198",
+   "file": "src/api/routes/auth-totp.ts:290",
    "permissions": [],
    "bodyKeys": [
     "code",
@@ -3065,11 +3068,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "softAllowed": false,
@@ -3082,10 +3087,39 @@
    "method": "POST",
    "path": "/api/auth/totp/setup-confirm",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:477",
+   "file": "src/api/routes/auth-totp.ts:569",
    "permissions": [],
    "bodyKeys": [
-    "code"
+    "code",
+    "password"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "user_sessions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions"
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/totp/setup-start",
+   "module": "auth",
+   "file": "src/api/routes/auth-totp.ts:488",
+   "permissions": [],
+   "bodyKeys": [
+    "password"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -3096,26 +3130,13 @@
   },
   {
    "method": "POST",
-   "path": "/api/auth/totp/setup-start",
-   "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:401",
-   "permissions": [],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
-   "beforePath": null,
-   "audit": "route (after only)",
-   "tier": "never",
-   "reason": "sign-in, passwords and sessions"
-  },
-  {
-   "method": "POST",
    "path": "/api/auth/totp/verify",
    "module": "auth",
-   "file": "src/api/routes/auth-totp.ts:142",
+   "file": "src/api/routes/auth-totp.ts:227",
    "permissions": [],
    "bodyKeys": [
-    "code"
+    "code",
+    "password"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -3384,7 +3405,7 @@
    "method": "POST",
    "path": "/api/cash-flow",
    "module": "cash-flow",
-   "file": "src/api/routes/cash-flow.ts:251",
+   "file": "src/api/routes/cash-flow.ts:255",
    "permissions": [
     "cash-flow:create"
    ],
@@ -3606,7 +3627,7 @@
    "method": "POST",
    "path": "/api/connect/verify-login",
    "module": "connect",
-   "file": "src/api/routes/connect-login.ts:52",
+   "file": "src/api/routes/connect-login.ts:62",
    "permissions": [],
    "bodyKeys": [
     "challenge",
@@ -3620,11 +3641,13 @@
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "soft": false,
     "allowed": [],
     "unallowed": [
+     "totp_attempts",
      "totp_pending_logins"
     ],
     "softAllowed": false,
@@ -4367,7 +4390,7 @@
    "method": "POST",
    "path": "/api/customer-products",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:480",
+   "file": "src/api/routes/customer-products.ts:483",
    "permissions": [
     "customer-products:create"
    ],
@@ -4390,7 +4413,7 @@
    "method": "POST",
    "path": "/api/customer-products/:customerProductId/prices",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:598",
+   "file": "src/api/routes/customer-products.ts:603",
    "permissions": [
     "customer-products:create"
    ],
@@ -4414,7 +4437,7 @@
    "method": "DELETE",
    "path": "/api/customer-products/:id",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:916",
+   "file": "src/api/routes/customer-products.ts:921",
    "permissions": [
     "customer-products:delete"
    ],
@@ -4430,7 +4453,7 @@
    "method": "PUT",
    "path": "/api/customer-products/:id",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:816",
+   "file": "src/api/routes/customer-products.ts:821",
    "permissions": [
     "customer-products:update"
    ],
@@ -4451,7 +4474,7 @@
    "method": "POST",
    "path": "/api/customer-products/bulk-assign",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:945",
+   "file": "src/api/routes/customer-products.ts:950",
    "permissions": [
     "customer-products:create"
    ],
@@ -4470,7 +4493,7 @@
    "method": "POST",
    "path": "/api/customer-products/copy-from-master",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:1027",
+   "file": "src/api/routes/customer-products.ts:1032",
    "permissions": [
     "customer-products:create"
    ],
@@ -4490,7 +4513,7 @@
    "method": "DELETE",
    "path": "/api/customer-products/price-row/:priceRowId",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:792",
+   "file": "src/api/routes/customer-products.ts:797",
    "permissions": [
     "customer-products:delete"
    ],
@@ -4506,7 +4529,7 @@
    "method": "POST",
    "path": "/api/customers",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:401",
+   "file": "src/api/routes/customers.ts:419",
    "permissions": [
     "customers:create"
    ],
@@ -4543,7 +4566,7 @@
    "method": "DELETE",
    "path": "/api/customers/:id",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:850",
+   "file": "src/api/routes/customers.ts:874",
    "permissions": [
     "customers:delete"
    ],
@@ -4559,7 +4582,7 @@
    "method": "PUT",
    "path": "/api/customers/:id",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:566",
+   "file": "src/api/routes/customers.ts:590",
    "permissions": [
     "customers:update"
    ],
@@ -4610,7 +4633,7 @@
    "method": "POST",
    "path": "/api/customers/_backfill-snapshot-names",
    "module": "customers",
-   "file": "src/api/routes/customers.ts:543",
+   "file": "src/api/routes/customers.ts:567",
    "permissions": [
     "customers:update"
    ],
@@ -5843,7 +5866,7 @@
    "method": "POST",
    "path": "/api/files",
    "module": "files",
-   "file": "src/api/routes/files.ts:404",
+   "file": "src/api/routes/files.ts:446",
    "permissions": [
     "files:create"
    ],
@@ -5859,7 +5882,7 @@
    "method": "DELETE",
    "path": "/api/files/:id",
    "module": "files",
-   "file": "src/api/routes/files.ts:675",
+   "file": "src/api/routes/files.ts:715",
    "permissions": [
     "files:delete"
    ],
@@ -5875,7 +5898,7 @@
    "method": "PATCH",
    "path": "/api/files/:id/cover",
    "module": "files",
-   "file": "src/api/routes/files.ts:528",
+   "file": "src/api/routes/files.ts:568",
    "permissions": [
     "files:create"
    ],
@@ -5892,7 +5915,7 @@
    "method": "POST",
    "path": "/api/forecasts",
    "module": "forecasts",
-   "file": "src/api/routes/forecasts.ts:81",
+   "file": "src/api/routes/forecasts.ts:85",
    "permissions": [
     "forecasts:create"
    ],
@@ -5982,7 +6005,7 @@
    "method": "POST",
    "path": "/api/goods-in-transit",
    "module": "goods-in-transit",
-   "file": "src/api/routes/goods-in-transit.ts:121",
+   "file": "src/api/routes/goods-in-transit.ts:125",
    "permissions": [
     "goods-in-transit:create"
    ],
@@ -6022,7 +6045,7 @@
    "method": "DELETE",
    "path": "/api/goods-in-transit/:id",
    "module": "goods-in-transit",
-   "file": "src/api/routes/goods-in-transit.ts:369",
+   "file": "src/api/routes/goods-in-transit.ts:376",
    "permissions": [
     "goods-in-transit:delete"
    ],
@@ -6038,7 +6061,7 @@
    "method": "PUT",
    "path": "/api/goods-in-transit/:id",
    "module": "goods-in-transit",
-   "file": "src/api/routes/goods-in-transit.ts:260",
+   "file": "src/api/routes/goods-in-transit.ts:267",
    "permissions": [
     "goods-in-transit:update"
    ],
@@ -9242,7 +9265,7 @@
    "method": "DELETE",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2905",
+   "file": "src/api/routes/mcp.ts:2910",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9256,7 +9279,7 @@
    "method": "POST",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2865",
+   "file": "src/api/routes/mcp.ts:2870",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9541,7 +9564,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/approve",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:377",
+   "file": "src/api/routes/mcp.ts:382",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9555,7 +9578,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/register",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:243",
+   "file": "src/api/routes/mcp.ts:248",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9569,7 +9592,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/token",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:408",
+   "file": "src/api/routes/mcp.ts:413",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -10193,7 +10216,7 @@
    "method": "POST",
    "path": "/api/pay-rules",
    "module": "pay-rules",
-   "file": "src/api/routes/pay-rules.ts:65",
+   "file": "src/api/routes/pay-rules.ts:68",
    "permissions": [
     "payslips:update"
    ],
@@ -10233,7 +10256,7 @@
    "method": "DELETE",
    "path": "/api/pay-rules/:id",
    "module": "pay-rules",
-   "file": "src/api/routes/pay-rules.ts:108",
+   "file": "src/api/routes/pay-rules.ts:111",
    "permissions": [
     "payslips:update"
    ],
@@ -10649,7 +10672,7 @@
    "method": "POST",
    "path": "/api/price-history",
    "module": "price-history",
-   "file": "src/api/routes/price-history.ts:105",
+   "file": "src/api/routes/price-history.ts:109",
    "permissions": [
     "price-history:create"
    ],
@@ -11545,16 +11568,16 @@
   },
   {
    "method": "POST",
-   "path": "/api/public/rack-qr/:rackId/stock-in",
+   "path": "/api/public/rack-qr/:token/stock-in",
    "module": "public",
-   "file": "src/api/routes/public-rack-qr.ts:634",
+   "file": "src/api/routes/public-rack-qr.ts:631",
    "permissions": [],
    "bodyKeys": [
     "items"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": "/api/public/rack-qr/:rackId",
+   "beforePath": "/api/public/rack-qr/:token",
    "audit": "none",
    "deletesRows": {
     "tables": [
@@ -11620,7 +11643,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1446",
+   "file": "src/api/routes/purchase-invoices.ts:1480",
    "permissions": [
     "purchase-invoices:create"
    ],
@@ -11672,7 +11695,7 @@
    "method": "DELETE",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3172",
+   "file": "src/api/routes/purchase-invoices.ts:3206",
    "permissions": [
     "purchase-invoices:delete"
    ],
@@ -11688,7 +11711,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2332",
+   "file": "src/api/routes/purchase-invoices.ts:2366",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11736,7 +11759,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id/received-date",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3091",
+   "file": "src/api/routes/purchase-invoices.ts:3125",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11754,7 +11777,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/resync-gl",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3540",
+   "file": "src/api/routes/purchase-invoices.ts:3574",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11770,7 +11793,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/source-document",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3129",
+   "file": "src/api/routes/purchase-invoices.ts:3163",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11789,7 +11812,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/unvoid",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3425",
+   "file": "src/api/routes/purchase-invoices.ts:3459",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11805,7 +11828,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/void",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3320",
+   "file": "src/api/routes/purchase-invoices.ts:3354",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -11821,7 +11844,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/auto-grn-link-backfill",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1080",
+   "file": "src/api/routes/purchase-invoices.ts:1111",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11837,7 +11860,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/backfill-gl-postings",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2313",
+   "file": "src/api/routes/purchase-invoices.ts:2347",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -11853,7 +11876,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/repair-gl-visibility",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2267",
+   "file": "src/api/routes/purchase-invoices.ts:2301",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -12557,7 +12580,7 @@
    "method": "POST",
    "path": "/api/rd-projects",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:385",
+   "file": "src/api/routes/rd-projects.ts:386",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12590,7 +12613,7 @@
    "method": "DELETE",
    "path": "/api/rd-projects/:id",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2240",
+   "file": "src/api/routes/rd-projects.ts:2249",
    "permissions": [
     "rd-projects:delete"
    ],
@@ -12606,7 +12629,7 @@
    "method": "PUT",
    "path": "/api/rd-projects/:id",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:546",
+   "file": "src/api/routes/rd-projects.ts:547",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12647,7 +12670,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/complete",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:979",
+   "file": "src/api/routes/rd-projects.ts:980",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12663,7 +12686,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/hold",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:865",
+   "file": "src/api/routes/rd-projects.ts:866",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12679,7 +12702,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/issuances",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1406",
+   "file": "src/api/routes/rd-projects.ts:1407",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12700,7 +12723,7 @@
    "method": "DELETE",
    "path": "/api/rd-projects/:id/issuances/:issuanceId",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1810",
+   "file": "src/api/routes/rd-projects.ts:1811",
    "permissions": [
     "rd-projects:delete"
    ],
@@ -12716,7 +12739,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/issuances/batch",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1558",
+   "file": "src/api/routes/rd-projects.ts:1559",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12737,7 +12760,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/issue-material",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1160",
+   "file": "src/api/routes/rd-projects.ts:1161",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12758,7 +12781,7 @@
    "method": "PATCH",
    "path": "/api/rd-projects/:id/labour-cost",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2175",
+   "file": "src/api/routes/rd-projects.ts:2184",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12776,7 +12799,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/labour-hours",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2051",
+   "file": "src/api/routes/rd-projects.ts:2060",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12797,7 +12820,7 @@
    "method": "DELETE",
    "path": "/api/rd-projects/:id/labour-hours/:logId",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:2150",
+   "file": "src/api/routes/rd-projects.ts:2159",
    "permissions": [
     "rd-projects:delete"
    ],
@@ -12813,7 +12836,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/labour-log",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1899",
+   "file": "src/api/routes/rd-projects.ts:1900",
    "permissions": [
     "rd-projects:create"
    ],
@@ -12835,7 +12858,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/move-to-draft",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1041",
+   "file": "src/api/routes/rd-projects.ts:1042",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12851,7 +12874,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/reopen",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:1101",
+   "file": "src/api/routes/rd-projects.ts:1102",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12867,7 +12890,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/resume",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:918",
+   "file": "src/api/routes/rd-projects.ts:919",
    "permissions": [
     "rd-projects:update"
    ],
@@ -12883,7 +12906,7 @@
    "method": "POST",
    "path": "/api/rd-projects/:id/start",
    "module": "rd-projects",
-   "file": "src/api/routes/rd-projects.ts:799",
+   "file": "src/api/routes/rd-projects.ts:800",
    "permissions": [
     "rd-projects:update"
    ],
@@ -14468,7 +14491,7 @@
    "method": "POST",
    "path": "/api/stock-value",
    "module": "stock-value",
-   "file": "src/api/routes/stock-value.ts:72",
+   "file": "src/api/routes/stock-value.ts:76",
    "permissions": [
     "stock-value:create"
    ],
@@ -14486,7 +14509,7 @@
    "method": "PUT",
    "path": "/api/stock-value/:id",
    "module": "stock-value",
-   "file": "src/api/routes/stock-value.ts:185",
+   "file": "src/api/routes/stock-value.ts:192",
    "permissions": [
     "stock-value:update"
    ],
@@ -14511,7 +14534,7 @@
    "method": "POST",
    "path": "/api/supplier-materials",
    "module": "supplier-materials",
-   "file": "src/api/routes/supplier-materials.ts:222",
+   "file": "src/api/routes/supplier-materials.ts:226",
    "permissions": [
     "supplier-materials:create"
    ],
@@ -14542,7 +14565,7 @@
    "method": "DELETE",
    "path": "/api/supplier-materials/:id",
    "module": "supplier-materials",
-   "file": "src/api/routes/supplier-materials.ts:634",
+   "file": "src/api/routes/supplier-materials.ts:641",
    "permissions": [
     "supplier-materials:delete"
    ],
@@ -14558,7 +14581,7 @@
    "method": "PUT",
    "path": "/api/supplier-materials/:id",
    "module": "supplier-materials",
-   "file": "src/api/routes/supplier-materials.ts:442",
+   "file": "src/api/routes/supplier-materials.ts:449",
    "permissions": [
     "supplier-materials:update"
    ],
@@ -14794,7 +14817,7 @@
    "method": "POST",
    "path": "/api/suppliers",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:396",
+   "file": "src/api/routes/suppliers.ts:408",
    "permissions": [
     "suppliers:create"
    ],
@@ -14848,7 +14871,7 @@
    "method": "DELETE",
    "path": "/api/suppliers/:id",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:834",
+   "file": "src/api/routes/suppliers.ts:850",
    "permissions": [
     "suppliers:delete"
    ],
@@ -14864,7 +14887,7 @@
    "method": "PUT",
    "path": "/api/suppliers/:id",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:590",
+   "file": "src/api/routes/suppliers.ts:606",
    "permissions": [
     "suppliers:update"
    ],
@@ -14930,7 +14953,7 @@
    "method": "POST",
    "path": "/api/suppliers/_backfill-snapshot-names",
    "module": "suppliers",
-   "file": "src/api/routes/suppliers.ts:568",
+   "file": "src/api/routes/suppliers.ts:584",
    "permissions": [
     "suppliers:update"
    ],
@@ -15161,7 +15184,7 @@
    "method": "POST",
    "path": "/api/users",
    "module": "users",
-   "file": "src/api/routes/users.ts:252",
+   "file": "src/api/routes/users.ts:253",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15186,7 +15209,7 @@
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:706",
+   "file": "src/api/routes/users.ts:712",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15203,7 +15226,7 @@
    "method": "PUT",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:391",
+   "file": "src/api/routes/users.ts:392",
    "permissions": [
     "users:update",
     "users:role-change",
@@ -15248,9 +15271,40 @@
   },
   {
    "method": "POST",
+   "path": "/api/users/:id/reset-2fa",
+   "module": "users",
+   "file": "src/api/routes/users.ts:838",
+   "permissions": [
+    "users:update",
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [
+    "code"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": "/api/users/:id",
+   "audit": "route (after only)",
+   "deletesRows": {
+    "tables": [
+     "user_sessions"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "user_sessions"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions"
+  },
+  {
+   "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:783",
+   "file": "src/api/routes/users.ts:789",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15281,7 +15335,7 @@
    "method": "POST",
    "path": "/api/users/backfill-org-from-aliases",
    "module": "users",
-   "file": "src/api/routes/users.ts:164",
+   "file": "src/api/routes/users.ts:165",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -15297,7 +15351,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:991",
+   "file": "src/api/routes/users.ts:1056",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15338,7 +15392,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1241",
+   "file": "src/api/routes/users.ts:1306",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15355,7 +15409,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1186",
+   "file": "src/api/routes/users.ts:1251",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15372,7 +15426,7 @@
    "method": "POST",
    "path": "/api/warehouse",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:300",
+   "file": "src/api/routes/warehouse.ts:302",
    "permissions": [
     "warehouse:create"
    ],
@@ -15416,7 +15470,7 @@
    "method": "DELETE",
    "path": "/api/warehouse/:id",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:699",
+   "file": "src/api/routes/warehouse.ts:753",
    "permissions": [
     "warehouse:delete"
    ],
@@ -15432,7 +15486,7 @@
    "method": "PUT",
    "path": "/api/warehouse/:id",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:630",
+   "file": "src/api/routes/warehouse.ts:684",
    "permissions": [
     "warehouse:update"
    ],
@@ -15470,7 +15524,7 @@
    "method": "POST",
    "path": "/api/warehouse/movements",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:499",
+   "file": "src/api/routes/warehouse.ts:553",
    "permissions": [
     "warehouse:create"
    ],
@@ -15494,9 +15548,27 @@
   },
   {
    "method": "POST",
+   "path": "/api/warehouse/rack-qr-tokens",
+   "module": "warehouse",
+   "file": "src/api/routes/warehouse.ts:403",
+   "permissions": [
+    "warehouse:update"
+   ],
+   "bodyKeys": [
+    "rackIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/warehouse/racks",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:398",
+   "file": "src/api/routes/warehouse.ts:452",
    "permissions": [
     "warehouse:create"
    ],
@@ -15509,6 +15581,23 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
+   "path": "/api/warehouse/racks/:id/rotate-qr-token",
+   "module": "warehouse",
+   "file": "src/api/routes/warehouse.ts:432",
+   "permissions": [
+    "warehouse:update",
+    "gate:requireSuperAdmin"
+   ],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (after only)",
    "tier": "normal",
    "reason": ""
   },
@@ -15548,11 +15637,10 @@
    "method": "POST",
    "path": "/api/worker-auth/login",
    "module": "worker-auth",
-   "file": "src/api/routes/worker-auth.ts:127",
+   "file": "src/api/routes/worker-auth.ts:132",
    "permissions": [],
    "bodyKeys": [
     "empNo",
-    "firstTimePin",
     "pin"
    ],
    "readsBody": true,
@@ -15566,7 +15654,7 @@
    "method": "POST",
    "path": "/api/worker-auth/logout",
    "module": "worker-auth",
-   "file": "src/api/routes/worker-auth.ts:302",
+   "file": "src/api/routes/worker-auth.ts:326",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -15592,12 +15680,12 @@
    "method": "POST",
    "path": "/api/worker-auth/reset-pin",
    "module": "worker-auth",
-   "file": "src/api/routes/worker-auth.ts:246",
+   "file": "src/api/routes/worker-auth.ts:252",
    "permissions": [],
    "bodyKeys": [
+    "currentPin",
     "empNo",
-    "newPin",
-    "phoneLast4"
+    "newPin"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -15962,7 +16050,7 @@
    "method": "POST",
    "path": "/api/workers",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:292",
+   "file": "src/api/routes/workers.ts:361",
    "permissions": [
     "workers:create"
    ],
@@ -15991,7 +16079,7 @@
     "workingHoursPerDay"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
    "deletesRows": {
@@ -16023,7 +16111,7 @@
    "method": "DELETE",
    "path": "/api/workers/:id",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:943",
+   "file": "src/api/routes/workers.ts:1017",
    "permissions": [
     "workers:delete"
    ],
@@ -16039,7 +16127,7 @@
    "method": "PUT",
    "path": "/api/workers/:id",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:494",
+   "file": "src/api/routes/workers.ts:566",
    "permissions": [
     "workers:update"
    ],
@@ -16084,7 +16172,7 @@
     "x"
    ],
    "readsBody": true,
-   "bodyPassedOn": false,
+   "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
    "audit": "route (before+after)",
    "deletesRows": {
@@ -16119,9 +16207,10 @@
    "method": "POST",
    "path": "/api/workers/:id/salary-history",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1279",
+   "file": "src/api/routes/workers.ts:1357",
    "permissions": [
-    "workers:update"
+    "workers:update",
+    "payroll:update"
    ],
    "bodyKeys": [],
    "readsBody": true,
@@ -16154,9 +16243,10 @@
    "method": "DELETE",
    "path": "/api/workers/:id/salary-history/:rowId",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1375",
+   "file": "src/api/routes/workers.ts:1459",
    "permissions": [
-    "workers:update"
+    "workers:update",
+    "payroll:update"
    ],
    "bodyKeys": [],
    "readsBody": false,
@@ -16170,7 +16260,7 @@
    "method": "POST",
    "path": "/api/workers/:id/set-pin",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1068",
+   "file": "src/api/routes/workers.ts:1142",
    "permissions": [
     "workers:update"
    ],
@@ -16198,7 +16288,7 @@
    "method": "POST",
    "path": "/api/workers/bulk-generate-pins",
    "module": "workers",
-   "file": "src/api/routes/workers.ts:1144",
+   "file": "src/api/routes/workers.ts:1218",
    "permissions": [
     "workers:update"
    ],
@@ -16226,7 +16316,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:894",
+   "file": "src/api/routes/working-hour-entries.ts:907",
    "permissions": [
     "attendance:create"
    ],
@@ -16242,7 +16332,7 @@
    "method": "DELETE",
    "path": "/api/working-hour-entries/:id",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1093",
+   "file": "src/api/routes/working-hour-entries.ts:1106",
    "permissions": [
     "attendance:delete"
    ],
@@ -16258,7 +16348,7 @@
    "method": "PUT",
    "path": "/api/working-hour-entries/:id",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1029",
+   "file": "src/api/routes/working-hour-entries.ts:1042",
    "permissions": [
     "attendance:update"
    ],
@@ -16274,7 +16364,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/bulk",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:959",
+   "file": "src/api/routes/working-hour-entries.ts:972",
    "permissions": [
     "attendance:create"
    ],
@@ -16324,7 +16414,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/nonprod-requests/:id/approve",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1219",
+   "file": "src/api/routes/working-hour-entries.ts:1232",
    "permissions": [
     "attendance:update"
    ],
@@ -16361,7 +16451,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/nonprod-requests/:id/reject",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1467",
+   "file": "src/api/routes/working-hour-entries.ts:1480",
    "permissions": [
     "attendance:update"
    ],
@@ -16380,7 +16470,7 @@
    "method": "POST",
    "path": "/api/working-hour-entries/nonprod-requests/:id/remove",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1533",
+   "file": "src/api/routes/working-hour-entries.ts:1546",
    "permissions": [
     "attendance:update"
    ],
@@ -16404,7 +16494,7 @@
    "method": "DELETE",
    "path": "/api/working-hour-entries/punch",
    "module": "working-hour-entries",
-   "file": "src/api/routes/working-hour-entries.ts:1077",
+   "file": "src/api/routes/working-hour-entries.ts:1090",
    "permissions": [
     "attendance:delete"
    ],

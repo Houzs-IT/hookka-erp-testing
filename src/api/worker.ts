@@ -1310,7 +1310,7 @@ import packingLists from "./routes/packing-lists";
 // credential; auth bypass via PUBLIC_PREFIXES in lib/auth-middleware.ts).
 // Transitions reuse applyDeliveryOrderUpdate, the exact office PUT path.
 import publicDoQr from "./routes/public-do-qr";
-// Public rack STOCK-IN scan flow (no login — the token is the plain rack id;
+// Public rack STOCK-IN scan flow (no login — the token is the rack's 64-hex qr_token, HK-02;
 // auth bypass via PUBLIC_PREFIXES "/api/public/rack-qr/" in lib/auth-middleware.ts).
 // Writes via the SAME buildRackStockInStatements helper the worker route uses.
 import publicRackQr from "./routes/public-rack-qr";

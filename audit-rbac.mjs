@@ -39,6 +39,8 @@ const GUARDS = [
   /requireSuperAdmin\s*\(/,
   // requirePermission(read), or a role whose dashboard tab map reads it (rbac.ts)
   /requireReadOrDashboardTab\s*\(/,
+  // read on ANY of the modules whose screens use the endpoint (rbac.ts, HK-04)
+  /requireAnyRead\s*\(/,
   /requireFinance\w*\s*\(/,
   /requireRole\s*\(/,
   /requireAuth\s*\(/,

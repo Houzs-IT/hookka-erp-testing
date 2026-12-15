@@ -12,7 +12,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireAnyRead, hasAnyRead } from "../lib/rbac";
+import { RD_LABOUR_COST_READ } from "../lib/read-gates";
 import { emitAudit } from "../lib/audit";
 import { todayYmdMY } from "../../lib/utils";
 import { mytYymm } from "../../lib/doc-number";
@@ -2014,6 +2015,11 @@ function rowToLabourHour(r: LabourHourEnrichedRow) {
 // first, enriched with the member name + employment type so the table can
 // render auto-cost without a second round-trip.
 app.get("/:id/labour-hours", async (c) => {
+  // HK-04 review: rd-projects readers only; the cost column (from each
+  // member's pay rate) only for those who see product costing.
+  const denied = await requireAnyRead(c, ["rd-projects"]);
+  if (denied) return denied;
+  const showCost = await hasAnyRead(c, RD_LABOUR_COST_READ);
   const id = c.req.param("id");
   try {
     const res = await c.var.DB.prepare(
@@ -2038,7 +2044,10 @@ app.get("/:id/labour-hours", async (c) => {
       .all<LabourHourEnrichedRow>();
     return c.json({
       success: true,
-      data: (res.results ?? []).map(rowToLabourHour),
+      data: (res.results ?? []).map((r) => {
+        const row = rowToLabourHour(r);
+        return showCost ? row : { ...row, autoCostSen: null };
+      }),
     });
   } catch {
     // Table missing (migration 0098 not yet applied) — degrade gracefully.

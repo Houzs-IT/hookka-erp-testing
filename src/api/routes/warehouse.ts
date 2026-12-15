@@ -14,7 +14,9 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { getOrCreateRackQrToken, rotateRackQrToken } from "../lib/rack-qr-token";
+import { emitAudit } from "../lib/audit";
 import { capList } from "../lib/list-cap";
 import { todayYmdMY } from "../../lib/utils";
 
@@ -390,11 +392,63 @@ app.post("/", async (c) => {
   }
 });
 
+// POST /api/warehouse/rack-qr-tokens — mint (lazily) the unguessable public QR
+// token for each requested rack, for printing. HK-02: the public /r/<token>
+// scan page resolves a rack ONLY by this token (lib/rack-qr-token.ts); the rack
+// id is no longer a credential. Gated on warehouse:update (HK-02 review): a
+// token is a write credential for the public stock-in page, so only people who
+// may move stock can mint one.
+// body { rackIds: string[] } → { success, tokens: { [rackId]: token } }
+// A rack id that does not exist is simply absent from `tokens`.
+app.post("/rack-qr-tokens", async (c) => {
+  const denied = await requirePermission(c, "warehouse", "update");
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { rackIds?: unknown };
+  const ids = Array.isArray(body.rackIds)
+    ? [...new Set(body.rackIds.filter((x): x is string => typeof x === "string" && x.trim() !== ""))]
+    : [];
+  if (ids.length === 0) {
+    return c.json({ success: false, error: "rackIds is required" }, 400);
+  }
+  if (ids.length > 500) {
+    return c.json({ success: false, error: "Too many racks in one request (max 500)" }, 400);
+  }
+  try {
+    const tokens: Record<string, string> = {};
+    for (const id of ids) {
+      const t = await getOrCreateRackQrToken(c.var.DB, id);
+      if (t) tokens[id] = t;
+    }
+    return c.json({ success: true, tokens });
+  } catch (err) {
+    console.error("[POST /api/warehouse/rack-qr-tokens] failed:", err);
+    return c.json({ success: false, error: "Could not prepare the rack QR codes" }, 500);
+  }
+});
+
+// POST /api/warehouse/racks/:id/rotate-qr-token — Super Admin only (HK-02
+// review). Replaces the rack's public QR token: the printed QR stops working
+// at once and a new one must be printed. For a QR photo that has leaked.
+app.post("/racks/:id/rotate-qr-token", async (c) => {
+  const denied = await requirePermission(c, "warehouse", "update");
+  if (denied) return denied;
+  const su = requireSuperAdmin(c);
+  if (su) return su;
+  const id = c.req.param("id");
+  const token = await rotateRackQrToken(c.var.DB, id);
+  if (!token) return c.json({ success: false, error: "Rack not found" }, 404);
+  await emitAudit(c, {
+    resource: "warehouse",
+    resourceId: id,
+    action: "rack.qr-token.rotate",
+  }).catch(() => undefined);
+  return c.json({ success: true, token });
+});
+
 // POST /api/warehouse/racks — create a NEW (empty) rack location.
-// The rack's id IS its QR token (see routes/public-rack-qr.ts), so a created
-// rack is immediately QR-printable ("Download all rack QRs" / per-rack QR) and
-// usable by EVERY warehouse API (GET /warehouse lists it, stock-in adds items,
-// movements + public scan resolve it by id) — no extra step, no separate token.
+// A created rack is immediately QR-printable ("Download all rack QRs" /
+// per-rack QR): the print path mints its public token on demand through
+// POST /rack-qr-tokens above (HK-02 — the id itself is no longer the token).
 app.post("/racks", async (c) => {
   const denied = await requirePermission(c, "warehouse", "create");
   if (denied) return denied;

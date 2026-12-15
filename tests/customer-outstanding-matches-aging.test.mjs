@@ -25,7 +25,8 @@ test("Customers GET list + detail net the advance off outstandingSen", () => {
   const src = readFileSync(new URL("../src/api/routes/customers.ts", import.meta.url), "utf8");
   assert.match(src, /outstandingSen: \(Number\(r\.outstandingSen\) \|\| 0\) - a/);
   assert.match(src, /q \? base : await withNetOutstanding\(c\.var\.DB, orgId, base\)/);
-  assert.match(src, /await withNetOutstanding\(c\.var\.DB, getOrgId\(c\), \[rowToCustomer\(cust/);
+  // The detail row is bank-masked first (HK-04 review, 2026-12-16), then netted.
+  assert.match(src, /await withNetOutstanding\(c\.var\.DB, getOrgId\(c\), \[\s*withoutCustomerBankUnless\(showBank, rowToCustomer\(cust/);
 });
 
 test("Aging and Customers share ONE advance loader", () => {

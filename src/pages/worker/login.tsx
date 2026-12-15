@@ -3,8 +3,13 @@
 //
 // Three screens share this page, swapped via local state:
 //   1. mode = "login" — enter empNo + PIN via the gold keypad (default)
-//   2. mode = "setup" — empNo found but no PIN yet → create one
-//   3. mode = "reset" — forgot PIN → verify with phone last-4
+//   2. mode = "setup" — empNo found but no PIN yet → "ask HR for your PIN"
+//   3. mode = "reset" — change PIN → verify with the current PIN
+//
+// HK-03 (security audit 2026-12-15): a worker can no longer create their
+// first PIN here, and a PIN can no longer be reset with the phone's last 4
+// digits — both let anyone take over a worker account. HR / the office issues
+// the first PIN and resets a forgotten one (Employees → Set PIN).
 //
 // The API's /login returns `needsSetup: true` (HTTP 200) when a
 // worker has no PIN on record — we flip to setup mode on that.
@@ -334,7 +339,7 @@ export default function WorkerLoginPage() {
   const [empNo, setEmpNo] = useState("");
   const [pin, setPin] = useState("");
   const [pin2, setPin2] = useState("");
-  const [phoneLast4, setPhoneLast4] = useState("");
+  const [currentPin, setCurrentPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -383,38 +388,6 @@ export default function WorkerLoginPage() {
     }
   }
 
-  // ----- First-time PIN setup -----
-  async function handleSetup(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    if (!/^\d{6}$/.test(pin)) {
-      setError(t("common.error"));
-      return;
-    }
-    if (pin !== pin2) {
-      setError(t("login.pinMismatch"));
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch("/api/worker-auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ empNo: empNo.trim(), firstTimePin: pin }),
-      });
-      const data = asWorkerAuthResponse(await res.json());
-      if (!data || !data.success) {
-        setError(data?.error || t("common.error"));
-        return;
-      }
-      finalizeLogin(data);
-    } catch {
-      setError(t("common.error"));
-    } finally {
-      setLoading(false);
-    }
-  }
-
   // ----- PIN reset -----
   async function handleReset(e: React.FormEvent) {
     e.preventDefault();
@@ -427,7 +400,7 @@ export default function WorkerLoginPage() {
       setError(t("login.pinMismatch"));
       return;
     }
-    if (!/^\d{4}$/.test(phoneLast4)) {
+    if (!/^\d{4,6}$/.test(currentPin)) {
       setError(t("common.error"));
       return;
     }
@@ -438,7 +411,7 @@ export default function WorkerLoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           empNo: empNo.trim(),
-          phoneLast4,
+          currentPin,
           newPin: pin,
         }),
       });
@@ -452,7 +425,7 @@ export default function WorkerLoginPage() {
       setMode("login");
       setPin("");
       setPin2("");
-      setPhoneLast4("");
+      setCurrentPin("");
       setError(null);
     } catch {
       setError(t("common.error"));
@@ -759,7 +732,7 @@ export default function WorkerLoginPage() {
               ? t("login.signInDesc")
               : mode === "setup"
                 ? t("login.setupDesc")
-                : t("login.phoneLast4")}
+                : t("login.resetDesc")}
           </p>
 
           {/* ----- mode = login (keypad-driven) ----- */}
@@ -915,7 +888,7 @@ export default function WorkerLoginPage() {
 
           {/* ----- mode = setup ----- */}
           {mode === "setup" && (
-            <form onSubmit={handleSetup} style={formStyle}>
+            <div style={formStyle}>
               <Field p={p} label={t("login.empNo")}>
                 <input
                   type="text"
@@ -924,34 +897,7 @@ export default function WorkerLoginPage() {
                   style={{ ...textInputStyle(p), opacity: 0.7 }}
                 />
               </Field>
-              <Field p={p} label={t("login.newPin")}>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-                  style={textInputStyle(p)}
-                  placeholder="••••••"
-                />
-              </Field>
-              <Field p={p} label={t("login.confirmPin")}>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  value={pin2}
-                  onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))}
-                  style={textInputStyle(p)}
-                  placeholder="••••••"
-                />
-              </Field>
-              {error && <ErrorBanner>{error}</ErrorBanner>}
-              <button type="submit" disabled={loading} className={btnPrimary}>
-                {loading ? t("common.loading") : t("login.submit")}
-              </button>
+              <ErrorBanner>{t("login.askHrForPin")}</ErrorBanner>
               <button
                 type="button"
                 onClick={() => {
@@ -964,7 +910,7 @@ export default function WorkerLoginPage() {
               >
                 {t("common.back")}
               </button>
-            </form>
+            </div>
           )}
 
           {/* ----- mode = reset ----- */}
@@ -979,18 +925,18 @@ export default function WorkerLoginPage() {
                   placeholder="EMP-0088"
                 />
               </Field>
-              <Field p={p} label={t("login.phoneLast4")}>
+              <Field p={p} label={t("login.currentPin")}>
                 <input
-                  type="text"
+                  type="password"
                   inputMode="numeric"
-                  pattern="\d{4}"
-                  maxLength={4}
-                  value={phoneLast4}
+                  pattern="\d{4,6}"
+                  maxLength={6}
+                  value={currentPin}
                   onChange={(e) =>
-                    setPhoneLast4(e.target.value.replace(/\D/g, ""))
+                    setCurrentPin(e.target.value.replace(/\D/g, ""))
                   }
                   style={textInputStyle(p)}
-                  placeholder="1234"
+                  placeholder="••••••"
                 />
               </Field>
               <Field p={p} label={t("login.newPin")}>
@@ -1027,7 +973,7 @@ export default function WorkerLoginPage() {
                   setMode("login");
                   setPin("");
                   setPin2("");
-                  setPhoneLast4("");
+                  setCurrentPin("");
                   setError(null);
                 }}
                 style={backLinkStyle(p)}

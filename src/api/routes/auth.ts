@@ -17,6 +17,7 @@
 // blob so the login page can render the welcome state without an extra
 // /me round-trip, but the token itself never touches localStorage.
 // ---------------------------------------------------------------------------
+import { totpSeverity, newSessionToken, SETUP_SESSION_TTL_MS } from "../lib/totp-guard";
 import { Hono } from "hono";
 import { permissionsForRole, withDashboardAccess, dashboardTabsForRole } from "../lib/role-policy";
 import { requirePermission } from "../lib/rbac";
@@ -293,13 +294,20 @@ app.post("/login", async (c) => {
       "[auth/login] totp prompt compute failed (non-fatal):",
       err instanceof Error ? err.message : String(err),
     );
-    return null;
+    // totpSeverity is pure; only the dismissal lookup can throw, and that is
+    // caught inside. Recompute without it so a "hard" account never slips
+    // through to a full session.
+    const sev = totpSeverity(user);
+    return sev ? { severity: sev } : null;
   });
+  // HK-08 review: "hard" → a SETUP-ONLY session (auth-middleware lets it call
+  // only the 2FA setup, /me and /logout), short-lived.
+  const setupOnly = totpPrompt?.severity === "hard";
 
-  const token = crypto.randomUUID();
+  const token = newSessionToken(setupOnly ? "setup" : "full");
   const csrfToken = newCsrfToken();
   const now = new Date();
-  const expires = new Date(now.getTime() + SESSION_TTL_MS);
+  const expires = new Date(now.getTime() + (setupOnly ? SETUP_SESSION_TTL_MS : SESSION_TTL_MS));
 
   // Atomic: write session + update lastLoginAt in one batch.
   await c.var.DB.batch([
@@ -340,7 +348,7 @@ app.post("/login", async (c) => {
   // and the CSRF token come back in the JSON body. The CSRF token is also
   // available via the non-HttpOnly cookie — we mirror it in the body so
   // tests / curl users can grab it without parsing Set-Cookie.
-  issueSessionCookies(c, token, csrfToken, persistSession);
+  issueSessionCookies(c, token, csrfToken, persistSession && !setupOnly);
   // Soft 2FA prompt fields are folded into the existing data envelope so
   // the FE can read response.data.totpPromptRequired / severity. When the
   // helper returned null (computation failed) we omit both keys — the FE
@@ -356,84 +364,39 @@ app.post("/login", async (c) => {
             severity: totpPrompt.severity,
           }
         : {}),
+      ...(setupOnly ? { setupRequired: true } : {}),
     },
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeTotpPrompt — soft-enforcement 2FA policy for SUPER_ADMIN logins.
+// 2026-08-04 KILL SWITCH (BUG-2026-08-04-006) — LIFTED 2026-12-15 (HK-08,
+// security audit). The login page now has the code step
+// (src/pages/login.tsx → POST /api/auth/totp/login-verify), so an account that
+// has set up 2FA must enter its code at every sign-in.
 //
-// Returns null when no prompt should be shown (non-admin role, already
-// enrolled, dismissed in last 24h, or the lookup failed).
-//
-// Severity ladder:
-//   • "hard" — SUPER_ADMIN created AFTER the cutoff (2026-05-28). No grace
-//     period; the FE must navigate to /setup-2fa and refuse to dismiss.
-//   • "soft" — Existing SUPER_ADMIN whose 14-day grace has elapsed AND who
-//     hasn't dismissed the prompt today. FE shows a modal with "Remind me
-//     later".
-//   • "info" — Existing SUPER_ADMIN still inside the 14-day grace window.
-//     FE renders a small banner only; no modal interruption.
-//
-// Lock-out safety: this only fires when totpEnrolledAt is NULL (user has
-// not yet set up 2FA). Once they do, the regular TOTP gate above handles
-// every subsequent login. There is no scenario where this helper can
-// prevent the password-only login from succeeding — it only annotates the
-// response with a hint.
-// ---------------------------------------------------------------------------
-// 2026-08-04 KILL SWITCH (BUG-2026-08-04-006). The login-time TOTP verify step
-// was never built on the frontend — there is no page that POSTs
-// { userId, code } to /api/auth/totp/login-verify — so the moment a user
-// enrolls in 2FA the hard gate below returns { totpRequired } with no way to
-// enter a code, and login.tsx crashes ("Cannot read properties of undefined
-// (reading 'user')"). A SUPER_ADMIN (nico) locked himself out exactly this way.
-// Until the verify flow ships, disable BOTH the hard gate AND the soft prompt
-// that lures admins into enrolling. Flip back to true when login-verify exists.
-const TOTP_LOGIN_ENFORCEMENT_ENABLED = false;
-const TOTP_HARD_ENFORCE_CUTOFF_MS = Date.parse("2026-05-28T00:00:00.000Z");
-const TOTP_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
+// Accounts WITHOUT 2FA — the policy is lib/totp-guard.ts totpSeverity, enforced
+// on the SERVER (HK-08 review 2026-12-16):
+//   • not SUPER_ADMIN / ADMIN / FINANCE → password only, no prompt;
+//   • privileged, inside the grace window (until TOTP_GRACE_END_MS) → full
+//     session plus a dismissible daily prompt ("soft");
+//   • privileged and created / promoted after the rollout, or any privileged
+//     account once the grace has ended ("hard") → a SETUP-ONLY session: it can
+//     set 2FA up (with the password re-entered) and nothing else, enforced in
+//     auth-middleware. Setting it up swaps it for a full session.
+//   • Lost phone: a recovery code, or Super Admin → Settings → Users → Reset 2FA.
+const TOTP_LOGIN_ENFORCEMENT_ENABLED = true;
 const TOTP_DISMISS_COOLOFF_MS = 24 * 60 * 60 * 1000;
 
 async function computeTotpPrompt(
   c: Context<Env>,
   user: UserRow,
-): Promise<{ severity: "soft" | "info" | "hard" } | null> {
-  // Kill switch (BUG-2026-08-04-006): no soft prompt while 2FA login is
-  // disabled — do not lure anyone into enrolling into a feature that would lock
-  // them out. Re-enable with TOTP_LOGIN_ENFORCEMENT_ENABLED once login-verify ships.
+): Promise<{ severity: "soft" | "hard" } | null> {
   if (!TOTP_LOGIN_ENFORCEMENT_ENABLED) return null;
-  // Only SUPER_ADMIN gets the prompt for now. Other roles can opt-in
-  // manually via Settings → Security in a future enhancement.
-  if (user.role !== "SUPER_ADMIN") return null;
-  // Already enrolled → no prompt; the TOTP gate handles them.
-  if (user.totpEnrolledAt) return null;
-
-  // createdAt may be missing on legacy seed rows — treat missing as
-  // "ancient" so the grace clock has already elapsed.
-  const createdMs = user.createdAt ? Date.parse(user.createdAt) : 0;
-  const now = Date.now();
-
-  // Hard branch — new super admins minted after the cutoff get NO grace.
-  // Forces them to /setup-2fa on first login. Wei Siang's account predates
-  // the cutoff so this branch never fires for him.
-  if (Number.isFinite(createdMs) && createdMs >= TOTP_HARD_ENFORCE_CUTOFF_MS) {
-    return { severity: "hard" };
-  }
-
-  // Within the 14-day grace window → informational banner only.
-  const graceExpiresMs = createdMs + TOTP_GRACE_MS;
-  if (Number.isFinite(graceExpiresMs) && graceExpiresMs > now) {
-    return { severity: "info" };
-  }
-
-  // Grace expired. Check if the user dismissed the prompt in the last 24h —
-  // if so, give them the rest of the day off. Best-effort query; on error
-  // we err on the side of showing the prompt (more secure default than
-  // accidentally skipping it).
+  const severity = totpSeverity(user);
+  if (severity !== "soft") return severity ? { severity } : null;
+  // Soft: skip if the prompt was dismissed in the last 24h. On a lookup error
+  // show the prompt (the more secure default).
   try {
-    const dismissedSinceIso = new Date(
-      now - TOTP_DISMISS_COOLOFF_MS,
-    ).toISOString();
     const recent = await c.var.DB.prepare(
       `SELECT ts FROM audit_events
         WHERE resource = 'auth-totp'
@@ -443,7 +406,7 @@ async function computeTotpPrompt(
         ORDER BY ts DESC
         LIMIT 1`,
     )
-      .bind(user.id, dismissedSinceIso)
+      .bind(user.id, new Date(Date.now() - TOTP_DISMISS_COOLOFF_MS).toISOString())
       .first<{ ts: string }>();
     if (recent) return null;
   } catch (err) {
@@ -452,7 +415,6 @@ async function computeTotpPrompt(
       err instanceof Error ? err.message : String(err),
     );
   }
-
   return { severity: "soft" };
 }
 
@@ -1341,10 +1303,14 @@ app.post("/accept-invite", async (c) => {
     "";
   const userId = `user-${crypto.randomUUID().slice(0, 8)}`;
   const passwordHash = await hashPassword(password);
-  const sessionToken = crypto.randomUUID();
+  // HK-08 review: a privileged invite is an account created after the rollout,
+  // so it must set 2FA up before using the app — a SETUP-ONLY session.
+  const inviteSetupOnly =
+    totpSeverity({ role: invite.role, totpEnrolledAt: null, createdAt: nowIso }) === "hard";
+  const sessionToken = newSessionToken(inviteSetupOnly ? "setup" : "full");
   const csrfToken = newCsrfToken();
   const sessionExpires = new Date(
-    Date.now() + SESSION_TTL_MS,
+    Date.now() + (inviteSetupOnly ? SETUP_SESSION_TTL_MS : SESSION_TTL_MS),
   ).toISOString();
 
   // Atomic: create user, mark invite accepted, issue session in one batch.
@@ -1388,7 +1354,7 @@ app.post("/accept-invite", async (c) => {
   }
 
   // Sprint 7: set both auth cookies; body returns user + csrfToken only.
-  issueSessionCookies(c, sessionToken, csrfToken);
+  issueSessionCookies(c, sessionToken, csrfToken, !inviteSetupOnly);
   return c.json({
     success: true,
     data: {
@@ -1399,6 +1365,9 @@ app.post("/accept-invite", async (c) => {
         displayName: resolvedDisplayName,
       },
       csrfToken,
+      ...(inviteSetupOnly
+        ? { totpPromptRequired: true, severity: "hard", setupRequired: true }
+        : {}),
     },
   });
 });

@@ -38,6 +38,7 @@ const CustomerSurvey = lazy(() => import('./pages/survey'))
 
 // Auth
 const Login = lazy(() => import('./pages/login'))
+const Setup2FA = lazy(() => import('./pages/setup-2fa'))
 const InviteAccept = lazy(() => import('./pages/InviteAccept'))
 // Self-service password reset (2026-05-27). Both pages are public — they
 // run before the user has any session. The token in the URL is the only
@@ -144,6 +145,19 @@ export const router = createBrowserRouter([
   // questions once, and sees a thank-you; the token is the credential and is
   // single-use)
   { path: '/s/:token', element: <S><CustomerSurvey /></S> },
+
+  // Two-factor setup (standalone, signed in). Standalone — not inside the
+  // dashboard layout — because a SETUP-ONLY session (HK-08 review: privileged
+  // accounts that must set 2FA up first) may call nothing but the 2FA setup
+  // API, /me and /logout; the dashboard shell would load data it is refused.
+  {
+    path: '/setup-2fa',
+    element: (
+      <RequireAuth>
+        <S><Setup2FA /></S>
+      </RequireAuth>
+    ),
+  },
 
   // Mobile (phone) app — additive shell at /m/*. Gated by the SAME RequireAuth
   // cookie session as the dashboard. MobileLayout renders its own nested

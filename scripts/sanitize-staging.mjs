@@ -231,6 +231,10 @@ console.log("\n--- 2. users ---");
     if (c.has("totp_secret")) sets.push("totp_secret = NULL");
     if (c.has("totp_recovery_hashes")) sets.push("totp_recovery_hashes = NULL");
     if (c.has("totp_enrolled_at")) sets.push("totp_enrolled_at = NULL");
+    // A 2FA setup in progress holds a secret too (HK-08); same UPDATE.
+    for (const col of ["totp_pending_secret", "totp_pending_expires", "totp_pending_recovery", "totp_reenroll_until"]) {
+      if (c.has(col)) sets.push(`${col} = NULL`);
+    }
     if (c.has("must_change_password")) sets.push("must_change_password = false");
     await sql.unsafe(`UPDATE users SET ${sets.join(", ")}`);
   }

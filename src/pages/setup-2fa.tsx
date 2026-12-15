@@ -15,11 +15,17 @@
 // location.state.severity === "hard" (the FE only sends hard severity for
 // newly-minted super admins per the soft-enforcement policy).
 //
-// Recovery codes are deferred to a future enhancement — the spec says ship
-// without them now, prompt user to use /api/auth/totp/disable + /enroll later
-// if they want recovery codes.
+// HK-08 review (2026-12-16):
+//   * Step-up: the page first asks for the account PASSWORD; setup-start and
+//     setup-confirm both need it, so a borrowed signed-in browser cannot bind
+//     someone else's phone.
+//   * A privileged account that must set 2FA up signs in with a SETUP-ONLY
+//     session; this page is a standalone route so nothing else loads.
+//     setup-confirm swaps it for a full session.
+//   * setup-confirm returns recovery codes, shown once here.
 // ---------------------------------------------------------------------------
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { getQRCodeDataURL } from "@/lib/qr-utils";
 import { useLocation, useNavigate } from "react-router-dom";
 
 type StartResponse =
@@ -27,12 +33,11 @@ type StartResponse =
       success: true;
       secret: string;
       otpauthUrl: string;
-      qrCodeUrl: string;
     }
   | { success: false; error?: string };
 
 type ConfirmResponse =
-  | { success: true; enabledAt: string }
+  | { success: true; enabledAt: string; recoveryCodes?: string[] }
   | { success: false; error?: string };
 
 export default function Setup2FAPage() {
@@ -43,8 +48,10 @@ export default function Setup2FAPage() {
   // link so newly-minted super admins can't bypass setup. Default "soft" for
   // direct navigation (e.g. user clicks "Set up 2FA" from a banner later).
   const severity =
-    (location.state as { severity?: "soft" | "info" | "hard" } | null)
-      ?.severity ?? "soft";
+    new URLSearchParams(location.search).get("required") === "1"
+      ? "hard"
+      : ((location.state as { severity?: "soft" | "info" | "hard" } | null)
+          ?.severity ?? "soft");
 
   const [qrUrl, setQrUrl] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
@@ -54,39 +61,44 @@ export default function Setup2FAPage() {
   const [confirming, setConfirming] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
 
-  // Step 1: kick off setup as soon as the page mounts. We fire-and-forget
-  // the request — if it fails the user sees the error and can refresh.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/auth/totp/setup-start", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({}),
-        });
-        const json = (await res.json()) as StartResponse;
-        if (cancelled) return;
-        if (!res.ok || !json.success) {
-          setLoadError(
-            ("error" in json && json.error) ||
-              "Could not start setup. Refresh the page to try again.",
-          );
-          return;
-        }
-        setQrUrl(json.qrCodeUrl);
-        setSecret(json.secret);
-      } catch {
-        if (!cancelled) {
-          setLoadError("Network error. Refresh the page to try again.");
-        }
+  // Step 0: re-enter the password (step-up), then start setup.
+  const [password, setPassword] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+
+  async function handleStart(ev: React.FormEvent) {
+    ev.preventDefault();
+    setLoadError(null);
+    if (!password) {
+      setLoadError("Enter your password to continue.");
+      return;
+    }
+    setStarting(true);
+    try {
+      const res = await fetch("/api/auth/totp/setup-start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ password }),
+      });
+      const json = (await res.json()) as StartResponse;
+      if (!res.ok || !json.success) {
+        setLoadError(
+          ("error" in json && json.error) ||
+            "Could not start setup. Try again.",
+        );
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      // Draw the QR HERE, from the otpauth URL. It carries the TOTP secret, so
+      // it never goes to an external QR-image service (security review).
+      setQrUrl(await getQRCodeDataURL(json.otpauthUrl, 480));
+      setSecret(json.secret);
+    } catch {
+      setLoadError("Network error. Try again in a moment.");
+    } finally {
+      setStarting(false);
+    }
+  }
 
   // Step 2: user types the 6-digit code; we verify and on success bounce
   // to /dashboard. The api-client adds the CSRF header automatically for
@@ -105,13 +117,18 @@ export default function Setup2FAPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ code: clean }),
+        body: JSON.stringify({ code: clean, password }),
       });
       const json = (await res.json()) as ConfirmResponse;
       if (!res.ok || !json.success) {
         setCodeError(
           ("error" in json && json.error) || "Wrong code, try again",
         );
+        return;
+      }
+      setPassword("");
+      if (json.recoveryCodes && json.recoveryCodes.length > 0) {
+        setRecoveryCodes(json.recoveryCodes);
         return;
       }
       navigate("/dashboard", { replace: true });
@@ -158,6 +175,9 @@ export default function Setup2FAPage() {
           Add two-factor sign-in
         </h1>
         <p className="text-sm mb-6" style={{ color: "rgba(244,239,227,0.65)" }}>
+          {(location.state as { reenroll?: boolean } | null)?.reenroll
+            ? "You signed in with a recovery code. Set up your new phone now — this is available for 15 minutes. "
+            : ""}
           Scan the box below with Google Authenticator, 1Password, Authy, or
           any other authenticator app. Then type the 6-digit code it shows.
         </p>
@@ -175,7 +195,70 @@ export default function Setup2FAPage() {
           </div>
         )}
 
-        {qrUrl && (
+        {recoveryCodes && (
+          <div className="mb-2">
+            <p className="text-sm mb-3" style={{ color: "#F4EFE3" }}>
+              Two-factor sign-in is on. Save these recovery codes somewhere
+              safe. Each one works once, if you lose your phone. They will not
+              be shown again.
+            </p>
+            <ul
+              className="grid grid-cols-2 gap-2 mb-4 font-mono text-sm select-all"
+              style={{ color: "#F4EFE3" }}
+            >
+              {recoveryCodes.map((rc) => (
+                <li key={rc} className="px-2 py-1 rounded" style={{ background: "rgba(244,239,227,0.06)" }}>
+                  {rc}
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              onClick={() => navigate("/dashboard", { replace: true })}
+              className="w-full rounded font-semibold text-white py-3"
+              style={{ background: "linear-gradient(135deg,#6B5C32,#8B7A4E)" }}
+            >
+              I have saved them — continue
+            </button>
+          </div>
+        )}
+
+        {!qrUrl && !recoveryCodes && (
+          <form onSubmit={handleStart} className="space-y-4 mb-4">
+            <div>
+              <label
+                htmlFor="stepup-password"
+                className="block text-sm mb-2"
+                style={{ color: "rgba(244,239,227,0.75)" }}
+              >
+                Enter your password to continue
+              </label>
+              <input
+                id="stepup-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-4 py-3 rounded"
+                style={{
+                  background: "rgba(244,239,227,0.06)",
+                  border: "1.5px solid rgba(139,122,78,0.35)",
+                  color: "#F4EFE3",
+                }}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={starting}
+              className="w-full rounded font-semibold text-white py-3 transition-opacity hover:opacity-90 disabled:opacity-50"
+              style={{ background: "linear-gradient(135deg,#6B5C32,#8B7A4E)" }}
+            >
+              {starting ? "Checking..." : "Continue"}
+            </button>
+          </form>
+        )}
+
+        {qrUrl && !recoveryCodes && (
           <div className="flex flex-col items-center mb-6">
             <img
               src={qrUrl}
@@ -210,6 +293,7 @@ export default function Setup2FAPage() {
           </div>
         )}
 
+        {qrUrl && !recoveryCodes && (
         <form onSubmit={handleConfirm} className="space-y-4">
           <div>
             <label
@@ -272,6 +356,18 @@ export default function Setup2FAPage() {
             </button>
           )}
         </form>
+        )}
+
+        {!qrUrl && !recoveryCodes && severity !== "hard" && (
+          <button
+            type="button"
+            onClick={handleSkip}
+            className="w-full text-sm bg-transparent border-0 cursor-pointer hover:underline"
+            style={{ color: "rgba(244,239,227,0.55)" }}
+          >
+            Skip for now
+          </button>
+        )}
       </div>
     </div>
   );

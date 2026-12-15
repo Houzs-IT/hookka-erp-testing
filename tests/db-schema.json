@@ -2764,6 +2764,7 @@
     "product_code",
     "product_name",
     "production_order_id",
+    "qr_token",
     "rack",
     "reserved",
     "size_label",
@@ -3573,11 +3574,17 @@
     "password_hash",
     "photo_file_id",
     "position",
+    "privileged_since",
     "reports_to",
     "role",
     "role_id",
     "totp_enrolled_at",
+    "totp_last_step",
+    "totp_pending_expires",
+    "totp_pending_recovery",
+    "totp_pending_secret",
     "totp_recovery_hashes",
+    "totp_reenroll_until",
     "totp_secret"
   ],
   "whe_dept_category_snapshot": [
@@ -3918,5 +3925,10 @@
     "supplier_name",
     "total_sen",
     "updated_at"
+  ],
+  "totp_attempts": [
+    "attempts",
+    "user_id",
+    "window_start"
   ]
 }
