@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef } from "react";
+import { escapeHtml } from "@/lib/html-escape";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -461,8 +462,7 @@ export default function WarehousePage() {
     // when it carries something distinct from the rack name itself.
     const locationLabel =
       slot.position && slot.position !== slot.rack ? slot.position : "";
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Rack QR — ${esc(slot.rack)}</title>
 <style>
@@ -528,8 +528,7 @@ export default function WarehousePage() {
         toast.error("Please allow pop-ups to print");
         return;
       }
-      const esc = (s: string) =>
-        s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
       const tilesHtml = ready
         .map(
           (t) => `  <div class="tile">
@@ -591,8 +590,7 @@ ${tilesHtml}
       toast.error("Please allow pop-ups to print");
       return;
     }
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8">
 <title>Item QR — ${esc(name)}</title>
 <style>

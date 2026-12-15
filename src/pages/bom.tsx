@@ -1,3 +1,4 @@
+import { escapeHtml } from "@/lib/html-escape";
 import React, { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { useNavigate } from "react-router-dom";
 import { cachedFetchJson, invalidateCachePrefix } from "@/lib/cached-fetch";
@@ -960,14 +961,14 @@ function wipToPrintHtml(wip: WIPComponent, level: number, product: Product): str
     wip.processes.reduce((s, p) => s + p.minutes, 0) * (wip.quantity || 1);
   const wipCodeText = buildWipCodeDisplay(wip.codeSegments, product) || wip.wipCode || "";
   const procs = wip.processes
-    .map((p) => `<span class="pill">${p.dept} · ${p.minutes}m</span>`)
+    .map((p) => `<span class="pill">${escapeHtml(p.dept)} · ${escapeHtml(p.minutes)}m</span>`)
     .join(" ");
   const mats = (wip.materials || [])
     .map((m) => {
       const label = m.autoDetect
         ? (m.autoDetect === "FABRIC" ? "Fabric (from order)" : "Leg (from order)")
         : (m.name || m.code || "—");
-      return `<span class="mat">${label} × ${m.qty} ${m.unit}</span>`;
+      return `<span class="mat">${escapeHtml(label)} × ${escapeHtml(m.qty)} ${escapeHtml(m.unit)}</span>`;
     })
     .join(" ");
   const children = (wip.children || []).map((c) => wipToPrintHtml(c, level + 1, product)).join("");
@@ -975,8 +976,8 @@ function wipToPrintHtml(wip: WIPComponent, level: number, product: Product): str
     <div class="wip" style="background:${bg};margin-left:${(level - 1) * 16}px;">
       <div class="wip-head">
         <span class="badge">L${level + 1}</span>
-        <span class="wip-code">${wipCodeText}</span>
-        <span class="wip-qty">× ${wip.quantity}</span>
+        <span class="wip-code">${escapeHtml(wipCodeText)}</span>
+        <span class="wip-qty">× ${escapeHtml(wip.quantity)}</span>
         <span class="wip-min">${wipMin}m</span>
       </div>
       ${procs ? `<div class="row">${procs}</div>` : ""}
@@ -1028,14 +1029,14 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
   const wipMin = sumWipTreeMinutes(template.wipComponents);
   const totalMin = l1Min + wipMin;
   const l1Procs = template.l1Processes
-    .map((p) => `<span class="pill">${p.dept} · ${p.minutes}m</span>`)
+    .map((p) => `<span class="pill">${escapeHtml(p.dept)} · ${escapeHtml(p.minutes)}m</span>`)
     .join(" ");
   const l1Mats = (template.l1Materials || [])
     .map((m) => {
       const label = m.autoDetect
         ? (m.autoDetect === "FABRIC" ? "Fabric (from order)" : "Leg (from order)")
         : (m.name || m.code || "—");
-      return `<span class="mat">${label} × ${m.qty} ${m.unit}</span>`;
+      return `<span class="mat">${escapeHtml(label)} × ${escapeHtml(m.qty)} ${escapeHtml(m.unit)}</span>`;
     })
     .join(" ");
   const wips = template.wipComponents.map((w) => wipToPrintHtml(w, 1, product)).join("");
@@ -1044,7 +1045,7 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>BOM ${product.code} — Hookka</title>
+  <title>BOM ${escapeHtml(product.code)} — Hookka</title>
   <style>
     @page { size: A4; margin: 16mm; }
     body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #111827; font-size: 11px; }
@@ -1085,8 +1086,8 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
     </div>
   </div>
 
-  <h1>${product.code} — ${product.name}</h1>
-  <div class="sub">Category: ${template.category} &nbsp;·&nbsp; Base Model: ${template.baseModel}</div>
+  <h1>${escapeHtml(product.code)} — ${escapeHtml(product.name)}</h1>
+  <div class="sub">Category: ${escapeHtml(template.category)} &nbsp;·&nbsp; Base Model: ${escapeHtml(template.baseModel)}</div>
 
   <div class="stats">
     <div class="stat"><div class="lbl">Total Time</div><div class="val">${(totalMin / 60).toFixed(1)} hrs</div></div>
@@ -1096,7 +1097,7 @@ function buildBOMPrintDoc(template: BOMTemplate, product: Product): string {
   </div>
 
   <div class="fg">
-    <div class="fg-head"><span>FG &nbsp; ${product.code}</span><span>${totalMin} min</span></div>
+    <div class="fg-head"><span>FG &nbsp; ${escapeHtml(product.code)}</span><span>${totalMin} min</span></div>
     ${l1Procs ? `<div class="row">${l1Procs}</div>` : ""}
     ${l1Mats ? `<div class="row mats">${l1Mats}</div>` : ""}
   </div>

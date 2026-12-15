@@ -4,6 +4,7 @@
 //
 // `win`: a window the caller already opened INSIDE the tap. A phone browser blocks a window opened after the awaits below, so the
 // phone opens it first and passes it in; desktop passes nothing and the window is opened at the end, exactly as before.
+import { escapeHtml } from "./html-escape";
 import { appOrigin } from "@/lib/app-origin";
 import { getQRCodeDataURL } from "@/lib/qr-utils";
 
@@ -55,11 +56,11 @@ export async function printDeptQrPoster(win?: Window | null): Promise<void> {
       .map(
         (cd) => `
       <div class="card">
-        <div class="dept">${cd.label}</div>
-        ${cd.cat ? `<div class="cat cat-${cd.cat.toLowerCase()}">${catLabel(cd.cat)}</div>` : ""}
-        <div class="code">${cd.code}${cd.cat ? ` · ${cd.cat}` : ""}</div>
-        <img src="${cd.qr}" alt="${cd.code}${cd.cat ? "-" + cd.cat : ""}" />
-        <div class="hint">Scan with the Worker Portal when you START working ${cd.cat ? `on the <b>${catLabel(cd.cat)}</b> line here` : "in this department"}.<br/>Scan again when you switch line or department · punching out ends it.</div>
+        <div class="dept">${escapeHtml(cd.label)}</div>
+        ${cd.cat ? `<div class="cat cat-${escapeHtml(cd.cat.toLowerCase())}">${escapeHtml(catLabel(cd.cat))}</div>` : ""}
+        <div class="code">${escapeHtml(cd.code)}${cd.cat ? ` · ${escapeHtml(cd.cat)}` : ""}</div>
+        <img src="${escapeHtml(cd.qr)}" alt="${escapeHtml(cd.code + (cd.cat ? "-" + cd.cat : ""))}" />
+        <div class="hint">Scan with the Worker Portal when you START working ${cd.cat ? `on the <b>${escapeHtml(catLabel(cd.cat))}</b> line here` : "in this department"}.<br/>Scan again when you switch line or department · punching out ends it.</div>
       </div>`,
       )
       .join("");

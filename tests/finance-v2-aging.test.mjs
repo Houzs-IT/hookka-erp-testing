@@ -105,7 +105,8 @@ test("statements: same reads and print; v2 list look with the closing balance as
   const ss = fn("SupplierStatementCard");
   assert.match(cs, /fetch\(`\/api\/accounting\/customer-statement\?\$\{p\.toString\(\)\}`\)/);
   assert.match(ss, /fetch\(`\/api\/accounting\/supplier-statement\?\$\{p\.toString\(\)\}`\)/);
-  assert.match(cs, /<h2>\$\{COMPANY\.HOOKKA\.name\}<\/h2>/, "the print still carries the legal name");
+  // The print document is built (and escaped, HK-06) in src/lib/print-party-statement.ts.
+  assert.match(cs, /companyName: COMPANY\.HOOKKA\.name/, "the print still carries the legal name");
   for (const s of [cs, ss]) {
     assert.match(s, /<table data-fin-list className="w-full text-sm">/);
     assert.match(s, /<tr data-fin-nolift="" className="border-b border-\[#F0ECE9\] text-\[#6B7280\]">\n\s*<td className="px-3 py-1\.5" colSpan=\{5\}>Opening balance<\/td>/);

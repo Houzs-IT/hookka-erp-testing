@@ -57,6 +57,8 @@ import { lifecycleMenuItems, rowMenuItems, useRowMenu, type RowMenuGroups } from
 import { BatchActionsBar } from "@/components/accounting/batch-actions-bar";
 import { amountInWords } from "@/lib/amount-in-words";
 import { COMPANY } from "@/lib/constants";
+import { escapeHtml } from "@/lib/html-escape";
+import { buildCustomerStatementHtml, buildPartyLedgerHtml } from "@/lib/print-party-statement";
 import { COA_TYPE_COLOR, DANGER } from "@/lib/design-tokens";
 import {
   BookOpen,
@@ -4432,20 +4434,18 @@ function CustomerStatementCard() {
     if (!stmt) return;
     const w = window.open("", "_blank");
     if (!w) return;
-    const rows = stmt.rows
-      .map(
-        (r) =>
-          `<tr><td>${r.date}</td><td>${r.ref}</td><td>${r.type}</td><td style="text-align:right">${r.debitSen ? formatCurrency(r.debitSen) : ""}</td><td style="text-align:right">${r.creditSen ? formatCurrency(r.creditSen) : ""}</td><td style="text-align:right">${formatCurrency(r.runningSen)}</td></tr>`,
-      )
-      .join("");
-    w.document.write(`<html><head><title>Statement — ${stmt.customer.name}</title>
-<style>body{font-family:Segoe UI,sans-serif;font-size:12px;padding:24px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left}h2{margin:0}p{color:#555}</style>
-</head><body><h2>${COMPANY.HOOKKA.name}</h2><p>Statement of Account — ${stmt.customer.name} (${stmt.customer.code})${stmtFrom || stmtTo ? ` · ${stmtFrom || "…"} → ${stmtTo || "…"}` : ""}</p>
-<table><tr><th>Date</th><th>Ref</th><th>Type</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th></tr>
-<tr><td colspan="5">Opening balance</td><td style="text-align:right">${formatCurrency(stmt.openingSen)}</td></tr>
-${rows}
-<tr><td colspan="5" style="font-weight:bold">Closing balance</td><td style="text-align:right;font-weight:bold">${formatCurrency(stmt.closingSen)}</td></tr>
-</table></body></html>`);
+    // HK-06: every name / ref is escaped by the builder.
+    w.document.write(
+      buildCustomerStatementHtml({
+        companyName: COMPANY.HOOKKA.name,
+        customer: stmt.customer,
+        from: stmtFrom,
+        to: stmtTo,
+        openingSen: stmt.openingSen,
+        closingSen: stmt.closingSen,
+        rows: stmt.rows,
+      }),
+    );
     w.document.close();
     w.print();
   };
@@ -10731,25 +10731,9 @@ function PartyLedgerTab({ side }: { side: "DEBTOR" | "CREDITOR" }) {
     if (!data) return;
     const w = window.open("", "_blank");
     if (!w) return;
-    const sections = data.parties
-      .map(
-        (pl) =>
-          `<h3 style="margin:16px 0 4px;font-size:13px">${pl.party.code ? pl.party.code + " · " : ""}${pl.party.name}</h3>` +
-          `<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr style="border-bottom:1px solid #000;text-align:left"><th>Date</th><th>Ref</th><th>Type</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th></tr></thead><tbody>` +
-          `<tr><td colspan="5"><i>Balance b/f</i></td><td style="text-align:right">${formatCurrency(pl.openingSen)}</td></tr>` +
-          pl.rows
-            .map(
-              (r) =>
-                `<tr><td>${r.date}</td><td>${r.ref}</td><td>${fmtType(r.type)}</td><td style="text-align:right">${r.debitSen ? formatCurrency(r.debitSen) : ""}</td><td style="text-align:right">${r.creditSen ? formatCurrency(r.creditSen) : ""}</td><td style="text-align:right">${formatCurrency(r.runningSen)}</td></tr>`,
-            )
-            .join("") +
-          `<tr style="border-top:1px solid #000;font-weight:bold"><td colspan="3">TOTAL</td><td style="text-align:right">${formatCurrency(partyDr(pl))}</td><td style="text-align:right">${formatCurrency(partyCr(pl))}</td><td></td></tr>` +
-          `<tr style="font-weight:bold"><td colspan="5">Balance c/f</td><td style="text-align:right">${formatCurrency(pl.closingSen)}</td></tr></tbody></table>`,
-      )
-      .join("");
-    const grandLine = `<p style="margin-top:16px;font-size:12px;font-weight:bold;text-align:right">TOTAL DR ${formatCurrency(grandDrSen)} &nbsp;·&nbsp; TOTAL CR ${formatCurrency(grandCrSen)} &nbsp;·&nbsp; Balance ${formatCurrency(grandBalSen)}</p>`;
+    // HK-06: every party name / ref is escaped by the builder.
     w.document.write(
-      `<html><head><title>${title}</title></head><body><h2>${COMPANY.HOOKKA.name}</h2><p>${title}${data.from || data.to ? ` · ${data.from || "…"} → ${data.to || "…"}` : ""}</p>${sections}${grandLine}</body></html>`,
+      buildPartyLedgerHtml({ companyName: COMPANY.HOOKKA.name, title, from: data.from, to: data.to, parties: data.parties }),
     );
     w.document.close();
     w.print();
@@ -16273,7 +16257,7 @@ function DailyCashTab() {
 
   const printBoard = () => {
     if (!cur) return;
-    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
     const acctBlock = (a: CashPosAccount) => `
       <h2>${a.code} ${esc(a.name)} — Bank balance (est.) <b>${formatCurrency(a.bankEstSen)}</b>${a.reconciled ? "" : " (book only)"}</h2>
       ${a.pending.filter((p) => !p.ticked).length ? `<table><thead><tr><th>Date</th><th>PV No.</th><th>Description</th><th class="r">Received</th><th class="r">Pending payment</th></tr></thead><tbody>${pendingReceiptsFirst(a.pending.filter((p) => !p.ticked))
@@ -17026,7 +17010,7 @@ function CashBookTab({ accounts }: { accounts: ChartOfAccount[] }) {
     if (!f) return;
     const acct = bankCash.find((a) => a.code === account);
     const rm = (n: number | null | undefined) => (n == null ? "—" : formatCurrency(n));
-    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const esc = escapeHtml; // HK-06: the shared escaper (quotes too)
     const rows = (items: RecoOutstanding[] | undefined, title: string) =>
       !items || items.length === 0
         ? `<h3>${title} — none</h3>`

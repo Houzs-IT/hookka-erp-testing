@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useDeferredValue, useMemo, useRef, useTransition, startTransition, createContext, useContext } from "react";
+import { escapeHtml as escapeHtmlShared } from "@/lib/html-escape";
 import { usePermissions } from "@/lib/use-permission";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -6192,7 +6193,7 @@ export default function ProductionPage({
     // inside the dept branch above) are included alongside the
     // page-level chips collected at the top.
     const filterLine = filterBits.length
-      ? `<div class="filters">Filters — ${filterBits.join(" · ")}</div>`
+      ? `<div class="filters">Filters — ${filterBits.map((b) => escapeHtmlShared(b)).join(" · ")}</div>`
       : "";
 
     // Tier-based font/padding scaling so the printout fills A4 landscape
@@ -6228,7 +6229,7 @@ export default function ProductionPage({
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${escapeHtmlShared(title)}</title>
   <style>
     /* A4 landscape — matches on-screen listing. White-only to save ink. */
     @page { size: A4 landscape; margin: 8mm; background: #ffffff; }
@@ -6339,7 +6340,7 @@ export default function ProductionPage({
   <div class="header">
     <div class="brand">HOOKKA<small>Furniture Manufacturing</small></div>
     <div class="meta">
-      <div class="t">${title}</div>
+      <div class="t">${escapeHtmlShared(title)}</div>
       <div>Generated: ${today} · ${rowCount} item(s)</div>
     </div>
   </div>
@@ -6661,14 +6662,14 @@ export default function ProductionPage({
     // covers both page-level chips (top of function) and grid-level chips
     // (appended inside the dept branch above).
     const filterLine = filterBits.length
-      ? `<div class="filters">Filters — ${filterBits.join(" · ")}</div>`
+      ? `<div class="filters">Filters — ${filterBits.map((b) => escapeHtmlShared(b)).join(" · ")}</div>`
       : "";
 
     const html = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>${title}</title>
+  <title>${escapeHtmlShared(title)}</title>
   <style>
     /* A4 landscape — matches on-screen listing. White-only to save ink. */
     @page { size: A4 landscape; margin: 8mm; background: #ffffff; }
@@ -6753,7 +6754,7 @@ export default function ProductionPage({
   <div class="header">
     <div class="brand">HOOKKA<small>Furniture Manufacturing</small></div>
     <div class="meta">
-      <div class="t">${title}</div>
+      <div class="t">${escapeHtmlShared(title)}</div>
       <div>Generated: ${today} · ${mergedCount} unique item(s)</div>
     </div>
   </div>
