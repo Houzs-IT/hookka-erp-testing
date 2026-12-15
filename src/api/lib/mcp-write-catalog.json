@@ -2647,7 +2647,7 @@
    "method": "POST",
    "path": "/api/announcements",
    "module": "announcements",
-   "file": "src/api/routes/announcements.ts:558",
+   "file": "src/api/routes/announcements.ts:561",
    "permissions": [
     "announcements:create"
    ],
@@ -2682,7 +2682,7 @@
    "method": "DELETE",
    "path": "/api/announcements/:id",
    "module": "announcements",
-   "file": "src/api/routes/announcements.ts:1022",
+   "file": "src/api/routes/announcements.ts:1025",
    "permissions": [
     "announcements:delete"
    ],
@@ -2698,7 +2698,7 @@
    "method": "PATCH",
    "path": "/api/announcements/:id",
    "module": "announcements",
-   "file": "src/api/routes/announcements.ts:805",
+   "file": "src/api/routes/announcements.ts:808",
    "permissions": [
     "announcements:update"
    ],
@@ -2714,7 +2714,7 @@
    "method": "POST",
    "path": "/api/announcements/:id/remind",
    "module": "announcements",
-   "file": "src/api/routes/announcements.ts:958",
+   "file": "src/api/routes/announcements.ts:961",
    "permissions": [
     "announcements:update"
    ],
@@ -15780,7 +15780,7 @@
    "method": "POST",
    "path": "/api/worker/announcements/:id/ack",
    "module": "worker",
-   "file": "src/api/routes/announcements.ts:1264",
+   "file": "src/api/routes/announcements.ts:1383",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,

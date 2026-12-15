@@ -1041,6 +1041,13 @@ export default function WorkerHomePage() {
                       the worker can scan notice types at a glance. */}
                   <div className="mb-1 flex flex-wrap items-center gap-1.5">
                     <AnnouncementCategoryBadge category={a.category} />
+                    {/* Date always visible, even folded (owner 2026-12-15:
+                        "没有announcement的date"). */}
+                    {a.createdAt && (
+                      <span className="order-last ml-auto text-[11px] text-[#8A8680]">
+                        {fmtDay(a.createdAt)}
+                      </span>
+                    )}
                     {/* HK-0155: the only ack control is the one-time popup, so
                         an acked notice must SAY it's acked or it reads as
                         "no acknowledge button". */}
@@ -1084,11 +1091,6 @@ export default function WorkerHomePage() {
                         </p>
                       )}
                       <AnnouncementMedia attachments={a.attachments} />
-                      {a.createdAt && (
-                        <p className="mt-1 text-[10px] text-[#9CA3AF]">
-                          {fmtDay(a.createdAt)}
-                        </p>
-                      )}
                     </div>
                   )}
                 </li>
