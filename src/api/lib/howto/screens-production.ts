@@ -964,16 +964,16 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/r/:rackId",
     title: "Rack Stock-In (rack QR)",
-    purpose: "Public page opened by scanning a physical rack's QR: scan items into the rack and stock them in, and see what is in the rack now. No login.",
+    purpose: "Public page opened by scanning a physical rack's QR: scan items into the rack and stock them in, and see what is in the rack now. No login. The QR carries a secret token, not the rack number; a rack QR printed before 2026-12-15 only opens for a logged-in staff member and should be reprinted from Warehouse.",
     sidebar: "Not in the sidebar — scan the QR label on the rack with a phone camera.",
     sections: ["Rack Stock-In", "Items to stock in", "In this rack now"],
     actions: [
-      { label: "Scan items", kind: "button", does: "Opens the camera to scan item stickers into the list (GET /api/public/rack-qr/:rackId/item)." },
+      { label: "Scan items", kind: "button", does: "Opens the camera to scan item stickers into the list (GET /api/public/rack-qr/:token/item)." },
       { label: "Move here", kind: "button", does: "When a scanned item already sits on another rack: moves it to this rack (Skip leaves it)." },
       {
         label: "Stock In",
         kind: "button",
-        does: "Tap twice to confirm; posts the list to /api/public/rack-qr/:rackId/stock-in.",
+        does: "Tap twice to confirm; posts the list to /api/public/rack-qr/:token/stock-in.",
         sideEffects: "Puts the items on this rack in stock.",
       },
       { label: "Cancel", kind: "button", does: "Backs out of the confirm." },

@@ -1,6 +1,7 @@
 // Public rack stock-in page — opened by warehouse staff scanning the QR
-// printed on a physical rack (/r/<rackId>). Intentionally standalone (no
-// dashboard / worker-portal chrome), mobile-first, NO LOGIN — the rack id in
+// printed on a physical rack (/r/<token>, the rack's 64-hex public QR token —
+// HK-02; old stickers carried the plain rack id). Intentionally standalone (no
+// dashboard / worker-portal chrome), mobile-first, NO LOGIN — the token in
 // the URL is the entry point, and the backend (/api/public/rack-qr) only
 // performs the one forward action (stock items INTO this rack) the office
 // rack-overview page already allows. Mirrors the public /d/:token DO-scan
@@ -25,7 +26,7 @@
 // held sticker adds exactly once.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   AlertTriangle,
   Boxes,
@@ -38,6 +39,10 @@ import {
 } from "lucide-react";
 import { QrCameraScanner } from "@/components/qr-camera-scanner";
 import { csrfHeaders } from "@/lib/csrf";
+import { fetchRackQrToken } from "@/lib/rack-qr-tokens";
+
+// Mirrors RACK_QR_TOKEN_RE in src/api/lib/rack-qr-token.ts (64 lowercase hex).
+const isRackQrToken = (v: string) => /^[0-9a-f]{64}$/.test(v);
 
 // ── Backend shapes (API contract — see routes/public-rack-qr.ts) ──────────
 type RackContentItem = {
@@ -112,12 +117,18 @@ type PendingMove = {
 };
 
 export default function RackScanPage() {
-  const { rackId } = useParams();
+  // HK-02: the URL segment is the rack's public 64-hex QR token, not its id.
+  // The real rack id comes back in the summary (summary.rackId) and is what
+  // the "already in this rack / move" comparisons use.
+  const { rackId: urlToken } = useParams();
+  const navigate = useNavigate();
 
   // ── Rack summary (mount fetch) ───────────────────────────────────────────
   const [summary, setSummary] = useState<RackSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The rack's real id (from the summary), for the move / already-here checks.
+  const thisRackId = summary?.rackId ?? null;
   // "In this rack now" contents list — collapsible, open by default (owner
   // 2026-06-25: see what's inside the rack, full page scroll, no nested scroll).
   const [contentsOpen, setContentsOpen] = useState(true);
@@ -220,10 +231,10 @@ export default function RackScanPage() {
   // every write lands in the async continuation (react-hooks/set-state-in-effect),
   // matching the do-scan page's mount pattern.
   const load = useCallback(async () => {
-    if (!rackId) return;
+    if (!urlToken) return;
     try {
       const r = await fetch(
-        `/api/public/rack-qr/${encodeURIComponent(rackId)}`,
+        `/api/public/rack-qr/${encodeURIComponent(urlToken)}`,
         { cache: "no-store" },
       );
       setLoadError(null);
@@ -231,6 +242,22 @@ export default function RackScanPage() {
         error?: string;
       };
       if (!r.ok || !j.rackId) {
+        // HK-02: an OLD sticker encodes the plain rack id, which the public
+        // endpoint no longer accepts. A logged-in staff phone can still use
+        // it: swap the id for the rack's token through the authed endpoint
+        // (needs warehouse access) and reopen the page on the new URL.
+        if (r.status === 404 && !isRackQrToken(urlToken)) {
+          const fresh = await fetchRackQrToken(urlToken).catch(() => null);
+          if (fresh) {
+            navigate(`/r/${fresh}`, { replace: true });
+            return;
+          }
+          setSummary(null);
+          setLoadError(
+            "This rack QR is an old version and no longer works. Please ask the Hookka office to print a new QR for this rack.",
+          );
+          return;
+        }
         setSummary(null);
         setLoadError(
           j.error ||
@@ -250,7 +277,7 @@ export default function RackScanPage() {
     } finally {
       setLoading(false);
     }
-  }, [rackId]);
+  }, [urlToken, navigate]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch on mount (public page, no session deps); same pattern as do-scan.tsx
@@ -283,7 +310,7 @@ export default function RackScanPage() {
   // this page makes no assumption about the sticker shape.
   const handleDecoded = useCallback(
     async (raw: string) => {
-      if (!rackId || !raw) return;
+      if (!urlToken || !raw) return;
       // Throttle the held-sticker frame burst: ignore the same raw value fired
       // again within DEDUP_MS (a held sticker decodes every frame). This check +
       // the synchronous ref write below run BEFORE any await, so two back-to-
@@ -321,7 +348,7 @@ export default function RackScanPage() {
           return;
         }
         const r = await fetch(
-          `/api/public/rack-qr/${encodeURIComponent(rackId)}/item?code=${encodeURIComponent(raw)}`,
+          `/api/public/rack-qr/${encodeURIComponent(urlToken)}/item?code=${encodeURIComponent(raw)}`,
           { cache: "no-store" },
         );
         const j = (await r.json().catch(() => ({}))) as ItemLookup & {
@@ -353,7 +380,7 @@ export default function RackScanPage() {
         };
         // In a DIFFERENT rack → park for a Move / Skip decision. Lower tone:
         // nothing was added yet, the worker must choose Move / Skip.
-        if (j.currentRackId && j.currentRackId !== rackId) {
+        if (j.currentRackId && j.currentRackId !== thisRackId) {
           setScanMsg(null);
           setPendingMove({
             line,
@@ -366,7 +393,7 @@ export default function RackScanPage() {
         // worker and DON'T write a duplicate row (owner 2026-06-17: "它已经在 Rack
         // X 了却不显示"). A piece added earlier in THIS session is caught above by
         // addedValuesRef ("Already added"); this branch covers the DB state.
-        if (j.currentRackId && j.currentRackId === rackId) {
+        if (j.currentRackId && j.currentRackId === thisRackId) {
           setPendingMove(null);
           setScanMsg(
             `Already in this rack${j.currentRackLabel ? ` (${j.currentRackLabel})` : ""} — no need to scan again.`,
@@ -393,7 +420,7 @@ export default function RackScanPage() {
         lookupBusyRef.current = false;
       }
     },
-    [rackId, addPiece, beep],
+    [urlToken, thisRackId, addPiece, beep],
   );
 
   const stopScan = useCallback(() => {
@@ -461,7 +488,7 @@ export default function RackScanPage() {
   const totalQty = lines.reduce((s, x) => s + x.qty, 0);
 
   const handleStockIn = useCallback(async () => {
-    if (!rackId || submitting || lines.length === 0) return;
+    if (!urlToken || submitting || lines.length === 0) return;
     // First tap arms, second tap confirms — same guard as the DO-scan button.
     if (!armed) {
       setArmed(true);
@@ -471,7 +498,7 @@ export default function RackScanPage() {
     setSubmitError(null);
     try {
       const r = await fetch(
-        `/api/public/rack-qr/${encodeURIComponent(rackId)}/stock-in`,
+        `/api/public/rack-qr/${encodeURIComponent(urlToken)}/stock-in`,
         {
           method: "POST",
           // csrfHeaders: cookieless public users send no CSRF header (silently
@@ -510,7 +537,7 @@ export default function RackScanPage() {
         return;
       }
       const n = j.count ?? totalQty;
-      const label = summary?.rackLabel || rackId;
+      const label = summary?.rackLabel || "this rack";
       setDoneMsg(`✓ Stocked ${n} into ${label}`);
       setScanMsg(null);
       setLines([]);
@@ -523,7 +550,7 @@ export default function RackScanPage() {
       void (async () => {
         try {
           const rr = await fetch(
-            `/api/public/rack-qr/${encodeURIComponent(rackId || "")}`,
+            `/api/public/rack-qr/${encodeURIComponent(urlToken || "")}`,
             { credentials: "include" },
           );
           const jj = (await rr.json().catch(() => null)) as
@@ -547,7 +574,7 @@ export default function RackScanPage() {
       setArmed(false);
       setSubmitting(false);
     }
-  }, [rackId, submitting, lines, armed, totalQty, summary]);
+  }, [urlToken, submitting, lines, armed, totalQty, summary]);
 
   // ─────────────────────────────────────────────────────────────────────────
   return (

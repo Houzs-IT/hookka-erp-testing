@@ -97,11 +97,12 @@ const PUBLIC_PREFIXES = [
   // through the SAME office PUT path. See routes/public-do-qr.ts.
   "/api/public/do-qr/",
   // 2026-06-17 — public rack STOCK-IN scan flow. A worker scans a printed rack
-  // QR (HKRACK:<rack id>) with a normal phone camera — no session — then scans
-  // items to stock them into that rack. The token is the plain rack id (stock-in
-  // is additive/low-risk; the worker endpoint already accepts a bare rack id).
-  // GET exposes only the rack label + item count; POST /stock-in writes via the
-  // SAME helper the worker route uses. See routes/public-rack-qr.ts.
+  // QR (/r/<token>) with a normal phone camera — no session — then scans items
+  // to stock them into that rack. HK-02 (2026-12-15): the gate is the rack's
+  // unguessable 64-hex qr_token (lib/rack-qr-token.ts), minted only by the
+  // AUTHED POST /api/warehouse/rack-qr-tokens; a plain rack id ("Rack 1") no
+  // longer resolves. POST /stock-in writes via the SAME helper the worker
+  // route uses. See routes/public-rack-qr.ts.
   "/api/public/rack-qr/",
   // 2026-06-24 — public packing-sticker → RACK assignment (the ITEM→RACK
   // direction). A storekeeper scans the QR on a Packing (FG) sticker with a

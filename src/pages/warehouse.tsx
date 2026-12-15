@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import { useCachedJson, invalidateCachePrefix } from "@/lib/cached-fetch";
 import { getQRCodeDataURL, rackScanUrl, itemQrValue } from "@/lib/qr-utils";
+import { fetchRackQrToken, fetchRackQrTokens } from "@/lib/rack-qr-tokens";
 import {
   Warehouse, Grid3X3, Package, MapPin, LayoutGrid,
   ArrowDownToLine, ArrowUpFromLine, History, X, ArrowRightLeft,
@@ -433,14 +434,20 @@ export default function WarehousePage() {
     }
   };
 
-  // Print a single rack's QR sticker. Encodes the PUBLIC scan URL (`/r/<id>`)
+  // Print a single rack's QR sticker. Encodes the PUBLIC scan URL (`/r/<token>`)
   // so a NORMAL phone camera opens this rack's stock-in page — no in-app scanner
   // needed. Mirrors the delivery-QR / department-poster print pattern: build a
   // hi-res data URL, open a blank window, write a self-contained sticker, then
   // print() after a short settle delay (runs from a click gesture, so no
   // pop-up-blocker trip).
   const handlePrintRackQr = async (slot: RackLocation) => {
-    const qrDataUrl = await getQRCodeDataURL(rackScanUrl(slot.id), 600).catch(() => null);
+    // HK-02: the QR encodes the rack's unguessable public token, not its id.
+    const token = await fetchRackQrToken(slot.id).catch(() => null);
+    if (!token) {
+      toast.error("Failed to generate rack QR");
+      return;
+    }
+    const qrDataUrl = await getQRCodeDataURL(rackScanUrl(token), 600).catch(() => null);
     if (!qrDataUrl) {
       toast.error("Failed to generate rack QR");
       return;
@@ -484,7 +491,7 @@ export default function WarehousePage() {
   };
 
   // Batch-print EVERY rack's public-scan QR onto one sheet (a CSS-grid of
-  // tiles, each = rack label + its `/r/<id>` QR). Same print mechanics as
+  // tiles, each = rack label + its `/r/<token>` QR). Same print mechanics as
   // handlePrintRackQr — local data URLs (no network round-trip), blank window,
   // self-contained doc, print() after a short settle delay — looped over the
   // already-loaded rackLocations so the owner can label every rack in one go.
@@ -499,10 +506,16 @@ export default function WarehousePage() {
     try {
       // Generate all QRs locally FIRST (getQRCodeDataURL never hits the network,
       // so a 20-rack batch is fine), then write one sheet with every tile.
+      // HK-02: every QR encodes the rack's public token (one authed round-trip).
+      const tokens = await fetchRackQrTokens(rackLocations.map((l) => l.id)).catch(
+        () => ({}) as Record<string, string>,
+      );
       const tiles = await Promise.all(
         rackLocations.map(async (l) => ({
           rack: l.rack,
-          qr: await getQRCodeDataURL(rackScanUrl(l.id), 600).catch(() => null),
+          qr: tokens[l.id]
+            ? await getQRCodeDataURL(rackScanUrl(tokens[l.id]), 600).catch(() => null)
+            : null,
         })),
       );
       const ready = tiles.filter((t) => t.qr);

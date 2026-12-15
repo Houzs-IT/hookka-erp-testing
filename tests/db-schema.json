@@ -2764,6 +2764,7 @@
     "product_code",
     "product_name",
     "production_order_id",
+    "qr_token",
     "rack",
     "reserved",
     "size_label",

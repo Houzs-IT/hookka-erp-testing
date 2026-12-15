@@ -33,6 +33,7 @@ import { CheckCircle2, MoreHorizontal } from "lucide-react";
 import { useCachedJson } from "@/lib/cached-fetch";
 import { usePermissions } from "@/lib/use-permission";
 import { getQRCodeDataURL, rackScanUrl, itemQrValue, parseRackQr } from "@/lib/qr-utils";
+import { fetchRackQrToken, fetchRackQrTokens } from "@/lib/rack-qr-tokens";
 import { MobileHeader, SegmentedSwitch, ScanSheet } from "../components";
 import { QrModal, type QrChoice } from "../components/QrModal";
 import { M } from "../theme";
@@ -97,9 +98,15 @@ export function WarehouseScreen() {
     window.setTimeout(() => setToast(null), 2400);
   };
 
-  const openRackQr = (r: Rack) => {
+  const openRackQr = async (r: Rack) => {
     const label = rackLabel(r);
-    setQr({ title: `Rack QR · ${label}`, downloadName: `rack-${label}`, choices: [{ label, code: label, value: rackScanUrl(r.id) }] });
+    // HK-02: the QR encodes the rack's unguessable public token, not its id.
+    const token = await fetchRackQrToken(r.id).catch(() => null);
+    if (!token) {
+      showToast({ kind: "err", text: "Couldn’t prepare the rack QR." });
+      return;
+    }
+    setQr({ title: `Rack QR · ${label}`, downloadName: `rack-${label}`, choices: [{ label, code: label, value: rackScanUrl(token) }] });
   };
 
   const [allBusy, setAllBusy] = useState(false);
@@ -113,10 +120,14 @@ export function WarehouseScreen() {
     }
     setAllBusy(true);
     try {
+      // HK-02: every QR encodes the rack's public token (one authed round-trip).
+      const tokens = await fetchRackQrTokens(racks.map((r) => r.id));
       const tiles = await Promise.all(
         racks.map(async (r) => ({
           label: rackLabel(r),
-          url: await getQRCodeDataURL(rackScanUrl(r.id), 600).catch(() => null),
+          url: tokens[r.id]
+            ? await getQRCodeDataURL(rackScanUrl(tokens[r.id]), 600).catch(() => null)
+            : null,
         })),
       );
       const imgs = await Promise.all(
@@ -239,7 +250,7 @@ export function WarehouseScreen() {
             canStockIn={canStockIn}
             canStockOut={canStockOut}
             onScanRack={() => setScanOpen(true)}
-            onRackQr={openRackQr}
+            onRackQr={(r) => void openRackQr(r)}
             onStockIn={(r) => goStock("in", r)}
             onStockOut={(r) => goStock("out", r)}
           />

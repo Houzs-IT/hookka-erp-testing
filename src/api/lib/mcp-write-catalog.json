@@ -1,13 +1,13 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 781,
-  "normal": 232,
+  "routes": 782,
+  "normal": 233,
   "high": 257,
   "never": 292,
   "neverDelete": 126,
   "neverDeletesRows": 9,
-  "noOwnAudit": 472,
+  "noOwnAudit": 473,
   "afterOnlyAudit": 149,
   "noBeforeReader": 81
  },
@@ -11545,16 +11545,16 @@
   },
   {
    "method": "POST",
-   "path": "/api/public/rack-qr/:rackId/stock-in",
+   "path": "/api/public/rack-qr/:token/stock-in",
    "module": "public",
-   "file": "src/api/routes/public-rack-qr.ts:634",
+   "file": "src/api/routes/public-rack-qr.ts:638",
    "permissions": [],
    "bodyKeys": [
     "items"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": "/api/public/rack-qr/:rackId",
+   "beforePath": "/api/public/rack-qr/:token",
    "audit": "none",
    "deletesRows": {
     "tables": [
@@ -15372,7 +15372,7 @@
    "method": "POST",
    "path": "/api/warehouse",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:300",
+   "file": "src/api/routes/warehouse.ts:301",
    "permissions": [
     "warehouse:create"
    ],
@@ -15416,7 +15416,7 @@
    "method": "DELETE",
    "path": "/api/warehouse/:id",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:699",
+   "file": "src/api/routes/warehouse.ts:732",
    "permissions": [
     "warehouse:delete"
    ],
@@ -15432,7 +15432,7 @@
    "method": "PUT",
    "path": "/api/warehouse/:id",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:630",
+   "file": "src/api/routes/warehouse.ts:663",
    "permissions": [
     "warehouse:update"
    ],
@@ -15470,7 +15470,7 @@
    "method": "POST",
    "path": "/api/warehouse/movements",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:499",
+   "file": "src/api/routes/warehouse.ts:532",
    "permissions": [
     "warehouse:create"
    ],
@@ -15494,9 +15494,27 @@
   },
   {
    "method": "POST",
+   "path": "/api/warehouse/rack-qr-tokens",
+   "module": "warehouse",
+   "file": "src/api/routes/warehouse.ts:401",
+   "permissions": [
+    "warehouse:read"
+   ],
+   "bodyKeys": [
+    "rackIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "normal",
+   "reason": ""
+  },
+  {
+   "method": "POST",
    "path": "/api/warehouse/racks",
    "module": "warehouse",
-   "file": "src/api/routes/warehouse.ts:398",
+   "file": "src/api/routes/warehouse.ts:431",
    "permissions": [
     "warehouse:create"
    ],
