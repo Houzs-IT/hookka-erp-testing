@@ -1,5 +1,6 @@
 # RBAC Remediation — current state and the way through
 
+> **Last verified: 2026-12-15** (branch `fix/security-hk-02-08`, to `main`): HK-04 / HK-05 of the 2026-12-15 security audit — the finance / purchasing / HR read gates and the `files.ts` deny-by-default listed under "Done 2026-12-15" below; re-ran `node audit-rbac.mjs` (115 ungated reads, was 134). Nothing else re-checked.
 > **Last verified: 2026-11-10** (branch `feat/flow-attachments`, to `main`): finding 1 — `files.ts` now maps the FLOW document types to their resource (`src/lib/flow-files.ts` `flowFileResource`, review C1-5); re-read `src/api/routes/files.ts`. Nothing else re-checked.
 > **Last verified: 2026-11-09** (branch `fix/security-batch`, to `main`): re-read `src/api/lib/rbac.ts` — every unresolved path still denies; added `tests/rbac-default-deny.test.mjs` (see the line under "Two fail-open paths"). Nothing else re-checked.
 > **Last verified: 2026-10-13** (branch `feat/it-support-to-main`, staging to `main`): finding 2b below (`it-support.ts` is self-scoped, not a hole). Nothing else re-checked.
@@ -105,6 +106,17 @@ WHERE upper(r.name) = 'FINANCE' AND p.resource = 'attendance' AND p.action = 're
 Verified live in a local session: QA receives 403 with
 `{ missingPermission: 'attendance:read', role: 'QA' }`.
 
+## Done 2026-12-15 (security audit HK-04 / HK-05)
+
+`requireAnyRead(c, LIST)` (`src/api/lib/rbac.ts`) with the lists in `src/api/lib/read-gates.ts`:
+allowed when the caller reads ANY module whose screens fetch the endpoint, else 403 naming the
+endpoint's own resource. Gated: `cash-flow` `GET /`; `stock-value` `GET /`, `/:id`; `forecasts`
+`GET /`; `purchase-invoices` `GET /`, `/:id`; `suppliers` `GET /`, `/:id` (bank account blanked
+unless `suppliers` / `accounting` / `payments`); `supplier-materials` `GET /`, `/:id`;
+`price-history` `GET /`; `goods-in-transit` `GET /`, `/:id`; `customers` `GET /`, `/:id`;
+`working-hour-entries` `GET /`, `/summary`, `/dept-category-summary`, `/daily-breakdown`.
+Test: `tests/security-hk04-read-gates.test.mjs`. `files.ts`: see finding 1 below.
+
 ## Still open — read out of the source, not assumed
 
 **Nav map gaps** — `src/api/lib/nav-permissions.ts` holds `/settings/organisations` and
@@ -165,6 +177,12 @@ stream need `read`; upload needs `update`; delete needs `files:delete` and `upda
 unfiltered list drops rows the reader may not read. Every OTHER type is unchanged (open read,
 `files:create` / `files:delete`) — the deny-by-default for unmapped types is still open, and
 the 300-second presigned URL still escapes the gate once issued.
+
+**Deny-by-default done (2026-12-15, HK-05).** An attachment type with no mapped resource now
+needs `files:read` AND read on a resource named in `src/lib/flow-files.ts`'s second map
+(payment vouchers / journals / bills → `accounting`, worker penalty evidence →
+`worker-penalties`, …); a type in neither map is refused (Super Admin / Admin excepted). The
+unfiltered list drops what the reader may not open. Test: `tests/security-hk05-files-gate.test.mjs`.
 
 **2. `sessions.ts` is not a hole — do not "fix" it.** `audit-rbac.mjs` flags `GET /` and
 `DELETE /:id` as ungated. Reading them: both bind every query to `ctxUserId(c)`

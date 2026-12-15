@@ -82,6 +82,68 @@ export function flowFileResource(resourceType: unknown): string | null {
   return Object.prototype.hasOwnProperty.call(RESOURCE_BY_TYPE, t) ? RESOURCE_BY_TYPE[t] : null;
 }
 
+// ---------------------------------------------------------------------------
+// HK-05 (security audit 2026-12-15) — who may VIEW a file (list, metadata,
+// download, stream). A type outside RESOURCE_BY_TYPE used to be readable by
+// every login, so any account could list and download payment vouchers, bank
+// slips, journal and bill attachments and worker-penalty evidence.
+//
+// Reading is now DENY BY DEFAULT: a file is readable when its type is
+//   • a flow type above            → read on that document's resource;
+//   • listed in READ_RESOURCES_BY_TYPE → read on ANY listed resource;
+//   • an OPEN type (announcements, staff photos) → any login;
+// and otherwise only by Super Admin / Admin. Upload / delete rules are
+// unchanged (RESOURCE_BY_TYPE, files:create, files:delete).
+//
+// Adding a new attachment type? Add it here, or only admins will see it.
+// ---------------------------------------------------------------------------
+const READ_RESOURCES_BY_TYPE: Record<string, readonly string[]> = {
+  // Finance attachments (routes/accounting.ts): payment vouchers / bank slips,
+  // journal vouchers, other-party bills.
+  payment_voucher: ["accounting", "payments"],
+  journal_entry: ["accounting"],
+  other_party_bill: ["accounting", "payments"],
+  // The scanned supplier document behind a purchase invoice.
+  "purchase-invoice-source": ["purchase-invoices", "accounting", "payments"],
+  // DEV-22 worker penalty evidence.
+  "worker-penalty": ["worker-penalties"],
+  // Sales documents (the scanned customer PO lives on the SO).
+  SO: ["sales-orders"],
+  SO_LINE: ["sales-orders"],
+  SERVICE_CASE: ["service-cases"],
+  SERVICE_ORDER: ["service-orders"],
+  SERVICE_ORDER_LINE: ["service-orders"],
+  RD_PROJECT: ["rd-projects"],
+  PRODUCTION_ORDER: ["production-orders"],
+  JOB_CARD: ["job-cards", "production-orders"],
+  THREE_PL_PROVIDER: ["delivery-orders", "lorries", "drivers"],
+  // Product catalogue photos and documents ("product:<category>" below).
+  PRODUCT: ["products"],
+  modular: ["products"],
+  equipment: ["equipment", "maintenance-logs"],
+};
+
+/** Types every logged-in account may view: they are shown to everyone anyway. */
+const OPEN_READ_TYPES = new Set<string>(["announcement", "org-photo"]);
+
+export type FileReadRule =
+  | { kind: "open" }
+  | { kind: "any"; resources: readonly string[] }
+  | { kind: "admin-only" };
+
+/** The read rule for a file_assets resourceType (see the block above). */
+export function fileReadRule(resourceType: unknown): FileReadRule {
+  const t = String(resourceType ?? "").trim();
+  if (OPEN_READ_TYPES.has(t)) return { kind: "open" };
+  const flow = flowFileResource(t);
+  if (flow) return { kind: "any", resources: [flow] };
+  if (Object.prototype.hasOwnProperty.call(READ_RESOURCES_BY_TYPE, t)) {
+    return { kind: "any", resources: READ_RESOURCES_BY_TYPE[t] };
+  }
+  if (t.startsWith("product:")) return { kind: "any", resources: ["products"] };
+  return { kind: "admin-only" };
+}
+
 export function isFlowDoc(v: unknown): v is FlowDoc {
   return typeof v === "string" && (FLOW_DOCS as readonly string[]).includes(v);
 }

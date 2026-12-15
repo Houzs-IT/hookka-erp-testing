@@ -47,9 +47,10 @@ import {
   withDownloadName,
   deleteFile,
 } from "../lib/supabase-storage";
-import { requirePermission, hasPermission } from "../lib/rbac";
+import { requirePermission, hasPermission, requireAnyRead } from "../lib/rbac";
 import { emitAudit } from "../lib/audit";
 import {
+  fileReadRule,
   flowFileResource,
   isFlowDoc,
   FLOW_DOC_RESOURCE,
@@ -399,6 +400,47 @@ async function flowGate(
 }
 
 // ---------------------------------------------------------------------------
+// HK-05 (security audit 2026-12-15) — VIEWING a file (list, metadata, download,
+// stream) is deny-by-default: the rule per resourceType is fileReadRule in
+// src/lib/flow-files.ts. A flow type keeps its document's read gate; the
+// finance / penalty / sales / … types need read on one of their resources; an
+// unknown type is Super Admin / Admin only. Upload and delete are unchanged.
+// ---------------------------------------------------------------------------
+function sessionRole(c: Parameters<typeof requirePermission>[0]): string {
+  return String((c as unknown as { get: (k: string) => string | undefined }).get("userRole") ?? "").toUpperCase();
+}
+
+async function fileReadGate(
+  c: Parameters<typeof requirePermission>[0],
+  resourceType: string | null | undefined,
+): Promise<Response | null> {
+  const role = sessionRole(c);
+  if (!role) return c.json({ success: false, error: "Unauthorized" }, 401);
+  const rule = fileReadRule(resourceType);
+  if (rule.kind === "open") return null;
+  if (rule.kind === "any") return requireAnyRead(c, rule.resources);
+  if (role === "SUPER_ADMIN" || role === "ADMIN") return null;
+  return c.json(
+    { success: false, error: "Forbidden", missingPermission: "files:read", role },
+    403,
+  );
+}
+
+/** Boolean form for filtering a list; memoised per type for one request. */
+function fileReadChecker(c: Parameters<typeof requirePermission>[0]) {
+  const memo = new Map<string, Promise<boolean>>();
+  return (resourceType: string | null | undefined): Promise<boolean> => {
+    const key = String(resourceType ?? "");
+    let p = memo.get(key);
+    if (!p) {
+      p = fileReadGate(c, key).then((denied) => denied === null);
+      memo.set(key, p);
+    }
+    return p;
+  };
+}
+
+// ---------------------------------------------------------------------------
 // POST /api/files — multipart upload
 // ---------------------------------------------------------------------------
 app.post("/", async (c) => {
@@ -440,7 +482,7 @@ app.get("/", async (c) => {
   const resourceType = c.req.query("resourceType");
   const resourceId = c.req.query("resourceId");
   if (resourceType) {
-    const denied = await flowGate(c, resourceType, "read");
+    const denied = await fileReadGate(c, resourceType);
     if (denied) return denied;
   }
 
@@ -461,16 +503,14 @@ app.get("/", async (c) => {
     .all<FileAssetRow>();
   let data = res.results ?? [];
   if (!resourceType) {
-    // Unfiltered list: drop the flow-document files this reader may not see.
-    const allowed = new Map<string, boolean>();
-    for (const r of data) {
-      const resource = flowFileResource(r.resourceType);
-      if (resource && !allowed.has(resource)) allowed.set(resource, await hasPermission(c, resource, "read"));
-    }
-    data = data.filter((r) => {
-      const resource = flowFileResource(r.resourceType);
-      return !resource || allowed.get(resource) === true;
-    });
+    // Unfiltered list (HK-05): keep only the files this reader may open.
+    const canRead = fileReadChecker(c);
+    const keep = await Promise.all(
+      data.map((r) =>
+        canRead(r.resourceType ?? (r as unknown as { resource_type?: string }).resource_type),
+      ),
+    );
+    data = data.filter((_, i) => keep[i]);
   }
   return c.json({ success: true, data });
 });
@@ -568,7 +608,7 @@ app.get("/:id", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const denied = await flowGate(c, row.resourceType, "read");
+  const denied = await fileReadGate(c, row.resourceType);
   if (denied) return denied;
   return c.json({ success: true, data: row });
 });
@@ -595,7 +635,7 @@ app.get("/:id/download", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const deniedRead = await flowGate(c, row.resourceType, "read");
+  const deniedRead = await fileReadGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
   const inline = wantsInline(c.req.query("inline"), row.contentType);
 
@@ -638,7 +678,7 @@ app.get("/:id/stream", async (c) => {
     .bind(id, orgId)
     .first<FileAssetRow>();
   if (!row) return c.json({ success: false, error: "Not found" }, 404);
-  const deniedRead = await flowGate(c, row.resourceType, "read");
+  const deniedRead = await fileReadGate(c, row.resourceType);
   if (deniedRead) return deniedRead;
 
   try {

@@ -5843,7 +5843,7 @@
    "method": "POST",
    "path": "/api/files",
    "module": "files",
-   "file": "src/api/routes/files.ts:404",
+   "file": "src/api/routes/files.ts:446",
    "permissions": [
     "files:create"
    ],
@@ -5859,7 +5859,7 @@
    "method": "DELETE",
    "path": "/api/files/:id",
    "module": "files",
-   "file": "src/api/routes/files.ts:675",
+   "file": "src/api/routes/files.ts:715",
    "permissions": [
     "files:delete"
    ],
@@ -5875,7 +5875,7 @@
    "method": "PATCH",
    "path": "/api/files/:id/cover",
    "module": "files",
-   "file": "src/api/routes/files.ts:528",
+   "file": "src/api/routes/files.ts:568",
    "permissions": [
     "files:create"
    ],
