@@ -2,8 +2,8 @@
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
   "routes": 781,
-  "normal": 236,
-  "high": 253,
+  "normal": 232,
+  "high": 257,
   "never": 292,
   "neverDelete": 126,
   "neverDeletesRows": 9,
@@ -2841,7 +2841,7 @@
    "method": "POST",
    "path": "/api/auth/accept-invite",
    "module": "auth",
-   "file": "src/api/routes/auth.ts:1265",
+   "file": "src/api/routes/auth.ts:1288",
    "permissions": [],
    "bodyKeys": [
     "displayName",
@@ -7587,6 +7587,18 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "kv_config"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "kv_config"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
    "tier": "never",
    "reason": "internal job (cron / service), not an employee action"
   },
@@ -8853,7 +8865,7 @@
    "method": "DELETE",
    "path": "/api/mail-center/access",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2208",
+   "file": "src/api/routes/mail-center.ts:2227",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8872,7 +8884,7 @@
    "method": "POST",
    "path": "/api/mail-center/access",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2170",
+   "file": "src/api/routes/mail-center.ts:2189",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8884,14 +8896,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up)",
+   "reviewed": true
   },
   {
    "method": "POST",
    "path": "/api/mail-center/addresses",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1991",
+   "file": "src/api/routes/mail-center.ts:2010",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8907,14 +8920,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a new mailbox is opened to the person or department it is assigned to",
+   "reviewed": true
   },
   {
    "method": "PATCH",
    "path": "/api/mail-center/addresses/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2069",
+   "file": "src/api/routes/mail-center.ts:2088",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -8930,14 +8944,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); reassigning or reopening a mailbox opens it to another person or department",
+   "reviewed": true
   },
   {
    "method": "POST",
    "path": "/api/mail-center/compose",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2926",
+   "file": "src/api/routes/mail-center.ts:2945",
    "permissions": [
     "mail-center:create"
    ],
@@ -8979,7 +8994,7 @@
    "method": "POST",
    "path": "/api/mail-center/labels",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1762",
+   "file": "src/api/routes/mail-center.ts:1781",
    "permissions": [
     "mail-center:create"
    ],
@@ -8998,7 +9013,7 @@
    "method": "DELETE",
    "path": "/api/mail-center/labels/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1888",
+   "file": "src/api/routes/mail-center.ts:1907",
    "permissions": [
     "mail-center:delete"
    ],
@@ -9014,7 +9029,7 @@
    "method": "PATCH",
    "path": "/api/mail-center/labels/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1817",
+   "file": "src/api/routes/mail-center.ts:1836",
    "permissions": [
     "mail-center:update"
    ],
@@ -9033,7 +9048,7 @@
    "method": "PUT",
    "path": "/api/mail-center/scope-level",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2464",
+   "file": "src/api/routes/mail-center.ts:2483",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9045,14 +9060,15 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a wider level opens every mailbox of the department or the company",
+   "reviewed": true
   },
   {
    "method": "POST",
    "path": "/api/mail-center/test-inject",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1955",
+   "file": "src/api/routes/mail-center.ts:1974",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9068,7 +9084,7 @@
    "method": "PATCH",
    "path": "/api/mail-center/threads/:id",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:3127",
+   "file": "src/api/routes/mail-center.ts:3146",
    "permissions": [
     "mail-center:update"
    ],
@@ -9092,7 +9108,7 @@
    "method": "POST",
    "path": "/api/mail-center/threads/:id/messages/:mid/acknowledge",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:1329",
+   "file": "src/api/routes/mail-center.ts:1348",
    "permissions": [
     "mail-center:read"
    ],
@@ -9108,7 +9124,7 @@
    "method": "POST",
    "path": "/api/mail-center/threads/:id/reply",
    "module": "mail-center",
-   "file": "src/api/routes/mail-center.ts:2636",
+   "file": "src/api/routes/mail-center.ts:2655",
    "permissions": [
     "mail-center:create"
    ],
@@ -9226,7 +9242,7 @@
    "method": "DELETE",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2899",
+   "file": "src/api/routes/mcp.ts:2905",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9240,7 +9256,7 @@
    "method": "POST",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2859",
+   "file": "src/api/routes/mcp.ts:2865",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9254,7 +9270,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/access",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:437",
+   "file": "src/api/routes/mcp-admin.ts:443",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9272,7 +9288,7 @@
    "method": "DELETE",
    "path": "/api/mcp-admin/admin/access/:userId",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:452",
+   "file": "src/api/routes/mcp-admin.ts:458",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9288,7 +9304,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:477",
+   "file": "src/api/routes/mcp-admin.ts:483",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9306,7 +9322,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/leak-check",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:524",
+   "file": "src/api/routes/mcp-admin.ts:530",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9325,7 +9341,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/module-switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:502",
+   "file": "src/api/routes/mcp-admin.ts:508",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9345,7 +9361,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/requests/:id/:decision",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:413",
+   "file": "src/api/routes/mcp-admin.ts:419",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9361,7 +9377,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:463",
+   "file": "src/api/routes/mcp-admin.ts:469",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9380,7 +9396,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/write-actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:489",
+   "file": "src/api/routes/mcp-admin.ts:495",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9399,7 +9415,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/approve",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:224",
+   "file": "src/api/routes/mcp-admin.ts:225",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9413,7 +9429,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/reject",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:249",
+   "file": "src/api/routes/mcp-admin.ts:255",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9427,7 +9443,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/request",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:115",
+   "file": "src/api/routes/mcp-admin.ts:116",
    "permissions": [],
    "bodyKeys": [
     "reason"
@@ -9443,7 +9459,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:152",
+   "file": "src/api/routes/mcp-admin.ts:153",
    "permissions": [],
    "bodyKeys": [
     "tokenId"
@@ -9525,7 +9541,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/approve",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:376",
+   "file": "src/api/routes/mcp.ts:377",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9539,7 +9555,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/register",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:242",
+   "file": "src/api/routes/mcp.ts:243",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9553,7 +9569,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/token",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:407",
+   "file": "src/api/routes/mcp.ts:408",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -15145,7 +15161,7 @@
    "method": "POST",
    "path": "/api/users",
    "module": "users",
-   "file": "src/api/routes/users.ts:251",
+   "file": "src/api/routes/users.ts:252",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15170,7 +15186,7 @@
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:612",
+   "file": "src/api/routes/users.ts:644",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15187,7 +15203,7 @@
    "method": "PUT",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:380",
+   "file": "src/api/routes/users.ts:391",
    "permissions": [
     "users:update",
     "users:role-change",
@@ -15234,7 +15250,7 @@
    "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:689",
+   "file": "src/api/routes/users.ts:721",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15265,7 +15281,7 @@
    "method": "POST",
    "path": "/api/users/backfill-org-from-aliases",
    "module": "users",
-   "file": "src/api/routes/users.ts:163",
+   "file": "src/api/routes/users.ts:164",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -15281,7 +15297,7 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:897",
+   "file": "src/api/routes/users.ts:929",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
@@ -15322,7 +15338,7 @@
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1134",
+   "file": "src/api/routes/users.ts:1179",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15339,7 +15355,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:1079",
+   "file": "src/api/routes/users.ts:1124",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

@@ -30,7 +30,8 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
 import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware";
-import { classifyPath, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES } from "../lib/mcp-access";
+import { classifyPath, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
+import { maskLoginLinksDeep } from "../lib/mail-outbox-mask";
 import { CATALOG, moduleSwitches } from "../lib/mcp-change";
 import { ACTIONS_PER_DAY, confirmedSince, myDayStartIso } from "../lib/mcp-actions";
 import { summariseCustomer, summariseServiceCases } from "../lib/mcp-round5-read";
@@ -1293,7 +1294,9 @@ async function readValue(c: Context<Env>, token: string, rawPath: string, query:
     return { ok: false, status: res.status, message: `The ERP answered: ${msg}`, note: msg.slice(0, 120), target };
   }
   const redact = makeRedactor(await permLookup(c), d.resources);
-  const { value, removed } = redact(body);
+  const { value: redacted, removed } = redact(body);
+  // Mail read through the connector never carries a sign-in (reset / invite) link (#1764 follow-up).
+  const value = /^\/api\/mail-center(\/|$)/i.test(d.path) ? maskLoginLinksDeep(redacted) : redacted;
   return { ok: true, status: res.status, value, removed, target };
 }
 
@@ -1545,8 +1548,11 @@ function actionDeps(c: Context<Env>, id: McpIdentity, token: string): ActionDeps
     origin: originOf(c),
     read: async (path, query) => {
       // Mail Center reads for propose_mail_reply; the catalogued settings keys (kv-config is not readable through erp_get).
-      const fixed = MAIL_FIXED.test(path) ? { path, resources: ["mail-center"] } : kvReadPaths(path) ? { path, resources: ["users"] } : undefined;
-      const r = await readValue(c, token, path, query, fixed);
+      // User management before-reads (#1764 follow-up): ONE user's safe fields / ONE user's permissions — never the rest of /api/users.
+      const userRead = userAdminBeforeRead(path);
+      const fixed = MAIL_FIXED.test(path) ? { path, resources: ["mail-center"] } : kvReadPaths(path) ? { path, resources: ["users"] } : userRead ? { path, resources: userRead.resources } : undefined;
+      const r = await readValue(c, token, path, userRead ? undefined : query, fixed);
+      if (r.ok && userRead) return { status: 200, body: pickSafeFields(r.value, userRead.fields) };
       return r.ok ? { status: 200, body: r.value } : { status: r.status, body: { error: r.message } };
     },
     write: (actionId, req) => innerAction(c, id, token, actionId, req),

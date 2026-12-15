@@ -283,23 +283,24 @@ export async function closePersonalMailOnDisable(
   // copied to email_address_access_archive — and put back when the connector
   // re-enables the account (restoreArchivedGrants). The live table loses them
   // exactly as before, so a disabled account holds no mailbox access.
-  if (opts.keepGrants) await archiveGrants(db, userId);
+  if (opts.keepGrants) await ensureArchive(db);
   const owned = await db
     .prepare(
       `SELECT address FROM email_addresses WHERE assigned_user_id = ? AND active = 1`,
     )
     .bind(userId)
     .all<{ address: string }>();
-  const grants = await db
-    .prepare(`DELETE FROM email_address_access WHERE user_id = ?`)
-    .bind(userId)
-    .run();
-  await db
-    .prepare(
-      `UPDATE email_addresses SET active = 0 WHERE assigned_user_id = ? AND active = 1`,
-    )
-    .bind(userId)
-    .run();
+  // One batch (all-or-nothing, #1764 follow-up): a failed archive can never
+  // leave a disabled account's grants live, and a failed delete never leaves
+  // an archive row for grants that were not removed.
+  const at = new Date().toISOString();
+  const stmts = [
+    ...(opts.keepGrants ? [archiveStatement(db, userId, at)] : []),
+    db.prepare(`DELETE FROM email_address_access WHERE user_id = ?`).bind(userId),
+    db.prepare(`UPDATE email_addresses SET active = 0 WHERE assigned_user_id = ? AND active = 1`).bind(userId),
+  ];
+  const res = await db.batch(stmts);
+  const grants = res[opts.keepGrants ? 1 : 0];
   return {
     closed: (owned.results ?? []).map((r) => r.address),
     grantsRemoved: Number(
@@ -308,7 +309,14 @@ export async function closePersonalMailOnDisable(
   };
 }
 
-const ARCHIVE_DDL = `CREATE TABLE IF NOT EXISTS email_address_access_archive (
+// Archive history (#1764 follow-up): every disable adds its own rows
+// (id = "<grant id>@<archived at>", grant_id = the grant), so an earlier
+// disable / re-enable cycle is never overwritten. Rows from before this change
+// have id = the grant id and no grant_id. address_owner is who the mailbox was
+// assigned to then ("" = nobody); a mailbox given to someone else since is not
+// handed back.
+const ARCHIVE_DDL = [
+  `CREATE TABLE IF NOT EXISTS email_address_access_archive (
    id TEXT PRIMARY KEY,
    org_id TEXT NOT NULL DEFAULT 'hookka',
    address_id TEXT NOT NULL,
@@ -316,40 +324,95 @@ const ARCHIVE_DDL = `CREATE TABLE IF NOT EXISTS email_address_access_archive (
    created_at TEXT,
    created_by TEXT,
    archived_at TEXT NOT NULL,
-   restored_at TEXT
- )`;
+   restored_at TEXT,
+   grant_id TEXT,
+   address_owner TEXT
+ )`,
+  `ALTER TABLE email_address_access_archive ADD COLUMN IF NOT EXISTS grant_id TEXT`,
+  `ALTER TABLE email_address_access_archive ADD COLUMN IF NOT EXISTS address_owner TEXT`,
+  `CREATE INDEX IF NOT EXISTS ix_email_access_archive_user ON email_address_access_archive (user_id, restored_at)`,
+];
+
+async function ensureArchive(db: D1Database): Promise<void> {
+  for (const s of ARCHIVE_DDL) await db.prepare(s).run();
+}
+
+function archiveStatement(db: D1Database, userId: string, at: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO email_address_access_archive (id, grant_id, org_id, address_id, user_id, created_at, created_by, address_owner, archived_at)
+       SELECT g.id || '@' || ?, g.id, g.org_id, g.address_id, g.user_id, g.created_at, g.created_by, COALESCE(e.assigned_user_id, ''), ?
+         FROM email_address_access g LEFT JOIN email_addresses e ON e.id = g.address_id
+        WHERE g.user_id = ?
+       ON CONFLICT (id) DO NOTHING`,
+    )
+    .bind(at, at, userId);
+}
 
 /** Copy a user's mailbox grants to the archive (kept as data; never deleted from there). */
 export async function archiveGrants(db: D1Database, userId: string): Promise<void> {
-  await db.prepare(ARCHIVE_DDL).run();
-  await db
+  await ensureArchive(db);
+  await archiveStatement(db, userId, new Date().toISOString()).run();
+}
+
+export type ArchivedGrant = { id: string; address: string; restore: boolean; why?: string };
+
+/**
+ * The grants a connector re-enable would hand back, and those it would not
+ * (the mailbox is gone, closed, or assigned to someone else since). Shown in
+ * the approval summary before the re-enable runs.
+ */
+export async function archivedGrantsPreview(db: D1Database, userId: string): Promise<ArchivedGrant[]> {
+  await ensureArchive(db);
+  const rows = await db
     .prepare(
-      `INSERT INTO email_address_access_archive (id, org_id, address_id, user_id, created_at, created_by, archived_at)
-       SELECT id, org_id, address_id, user_id, created_at, created_by, ? FROM email_address_access WHERE user_id = ?
-       ON CONFLICT (id) DO UPDATE SET archived_at = excluded.archived_at, restored_at = NULL`,
+      `SELECT a.id AS aid, a.address_owner AS ownerthen, e.address AS addr, e.active AS isactive, e.assigned_user_id AS ownernow
+         FROM email_address_access_archive a LEFT JOIN email_addresses e ON e.id = a.address_id
+        WHERE a.user_id = ? AND a.restored_at IS NULL
+        ORDER BY a.archived_at ASC`,
     )
-    .bind(new Date().toISOString(), userId)
-    .run();
+    .bind(userId)
+    .all<{ aid: string; ownerthen: string | null; addr: string | null; isactive: number | null; ownernow: string | null }>();
+  return (rows.results ?? []).map((r) => {
+    const address = r.addr ?? "(a mailbox that no longer exists)";
+    // Their own mailbox is reopened by the same re-enable.
+    if (!r.addr) return { id: r.aid, address, restore: false, why: "the mailbox no longer exists" };
+    const ownerNow = r.ownernow ?? "";
+    if (Number(r.isactive) !== 1 && ownerNow !== userId) return { id: r.aid, address, restore: false, why: "the mailbox has been closed" };
+    if (r.ownerthen !== null && r.ownerthen !== undefined && ownerNow !== r.ownerthen) return { id: r.aid, address, restore: false, why: "the mailbox has been given to someone else" };
+    return { id: r.aid, address, restore: true };
+  });
 }
 
 /** Put back the grants a connector disable archived (marked restored, never deleted). */
 export async function restoreArchivedGrants(db: D1Database, userId: string): Promise<number> {
   await ensureMailSchema(db);
-  await db.prepare(ARCHIVE_DDL).run();
-  const res = await db
-    .prepare(
-      `INSERT INTO email_address_access (id, org_id, address_id, user_id, created_at, created_by)
-       SELECT id, org_id, address_id, user_id, created_at, created_by FROM email_address_access_archive
-        WHERE user_id = ? AND restored_at IS NULL
-       ON CONFLICT DO NOTHING`,
-    )
-    .bind(userId)
-    .run();
-  await db
-    .prepare("UPDATE email_address_access_archive SET restored_at = ? WHERE user_id = ? AND restored_at IS NULL")
-    .bind(new Date().toISOString(), userId)
-    .run();
-  return Number((res as unknown as { meta?: { changes?: number } }).meta?.changes ?? 0);
+  const list = await archivedGrantsPreview(db, userId);
+  if (!list.length) return 0;
+  const at = new Date().toISOString();
+  const stmts: D1PreparedStatement[] = [];
+  const inserts: number[] = [];
+  for (const g of list) {
+    if (g.restore) {
+      inserts.push(stmts.length);
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO email_address_access (id, org_id, address_id, user_id, created_at, created_by)
+             SELECT COALESCE(grant_id, id), org_id, address_id, user_id, created_at, created_by FROM email_address_access_archive WHERE id = ?
+             ON CONFLICT DO NOTHING`,
+          )
+          .bind(g.id),
+      );
+    }
+    stmts.push(
+      db
+        .prepare("UPDATE email_address_access_archive SET restored_at = ? WHERE id = ? AND restored_at IS NULL")
+        .bind(g.restore ? at : `not restored (${g.why}) ${at}`, g.id),
+    );
+  }
+  const res = await db.batch(stmts);
+  return inserts.reduce((n, i) => n + Number((res[i] as unknown as { meta?: { changes?: number } }).meta?.changes ?? 0), 0);
 }
 
 /**
@@ -358,7 +421,7 @@ export async function restoreArchivedGrants(db: D1Database, userId: string): Pro
  * restores stale access. Kept as data.
  */
 export async function settleArchivedGrants(db: D1Database, userId: string): Promise<void> {
-  await db.prepare(ARCHIVE_DDL).run();
+  await ensureArchive(db);
   await db
     .prepare("UPDATE email_address_access_archive SET restored_at = ? WHERE user_id = ? AND restored_at IS NULL")
     .bind(`not restored (re-enabled in the ERP) ${new Date().toISOString()}`, userId)

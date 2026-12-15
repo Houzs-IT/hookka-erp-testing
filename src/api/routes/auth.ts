@@ -1073,16 +1073,39 @@ app.post("/reset-password", async (c) => {
   }
 
   const newHash = await hashPassword(newPassword);
-  await c.var.DB.prepare(
-    "UPDATE users SET passwordHash = ? WHERE id = ?",
+  // Claim the link first, in one conditional statement (#1764 follow-up): two
+  // submits of the same link at once can never both set a password. A failed
+  // password write releases the claim so the link still works.
+  const usedAt = new Date().toISOString();
+  const claim = await c.var.DB.prepare(
+    "UPDATE password_reset_tokens SET usedAt = ? WHERE token = ? AND usedAt IS NULL",
   )
-    .bind(newHash, user.id)
+    .bind(usedAt, row.token)
     .run();
-  await c.var.DB.prepare(
-    "UPDATE password_reset_tokens SET usedAt = ? WHERE token = ?",
-  )
-    .bind(new Date().toISOString(), row.token)
-    .run();
+  if (Number((claim as { meta?: { changes?: number } }).meta?.changes ?? 0) !== 1) {
+    return c.json(
+      {
+        success: false,
+        error: "This reset link has already been used. Request a new one.",
+      },
+      410,
+    );
+  }
+  try {
+    await c.var.DB.prepare(
+      "UPDATE users SET passwordHash = ? WHERE id = ?",
+    )
+      .bind(newHash, user.id)
+      .run();
+  } catch (err) {
+    await c.var.DB.prepare(
+      "UPDATE password_reset_tokens SET usedAt = NULL WHERE token = ? AND usedAt = ?",
+    )
+      .bind(row.token, usedAt)
+      .run()
+      .catch(() => undefined);
+    throw err;
+  }
 
   // Security hardening — kill EVERY active session for this user. The
   // reason they're resetting is usually "I lost the old password" which

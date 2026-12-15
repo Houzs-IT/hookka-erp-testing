@@ -18,3 +18,16 @@ export function maskLoginLinks(body: string | null | undefined): string {
   if (!body) return body ?? "";
   return body.replace(LOGIN_LINK, HIDDEN_LINK);
 }
+
+/**
+ * Every string in a JSON value, sign-in links masked (#1764 follow-up). The AI
+ * connector never sees a password-reset or invite link in any mail it reads —
+ * mailbox access through the connector can't become an account takeover.
+ */
+export function maskLoginLinksDeep(v: unknown, depth = 0): unknown {
+  if (depth > 20) return v;
+  if (typeof v === "string") return maskLoginLinks(v);
+  if (Array.isArray(v)) return v.map((x) => maskLoginLinksDeep(x, depth + 1));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, maskLoginLinksDeep(x, depth + 1)]));
+  return v;
+}

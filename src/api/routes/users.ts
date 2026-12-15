@@ -18,6 +18,7 @@ import { Hono } from "hono";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 import type { Env } from "../worker";
 import { requirePermission, requireSuperAdmin } from "../lib/rbac";
+import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-input";
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
@@ -268,9 +269,12 @@ app.post("/", async (c) => {
         position?: string;
         mustChangePassword?: boolean;
       };
-    if (!email || typeof email !== "string" || !email.includes("@")) {
-      return c.json({ success: false, error: "a valid email is required" }, 400);
-    }
+    // Lower-case plain-ASCII email, a known role (lib/user-input.ts).
+    const em = normaliseEmail(email);
+    if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+    const ro = await normaliseRole(c.var.DB, role);
+    if (!ro.ok) return c.json({ success: false, error: ro.error }, 400);
+    const newEmail = em.value;
     // No password (owner 2026-12-15, AI connector user management): nobody
     // chooses the person's password for them — the account gets a random
     // password no one knows and the person is emailed a set-password link
@@ -287,7 +291,7 @@ app.post("/", async (c) => {
     const existing = await c.var.DB.prepare(
       "SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
     )
-      .bind(email.trim())
+      .bind(newEmail)
       .first<{ id: string }>();
     if (existing) {
       return c.json(
@@ -306,16 +310,16 @@ app.post("/", async (c) => {
     // person lands on the org chart the moment they exist instead of sitting in
     // Unassigned until someone remembers.
     await ensureUserOrgColumns(c.var.DB);
-    await c.var.DB.prepare(
+    const inserted = await c.var.DB.prepare(
       `INSERT INTO users (id, email, passwordHash, role, isActive, createdAt, lastLoginAt,
                           displayName, department, position, must_change_password)
        VALUES (?, ?, ?, ?, 1, ?, NULL, ?, ?, ?, ?)`,
     )
       .bind(
         id,
-        email.trim(),
+        newEmail,
         passwordHash,
-        role ?? "STAFF",
+        ro.value,
         createdAt,
         displayName ?? "",
         (department ?? "").trim() || null,
@@ -325,7 +329,14 @@ app.post("/", async (c) => {
         // set-password-link account).
         setPasswordLink || mustChangePassword !== false,
       )
-      .run();
+      .run()
+      .then(() => true, (e) => {
+        if (isUniqueViolation(e)) return false;
+        throw e;
+      });
+    if (!inserted) {
+      return c.json({ success: false, error: "Email already registered (an account for it was just created by someone else)" }, 409);
+    }
 
     const created = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
       .bind(id)
@@ -340,7 +351,7 @@ app.post("/", async (c) => {
       await provisionPersonalMailbox(c.var.DB, {
         orgId: tryGetOrgId(c) ?? "hookka",
         userId: id,
-        email: email.trim(),
+        email: newEmail,
         displayName: displayName ?? "",
         department,
         position,
@@ -401,6 +412,15 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "User not found" }, 404);
     }
     const body = await c.req.json();
+    // A role is written upper-case and only if the ERP knows it (lib/user-input.ts).
+    if (body && typeof body === "object" && body.role !== undefined) {
+      if (String(body.role ?? "").trim().toUpperCase() === String(existing.role ?? "").toUpperCase()) body.role = existing.role;
+      else {
+        const r = await normaliseRole(c.var.DB, body.role, existing.role);
+        if (!r.ok) return c.json({ success: false, error: r.error }, 400);
+        body.role = r.value;
+      }
+    }
 
     // Role changes require a separate, narrower permission. Without this
     // gate, anyone with `users:update` (which includes ops staff who set
@@ -539,7 +559,17 @@ app.put("/:id", async (c) => {
     // removes their grants; re-enabling reopens their own mailbox only.
     // Through the AI connector the grants are kept as data and come back on a
     // connector re-enable (#1764 review: deactivate yes, delete never).
-    await syncMailboxWithActive(id, justDisabled, merged.isActive === 1 && existing.isActive === 0, c.var.DB, viaConnector(c));
+    const mailSynced = await syncMailboxWithActive(id, justDisabled, merged.isActive === 1 && existing.isActive === 0, c.var.DB, viaConnector(c));
+    if (justDisabled && !mailSynced) {
+      // The mailbox close is one all-or-nothing batch (#1764 follow-up). If it
+      // failed, the person's mailbox grants are still live — so the account is
+      // NOT left disabled-with-access: the disable is undone and reported.
+      await c.var.DB.prepare("UPDATE users SET isActive = ? WHERE id = ?").bind(existing.isActive, id).run();
+      return c.json(
+        { success: false, error: "The account was not disabled: its mailbox access could not be closed. Nothing changed — try again." },
+        500,
+      );
+    }
 
     const updated = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
       .bind(id)
@@ -591,8 +621,8 @@ async function syncMailboxWithActive(
   reenabled: boolean,
   db: D1Database,
   keepGrants = false,
-): Promise<void> {
-  if (!disabled && !reenabled) return;
+): Promise<boolean> {
+  if (!disabled && !reenabled) return true;
   try {
     const { closePersonalMailOnDisable, reopenPersonalMailbox, restoreArchivedGrants, settleArchivedGrants } = await import("../lib/mail-provision");
     if (disabled) {
@@ -603,8 +633,10 @@ async function syncMailboxWithActive(
       if (keepGrants) await restoreArchivedGrants(db, userId);
       else await settleArchivedGrants(db, userId);
     }
+    return true;
   } catch (e) {
     console.error(`[users] mailbox ${disabled ? "close" : "reopen"} failed for ${userId}:`, e);
+    return false;
   }
 }
 
@@ -909,14 +941,12 @@ app.post("/invite", async (c) => {
       role?: string;
       displayName?: string;
     };
-    if (!email || typeof email !== "string" || !email.includes("@")) {
-      return c.json(
-        { success: false, error: "valid email is required" },
-        400,
-      );
-    }
-
-    const trimmedEmail = email.trim();
+    // Lower-case plain-ASCII email, a known role (lib/user-input.ts).
+    const em = normaliseEmail(email);
+    if (!em.ok) return c.json({ success: false, error: em.error }, 400);
+    const ro = await normaliseRole(c.var.DB, role);
+    if (!ro.ok) return c.json({ success: false, error: ro.error }, 400);
+    const trimmedEmail = em.value;
     const nowIso = new Date().toISOString();
 
     // Collision: existing active user with this email?
@@ -973,7 +1003,7 @@ app.post("/invite", async (c) => {
     const token = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
 
-    await c.var.DB.prepare(
+    const inserted = await c.var.DB.prepare(
       `INSERT INTO user_invites
          (token, email, role, displayName, invitedBy, createdAt, expiresAt,
           acceptedAt, emailSentAt, emailResendId)
@@ -982,13 +1012,28 @@ app.post("/invite", async (c) => {
       .bind(
         token,
         trimmedEmail,
-        role ?? "STAFF",
+        ro.value,
         displayName ?? null,
         userId,
         nowIso,
         expiresAt,
       )
-      .run();
+      .run()
+      .then(() => true, (e) => {
+        if (isUniqueViolation(e)) return false;
+        throw e;
+      });
+    if (!inserted) {
+      // Two invites for the same email at once: the other one won.
+      return c.json(
+        {
+          success: false,
+          error:
+            "An invite for this email was just created by someone else. Refresh the invite list, then resend it if needed.",
+        },
+        409,
+      );
+    }
 
     // T-012 R5: reserve the newcomer's @hookka.com address at invite time so
     // mail sent to them before they accept is already captured under their
@@ -1018,7 +1063,7 @@ app.post("/invite", async (c) => {
     const invite: InviteRow = {
       token,
       email: trimmedEmail,
-      role: role ?? "STAFF",
+      role: ro.value,
       displayName: displayName ?? null,
       invitedBy: userId,
       createdAt: nowIso,

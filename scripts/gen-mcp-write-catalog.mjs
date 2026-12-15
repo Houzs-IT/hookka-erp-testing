@@ -261,7 +261,7 @@ const DECL = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^(?:export\s+)?const\
 const fnCache = new Map();
 function functionsOf(file) {
   if (fnCache.has(file)) return fnCache.get(file);
-  const out = { fns: new Map(), imports: new Map() };
+  const out = { fns: new Map(), imports: new Map(), namespaces: new Map() };
   fnCache.set(file, out);
   if (!existsSync(file)) return out;
   const src = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
@@ -296,6 +296,16 @@ function functionsOf(file) {
       const [orig, alias] = part.trim().split(/\s*:\s*/);
       if (orig && /^\w+$/.test(orig) && !out.imports.has((alias ?? orig).trim())) out.imports.set((alias ?? orig).trim(), { file: target, name: orig.trim() });
     }
+  }
+  // Namespace imports (#1764 follow-up): `import * as m from "./x"` and
+  // `const m = await import("./x")`, then `m.fn(`.
+  for (const m of src.matchAll(/^import\s+\*\s+as\s+(\w+)\s+from\s+"(\.{1,2}\/[^"]+)"/gm)) {
+    const target = resolve(m[2]);
+    if (target) out.namespaces.set(m[1], target);
+  }
+  for (const m of src.matchAll(/\b(?:const|let|var)\s+(\w+)\s*=\s*await\s+import\(\s*["'`](\.{1,2}\/[^"'`]+)["'`]\s*\)/g)) {
+    const target = resolve(m[2]);
+    if (target) out.namespaces.set(m[1], target);
   }
   for (const m of src.matchAll(/\(\s*await\s+import\(\s*["'`](\.{1,2}\/[^"'`]+)["'`]\s*\)\s*\)\.(\w+)/g)) {
     const target = resolve(m[1]);
@@ -343,6 +353,15 @@ function deletesIn(text, file) {
       seen.add(key);
       const body = functionsOf(target.file).fns.get(target.name);
       if (body) walk(body, target.file, depth + 1);
+    }
+    for (const m of t.matchAll(/\b(\w+)\.(\w+)\s*(?:<[^<>()]*>)?\(/g)) {
+      const file = mod.namespaces.get(m[1]);
+      if (!file) continue;
+      const key = `${file}#${m[2]}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const body = functionsOf(file).fns.get(m[2]);
+      if (body) walk(body, file, depth + 1);
     }
   };
   walk(text, file, 0);

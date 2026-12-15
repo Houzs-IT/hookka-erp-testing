@@ -197,6 +197,30 @@ export function classifyPath(raw: string): PathDecision {
   return { ok: true, path: p, resources: MCP_PREFIX_RESOURCES[best] };
 }
 
+/**
+ * Fixed before-reads for user-management writes (#1764 follow-up). /api/users
+ * and /api/user-permissions stay blocked for erp_get; a propose / approve of
+ * PUT /api/users/:id or PUT /api/user-permissions/:userId may read exactly that
+ * ONE record, and only these fields. GET /api/users/invites (plaintext invite
+ * tokens), the user list and the permission catalog are never reachable here.
+ */
+const USER_READ_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const USER_NON_ID = new Set(["invites", "invite", "me", "catalog", "backfill-org-from-aliases"]);
+export const USER_SAFE_FIELDS = ["id", "role", "isActive", "displayName", "department", "position", "reportsTo"];
+export const USER_PERMISSION_FIELDS = ["userId", "role", "locked", "customized", "permissions"];
+export function userAdminBeforeRead(path: string): { resources: string[]; fields: string[] } | null {
+  const m = /^\/api\/(users|user-permissions)\/([^/?#]+)$/.exec(String(path || ""));
+  if (!m || !USER_READ_ID.test(m[2]) || USER_NON_ID.has(m[2].toLowerCase())) return null;
+  return { resources: ["users"], fields: m[1] === "users" ? USER_SAFE_FIELDS : USER_PERMISSION_FIELDS };
+}
+
+/** A reply's record (`data`, or the body) cut down to the named fields. */
+export function pickSafeFields(body: unknown, fields: string[]): { success: true; data: Record<string, unknown> } {
+  const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const rec = b.data && typeof b.data === "object" && !Array.isArray(b.data) ? (b.data as Record<string, unknown>) : b;
+  return { success: true, data: Object.fromEntries(fields.filter((f) => f in rec).map((f) => [f, rec[f]])) };
+}
+
 // ── field redaction ─────────────────────────────────────────────────────────
 
 /** A key family, the permissions that unlock it (any one), and its matcher. */

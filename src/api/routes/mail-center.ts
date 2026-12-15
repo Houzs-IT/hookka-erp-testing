@@ -738,7 +738,8 @@ function rowToThread(r: ThreadRow) {
     assignedToName: r.assignedToName ?? r.assigned_to_name ?? undefined,
     lastMessageAt: r.lastMessageAt ?? r.last_message_at ?? "",
     lastDirection: r.lastDirection ?? r.last_direction ?? "inbound",
-    lastSnippet: r.lastSnippet ?? r.last_snippet ?? "",
+    // A preview never carries a sign-in link (the thread itself shows it to the mailbox owner only).
+    lastSnippet: maskLoginLinks(r.lastSnippet ?? r.last_snippet ?? ""),
     messageCount: Number(r.messageCount ?? r.message_count ?? 0),
     unread: Number(r.myUnread ?? r.my_unread ?? r.unread ?? 0) === 1,
     starred: Number(r.starred ?? 0) === 1,
@@ -1233,7 +1234,25 @@ app.get("/threads/:id", async (c) => {
         .bind(orgId, id)
         .all<MessageRow>(),
     );
-  const mappedMsgs = (msgs.results ?? []).map(rowToMessage);
+  // Sign-in links (password reset, invite) in INBOUND mail are shown only to
+  // the person the mailbox is assigned to (#1764 follow-up): access to a
+  // colleague's or a shared mailbox — granted, or through a wider scope level —
+  // must never be a way to take over the account a reset link was sent for.
+  // The owner still gets their own reset links. Accounts are one per person
+  // (owner 2026-12-13), so a shared mailbox has no sign-in of its own to reset.
+  const ownerRow = await c.var.DB.prepare(
+    `SELECT assigned_user_id FROM email_addresses WHERE org_id = ? AND LOWER(address) = LOWER(?) LIMIT 1`,
+  )
+    .bind(orgId, thread.mailboxAddress ?? thread.mailbox_address ?? "")
+    .first<{ assigned_user_id?: string | null; assignedUserId?: string | null }>()
+    .catch(() => null);
+  const mailboxOwner = ownerRow?.assignedUserId ?? ownerRow?.assigned_user_id ?? null;
+  const maskInbound = !(scope.userId && mailboxOwner && mailboxOwner === scope.userId);
+  const mappedMsgs = (msgs.results ?? []).map(rowToMessage).map((m) =>
+    maskInbound && m.direction !== "outbound"
+      ? { ...m, textBody: maskLoginLinks(m.textBody), htmlBody: maskLoginLinks(m.htmlBody) }
+      : m,
+  );
 
   // Attachments — load every attachment for THIS thread's messages, then stamp
   // a short-lived SIGNED Storage URL onto each and group them under their

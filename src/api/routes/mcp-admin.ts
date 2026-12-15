@@ -8,6 +8,7 @@
 // the question log, and the "Allow AI actions (meetings, email)" switch
 // (owner 2026-11-26, default OFF — lib/mcp-actions.ts).
 // ---------------------------------------------------------------------------
+import { userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { NO_GUIDE_NOTE } from "../lib/mcp-howto";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -232,7 +233,12 @@ app.post("/me/approvals/:id/approve", async (c) => {
       db,
       userId: me,
       userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
-      read: (path, query) => asMe(c, "GET", path, undefined, query),
+      read: async (path, query) => {
+        // The same narrow user-admin before-reads as the connector (mcp-access.ts userAdminBeforeRead).
+        const userRead = userAdminBeforeRead(path);
+        const r = await asMe(c, "GET", path, undefined, userRead ? undefined : query);
+        return userRead && r.status === 200 ? { status: 200, body: pickSafeFields(r.body, userRead.fields) } : r;
+      },
       write: (_actionId, req) => asMe(c, req.method, req.path, req.body),
       can: (r, a) => hasPermission(c, r, a),
       role: role(c),
