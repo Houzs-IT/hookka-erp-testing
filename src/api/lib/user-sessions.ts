@@ -23,6 +23,7 @@
 //     `ensureSessionDeviceColumns` (ALTER TABLE … ADD COLUMN IF NOT EXISTS).
 // ---------------------------------------------------------------------------
 import type { Context } from "hono";
+import { sessionRowKey, normalizeStoredSessionToken } from "./session-token-hash";
 import type { Env } from "../worker";
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
 import { readCookie, SESSION_COOKIE, invalidateSessionCache } from "./auth-middleware";
@@ -54,7 +55,7 @@ export function currentSessionToken(req: Request): string | null {
   return m ? m[1].trim() || null : null;
 }
 
-/** One-way, stable id for a session that is safe to send to the browser. */
+/** One-way, stable id for a session that is safe to send to the browser (from the STORED, hashed token). */
 export async function sessionPublicId(token: string): Promise<string> {
   const buf = await crypto.subtle.digest(
     "SHA-256",
@@ -80,7 +81,7 @@ export async function stampSessionDevice(c: Context<Env>, token: string): Promis
     await c.var.DB.prepare(
       "UPDATE user_sessions SET user_agent = ?, ip_address = ?, last_seen_at = ? WHERE token = ?",
     )
-      .bind(ua, ip, new Date().toISOString(), token)
+      .bind(ua, ip, new Date().toISOString(), await sessionRowKey(token))
       .run();
   } catch (err) {
     console.warn(
@@ -182,14 +183,16 @@ export async function listOwnSessions(
 ): Promise<SessionView[]> {
   const rows = await loadOwnRows(db, userId);
   const now = Date.now();
+  const current = currentToken ? await sessionRowKey(currentToken) : null;
   const out: SessionView[] = [];
   for (const r of rows) {
     const expiresAt = String(r.expiresAt ?? r.expires_at ?? "");
     if (!expiresAt || new Date(expiresAt).getTime() <= now) continue;
     const ua = r.user_agent ?? r.userAgent ?? null;
+    const stored = await normalizeStoredSessionToken(r.token);
     out.push({
-      id: await sessionPublicId(r.token),
-      current: currentToken !== null && r.token === currentToken,
+      id: await sessionPublicId(stored),
+      current: current !== null && stored === current,
       device: describeUserAgent(ua),
       userAgent: ua,
       ipAddress: r.ip_address ?? r.ipAddress ?? null,
@@ -236,9 +239,11 @@ export async function revokeOwnSession(
     .prepare("SELECT token FROM user_sessions WHERE userId = ?")
     .bind(userId)
     .all<{ token: string }>();
+  const current = currentToken ? await sessionRowKey(currentToken) : null;
   for (const r of res.results ?? []) {
-    if ((await sessionPublicId(r.token)) !== publicId) continue;
-    if (currentToken !== null && r.token === currentToken) return "current";
+    const stored = await normalizeStoredSessionToken(r.token);
+    if ((await sessionPublicId(stored)) !== publicId) continue;
+    if (current !== null && stored === current) return "current";
     await deleteTokens(db, kv, userId, [r.token]);
     return "revoked";
   }
@@ -256,6 +261,10 @@ export async function revokeOtherSessions(
     .prepare("SELECT token FROM user_sessions WHERE userId = ?")
     .bind(userId)
     .all<{ token: string }>();
-  const others = (res.results ?? []).map((r) => r.token).filter((t) => t !== currentToken);
+  const current = currentToken ? await sessionRowKey(currentToken) : null;
+  const others: string[] = [];
+  for (const r of res.results ?? []) {
+    if ((await normalizeStoredSessionToken(r.token)) !== current) others.push(r.token);
+  }
   return deleteTokens(db, kv, userId, others);
 }

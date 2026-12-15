@@ -26,6 +26,7 @@
 // owner's switch (default off) and the storage are lib/mcp-actions.ts.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import { sessionLookupKeys } from "../lib/session-token-hash";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
@@ -222,10 +223,10 @@ async function sessionUser(c: Context<Env>): Promise<SessionUser | null> {
             u.orgId AS orgId, u.displayName AS displayName, u.email AS email
        FROM user_sessions s
        JOIN users u ON u.id = s.userId
-      WHERE s.token = ?
+      WHERE s.token IN (?, ?)
       LIMIT 1`,
   )
-    .bind(token)
+    .bind(...(await sessionLookupKeys(token)))
     .first<Record<string, unknown>>();
   if (!r) return null;
   if (Number(r.isActive ?? r.isactive) !== 1) return null;
