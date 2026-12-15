@@ -3160,17 +3160,22 @@ app.get("/:id", async (c) => {
     )
       .bind(...doIds)
       .all<{ productionOrderId: string; deliveryOrderId: string }>();
-    const doById = new Map(linkedDOs.map((d) => [d.id, d]));
+    const doById = new Map(linkedDOs.map((deliveryOrder) => [deliveryOrder.id, deliveryOrder]));
     // A cancelled DO keeps its item rows, so a line re-issued on a new DO sits on both.
-    const isLive = (x: { status: string }) => x.status !== "CANCELLED";
-    // numeric: DO-2612-1000 is newer than DO-2612-999.
-    const newer = (a: { doNo: string }, b: { doNo: string }) =>
+    const isCancelled = (deliveryOrder: { status: string }) => deliveryOrder.status === "CANCELLED";
+    // numeric: DO-2612-1000 is higher than DO-2612-999.
+    const hasHigherDoNo = (a: { doNo: string }, b: { doNo: string }) =>
       a.doNo.localeCompare(b.doNo, "en", { numeric: true }) > 0;
-    for (const di of diRes.results ?? []) {
-      const d = doById.get(di.deliveryOrderId);
-      const kept = poDeliveryMap.get(di.productionOrderId);
-      if (d && (!kept || (isLive(d) !== isLive(kept) ? isLive(d) : newer(d, kept)))) {
-        poDeliveryMap.set(di.productionOrderId, { doNo: d.doNo, status: d.status });
+    for (const itemRow of diRes.results ?? []) {
+      const rowDo = doById.get(itemRow.deliveryOrderId);
+      if (!rowDo) continue;
+      const shownDo = poDeliveryMap.get(itemRow.productionOrderId);
+      const rowDoWins =
+        !shownDo ||
+        (isCancelled(shownDo) && !isCancelled(rowDo)) ||
+        (isCancelled(shownDo) === isCancelled(rowDo) && hasHigherDoNo(rowDo, shownDo));
+      if (rowDoWins) {
+        poDeliveryMap.set(itemRow.productionOrderId, { doNo: rowDo.doNo, status: rowDo.status });
       }
     }
   }
