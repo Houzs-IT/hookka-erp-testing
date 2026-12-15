@@ -3,10 +3,10 @@
  "totals": {
   "routes": 781,
   "normal": 236,
-  "high": 250,
-  "never": 295,
+  "high": 253,
+  "never": 292,
   "neverDelete": 126,
-  "neverDeletesRows": 10,
+  "neverDeletesRows": 9,
   "noOwnAudit": 472,
   "afterOnlyAudit": 149,
   "noBeforeReader": 81
@@ -15033,13 +15033,23 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "permissions"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/user-permissions/:userId",
    "audit": "route (before+after)",
-   "tier": "never",
-   "reason": "who may do what (users, permissions): the AI connector never changes access"
+   "tier": "high",
+   "reason": "one account's own permissions (Super Admin only): every permission added and removed is listed, and none beyond the approving person's own access",
+   "label": "a user's permissions",
+   "revokes": {
+    "keys": [
+     "permissions"
+    ],
+    "why": "taking a permission away from an account is an access change, not a deleted record; the summary lists it"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -15051,26 +15061,26 @@
     "gate:requireSuperAdmin"
    ],
    "bodyKeys": [
-    "department",
-    "displayName",
     "email",
-    "mustChangePassword",
-    "password",
-    "position",
-    "role"
+    "displayName",
+    "role",
+    "department",
+    "position"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "never",
-   "reason": "who may do what (users, permissions): the AI connector never changes access"
+   "tier": "high",
+   "reason": "create a user account (no password: the person is emailed a set-password link; Super Admin only)",
+   "label": "create a user",
+   "reviewed": true
   },
   {
    "method": "DELETE",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:593",
+   "file": "src/api/routes/users.ts:606",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15087,7 +15097,7 @@
    "method": "PUT",
    "path": "/api/users/:id",
    "module": "users",
-   "file": "src/api/routes/users.ts:366",
+   "file": "src/api/routes/users.ts:379",
    "permissions": [
     "users:update",
     "users:role-change",
@@ -15113,7 +15123,7 @@
    "method": "POST",
    "path": "/api/users/:id/reset-password",
    "module": "users",
-   "file": "src/api/routes/users.ts:670",
+   "file": "src/api/routes/users.ts:683",
    "permissions": [
     "users:update",
     "gate:requireSuperAdmin"
@@ -15148,15 +15158,15 @@
    "method": "POST",
    "path": "/api/users/invite",
    "module": "users",
-   "file": "src/api/routes/users.ts:815",
+   "file": "src/api/routes/users.ts:881",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"
    ],
    "bodyKeys": [
-    "displayName",
     "email",
-    "role"
+    "role",
+    "displayName"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
@@ -15167,21 +15177,29 @@
      "user_invites"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "user_invites"
     ],
+    "unallowed": [],
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+   "tier": "high",
+   "reason": "invite a new user (sends the invite email to that address; Super Admin only)",
+   "label": "invite a user",
+   "allowDelete": {
+    "tables": [
+     "user_invites"
+    ],
+    "why": "upsert: replaces the same email's expired or already-used invite row (UNIQUE email); a pending invite for the email is refused with 409, never replaced"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
    "path": "/api/users/invites/:token",
    "module": "users",
-   "file": "src/api/routes/users.ts:1050",
+   "file": "src/api/routes/users.ts:1116",
    "permissions": [
     "users:delete",
     "gate:requireSuperAdmin"
@@ -15198,7 +15216,7 @@
    "method": "POST",
    "path": "/api/users/invites/:token/resend",
    "module": "users",
-   "file": "src/api/routes/users.ts:995",
+   "file": "src/api/routes/users.ts:1061",
    "permissions": [
     "users:create",
     "gate:requireSuperAdmin"

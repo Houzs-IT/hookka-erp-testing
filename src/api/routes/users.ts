@@ -267,13 +267,16 @@ app.post("/", async (c) => {
         position?: string;
         mustChangePassword?: boolean;
       };
-    if (!email || !password) {
-      return c.json(
-        { success: false, error: "email and password are required" },
-        400,
-      );
+    if (!email || typeof email !== "string" || !email.includes("@")) {
+      return c.json({ success: false, error: "a valid email is required" }, 400);
     }
-    if (password.length < 6) {
+    // No password (owner 2026-12-15, AI connector user management): nobody
+    // chooses the person's password for them — the account gets a random
+    // password no one knows and the person is emailed a set-password link
+    // (the password-reset flow, SET_PASSWORD_TTL_MS). The AI connector can
+    // never send a password, so this is the only way it creates an account.
+    const setPasswordLink = password === undefined || password === null || password === "";
+    if (!setPasswordLink && (typeof password !== "string" || password.length < 6)) {
       return c.json(
         { success: false, error: "password must be at least 6 characters" },
         400,
@@ -293,7 +296,9 @@ app.post("/", async (c) => {
     }
 
     const id = genId();
-    const passwordHash = await hashPassword(password);
+    const passwordHash = await hashPassword(
+      setPasswordLink ? randomSecret() : (password as string),
+    );
     const createdAt = new Date().toISOString();
 
     // Department / position are set HERE rather than in a second call, so a new
@@ -315,8 +320,9 @@ app.post("/", async (c) => {
         (department ?? "").trim() || null,
         (position ?? "").trim() || null,
         // Default TRUE: an admin-chosen password is a handover credential, not
-        // the person's password. Only an explicit false opts out.
-        mustChangePassword === false ? false : true,
+        // the person's password. Only an explicit false opts out (never for a
+        // set-password-link account).
+        setPasswordLink || mustChangePassword !== false,
       )
       .run();
 
@@ -355,6 +361,13 @@ app.post("/", async (c) => {
       action: "create",
       after: publicUser(created),
     });
+    if (setPasswordLink) {
+      const sent = await sendSetPasswordLink(c, created.email, displayName ?? "");
+      return c.json(
+        { success: true, data: { ...publicUser(created), setPasswordEmailSent: sent.ok, ...(sent.ok ? {} : { setPasswordEmailError: sent.error }) } },
+        201,
+      );
+    }
     return c.json({ success: true, data: publicUser(created) }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);
@@ -745,6 +758,59 @@ function publicInvite(row: InviteWithInviterRow) {
 // retry / durability guarantees, but it gets the invite out the door
 // in environments where the queue infra hasn't shipped yet. The error
 // propagates back to the route so the UI can show a meaningful toast.
+/** A password nobody knows (a set-password-link account until the person sets their own). */
+function randomSecret(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+const SET_PASSWORD_TTL_HOURS = INVITE_TTL_HOURS;
+const SET_PASSWORD_TTL_MS = SET_PASSWORD_TTL_HOURS * 60 * 60 * 1000;
+const escHtml = (s: string): string =>
+  s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] as string);
+
+/**
+ * Email a new account its set-password link: a password_reset_tokens row (the
+ * same table and /reset-password page as "forgot password"), valid for
+ * SET_PASSWORD_TTL_HOURS. Sent directly, with the outbox as the fallback.
+ */
+async function sendSetPasswordLink(
+  c: Parameters<typeof enqueueEmail>[0] & { var: { DB: D1Database } },
+  email: string,
+  displayName: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const token = (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, "");
+  await c.var.DB.prepare(
+    "INSERT INTO password_reset_tokens (token, email, expiresAt) VALUES (?, ?, ?)",
+  )
+    .bind(token, email, new Date(Date.now() + SET_PASSWORD_TTL_MS).toISOString())
+    .run();
+  const env = c.env as { RESEND_API_KEY?: string; BREVO_API_KEY?: string; RESEND_FROM_EMAIL?: string; APP_URL?: string };
+  const appUrl = (env.APP_URL || "https://erp.hookka.com").replace(/\/$/, "");
+  const url = `${appUrl}/reset-password?token=${encodeURIComponent(token)}`;
+  const name = displayName || email;
+  const subject = "Your Hookka ERP account — set your password";
+  const text =
+    `Hi ${name},\n\nAn account was created for you on Hookka Manufacturing ERP (${email}).\n\n` +
+    `Set your password here — the link expires in ${SET_PASSWORD_TTL_HOURS} hours:\n\n${url}\n\n— Hookka Manufacturing ERP`;
+  const html =
+    `<p>Hi ${escHtml(name)},</p><p>An account was created for you on Hookka Manufacturing ERP (<strong>${escHtml(email)}</strong>).</p>` +
+    `<p><a href="${url}" style="display:inline-block;background:#6B5C32;color:#fff;padding:10px 18px;text-decoration:none;border-radius:6px">Set your password</a></p>` +
+    `<p>Or copy this link into your browser (expires in ${SET_PASSWORD_TTL_HOURS} hours):<br/><code>${url}</code></p>`;
+  const from = env.RESEND_FROM_EMAIL || "Hookka Manufacturing ERP <noreply@hookka.com>";
+  if (env.RESEND_API_KEY || env.BREVO_API_KEY) {
+    const direct = await sendMail(env, from, { to: email, subject, html, text });
+    if (direct.ok) return { ok: true };
+  }
+  try {
+    await enqueueEmail(c, { to: email, subject, html, text });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "the email could not be sent" };
+  }
+}
+
 async function sendInviteEmail(
   c: Parameters<typeof enqueueEmail>[0],
   invite: InviteRow,

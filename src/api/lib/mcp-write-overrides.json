@@ -641,6 +641,48 @@
     ],
     "why": "internal recompute: writeOwnerSeed (lib/pay-rules-store.ts) wipes worker_payslips_snapshot and worker_history_snapshot by a table name from a literal list"
    }
+  },
+  "POST /api/users/invite": {
+   "tier": "high",
+   "reason": "invite a new user (sends the invite email to that address; Super Admin only)",
+   "label": "invite a user",
+   "bodyKeys": [
+    "email",
+    "role",
+    "displayName"
+   ],
+   "allowDelete": {
+    "tables": [
+     "user_invites"
+    ],
+    "why": "upsert: replaces the same email's expired or already-used invite row (UNIQUE email); a pending invite for the email is refused with 409, never replaced"
+   }
+  },
+  "POST /api/users": {
+   "tier": "high",
+   "reason": "create a user account (no password: the person is emailed a set-password link; Super Admin only)",
+   "label": "create a user",
+   "bodyKeys": [
+    "email",
+    "displayName",
+    "role",
+    "department",
+    "position"
+   ]
+  },
+  "PUT /api/user-permissions/:userId": {
+   "tier": "high",
+   "reason": "one account's own permissions (Super Admin only): every permission added and removed is listed, and none beyond the approving person's own access",
+   "label": "a user's permissions",
+   "bodyKeys": [
+    "permissions"
+   ],
+   "revokes": {
+    "keys": [
+     "permissions"
+    ],
+    "why": "taking a permission away from an account is an access change, not a deleted record; the summary lists it"
+   }
   }
  },
  "kvKeys": {

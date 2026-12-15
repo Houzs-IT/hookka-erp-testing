@@ -490,10 +490,12 @@ test("review 3: an object setting is merged, not overwritten; company details ar
   assert.match(d.p.summary, /Work calendar · startTime: 08:00 -> 08:30/);
 });
 
-test("review 4: permissions and new users are never callable", () => {
-  for (const [m, p] of [["PUT", "/api/user-permissions/u7"], ["POST", "/api/users"], ["POST", "/api/workers/w1/set-pin"]]) assert.equal(ch.matchRoute(m, p).route.tier, "never", `${m} ${p}`);
-  const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
-  for (const r of json.routes.filter((x) => x.module === "user-permissions")) assert.equal(r.tier, "never", r.path);
+test("review 4 (updated 2026-12-15, owner: user management through the connector): PINs, passwords and role-level permissions stay never", () => {
+  for (const [m, p] of [["POST", "/api/workers/w1/set-pin"], ["POST", "/api/users/u7/reset-password"], ["POST", "/api/auth/accept-invite"], ["PUT", "/api/role-permissions/SALES"], ["DELETE", "/api/user-permissions/u7"]]) {
+    const hit = ch.matchRoute(m, p);
+    if (hit) assert.equal(hit.route.tier, "never", `${m} ${p}`);
+  }
+  for (const [m, p] of [["PUT", "/api/user-permissions/u7"], ["POST", "/api/users"], ["POST", "/api/users/invite"]]) assert.equal(ch.matchRoute(m, p).route.tier, "high", `${m} ${p}`);
 });
 
 test("review 5: approve / reject {path, body} takes only the decision; never widens the fence", async () => {
@@ -688,7 +690,7 @@ test("re-review reopen: every feature except delete — high (or normal) with th
   const by = (m, p) => json.routes.find((r) => r.method === m && r.path === p);
   for (const [m, p] of high) assert.equal(by(m, p)?.tier, "high", `${m} ${p}`);
   for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["POST", "/api/agents/run-now"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
-  for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/production-folders/:id/remove-jcs"], ["POST", "/api/users/invite"], ["POST", "/api/org-chart/auto-wire-production"]]) {
+  for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/production-folders/:id/remove-jcs"], ["POST", "/api/org-chart/auto-wire-production"]]) {
     assert.equal(by(m, p)?.tier, "never", `${m} ${p}`);
   }
   assert.doesNotMatch(by("PUT", "/api/workers/:id").reason, /rewrites its own lines \(outsource/);
