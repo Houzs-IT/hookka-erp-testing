@@ -373,6 +373,19 @@ export const SCREENS: ScreenEntry[] = [
     keywords: ["scanner", "scan job card", "扫码", "扫描", "imbas", "pengimbas"],
   },
   {
+    path: "/production/sequence-unlocks",
+    title: "Sequence Unlock Report",
+    purpose: "Every time someone released the production sequence lock (completed a step while an earlier Fabric Cutting, Fabric Sewing or Wood Cutting step was still open): who, when, which step, what it was waiting for, and the reason. Shows whether a department keeps finishing work without scanning it, or keeps skipping.",
+    sidebar: `Production page → "Unlock report" button in the header. Only Super Admin, Admin, Office and Production accounts see it.`,
+    sections: ["Sequence unlocks"],
+    // Period buttons 7d / 14d / 30d / 90d (GET /api/production-orders/sequence-unlocks?days=N).
+    actions: [
+      { label: "Production", kind: "button", does: "Back to the Production page." },
+    ],
+    detail: "basic",
+    keywords: ["unlock report", "sequence lock", "skipped step", "工序锁", "解锁记录", "跳工序", "kunci langkah"],
+  },
+  {
     path: "/production/fg-scan",
     title: "FG Unit Scan",
     purpose: "Move individual finished-goods units (by serial / short code from the packing sticker) through Pack → Load → Deliver, or mark a Return. It records packing and dispatch of units that are already stock — it does not create stock (stock comes from completing Upholstery).",

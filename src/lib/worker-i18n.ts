@@ -674,10 +674,10 @@ const dict: Dict = {
     my: 'အရင်ပြီးအောင်လုပ်ပါ -',
   },
   'scan.unlockConfirm': {
-    en: 'Unlock and complete this step anyway? This will be recorded.',
-    ms: 'Buka kunci dan siapkan langkah ini juga? Ini akan direkodkan.',
-    zh: '仍要解锁并完成此步骤吗？此操作会被记录。',
-    my: 'ဤအဆင့်ကို သော့ဖွင့်ပြီး ပြီးစီးအောင်လုပ်မလား။ ဤအရာကို မှတ်တမ်းတင်ပါမည်။',
+    en: 'Tap again to unlock and complete. This will be recorded.',
+    ms: 'Tekan sekali lagi untuk buka kunci dan siapkan. Ini akan direkodkan.',
+    zh: '再按一次即解锁并完成，此操作会被记录。',
+    my: 'သော့ဖွင့်ပြီး ပြီးစီးရန် ထပ်နှိပ်ပါ။ ဤအရာကို မှတ်တမ်းတင်ပါမည်။',
   },
   'scan.unlockAndComplete': {
     en: 'Unlock and complete',
@@ -685,11 +685,37 @@ const dict: Dict = {
     zh: '解锁并完成',
     my: 'သော့ဖွင့်ပြီး ပြီးစီးပါ',
   },
-  'scan.unlockLaterSupervisor': {
-    en: 'Later this will need a supervisor.',
-    ms: 'Kelak ini memerlukan penyelia.',
-    zh: '以后此操作需要主管批准。',
-    my: 'နောင်တွင် ကြီးကြပ်ရေးမှူး လိုအပ်ပါမည်။',
+  'scan.blockedAskSupervisor': {
+    en: 'Ask a supervisor or the office if the earlier step is already done.',
+    ms: 'Minta penyelia atau pejabat jika langkah sebelumnya sudah siap.',
+    zh: '如果上一步其实已经做好，请找主管或办公室处理。',
+    my: 'အရင်အဆင့် ပြီးပြီဆိုလျှင် ကြီးကြပ်ရေးမှူး သို့မဟုတ် ရုံးကို ပြောပါ။',
+  },
+  'scan.unlockWhy': { en: 'Why?', ms: 'Kenapa?', zh: '原因？', my: 'ဘာကြောင့်လဲ။' },
+  'scan.unlockReasonNotRecorded': {
+    en: 'Earlier step was finished but not recorded',
+    ms: 'Langkah sebelumnya sudah siap tetapi tidak direkodkan',
+    zh: '上一步已做好，但没有扫码记录',
+    my: 'အရင်အဆင့် ပြီးပြီ၊ သို့သော် မှတ်တမ်းမတင်ရသေးပါ',
+  },
+  'scan.unlockReasonNotApplicable': {
+    en: 'Earlier step does not apply to this order',
+    ms: 'Langkah sebelumnya tidak berkaitan dengan pesanan ini',
+    zh: '这张单不需要上一步',
+    my: 'ဤအော်ဒါအတွက် အရင်အဆင့် မလိုအပ်ပါ',
+  },
+  'scan.unlockReasonUrgent': {
+    en: 'Urgent — will record the earlier step later',
+    ms: 'Segera — langkah sebelumnya akan direkodkan kemudian',
+    zh: '赶货，之后补扫上一步',
+    my: 'အရေးပေါ် — အရင်အဆင့်ကို နောက်မှ မှတ်တမ်းတင်မည်',
+  },
+  'scan.unlockReasonOther': { en: 'Other', ms: 'Lain-lain', zh: '其他', my: 'အခြား' },
+  'scan.unlockSayWhat': {
+    en: 'Say what happened',
+    ms: 'Nyatakan apa yang berlaku',
+    zh: '请写明原因',
+    my: 'ဘာဖြစ်ခဲ့သလဲ ရေးပါ',
   },
   'scan.wrongDeptTitle': {
     en: 'Wrong department',
