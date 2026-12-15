@@ -365,7 +365,7 @@ test("wiring: proposals and confirmations are fenced, logged, and the tools say 
   const fence = ca.indexOf("if (!actionBodyAllowed(act.kind, req.body)) {");
   const run = ca.indexOf("out = await deps.write(cid, { method: req.method, path: req.path, body: req.body });");
   assert.ok(sw > 0 && cap > sw && own > cap && claim > own && fence > claim && run > fence);
-  assert.match(mcp, /async function confirmAction\([^)]*\): Promise<Step> \{\n\s+const o = await confirmPending\(actionDeps\(c, id, token\), raw, secondCode\);/);
+  assert.match(mcp, /async function confirmAction\([^)]*\): Promise<Step> \{\n\s+const o = await confirmPending\(actionDeps\(c, id, token\), raw\);/);
   // the inner write is armed for exactly that route, then sent with both inner headers
   const ia = mcp.slice(mcp.indexOf("async function innerAction("), mcp.indexOf("function actionDeps("));
   assert.match(ia, /armConfirmedAction\(actionId, id\.tokenId, route\.method, route\.path\);/);

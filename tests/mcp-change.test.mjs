@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // mcp-change.test.mjs — AI Connector round 5 (owner 2026-12-13): every write
 // route through the catalog, module + high-risk switches, before -> after,
-// second confirmation for high risk, audit row per document. One block per tier
-// (normal / high / never) plus each named tool's own checks.
+// high risk waits for the person's Approve in Hookka, audit row per document.
+// One block per tier (normal / high / never) plus each named tool's own checks.
 // ---------------------------------------------------------------------------
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -16,81 +16,7 @@ const ch = await import("../src/api/lib/mcp-change.ts");
 const wr = await import("../src/api/lib/mcp-change-wrappers.ts");
 const rd = await import("../src/api/lib/mcp-round5-read.ts");
 
-// ── in-memory mcp_pending_actions + kv_config ───────────────────────────────
-function fakeDb() {
-  const rows = new Map();
-  const kv = new Map();
-  const db = {
-    rows,
-    kv,
-    prepare(sql) {
-      const q = sql.replace(/\s+/g, " ").trim();
-      let args = [];
-      const stmt = {
-        bind(...a) {
-          args = a;
-          return stmt;
-        },
-        async run() {
-          if (q.startsWith("CREATE") || q.startsWith("ALTER")) return {};
-          if (q.startsWith("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <=")) return {};
-          if (q.startsWith("INSERT INTO mcp_pending_actions")) {
-            const [id, token_id, user_id, kind, payload_json, summary, created_at, expires_at] = args;
-            rows.set(id, { id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, used_at: null, cancelled_at: null, second_code: null });
-            return {};
-          }
-          if (q.startsWith("UPDATE mcp_pending_actions SET result_status")) {
-            const r = rows.get(args[2]);
-            if (r) Object.assign(r, { result_status: args[0], result_note: args[1], payload_json: "{}" });
-            return {};
-          }
-          if (q.startsWith("UPDATE mcp_pending_actions SET second_code")) {
-            const r = rows.get(args[1]);
-            if (r && r.token_id === args[2] && r.user_id === args[3] && !r.used_at) r.second_code = args[0];
-            return {};
-          }
-          if (q.startsWith("INSERT INTO kv_config")) {
-            kv.set(args[0], args[1]);
-            return {};
-          }
-          throw new Error(`unexpected run: ${q}`);
-        },
-        async all() {
-          if (q.startsWith("SELECT key, value FROM kv_config WHERE key IN")) return { results: args.filter((k) => kv.has(k)).map((k) => ({ key: k, value: kv.get(k) })) };
-          throw new Error(`unexpected all: ${q}`);
-        },
-        async first() {
-          const live = (r, tok, user, now) => r && r.token_id === tok && r.user_id === user && !r.used_at && !r.cancelled_at && r.expires_at > now;
-          if (q.startsWith("SELECT kind FROM mcp_pending_actions")) {
-            const [id, tok, user, now] = args;
-            const r = rows.get(id);
-            return live(r, tok, user, now) ? { kind: r.kind } : null;
-          }
-          if (q.startsWith("SELECT kind, payload_json, second_code FROM mcp_pending_actions")) {
-            const [id, tok, user, now] = args;
-            const r = rows.get(id);
-            return live(r, tok, user, now) ? { kind: r.kind, payload_json: r.payload_json, second_code: r.second_code } : null;
-          }
-          if (q.startsWith("UPDATE mcp_pending_actions SET used_at")) {
-            const [now, id, tok, user, now2] = args;
-            const r = rows.get(id);
-            if (!live(r, tok, user, now2)) return null;
-            r.used_at = now;
-            return { kind: r.kind, payloadJson: r.payload_json, summary: r.summary };
-          }
-          if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions")) {
-            const [user, since] = args;
-            return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).length };
-          }
-          if (q.startsWith("SELECT value FROM kv_config")) return kv.has(args[0]) ? { value: kv.get(args[0]) } : null;
-          throw new Error(`unexpected first: ${q}`);
-        },
-      };
-      return stmt;
-    },
-  };
-  return db;
-}
+import { fakeDb } from "./_mcp-fake-db.mjs";
 
 const on = (db, key) => db.kv.set(key, JSON.stringify({ enabled: true }));
 async function switchOn(db, ...mods) {
@@ -194,7 +120,12 @@ function fakeErp({ perms = ["*"], role = "STAFF" } = {}) {
 async function propose(erp, db, tool, args) {
   return wa.proposeChange(erp.deps(db), tool, args);
 }
-const confirm = (erp, db, cid, code) => wa.confirmPending(erp.deps(db), cid, code);
+const confirm = (erp, db, cid) => wa.confirmPending(erp.deps(db), cid);
+/** The person's Approve in Hookka (routes/mcp-admin.ts): their session, no AI token. */
+const approveInApp = (erp, db, id, userId = "u1") => {
+  const { tokenId: _t, ...d } = erp.deps(db);
+  return wa.approveInApp({ ...d, userId }, id);
+};
 
 // ── the catalog ─────────────────────────────────────────────────────────────
 
@@ -205,9 +136,10 @@ test("catalog: generated from the source, up to date, every route tiered", () =>
   for (const r of ch.CATALOG) assert.ok(["normal", "high", "never"].includes(r.tier), `${r.method} ${r.path}`);
 });
 
-test("catalog tiers: deletes, money and access are high; sign-in, uploads, the connector itself are never", () => {
+test("catalog tiers: money and access are high; deletes, sign-in, uploads, the connector itself are never", () => {
   const tier = (m, p) => ch.matchRoute(m, p)?.route.tier;
-  assert.equal(tier("DELETE", "/api/fabrics/fab-1"), "high");
+  assert.equal(tier("DELETE", "/api/fabrics/fab-1"), "never");
+  assert.equal(tier("PUT", "/api/service-cases/sc-1/status"), "normal");
   assert.equal(tier("PATCH", "/api/sales-orders/so-1/dates"), "normal");
   assert.equal(tier("POST", "/api/mcp-admin/admin/actions"), "never");
   assert.equal(tier("POST", "/api/auth/login"), "never");
@@ -315,32 +247,58 @@ test("normal: the daily cap applies to change confirmations too", async () => {
 test("high: needs the module's HIGH switch", async () => {
   const db = fakeDb();
   const erp = fakeErp();
-  await switchOn(db, "fabrics");
-  const r = await propose(erp, db, "propose_change", { method: "DELETE", path: "/api/fabrics/fab-1" });
+  await switchOn(db, "service-cases");
+  const r = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
   assert.equal(r.status, 403);
   assert.match(r.text, /High-risk/);
 });
 
-test("high: first confirm only returns a second code; the write runs on the second confirm with it", async () => {
+test("high: the yes in chat does not write — it waits for the person's own Approve in Hookka, which writes once", async () => {
   const db = fakeDb();
   const erp = fakeErp();
-  await switchOn(db, "fabrics", "fabrics!");
-  const p = await propose(erp, db, "propose_change", { method: "DELETE", path: "/api/fabrics/fab-1" });
+  await switchOn(db, "service-cases", "service-cases!");
+  const p = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high");
-  assert.match(p.summary, /HIGH-RISK/);
+  assert.match(p.summary, /HIGH-RISK.*Approve in Hookka/);
   const first = await confirm(erp, db, p.confirmationId);
   assert.equal(first.status, 202);
+  assert.match(first.text, /Approve in Hookka|own Approve/);
   assert.equal(erp.writes.length, 0);
-  const code = /second_code ([0-9A-F]{6})/.exec(first.text)[1];
-  assert.equal((await confirm(erp, db, p.confirmationId, "000000")).status, 400);
+  // the AI app cannot push it through: confirming again only repeats "waiting"
+  const again = await confirm(erp, db, p.confirmationId);
+  assert.equal(again.status, 202);
   assert.equal(erp.writes.length, 0);
-  const second = await confirm(erp, db, p.confirmationId, code);
-  assert.equal(second.ok, true, second.text);
-  assert.equal(erp.writes.length, 1);
-  assert.equal(erp.writes[0].method, "DELETE");
-  assert.equal(erp.audits[0].action, "delete");
-  assert.equal(erp.audits[0].after.via, "ai-connector");
+  // someone else cannot approve it
+  assert.equal((await approveInApp(erp, db, p.confirmationId, "u2")).status, 404);
+  assert.equal(erp.writes.length, 0);
+  // the person's Approve in Hookka runs it, once, through the same fence + audit
+  const ok = await approveInApp(erp, db, p.confirmationId);
+  assert.equal(ok.ok, true, ok.text);
+  assert.ok(erp.writes.length >= 1);
+  assert.ok(erp.writes.some((w) => w.path === "/api/service-cases/sc-1/status" && w.body.status === "CANCELLED"));
+  assert.equal(erp.audits.at(-1).after.via, "ai-connector");
+  const n = erp.writes.length;
+  assert.equal((await approveInApp(erp, db, p.confirmationId)).status, 404, "single use");
+  assert.equal((await confirm(erp, db, p.confirmationId)).status, 404);
+  assert.equal(erp.writes.length, n);
+});
+
+test("high: rejected in Hookka = nothing written; switched off before the Approve = not done", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "service-cases", "service-cases!");
+  const a = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+  await confirm(erp, db, a.confirmationId);
+  const { rejectApproval, approvalsFor } = actions;
+  assert.equal((await approvalsFor(db, "u1", Date.parse("2026-12-13T02:00:00Z"))).length, 1);
+  assert.equal(await rejectApproval(db, a.confirmationId, "u1"), true);
+  assert.equal((await approveInApp(erp, db, a.confirmationId)).status, 404);
+  const b = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+  await confirm(erp, db, b.confirmationId);
+  db.kv.set(ch.moduleSwitchKey("service-cases", true), JSON.stringify({ enabled: false }));
+  assert.equal((await approveInApp(erp, db, b.confirmationId)).status, 403);
+  assert.equal(erp.writes.length, 0);
 });
 
 test("high: a named tool cannot lower a high route (case CANCELLED is high)", async () => {

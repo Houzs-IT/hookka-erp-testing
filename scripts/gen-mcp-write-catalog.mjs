@@ -144,7 +144,7 @@ function permissionsIn(text, consts) {
 /** Body keys the handler reads: `body.x`, `body["x"]`, destructuring of the parsed body. */
 function bodyKeysIn(text) {
   const vars = new Set();
-  for (const m of text.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?c\.req\.json/g)) vars.add(m[1]);
+  for (const m of text.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?c\.req\s*\.json/g)) vars.add(m[1]);
   for (const m of text.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?(?:readJson|parseBody|safeJson)\(/g)) vars.add(m[1]);
   const keys = new Set();
   for (const v of vars) {
@@ -157,7 +157,7 @@ function bodyKeysIn(text) {
       }
     }
   }
-  for (const m of text.matchAll(/const\s*\{([^}]*)\}\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?c\.req\.json/g)) {
+  for (const m of text.matchAll(/const\s*\{([^}]*)\}\s*(?::[^=;]+)?=\s*\(?\s*(?:await\s+)?c\.req\s*\.json/g)) {
     for (const part of m[1].split(",")) {
       const k = part.trim().split(/[:=\s]/)[0];
       if (/^\w+$/.test(k)) keys.add(k);
@@ -167,7 +167,7 @@ function bodyKeysIn(text) {
   const readsWhole = vars.size > 0 && [...vars].some((v) => new RegExp(`\\(\\s*c\\s*,\\s*${v}\\s*[,)]|\\.\\.\\.${v}\\b`).test(text));
   const GATE = /^(require\w*|hasPermission|emitAudit|ensure\w*|getOrgId|orgOf|userOf|actorOf|json|text|resolveActor)$/;
   const handsContext = [...text.matchAll(/\b(\w+)\(\s*c\s*[,)]/g)].some((m) => !GATE.test(m[1]));
-  return { keys: [...keys].filter((k) => !JS.has(k)).sort(), readsBody: vars.size > 0 || /c\.req\.json/.test(text), passesBodyOn: readsWhole || (vars.size === 0 && handsContext) };
+  return { keys: [...keys].filter((k) => !JS.has(k)).sort(), readsBody: vars.size > 0 || /c\.req\s*\.json/.test(text), passesBodyOn: readsWhole || (vars.size === 0 && handsContext) };
 }
 
 const segs = (p) => p.split("/").filter(Boolean);
@@ -196,7 +196,7 @@ function tierFor(entry, auth) {
   if (/^\/api\/internal(\/|$)/.test(entry.path)) return { tier: "never", reason: "internal job (cron / service), not an employee action" };
   if (/^\/api\/auth(\/|$)/.test(entry.path) || /(password|2fa|totp|login|logout|impersonat)/i.test(entry.path)) return { tier: "never", reason: "sign-in, passwords and sessions" };
   if (auth !== "gated" || /^\/api\/(public|push|webhooks?)(\/|$)/.test(entry.path)) return { tier: "never", reason: "no-login / device / webhook route, not an employee action" };
-  if (/(upload|photos?|attachments?|files?|images?|avatar|logo|signature)([-/]|$)/i.test(entry.path) && entry.method !== "DELETE") return { tier: "never", reason: "file upload (binary body) — files are a separate track" };
+  if (/(upload|photos?|attachments?|files?|images?|avatar|logo|signature)([-/]|$)/i.test(entry.path) && entry.method !== "DELETE") return { tier: "never", reason: "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP" };
   if (!entry.permissions.length) return { tier: "high", reason: "no permission check found in the route (any signed-in user can call it in the ERP)" };
   if (!entry.readsBody && !entry.bodyPassedOn && entry.method !== "DELETE" && entry.method !== "POST") return { tier: "high", reason: "no body; action route" };
   if (entry.method === "DELETE") return { tier: "high", reason: "delete" };
@@ -284,7 +284,45 @@ for (const e of entries) {
     if (o.reason !== undefined) e.reason = o.reason;
     if (Array.isArray(o.bodyKeys)) e.bodyKeys = o.bodyKeys;
     if (o.beforePath !== undefined) e.beforePath = o.beforePath;
+    if (o.label) e.label = o.label;
     e.reviewed = true;
+  }
+}
+// kv-config: the generic PUT /api/kv-config/:key is never callable (the same
+// table holds the AI connector's own switches); each settings key the ERP
+// screens write is its own catalogued route, with its own tier.
+for (const [key, k] of Object.entries(overrides.kvKeys ?? {})) {
+  const generic = entries.find((e) => e.method === "PUT" && e.path === "/api/kv-config/:key");
+  entries.push({
+    method: "PUT",
+    path: `/api/kv-config/${key}`,
+    module: "kv-config",
+    file: generic?.file ?? "src/api/routes/kv-config.ts",
+    permissions: generic?.permissions ?? ["users:update"],
+    bodyKeys: k.bodyKeys ?? [],
+    readsBody: true,
+    bodyPassedOn: true,
+    beforePath: `/api/kv-config/${key}`,
+    audit: generic?.audit ?? "none",
+    tier: k.tier,
+    reason: k.reason ?? "",
+    ...(k.value ? { value: k.value } : {}),
+    label: k.label,
+    via: "PUT /api/kv-config/:key",
+    reviewed: true,
+  });
+}
+
+// NO DELETE, EVER (owner 2026-12-15). Applied after every override, so no hand
+// decision can make a delete callable; mcp-change.ts isDeleteRoute applies the
+// same rule again at run time, whatever this file says.
+const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive)$/i;
+const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
+for (const e of entries) {
+  const words = e.path.split("/").filter(Boolean).flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg])).flatMap((w) => w.split(/[-_.]/));
+  if (e.method === "DELETE" || words.some((w) => DELETE_WORD.test(w))) {
+    e.tier = "never";
+    e.reason = NO_DELETE_REASON;
   }
 }
 entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.method < b.method ? -1 : 1));
@@ -297,6 +335,7 @@ const catalog = {
     normal: count((e) => e.tier === "normal"),
     high: count((e) => e.tier === "high"),
     never: count((e) => e.tier === "never"),
+    neverDelete: count((e) => e.tier === "never" && e.reason === NO_DELETE_REASON),
     noOwnAudit: count((e) => e.audit === "none"),
     afterOnlyAudit: count((e) => e.audit === "route (after only)"),
     noBeforeReader: count((e) => e.tier !== "never" && e.method !== "POST" && !e.beforePath),

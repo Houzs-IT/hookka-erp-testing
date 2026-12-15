@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------
 // AiConnectorModules.tsx — AI Connector round 5 (owner 2026-12-13): which ERP
 // modules the AI may change, one switch per module, plus one more for that
-// module's high-risk changes (delete, cancel, money, salary, access, mass).
+// module's high-risk changes (cancel, void, money, salary, access, mass).
+// Deletes are never possible, whatever is switched on.
 // All default OFF. Super Admin only (rendered from AiConnector.tsx).
 // ---------------------------------------------------------------------------
 import { useMemo, useState } from "react";
@@ -55,7 +56,7 @@ export function AiConnectorModules({
       <div className="space-y-1">
         <h2 className="text-base font-bold">AI changes by module</h2>
         <p className="text-[13px] text-[#55534E]">
-          Lets a person ask the AI to make any change they could make in that module themselves, with exactly their own permissions. They always see each field before and after and confirm it; it is logged under their name, via the AI connector. High-risk changes (delete, cancel, void, money, salary, users and access, mass changes) need this module&apos;s second switch and a second confirmation. Sign-in, passwords, file uploads and the connector&apos;s own settings can never be changed. All off until you turn them on.
+          Lets a person ask the AI to make any change they could make in that module themselves, with exactly their own permissions. They always see each field before and after and confirm it; it is logged under their name, via the AI connector. High-risk changes (cancel, void, money, salary, users and access, mass changes) need this module&apos;s second switch, and after the person&apos;s yes in chat they wait for that person&apos;s own Approve on this page. Nothing is ever deleted or removed through the AI, whatever is switched on. Sign-in, passwords, file uploads and the connector&apos;s own settings can never be changed. All off until you turn them on.
         </p>
         <p className="text-[13px] font-semibold">
           {onCount} of {modules.length} modules on · {highCount} with high-risk on{mainOn ? "" : " · main switch “Allow AI actions” is off, so none of these work yet"}

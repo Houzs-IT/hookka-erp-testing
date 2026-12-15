@@ -41,7 +41,8 @@ import {
   peekPendingAction,
   peekPendingKind,
   readMailboxes,
-  setSecondCode,
+  markAwaitingApproval,
+  claimApproval,
   type ActionKind,
 } from "./mcp-actions";
 import { buildGenericChange, changeSummary, moduleAllowed, readBefore, runChange, type AuditEntry, type ChangePayload } from "./mcp-change";
@@ -319,6 +320,8 @@ export type ActionDeps = {
   auditEntry?: (e: AuditEntry) => Promise<void>;
   /** The person's role (a route that only Super Admin may call is refused up front). */
   role?: string;
+  /** The ERP's own address, for links in answers. */
+  origin?: string;
   now?: () => number;
 };
 export type Outcome = { ok: boolean; text: string; status: number; target: string };
@@ -443,7 +446,7 @@ async function requestFor(deps: ActionDeps, kind: ActionKind, payload: unknown):
  * action's own switch (peeked, so a switched-off action is refused without
  * using it up) → single-use claim → the body fence → ONE write as the person.
  */
-export async function confirmPending(deps: ActionDeps, raw: string, secondCode?: string): Promise<Outcome> {
+export async function confirmPending(deps: ActionDeps, raw: string): Promise<Outcome> {
   const cid = raw.trim();
   let target = `confirm:${cid}`;
   const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
@@ -464,21 +467,19 @@ export async function confirmPending(deps: ActionDeps, raw: string, secondCode?:
     const off = await moduleAllowed(deps.db, s(cp.module), (cp.tier ?? "normal") as ChangePayload["tier"]);
     if (off) return fail(off, 403);
     if (cp.tier === "high") {
-      const given = s(secondCode).trim().toUpperCase();
-      if (!given || !pend?.secondCode) {
-        const code = pend?.secondCode || newSecondCode();
-        if (!pend?.secondCode) await setSecondCode(deps.db, cid, deps.tokenId, deps.userId, code);
+      // HIGH-RISK: the yes in chat is not enough — the person approves it in Hookka itself.
+      if (pend?.awaiting || (await markAwaitingApproval(deps.db, cid, deps.tokenId, deps.userId, deps.now?.()))) {
         return {
           ok: true,
           status: 202,
-          target: `confirm-1of2:${cid}`,
+          target: `await-approval:${cid}`,
           text:
             `HIGH-RISK — not done yet. ${cp.title}\n` +
-            "Ask the person to confirm a SECOND time, saying it is high-risk. Only if they say yes again, call confirm_action with " +
-            `confirmationId ${cid} and second_code ${code}. The proposal still expires 10 minutes after it was made.`,
+            `It now waits for the person's own Approve in Hookka: Settings → AI Connector → "AI changes waiting for your approval"${deps.origin ? ` (${deps.origin}/settings/ai-connector#ai-approvals)` : ""}. ` +
+            "Tell them to open it, check the change there and press Approve (or Reject). You cannot approve it, and nothing more needs to be called. It waits 60 minutes.",
         };
       }
-      if (given !== pend.secondCode) return fail("That second_code does not match. Nothing was done.", 400);
+      return fail("That confirmation is unknown, already used, cancelled, expired (10 minutes) or not yours. Propose it again.", 404);
     }
   }
   const act = await consumePendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
@@ -521,13 +522,38 @@ export async function confirmPending(deps: ActionDeps, raw: string, secondCode?:
   return { ok: d.ok, text: d.text, status: out.status, target };
 }
 
+/**
+ * The person's Approve in Hookka for a HIGH-RISK change their AI app prepared
+ * (routes/mcp-admin.ts, their normal ERP session — never an AI token): the main
+ * switch → the module + high switches again → the daily cap → single-use claim
+ * (theirs, still waiting, not expired) → the same runChange as confirm_action:
+ * the record unchanged since the proposal, the fence, the route's own
+ * permission check, one audit row per document via the AI connector.
+ */
+export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string): Promise<Outcome> {
+  const target = `approve-in-app:${id}`;
+  const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
+  if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return fail("Unknown approval.", 400);
+  const mainOff = await kindAllowed(deps.db, "change");
+  if (mainOff) return fail(mainOff, 403);
+  if ((await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()))) >= ACTIONS_PER_DAY) {
+    return fail(`You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`, 429);
+  }
+  const act = await claimApproval(deps.db, id, deps.userId, deps.now?.());
+  if (!act) return fail("This change is no longer waiting: it was already approved or rejected, or it expired (60 minutes). Ask the AI to prepare it again.", 404);
+  const cp = obj(act.payload) as unknown as ChangePayload;
+  const off = await moduleAllowed(deps.db, s(cp.module), (cp.tier ?? "high") as ChangePayload["tier"]);
+  if (off) {
+    await finishPendingAction(deps.db, id, 403, off);
+    return fail(off, 403);
+  }
+  const o = await runChange({ db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) }, id, cp);
+  await finishPendingAction(deps.db, id, o.status, o.text);
+  return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
+}
+
 // ── round 5: propose_change + the named change tools (lib/mcp-change*.ts) ──
 
-const newSecondCode = (): string => {
-  const a = new Uint8Array(3);
-  crypto.getRandomValues(a);
-  return Array.from(a).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
-};
 
 /**
  * propose_change / propose_<named>: main switch → build (reads as the person)
@@ -539,13 +565,13 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
   const main = await kindAllowed(deps.db, "change");
   if (main) return fail(main, 403);
-  const cd = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) };
+  const cd = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined), userName: deps.userName };
   const build = tool === "propose_change" ? buildGenericChange : WRAPPERS[tool];
   if (!build) return fail(`Unknown tool ${tool}.`, 400);
   const b = await build(cd, args);
   if (!b.ok) return fail(b.error, b.status);
   const p = b.payload;
-  if (tool !== "propose_change") for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(r.body ?? {})])];
+  if (tool !== "propose_change") for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(obj(r.body))])];
   target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${r.path}`).join(", ").slice(0, 160)}`;
   // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
   const { matchRoute, missingRoutePermission } = await import("./mcp-change");

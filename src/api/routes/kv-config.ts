@@ -39,6 +39,11 @@ export function blankSurcharges(v: unknown): unknown {
   return v;
 }
 
+/** The AI connector's own switches (lib/mcp-actions.ts, lib/mcp-change.ts) — never written through PUT /:key. */
+export function isMcpSwitchKey(key: string): boolean {
+  return /^mcp[_.:-]/i.test(key.trim());
+}
+
 /** Master Maintenance blob or a customer's copy of it (`variants-config:<id>`). */
 export function isVariantsConfigKey(key: string): boolean {
   return key === "variants-config" || key.startsWith("variants-config:");
@@ -105,6 +110,12 @@ app.put("/:key", async (c) => {
   const denied = await requirePermission(c, "users", "update");
   if (denied) return denied;
   const key = c.req.param("key");
+  // The AI connector's own switches (mcp_actions_enabled, mcp_action_*,
+  // mcp_module_*) live in this table. They are set through
+  // /api/mcp-admin (Super Admin) only — never through the generic store.
+  if (isMcpSwitchKey(key)) {
+    return c.json({ success: false, error: "AI connector switches are changed in Settings → AI Connector only" }, 403);
+  }
   let body: unknown;
   try {
     body = await c.req.json();

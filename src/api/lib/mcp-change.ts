@@ -20,8 +20,10 @@
 //             in-process call per request, as the person (the route checks its
 //             own permission again) → read again → one audit row per document:
 //             who, before, after, via ai-connector, confirmationId.
-//   high      the first confirm_action only answers with a second code; the
-//             write runs on a second confirm_action carrying it.
+//   high      confirm_action does not write: the change waits for the
+//             person's own Approve in Hookka (Settings › AI Connector, their
+//             normal session, routes/mcp-admin.ts); the AI app cannot approve.
+//   delete    never, whatever the catalog or a switch says (isDeleteRoute).
 //
 // Pure where it can be; I/O through ChangeDeps (tests/mcp-change.test.mjs).
 // ---------------------------------------------------------------------------
@@ -31,6 +33,8 @@ type Db = D1Database;
 type Obj = Record<string, unknown>;
 
 export type Tier = "normal" | "high" | "never";
+/** The shape of a settings value (PUT /api/kv-config/<key>): a list can only grow — taking an item out is a delete. */
+export type ValueShape = { type: "object" | "boolean" | "list"; item?: "ymd" | "text" | "object"; idField?: string };
 export type CatalogRoute = {
   method: string;
   path: string;
@@ -44,9 +48,52 @@ export type CatalogRoute = {
   audit: string;
   tier: Tier;
   reason: string;
+  /** What the action is, for people (kv-config keys, hand-reviewed routes). */
+  label?: string;
+  value?: ValueShape;
+  /** A catalogued sub-route of this registered route (one settings key of PUT /api/kv-config/:key). */
+  via?: string;
 };
 
-export const CATALOG: readonly CatalogRoute[] = (catalog as unknown as { routes: CatalogRoute[] }).routes;
+// ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
+// Applied here at run time, on top of the generated catalog, so neither a hand
+// override, a stale JSON nor any switch can make a delete callable. Cancel /
+// void (the record stays) is not a delete and keeps its tier.
+const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive)$/i;
+export const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
+
+/** A DELETE, or a path with a delete word in a literal segment (or in a param's allowed values): never callable. */
+export function isDeleteRoute(method: string, pattern: string): boolean {
+  if (method.toUpperCase() === "DELETE") return true;
+  const words = pattern
+    .split("/")
+    .filter(Boolean)
+    .flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg]))
+    .flatMap((w) => w.split(/[-_.]/));
+  return words.some((w) => DELETE_WORD.test(w));
+}
+
+/** Body keys that delete through an edit route (e.g. PUT /api/customers/:id deletedHubIds). */
+export const DELETE_KEY = /delet|remov|purge|destroy|archiv/i;
+
+/** Routes the connector may never call whatever the catalog says: itself, sign-in, the generic settings store. */
+const HARD_NEVER: { re: RegExp; reason: string }[] = [
+  { re: /^\/api\/(mcp|mcp-admin|mcp-proactive)(\/|$)/, reason: "the AI connector's own settings and sign-in — the AI may never change its own access" },
+  { re: /^\/api\/internal\/mcp/, reason: "the AI connector's own settings and sign-in — the AI may never change its own access" },
+  { re: /^\/api\/(auth|worker-auth)(\/|$)/, reason: "sign-in, passwords and sessions" },
+  { re: /(password|2fa|totp|login|logout|impersonat)/i, reason: "sign-in, passwords and sessions" },
+  { re: /^\/api\/kv-config\/(:key$|mcp)/, reason: "the generic settings store also holds the AI connector's own switches" },
+];
+
+/** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
+export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
+  if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
+  const hard = HARD_NEVER.find((h) => h.re.test(r.path));
+  if (hard) return { ...r, tier: "never", reason: r.tier === "never" ? r.reason : hard.reason };
+  return r;
+}
+
+export const CATALOG: readonly CatalogRoute[] = (catalog as unknown as { routes: CatalogRoute[] }).routes.map(enforceCatalogRoute);
 export const CATALOG_TOTALS = (catalog as unknown as { totals: Record<string, number> }).totals;
 
 const SEG = "[A-Za-z0-9._~-]{1,120}";
@@ -65,7 +112,11 @@ export function routeRegex(pattern: string): { re: RegExp; names: string[] } {
   return { re: new RegExp(`^${src}$`), names };
 }
 
-const COMPILED = CATALOG.map((r) => ({ r, ...routeRegex(r.path), literals: r.path.split("/").filter((x) => x && !x.startsWith(":")).length }));
+// Most literal segments first, then constrained params (":key{variants-config…}") before bare ones, like Hono's order.
+const COMPILED = CATALOG.map((r) => {
+  const segs = r.path.split("/").filter(Boolean);
+  return { r, ...routeRegex(r.path), literals: segs.filter((x) => !x.startsWith(":")).length * 2 + segs.filter((x) => x.startsWith(":") && x.includes("{")).length };
+});
 
 /** The catalogued route a concrete method + path hits (the most literal match wins, like Hono's static-before-param order). */
 export function matchRoute(method: string, rawPath: string): { route: CatalogRoute; params: Record<string, string> } | null {
@@ -82,10 +133,17 @@ export function matchRoute(method: string, rawPath: string): { route: CatalogRou
   return best ? { route: best.route, params: best.params } : null;
 }
 
-/** A catalogued, non-never route — what the write fence (mcp-inner.ts) may arm. */
+/** A catalogued, non-never route — what the write fence (mcp-inner.ts) may arm. A delete never is. */
 export function isCatalogWrite(method: string, path: string): boolean {
   const hit = matchRoute(method, path);
-  return !!hit && hit.route.tier !== "never";
+  return !!hit && hit.route.tier !== "never" && !isDeleteRoute(method, hit.route.path) && !isDeleteRoute(method, path.split("?")[0]);
+}
+
+/** A catalogued settings key (PUT /api/kv-config/<key>, not never): its GET may be read as the person for the before value. */
+export function kvReadPaths(path: string): boolean {
+  if (!path.startsWith("/api/kv-config/")) return false;
+  const hit = matchRoute("PUT", path);
+  return !!hit && hit.route.tier !== "never" && hit.route.path !== "/api/kv-config/:key";
 }
 
 /** Modules the admin page lists: every module with at least one callable route. */
@@ -147,7 +205,7 @@ export async function moduleSwitches(db: Db): Promise<Record<string, { on: boole
 }
 
 export const MODULE_OFF = (module: string) => `AI changes in "${module}" are switched off by your admin.`;
-export const MODULE_HIGH_OFF = (module: string) => `High-risk AI changes in "${module}" (delete, cancel, money, salary, access, mass changes) are switched off by your admin.`;
+export const MODULE_HIGH_OFF = (module: string) => `High-risk AI changes in "${module}" (cancel, void, money, salary, access, mass changes) are switched off by your admin.`;
 
 /** null = this module + tier may run now (the main switch is checked by the caller, kindAllowed). */
 export async function moduleAllowed(db: Db, module: string, tier: Tier): Promise<string | null> {
@@ -204,9 +262,12 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 export type ChangeRequest = {
   method: string;
   path: string;
-  body: Obj | null;
+  /** A JSON object for most routes; an array / true / false for a settings value of that shape. */
+  body: unknown;
   /** Body keys a named wrapper sends that the scanner could not see (the route passes its body to a helper). Server-built, never from the AI. */
   extraKeys?: string[];
+  /** Keys the ERP screen sets from who is signed in (a leave's approvedBy = the person's name). Server-built by a named tool, never from the AI. */
+  serverKeys?: string[];
 };
 export type DocField = { label: string; get: string; intended: unknown; before: unknown };
 export type DocWatch = {
@@ -233,16 +294,64 @@ export type ChangePayload = {
 /** Keys never accepted from the AI on any route: identity / tenant / actor fields the session decides. */
 export const BLOCKED_KEYS = new Set(["orgId", "org_id", "tenantId", "tenant_id", "createdBy", "created_by", "updatedBy", "updated_by", "approvedBy", "actorUserId", "actorUserName", "changedBy", "userId", "user_id", "force", "overrideToken", "skipChecks", "skipValidation", "_method"]);
 
-/** The write fence for one request: a catalogued, non-never route; a plain-object body with only keys that route reads. */
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_LIST = 1000;
+
+/** A settings value of a list / boolean shape: the right type, every item valid, no duplicates. null = fine. */
+export function valueShapeError(shape: ValueShape, body: unknown): string | null {
+  if (shape.type === "boolean") return typeof body === "boolean" ? null : "This setting is on / off: send true or false.";
+  if (shape.type !== "list") return null;
+  if (!Array.isArray(body)) return "This setting is a list: send the whole list (a JSON array).";
+  if (body.length > MAX_LIST) return `At most ${MAX_LIST} items.`;
+  const ids = new Set<string>();
+  for (const it of body) {
+    let id: string;
+    if (shape.item === "ymd") {
+      if (typeof it !== "string" || !YMD_RE.test(it) || Number.isNaN(Date.parse(`${it}T00:00:00Z`))) return `Every item must be a date YYYY-MM-DD (got ${JSON.stringify(it)}).`;
+      id = it;
+    } else if (shape.item === "text") {
+      if (typeof it !== "string" || !it.trim() || it.length > 120) return "Every item must be a short text.";
+      id = it.trim().toLowerCase();
+    } else {
+      if (!it || typeof it !== "object" || Array.isArray(it)) return "Every item must be a JSON object.";
+      for (const k of Object.keys(it as Obj)) if (DELETE_KEY.test(k)) return `"${k}" would delete through an edit — the AI connector never deletes.`;
+      id = shape.idField ? s((it as Obj)[shape.idField]) : JSON.stringify(it);
+      if (shape.idField && !id) return `Every item needs its ${shape.idField}.`;
+    }
+    if (ids.has(id)) return `${JSON.stringify(id)} is in the list twice.`;
+    ids.add(id);
+  }
+  return null;
+}
+
+/** A list setting can only grow: every item there NOW must still be in the new list (taking one out is a delete). null = fine. */
+export function listRemovalError(shape: ValueShape | undefined, current: unknown, next: unknown): string | null {
+  if (shape?.type !== "list" || !Array.isArray(current)) return null;
+  if (!Array.isArray(next)) return "This setting is a list.";
+  const idOf = (it: unknown) => (shape.item === "object" ? (shape.idField ? s(obj(it)[shape.idField]) : JSON.stringify(it)) : shape.item === "text" ? s(it).trim().toLowerCase() : s(it));
+  const kept = new Set(next.map(idOf));
+  const gone = current.map(idOf).filter((id) => id && !kept.has(id));
+  return gone.length ? `It would take out ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""} — removing is a delete, and the AI connector never deletes. Do that in the ERP.` : null;
+}
+
+/** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
   const hit = matchRoute(req.method, req.path);
   if (!hit) return { ok: false, error: `${req.method} ${req.path} is not a write route of this ERP.` };
   const r = hit.route;
+  if (isDeleteRoute(req.method, r.path) || isDeleteRoute(req.method, req.path)) return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${NO_DELETE_REASON}.` };
   if (r.tier === "never") return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${r.reason}.` };
-  if (req.body === null) return { ok: true, route: r };
+  if (r.value && r.value.type !== "object") {
+    const bad = valueShapeError(r.value, req.body);
+    return bad ? { ok: false, error: bad } : { ok: true, route: r };
+  }
+  if (req.body === null || req.body === undefined) return { ok: true, route: r };
   if (typeof req.body !== "object" || Array.isArray(req.body)) return { ok: false, error: "The body must be a JSON object." };
   const allowed = new Set([...r.bodyKeys, ...(req.extraKeys ?? [])]);
-  for (const k of Object.keys(req.body)) {
+  const server = new Set(req.serverKeys ?? []);
+  for (const k of Object.keys(req.body as Obj)) {
+    if (DELETE_KEY.test(k)) return { ok: false, error: `"${k}" would delete through an edit — the AI connector never deletes. Do that in the ERP.` };
+    if (server.has(k) && allowed.has(k)) continue;
     if (BLOCKED_KEYS.has(k)) return { ok: false, error: `"${k}" is set by the ERP from who is signed in — it cannot be sent.` };
     if (!allowed.has(k)) {
       const known = [...allowed].filter((x) => !BLOCKED_KEYS.has(x));
@@ -267,7 +376,7 @@ export function changeLines(p: ChangePayload): string[] {
 }
 
 export function changeSummary(p: ChangePayload, warnings: string[] = []): string {
-  const risk = p.tier === "high" ? "HIGH-RISK change — it needs a second confirmation.\n" : "";
+  const risk = p.tier === "high" ? "HIGH-RISK change — after your yes here it waits for your own Approve in Hookka (Settings → AI Connector).\n" : "";
   const calls = p.requests.map((r) => `${r.method} ${r.path}`).join(", ");
   return (
     `${risk}${p.title}\n` +
@@ -291,6 +400,8 @@ export type ChangeDeps = {
   can: (resource: string, action: string) => Promise<boolean>;
   role: string;
   audit: (e: AuditEntry) => Promise<void>;
+  /** The person's display name (a leave's approvedBy, as the ERP screen sets it). */
+  userName?: string;
 };
 
 /** "sales-orders:update", "a:b|c:d" (any of), "gate:requireSuperAdmin" (the route decides) → the first one the person lacks. */
@@ -320,7 +431,7 @@ async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: true; va
   const r = await deps.read(d.readPath);
   if (r.status !== 200) return { ok: false, status: r.status, error: r.status === 403 ? "you cannot read it" : r.status === 404 ? "it was not found" : `HTTP ${r.status}` };
   const doc = docOf(r.body);
-  return { ok: true, values: d.fields.map((f) => getPath(doc, f.get)) };
+  return { ok: true, values: d.fields.map((f) => (f.get === "@data" ? obj(r.body).data : getPath(doc, f.get))) };
 }
 
 /** propose: fill every field's value NOW (the person must be able to read the record — the scope check). */
@@ -348,46 +459,55 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   } catch {
     /* keep as given */
   }
-  if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) return { ok: false, status: 400, error: "method must be POST, PUT, PATCH or DELETE (use erp_get to read)." };
+  if (method === "DELETE") return { ok: false, status: 403, error: `The AI connector can never do this: ${NO_DELETE_REASON}. Do it in the ERP yourself.` };
+  if (!["POST", "PUT", "PATCH"].includes(method)) return { ok: false, status: 400, error: "method must be POST, PUT or PATCH (use erp_get to read; deleting is never possible through the AI connector)." };
   if (!path.startsWith("/api/")) return { ok: false, status: 400, error: "path must be an ERP API path, e.g. /api/sales-orders/so-123/dates." };
-  const body = args.body === undefined || args.body === null ? (method === "DELETE" ? null : {}) : args.body;
-  if (body !== null && (typeof body !== "object" || Array.isArray(body))) return { ok: false, status: 400, error: "body must be a JSON object." };
-  const req: ChangeRequest = { method, path: path.split("?")[0], body: body as Obj | null };
-  const hit = matchRoute(method, req.path);
-  if (!hit) return { ok: false, status: 404, error: `${method} ${req.path} is not a write route of this ERP. Use list_endpoints / how_to to find the right one.` };
+  if (path.split("?")[0].split("/").some((seg) => seg === ".." || seg === ".")) return { ok: false, status: 400, error: "path must not contain . or .. segments." };
+  const hit = matchRoute(method, path.split("?")[0]);
+  if (!hit) return { ok: false, status: 404, error: `${method} ${path.split("?")[0]} is not a write route of this ERP. Use list_endpoints / how_to to find the right one.` };
   const route = hit.route;
+  if (isDeleteRoute(method, route.path) || isDeleteRoute(method, path.split("?")[0])) return { ok: false, status: 403, error: `The AI connector can never do this: ${NO_DELETE_REASON}. Do it in the ERP yourself.` };
   if (route.tier === "never") return { ok: false, status: 403, error: `The AI connector can never do this: ${route.reason}.` };
+  const shaped = route.value && route.value.type !== "object";
+  const body = args.body === undefined || args.body === null ? (shaped ? undefined : {}) : args.body;
+  if (!shaped && (typeof body !== "object" || Array.isArray(body))) return { ok: false, status: 400, error: "body must be a JSON object." };
+  const req: ChangeRequest = { method, path: path.split("?")[0], body };
   const id = Object.values(hit.params)[0] ?? "";
   const readPath = route.beforePath ? fillPath(route.beforePath, hit.params) : "";
   const warnings: string[] = [];
-  if (readPath && body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH")) {
-    // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
+  let current: unknown = undefined;
+  if (readPath && (shaped || (body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH")))) {
     const cur = await deps.read(readPath);
-    if (cur.status === 200) req.extraKeys = Object.keys(docOf(cur.body)).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
+    if (cur.status === 200) {
+      current = obj(cur.body).data;
+      // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
+      if (!shaped) req.extraKeys = Object.keys(docOf(cur.body)).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
+    } else if (shaped) return { ok: false, status: cur.status, error: `${route.label ?? req.path} could not be read now (HTTP ${cur.status}).` };
   }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
+  const removal = listRemovalError(route.value, current, body);
+  if (removal) return { ok: false, status: 403, error: removal };
   const doc: DocWatch = {
     resource: route.module,
-    id,
-    number: id,
+    id: shaped ? route.label ?? id : id,
+    number: shaped ? route.label ?? id : id,
     readPath,
-    fields:
-      method === "DELETE"
-        ? [{ label: "record", get: "id", intended: "(deleted)", before: undefined }]
-        : Object.entries(body ?? {}).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
+    fields: shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
   };
   if (method === "POST" && !route.path.includes(":")) {
     doc.createdBy = { request: 0, idAt: "id", numberAt: "id", readPath: "" };
   }
   if (!readPath && method !== "POST") warnings.push("This route has no read-back in the ERP, so the value before the change cannot be shown.");
+  const added = route.value?.type === "list" && Array.isArray(current) && Array.isArray(body) ? body.filter((x) => !current.some((c) => JSON.stringify(c) === JSON.stringify(x))) : [];
   const payload: ChangePayload = {
     name: "propose_change",
     module: route.module,
     tier: route.tier,
     requests: [req],
     docs: [doc],
-    title: `${method === "DELETE" ? "Delete" : method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${method} ${req.path}${route.tier === "high" ? ` (${route.reason})` : ""}.`,
+    title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${req.path}${route.tier === "high" ? ` (${route.reason})` : ""}.`,
+    ...(added.length ? { notes: [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] } : {}),
   };
   return { ok: true, payload, warnings };
 }
@@ -431,6 +551,13 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (!fence.ok) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — blocked by the AI connector's write fence: ${fence.error}` });
     const lacks = await missingRoutePermission(deps, fence.route);
     if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${req.path}.` });
+    if (fence.route.value?.type === "list" && fence.route.beforePath) {
+      // A list setting can only grow — checked again against what it holds NOW.
+      const cur = await deps.read(req.path);
+      if (cur.status !== 200) return finish(deps, cid, payload, done, { ok: false, status: cur.status, text: `Not done — ${fence.route.label ?? req.path} could not be read now (HTTP ${cur.status}).` });
+      const removal = listRemovalError(fence.route.value, obj(cur.body).data, req.body);
+      if (removal) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${removal}` });
+    }
     let reply: Reply;
     try {
       reply = await deps.write(i === 0 ? cid : `${cid}.${i}`, { method: req.method, path: req.path, body: req.body ?? undefined });
@@ -466,13 +593,13 @@ async function finish(deps: ChangeDeps, cid: string, p: ChangePayload, done: { r
       before[f.label] = d.createdBy ? null : f.before === undefined ? null : f.before;
       const v = after && after.ok ? after.values[i] : undefined;
       now[f.label] = v === undefined ? f.intended : v;
-      if (after && after.ok && v !== undefined && !same(v, f.intended) && f.intended !== "(deleted)") lines.push(`${d.number || d.id} · ${f.label}: the ERP now holds ${show(f.label, v)} (you asked for ${show(f.label, f.intended)}).`);
+      if (after && after.ok && v !== undefined && !same(v, f.intended)) lines.push(`${d.number || d.id} · ${f.label}: the ERP now holds ${show(f.label, v)} (you asked for ${show(f.label, f.intended)}).`);
     });
     await deps
       .audit({
         resource: d.resource,
         resourceId: d.id || d.number || "(unknown)",
-        action: d.createdBy ? "create" : p.requests.some((r) => r.method === "DELETE") ? "delete" : "update",
+        action: d.createdBy ? "create" : "update",
         before,
         after: { ...now, via: "ai-connector", confirmationId: cid, tool: p.name, calls: done.map((x) => `${x.req.method} ${x.req.path}`) },
       })

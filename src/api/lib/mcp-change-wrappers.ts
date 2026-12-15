@@ -15,6 +15,8 @@
 //   propose_case_update      PUT   /api/service-cases/:id  (+ PUT /:id/status)
 //   propose_po_supplier_date POST  /api/purchase-orders/:id/supplier-date
 //   propose_delivery_order   POST  /api/delivery-orders         (a DRAFT)
+//   approve / reject, approve_time_adjustment, reject_time_adjustment,
+//   propose_public_holiday_add                                  (lib/mcp-approvals.ts)
 //
 // Bulk production dates are one PATCH per production order (each armed on its
 // own). /bulk-patch is not used: it re-calls PATCH /:id over the network with
@@ -23,6 +25,7 @@
 import { docOf, getPath, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
 import { pickSupplierDateSlot, readSupplierDates, supplierDateLabel } from "../../lib/po-supplier-dates";
 import { repriceSoItems, soPriceEditBlock } from "./so-price-edit";
+import { APPROVAL_WRAPPERS, APPROVAL_WRAPPER_MODULE } from "./mcp-approvals";
 
 type Obj = Record<string, unknown>;
 type Built = { ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number };
@@ -360,7 +363,7 @@ export async function buildSoPrices(deps: ChangeDeps, args: Obj): Promise<Built>
   if (!f.ok) return f;
   const so = docOf(f.body);
   const no = s(so.companySOId) || f.id;
-  const block = soPriceEditBlock(s(so.status), false);
+  const block = soPriceEditBlock(s(so.status));
   if (block) return bad(`${no}: ${block}`, 409);
   const stored = arr(so.items);
   const asked = arr(args.lines);
@@ -528,6 +531,8 @@ export const WRAPPERS: Record<string, (deps: ChangeDeps, args: Obj) => Promise<B
   propose_case_update: buildCaseUpdate,
   propose_po_supplier_date: buildPoSupplierDate,
   propose_delivery_order: buildDeliveryOrder,
+  // owner 2026-12-15: approvals + public holidays (lib/mcp-approvals.ts)
+  ...APPROVAL_WRAPPERS,
 };
 
 /** Which module switch each named tool needs (tools/list visibility). */
@@ -541,6 +546,7 @@ export const WRAPPER_MODULE: Record<string, string> = {
   propose_case_update: "service-cases",
   propose_po_supplier_date: "purchase-orders",
   propose_delivery_order: "delivery-orders",
+  ...APPROVAL_WRAPPER_MODULE,
 };
 
 export { getPath };

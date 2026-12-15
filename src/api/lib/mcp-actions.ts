@@ -30,6 +30,8 @@ import { invalidAddresses, parseAddressList } from "./mail-threading";
 type Db = D1Database;
 
 export const ACTION_TTL_MS = 10 * 60 * 1000;
+/** How long a high-risk change waits for the person's Approve in Hookka (Settings › AI Connector). */
+export const APPROVAL_TTL_MS = 60 * 60 * 1000;
 export const ACTIONS_PER_DAY = 30;
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
@@ -89,8 +91,10 @@ export function ensureActionTables(db: Db): Promise<void> {
          result_note   TEXT
        )`,
       `CREATE INDEX IF NOT EXISTS mcp_pending_actions_user_idx ON mcp_pending_actions (user_id, used_at)`,
-      // Round 5: the code a high-risk change needs on its second confirm_action.
+      // Round 5: the code a high-risk change needed on its second confirm_action (no longer used; kept, columns are never dropped).
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS second_code TEXT`,
+      // Round 5 (owner 2026-12-15): a high-risk change waits for the person's own Approve in Hookka.
+      `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS awaiting_since TEXT`,
     ];
     for (const s of stmts) await db.prepare(s).run();
   });
@@ -220,7 +224,7 @@ export async function consumePendingAction(
   const r = await db
     .prepare(
       `UPDATE mcp_pending_actions SET used_at = ?
-        WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ?
+        WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ? AND awaiting_since IS NULL
         RETURNING kind, payload_json, summary`,
     )
     .bind(iso, id, tokenId, userId, iso)
@@ -251,18 +255,18 @@ export async function peekPendingKind(db: Db, id: string, tokenId: string, userI
   return kind && ACTION_KINDS.includes(kind) ? kind : null;
 }
 
-/** A pending action this token + person may still confirm, with its payload and second code — read only. */
+/** A pending action this token + person may still confirm (or that waits for their Approve in Hookka), with its payload — read only. */
 export async function peekPendingAction(
   db: Db,
   id: string,
   tokenId: string,
   userId: string,
   now = Date.now(),
-): Promise<{ kind: ActionKind; payload: unknown; secondCode: string } | null> {
+): Promise<{ kind: ActionKind; payload: unknown; awaiting: boolean } | null> {
   await ensureActionTables(db);
   const r = await db
     .prepare(
-      `SELECT kind, payload_json, second_code FROM mcp_pending_actions
+      `SELECT kind, payload_json, awaiting_since FROM mcp_pending_actions
         WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ?`,
     )
     .bind(id, tokenId, userId, new Date(now).toISOString())
@@ -271,19 +275,101 @@ export async function peekPendingAction(
   const kind = str(r, "kind") as ActionKind;
   if (!ACTION_KINDS.includes(kind)) return null;
   try {
-    return { kind, payload: JSON.parse(str(r, "payload_json", "payloadJson")), secondCode: str(r, "second_code", "secondCode") };
+    return { kind, payload: JSON.parse(str(r, "payload_json", "payloadJson")), awaiting: !!str(r, "awaiting_since", "awaitingSince") };
   } catch {
     return null;
   }
 }
 
-/** High-risk change, first confirm: store the code the second confirm must carry. */
-export async function setSecondCode(db: Db, id: string, tokenId: string, userId: string, code: string): Promise<void> {
+/**
+ * High-risk change, after the person's yes in chat: it now waits for their own
+ * Approve in Hookka (Settings › AI Connector › Waiting for your approval). The
+ * AI app cannot confirm it any more (consumePendingAction skips waiting rows);
+ * only the person's normal ERP session can (claimApproval). True when moved.
+ */
+export async function markAwaitingApproval(db: Db, id: string, tokenId: string, userId: string, now = Date.now()): Promise<boolean> {
   await ensureActionTables(db);
-  await db
-    .prepare("UPDATE mcp_pending_actions SET second_code = ? WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL")
-    .bind(code, id, tokenId, userId)
-    .run();
+  const iso = new Date(now).toISOString();
+  const r = await db
+    .prepare(
+      `UPDATE mcp_pending_actions SET awaiting_since = ?, expires_at = ?
+        WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ? AND awaiting_since IS NULL
+        RETURNING id`,
+    )
+    .bind(iso, new Date(now + APPROVAL_TTL_MS).toISOString(), id, tokenId, userId, iso)
+    .first();
+  return !!r;
+}
+
+export type ApprovalRow = { id: string; summary: string; payload: unknown; awaitingSince: string; expiresAt: string; usedAt: string; cancelledAt: string; resultStatus: number | null; resultNote: string };
+
+/** This person's high-risk AI changes: waiting, and the ones decided in the last 7 days. */
+export async function approvalsFor(db: Db, userId: string, now = Date.now()): Promise<ApprovalRow[]> {
+  await ensureActionTables(db);
+  const res = await db
+    .prepare(
+      `SELECT id, summary, payload_json, awaiting_since, expires_at, used_at, cancelled_at, result_status, result_note FROM mcp_pending_actions
+        WHERE user_id = ? AND awaiting_since IS NOT NULL AND awaiting_since >= ?
+        ORDER BY awaiting_since DESC LIMIT 50`,
+    )
+    .bind(userId, new Date(now - 7 * 86_400_000).toISOString())
+    .all<Record<string, unknown>>();
+  return (res.results ?? []).map((r) => {
+    let payload: unknown = {};
+    try {
+      payload = JSON.parse(str(r, "payload_json", "payloadJson") || "{}");
+    } catch {
+      payload = {};
+    }
+    const rs = str(r, "result_status", "resultStatus");
+    return {
+      id: str(r, "id"),
+      summary: str(r, "summary"),
+      payload,
+      awaitingSince: str(r, "awaiting_since", "awaitingSince"),
+      expiresAt: str(r, "expires_at", "expiresAt"),
+      usedAt: str(r, "used_at", "usedAt"),
+      cancelledAt: str(r, "cancelled_at", "cancelledAt"),
+      resultStatus: rs ? Number(rs) : null,
+      resultNote: str(r, "result_note", "resultNote"),
+    };
+  });
+}
+
+/** The person's Approve in Hookka: single use, theirs only, still waiting and not expired. */
+export async function claimApproval(db: Db, id: string, userId: string, now = Date.now()): Promise<{ kind: ActionKind; payload: unknown; summary: string } | null> {
+  await ensureActionTables(db);
+  const iso = new Date(now).toISOString();
+  const r = await db
+    .prepare(
+      `UPDATE mcp_pending_actions SET used_at = ?
+        WHERE id = ? AND user_id = ? AND awaiting_since IS NOT NULL AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ?
+        RETURNING kind, payload_json, summary`,
+    )
+    .bind(iso, id, userId, iso)
+    .first<Record<string, unknown>>();
+  if (!r) return null;
+  const kind = str(r, "kind") as ActionKind;
+  if (kind !== "change") return null;
+  try {
+    return { kind, payload: JSON.parse(str(r, "payload_json", "payloadJson")), summary: str(r, "summary") };
+  } catch {
+    return null;
+  }
+}
+
+/** The person's Reject in Hookka: the change is dropped, nothing is done. */
+export async function rejectApproval(db: Db, id: string, userId: string, now = Date.now()): Promise<boolean> {
+  await ensureActionTables(db);
+  const r = await db
+    .prepare(
+      `UPDATE mcp_pending_actions SET cancelled_at = ?, payload_json = '{}', result_note = 'rejected in Hookka'
+        WHERE id = ? AND user_id = ? AND awaiting_since IS NOT NULL AND used_at IS NULL AND cancelled_at IS NULL
+        RETURNING id`,
+    )
+    .bind(new Date(now).toISOString(), id, userId)
+    .first();
+  return !!r;
 }
 
 /** After the action ran: keep the outcome, drop the payload (the email body). */

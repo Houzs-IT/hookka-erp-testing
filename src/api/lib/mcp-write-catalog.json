@@ -1,13 +1,14 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 762,
-  "normal": 318,
-  "high": 344,
-  "never": 100,
-  "noOwnAudit": 454,
+  "routes": 781,
+  "normal": 328,
+  "high": 251,
+  "never": 202,
+  "neverDelete": 105,
+  "noOwnAudit": 472,
   "afterOnlyAudit": 149,
-  "noBeforeReader": 128
+  "noBeforeReader": 81
  },
  "routes": [
   {
@@ -195,8 +196,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -341,8 +342,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -638,8 +639,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -805,8 +806,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/accounting/journals/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -844,7 +845,7 @@
    "beforePath": "/api/accounting/journals/:id",
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "DELETE",
@@ -859,8 +860,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/accounting/journals/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -1074,8 +1075,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -1131,8 +1132,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -1231,8 +1232,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -1301,8 +1302,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -1341,7 +1342,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "DELETE",
@@ -1356,8 +1357,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -1539,7 +1540,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "DELETE",
@@ -1554,8 +1555,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2001,8 +2002,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2337,8 +2338,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -2401,7 +2402,7 @@
    "beforePath": "/api/assistant/conversations/:id",
    "audit": "none",
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)",
    "reviewed": true
   },
   {
@@ -2468,8 +2469,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2578,7 +2579,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "sign-in, passwords and sessions"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -2760,8 +2761,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/bom-master-templates/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -2992,8 +2993,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/cn-packing-lists/:id",
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -3024,8 +3025,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -3074,8 +3075,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/cnc-templates/:id",
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -3122,8 +3123,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/component-boms/:parentCode",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -3324,8 +3325,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -3467,8 +3468,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/consignments/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -3493,13 +3494,12 @@
    "method": "POST",
    "path": "/api/credit-notes",
    "module": "credit-notes",
-   "file": "src/api/routes/credit-notes.ts:353",
+   "file": "src/api/routes/credit-notes.ts:356",
    "permissions": [
     "credit-notes:create"
    ],
    "bodyKeys": [
     "allocations",
-    "approvedBy",
     "date",
     "deliveryReturnId",
     "invoiceId",
@@ -3519,7 +3519,7 @@
    "method": "DELETE",
    "path": "/api/credit-notes/:id",
    "module": "credit-notes",
-   "file": "src/api/routes/credit-notes.ts:1026",
+   "file": "src/api/routes/credit-notes.ts:1052",
    "permissions": [
     "credit-notes:delete"
    ],
@@ -3528,19 +3528,18 @@
    "bodyPassedOn": false,
    "beforePath": "/api/credit-notes/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
    "path": "/api/credit-notes/:id",
    "module": "credit-notes",
-   "file": "src/api/routes/credit-notes.ts:644",
+   "file": "src/api/routes/credit-notes.ts:645",
    "permissions": [
     "credit-notes:update"
    ],
    "bodyKeys": [
-    "approvedBy",
     "status"
    ],
    "readsBody": true,
@@ -3554,7 +3553,7 @@
    "method": "PUT",
    "path": "/api/credit-notes/:id/edit",
    "module": "credit-notes",
-   "file": "src/api/routes/credit-notes.ts:929",
+   "file": "src/api/routes/credit-notes.ts:955",
    "permissions": [
     "credit-notes:update"
    ],
@@ -3577,7 +3576,7 @@
    "method": "POST",
    "path": "/api/credit-notes/:id/unpost",
    "module": "credit-notes",
-   "file": "src/api/routes/credit-notes.ts:819",
+   "file": "src/api/routes/credit-notes.ts:834",
    "permissions": [
     "credit-notes:update"
    ],
@@ -3636,8 +3635,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -3679,8 +3678,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -3840,8 +3839,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -3916,8 +3915,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -3969,8 +3968,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/customers/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4078,8 +4077,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4122,8 +4121,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4143,7 +4142,7 @@
    "method": "POST",
    "path": "/api/debit-notes",
    "module": "debit-notes",
-   "file": "src/api/routes/debit-notes.ts:138",
+   "file": "src/api/routes/debit-notes.ts:141",
    "permissions": [
     "debit-notes:create"
    ],
@@ -4164,7 +4163,7 @@
    "method": "DELETE",
    "path": "/api/debit-notes/:id",
    "module": "debit-notes",
-   "file": "src/api/routes/debit-notes.ts:682",
+   "file": "src/api/routes/debit-notes.ts:710",
    "permissions": [
     "debit-notes:delete"
    ],
@@ -4173,19 +4172,18 @@
    "bodyPassedOn": false,
    "beforePath": "/api/debit-notes/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
    "path": "/api/debit-notes/:id",
    "module": "debit-notes",
-   "file": "src/api/routes/debit-notes.ts:303",
+   "file": "src/api/routes/debit-notes.ts:306",
    "permissions": [
     "debit-notes:update"
    ],
    "bodyKeys": [
-    "approvedBy",
     "status"
    ],
    "readsBody": true,
@@ -4199,7 +4197,7 @@
    "method": "PUT",
    "path": "/api/debit-notes/:id/edit",
    "module": "debit-notes",
-   "file": "src/api/routes/debit-notes.ts:610",
+   "file": "src/api/routes/debit-notes.ts:638",
    "permissions": [
     "debit-notes:update"
    ],
@@ -4220,7 +4218,7 @@
    "method": "POST",
    "path": "/api/debit-notes/:id/unpost",
    "module": "debit-notes",
-   "file": "src/api/routes/debit-notes.ts:493",
+   "file": "src/api/routes/debit-notes.ts:510",
    "permissions": [
     "debit-notes:update"
    ],
@@ -4325,8 +4323,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/delivery-orders/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4374,7 +4372,7 @@
    "beforePath": "/api/delivery-orders/:id",
    "audit": "watched (before+after)",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "DELETE",
@@ -4389,8 +4387,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/delivery-orders/:id",
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -4597,8 +4595,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4679,8 +4677,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/drivers/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4779,8 +4777,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4844,8 +4842,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/equipment/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4910,8 +4908,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -4961,8 +4959,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -5106,7 +5104,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "DELETE",
@@ -5121,8 +5119,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/files/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -5137,8 +5135,9 @@
    "bodyPassedOn": true,
    "beforePath": "/api/files/:id",
    "audit": "none",
-   "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "tier": "normal",
+   "reason": "sets an existing file as the cover photo (no file is sent)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5207,8 +5206,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -5283,8 +5282,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/goods-in-transit/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -5377,8 +5376,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/grn/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -5972,8 +5971,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -5988,8 +5987,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6071,8 +6070,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: delete-fg-units-by-ids"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6087,8 +6086,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: delete-jcs-by-ids"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6624,7 +6623,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "internal job (cron / service), not an employee action"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -6934,7 +6933,7 @@
    "method": "POST",
    "path": "/api/invoices",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1776",
+   "file": "src/api/routes/invoices.ts:1777",
    "permissions": [
     "invoices:create"
    ],
@@ -6955,7 +6954,7 @@
    "method": "DELETE",
    "path": "/api/invoices/:id",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:3372",
+   "file": "src/api/routes/invoices.ts:3374",
    "permissions": [
     "invoices:delete"
    ],
@@ -6964,14 +6963,14 @@
    "bodyPassedOn": true,
    "beforePath": "/api/invoices/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
    "path": "/api/invoices/:id",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:2506",
+   "file": "src/api/routes/invoices.ts:2508",
    "permissions": [
     "invoices:update",
     "invoices:post",
@@ -7001,7 +7000,7 @@
    "method": "PUT",
    "path": "/api/invoices/:id/invoice-date",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:2461",
+   "file": "src/api/routes/invoices.ts:2463",
    "permissions": [
     "invoices:update"
    ],
@@ -7019,7 +7018,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-cancel-reversals",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:998",
+   "file": "src/api/routes/invoices.ts:999",
    "permissions": [
     "invoices:update"
    ],
@@ -7035,7 +7034,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-customer-fields",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1006",
+   "file": "src/api/routes/invoices.ts:1007",
    "permissions": [
     "invoices:update"
    ],
@@ -7051,7 +7050,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-date-from-delivery",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:1149",
+   "file": "src/api/routes/invoices.ts:1150",
    "permissions": [
     "invoices:update"
    ],
@@ -7067,7 +7066,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-po-links",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:743",
+   "file": "src/api/routes/invoices.ts:744",
    "permissions": [
     "invoices:update"
    ],
@@ -7083,7 +7082,7 @@
    "method": "POST",
    "path": "/api/invoices/backfill-so-item-links",
    "module": "invoices",
-   "file": "src/api/routes/invoices.ts:862",
+   "file": "src/api/routes/invoices.ts:863",
    "permissions": [
     "invoices:update"
    ],
@@ -7287,7 +7286,7 @@
    "method": "PUT",
    "path": "/api/kv-config/:key",
    "module": "kv-config",
-   "file": "src/api/routes/kv-config.ts:104",
+   "file": "src/api/routes/kv-config.ts:109",
    "permissions": [
     "users:update"
    ],
@@ -7296,8 +7295,409 @@
    "bodyPassedOn": false,
    "beforePath": "/api/kv-config/:key",
    "audit": "none",
+   "tier": "never",
+   "reason": "the generic settings store also holds the AI connector's own switches, so only the named settings keys (PUT /api/kv-config/<key>) are callable",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/:key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/:key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}",
+   "audit": "none",
+   "tier": "high",
+   "reason": "money: a customer's own option surcharges",
+   "label": "Customers > Maintenance (a customer's options and surcharges)",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/coa_stock_map",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "rmDefault",
+    "rm",
+    "wip",
+    "fg"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/coa_stock_map",
+   "audit": "none",
+   "tier": "high",
+   "reason": "money: stock-group account mapping",
+   "label": "Stock-group account mapping",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/daily-report-config",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/daily-report-config",
+   "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "label": "Daily report settings (grace days)",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/finance_print_footer",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "pv"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/finance_print_footer",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "label": "Payment voucher print footer",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/gst_rate_pct",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "pct"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/gst_rate_pct",
+   "audit": "none",
+   "tier": "high",
+   "reason": "money: the GST / SST rate",
+   "label": "GST rate %",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/org-departments",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/org-departments",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "value": {
+    "type": "list",
+    "item": "text"
+   },
+   "label": "Department names (Settings > Users): add a department",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/outsource_issue.enforce",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/outsource_issue.enforce",
+   "audit": "none",
+   "tier": "high",
+   "reason": "turns a business control (outsource issue enforcement) on or off",
+   "value": {
+    "type": "boolean"
+   },
+   "label": "Outsource issue enforcement on / off",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/public_holidays",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/public_holidays",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "value": {
+    "type": "list",
+    "item": "ymd"
+   },
+   "label": "Public holidays (Employees page): add a date",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-company-hookka",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "companyName",
+    "registrationNo",
+    "address",
+    "phone",
+    "email",
+    "website",
+    "bankName",
+    "bankAccountNo"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-company-hookka",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "label": "Company details: Hookka",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-company-ohana",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "companyName",
+    "registrationNo",
+    "address",
+    "phone",
+    "email",
+    "website",
+    "bankName",
+    "bankAccountNo"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-company-ohana",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "label": "Company details: Ohana",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-departments",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-departments",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "code"
+   },
+   "label": "Department settings (hours, workers)",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-lead-times",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-lead-times",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "departmentCode"
+   },
+   "label": "Department lead times",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-numbering",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-numbering",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "id"
+   },
+   "label": "Document numbering rules",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-surcharges",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-surcharges",
+   "audit": "none",
+   "tier": "high",
+   "reason": "money: special surcharge amounts",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "id"
+   },
+   "label": "Special surcharges",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-system",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "currency",
+    "currencySymbol",
+    "dateFormat",
+    "timezone",
+    "timezoneAbbr",
+    "utcOffset",
+    "language",
+    "sessionTimeoutHours",
+    "maxConcurrentSessions",
+    "fiscalYearStartMonth",
+    "fiscalYearEndMonth",
+    "systemVersion"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-system",
+   "audit": "none",
+   "tier": "high",
+   "reason": "system settings (session time-out, concurrent sessions)",
+   "label": "System settings",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/settings-work-calendar",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [
+    "workingDays",
+    "startTime",
+    "endTime",
+    "lunchBreakHours",
+    "efficiencyFactor"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/settings-work-calendar",
+   "audit": "none",
+   "tier": "normal",
+   "reason": "",
+   "label": "Work calendar",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/kv-config/variants-config",
+   "module": "kv-config",
+   "file": "src/api/routes/kv-config.ts:109",
+   "permissions": [
+    "users:update"
+   ],
+   "bodyKeys": [],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/kv-config/variants-config",
+   "audit": "none",
+   "tier": "high",
+   "reason": "money: option surcharges in the master Maintenance",
+   "label": "Products > Maintenance (options and surcharges)",
+   "via": "PUT /api/kv-config/:key",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -7354,8 +7754,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -7438,8 +7838,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/lorries/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -7472,13 +7872,16 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
+   "bodyKeys": [
+    "addressId",
+    "userId"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -7488,8 +7891,11 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
+   "bodyKeys": [
+    "addressId",
+    "userId"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
@@ -7504,8 +7910,15 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
+   "bodyKeys": [
+    "address",
+    "assignedDept",
+    "assignedPosition",
+    "assignedUserId",
+    "assignedUserName",
+    "label"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
@@ -7520,13 +7933,20 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
+   "bodyKeys": [
+    "active",
+    "assignedDept",
+    "assignedPosition",
+    "assignedUserId",
+    "assignedUserName",
+    "label"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no body; action route"
+   "tier": "normal",
+   "reason": ""
   },
   {
    "method": "POST",
@@ -7536,9 +7956,20 @@
    "permissions": [
     "mail-center:create"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "ackDueHours",
+    "ackRequired",
+    "attachments",
+    "bcc",
+    "cc",
+    "forwardOf",
+    "fromAddress",
+    "subject",
+    "text",
+    "to"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "normal",
@@ -7567,9 +7998,12 @@
    "permissions": [
     "mail-center:create"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "color",
+    "name"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -7588,8 +8022,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -7599,9 +8033,12 @@
    "permissions": [
     "mail-center:update"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "color",
+    "name"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
@@ -7615,13 +8052,16 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
+   "bodyKeys": [
+    "level",
+    "userId"
+   ],
+   "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no body; action route"
+   "tier": "normal",
+   "reason": ""
   },
   {
    "method": "POST",
@@ -7647,9 +8087,17 @@
    "permissions": [
     "mail-center:update"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "assignedToName",
+    "assignedToUserId",
+    "labels",
+    "starred",
+    "status",
+    "trashed",
+    "unread"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": "/api/mail-center/threads/:id",
    "audit": "route (after only)",
    "tier": "normal",
@@ -7679,9 +8127,22 @@
    "permissions": [
     "mail-center:create"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "ackDueHours",
+    "ackRequired",
+    "afterMessageId",
+    "attachments",
+    "bcc",
+    "cc",
+    "force",
+    "fromAddress",
+    "html",
+    "mode",
+    "text",
+    "to"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": "/api/mail-center/threads/:id",
    "audit": "route (after only)",
    "tier": "normal",
@@ -7733,8 +8194,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -7773,14 +8234,14 @@
    "bodyPassedOn": false,
    "beforePath": "/api/maintenance-logs/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "DELETE",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2819",
+   "file": "src/api/routes/mcp.ts:2899",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -7788,13 +8249,13 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:2779",
+   "file": "src/api/routes/mcp.ts:2859",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -7808,7 +8269,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/access",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:337",
+   "file": "src/api/routes/mcp-admin.ts:430",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7826,7 +8287,7 @@
    "method": "DELETE",
    "path": "/api/mcp-admin/admin/access/:userId",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:352",
+   "file": "src/api/routes/mcp-admin.ts:445",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7836,13 +8297,13 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:377",
+   "file": "src/api/routes/mcp-admin.ts:470",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7860,7 +8321,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/leak-check",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:424",
+   "file": "src/api/routes/mcp-admin.ts:517",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7879,7 +8340,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/module-switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:402",
+   "file": "src/api/routes/mcp-admin.ts:495",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7899,7 +8360,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/requests/:id/:decision",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:313",
+   "file": "src/api/routes/mcp-admin.ts:406",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7915,7 +8376,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:363",
+   "file": "src/api/routes/mcp-admin.ts:456",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7934,7 +8395,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/write-actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:389",
+   "file": "src/api/routes/mcp-admin.ts:482",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -7951,9 +8412,37 @@
   },
   {
    "method": "POST",
+   "path": "/api/mcp-admin/me/approvals/:id/approve",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts:217",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mcp-admin/me/approvals/:id/reject",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts:242",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
    "path": "/api/mcp-admin/me/request",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:110",
+   "file": "src/api/routes/mcp-admin.ts:114",
    "permissions": [],
    "bodyKeys": [
     "reason"
@@ -7969,7 +8458,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:147",
+   "file": "src/api/routes/mcp-admin.ts:151",
    "permissions": [],
    "bodyKeys": [
     "tokenId"
@@ -8027,7 +8516,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/approve",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:374",
+   "file": "src/api/routes/mcp.ts:376",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8041,7 +8530,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/register",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:240",
+   "file": "src/api/routes/mcp.ts:242",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8055,7 +8544,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/token",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:405",
+   "file": "src/api/routes/mcp.ts:407",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8117,7 +8606,7 @@
    "method": "POST",
    "path": "/api/meetings/links",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:350",
+   "file": "src/api/routes/meetings.ts:351",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8132,7 +8621,7 @@
    "method": "PATCH",
    "path": "/api/meetings/links/:id",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:358",
+   "file": "src/api/routes/meetings.ts:359",
    "permissions": [],
    "bodyKeys": [
     "company",
@@ -8158,7 +8647,7 @@
    "method": "POST",
    "path": "/api/meetings/meet-link",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:235",
+   "file": "src/api/routes/meetings.ts:236",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8173,7 +8662,7 @@
    "method": "POST",
    "path": "/api/meetings/meetings",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:249",
+   "file": "src/api/routes/meetings.ts:250",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8188,7 +8677,7 @@
    "method": "PATCH",
    "path": "/api/meetings/meetings/:id",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:257",
+   "file": "src/api/routes/meetings.ts:258",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8203,7 +8692,7 @@
    "method": "POST",
    "path": "/api/meetings/meetings/:id/:act{cancel|start|end}",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:267",
+   "file": "src/api/routes/meetings.ts:268",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8217,7 +8706,7 @@
    "method": "POST",
    "path": "/api/meetings/meetings/:id/files",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:275",
+   "file": "src/api/routes/meetings.ts:276",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8225,13 +8714,13 @@
    "beforePath": "/api/meetings/meetings/:id",
    "audit": "none",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "POST",
    "path": "/api/meetings/notifications/read",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:228",
+   "file": "src/api/routes/meetings.ts:229",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8246,7 +8735,7 @@
    "method": "POST",
    "path": "/api/meetings/rooms",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:315",
+   "file": "src/api/routes/meetings.ts:316",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8260,7 +8749,7 @@
    "method": "PATCH",
    "path": "/api/meetings/rooms/:id",
    "module": "meetings",
-   "file": "src/api/routes/meetings.ts:324",
+   "file": "src/api/routes/meetings.ts:325",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -8369,7 +8858,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "PUT",
@@ -8436,8 +8925,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -8487,8 +8976,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -8558,8 +9047,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "DELETE",
@@ -8574,8 +9063,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -8608,8 +9097,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/packing-lists/:id",
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "DELETE",
@@ -8622,8 +9111,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -8673,8 +9162,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -8815,8 +9304,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -8946,8 +9435,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -9113,8 +9602,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/production-folders/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PATCH",
@@ -9161,8 +9650,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/production-folders/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "action: remove-jcs"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -9193,8 +9682,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -9248,7 +9737,7 @@
    "method": "PATCH",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3842",
+   "file": "src/api/routes/production-orders.ts:3856",
    "permissions": [
     "production-orders:update"
    ],
@@ -9264,7 +9753,7 @@
    "method": "PUT",
    "path": "/api/production-orders/:id",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3832",
+   "file": "src/api/routes/production-orders.ts:3846",
    "permissions": [
     "production-orders:update"
    ],
@@ -9280,7 +9769,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/cancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3886",
+   "file": "src/api/routes/production-orders.ts:3900",
    "permissions": [
     "production-orders:update"
    ],
@@ -9296,7 +9785,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/hold",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3872",
+   "file": "src/api/routes/production-orders.ts:3886",
    "permissions": [
     "production-orders:update"
    ],
@@ -9312,7 +9801,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/resume",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3879",
+   "file": "src/api/routes/production-orders.ts:3893",
    "permissions": [
     "production-orders:update"
    ],
@@ -9385,7 +9874,7 @@
    "method": "POST",
    "path": "/api/production-orders/:id/uncancel",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3900",
+   "file": "src/api/routes/production-orders.ts:3914",
    "permissions": [
     "production-orders:update"
    ],
@@ -9401,7 +9890,7 @@
    "method": "POST",
    "path": "/api/production-orders/bulk-patch",
    "module": "production-orders",
-   "file": "src/api/routes/production-orders.ts:3596",
+   "file": "src/api/routes/production-orders.ts:3610",
    "permissions": [
     "production-orders:update"
    ],
@@ -9499,8 +9988,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -9648,8 +10137,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/products/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -9742,8 +10231,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -9769,7 +10258,7 @@
    "method": "POST",
    "path": "/api/public/meetings/bookings/:token/cancel",
    "module": "public",
-   "file": "src/api/routes/meetings.ts:425",
+   "file": "src/api/routes/meetings.ts:431",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9783,7 +10272,7 @@
    "method": "POST",
    "path": "/api/public/meetings/links/:code/book",
    "module": "public",
-   "file": "src/api/routes/meetings.ts:405",
+   "file": "src/api/routes/meetings.ts:406",
    "permissions": [],
    "bodyKeys": [
     "company",
@@ -9890,7 +10379,7 @@
    "method": "DELETE",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3167",
+   "file": "src/api/routes/purchase-invoices.ts:3172",
    "permissions": [
     "purchase-invoices:delete"
    ],
@@ -9899,8 +10388,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-invoices/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -9934,7 +10423,7 @@
    "module": "purchase-invoices",
    "file": "src/api/routes/purchase-invoices.ts:3091",
    "permissions": [
-    "purchase-invoices:update"
+    "gate:requireFinance"
    ],
    "bodyKeys": [
     "receivedDate"
@@ -9950,7 +10439,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/resync-gl",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3535",
+   "file": "src/api/routes/purchase-invoices.ts:3540",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -9966,7 +10455,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/source-document",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3124",
+   "file": "src/api/routes/purchase-invoices.ts:3129",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -9985,7 +10474,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/unvoid",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3420",
+   "file": "src/api/routes/purchase-invoices.ts:3425",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -10001,7 +10490,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/void",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3315",
+   "file": "src/api/routes/purchase-invoices.ts:3320",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -10101,8 +10590,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-orders/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -10208,8 +10697,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/purchase-returns/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -10327,8 +10816,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/qc-inspections/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -10365,8 +10854,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -10530,8 +11019,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/qc-templates/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -10588,8 +11077,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/raw-materials/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -10702,8 +11191,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/rd-projects/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -10812,8 +11301,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/rd-projects/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -10909,8 +11398,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/rd-projects/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -11033,8 +11522,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -11198,8 +11687,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -11303,8 +11792,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -11347,14 +11836,14 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
    "path": "/api/sales-orders",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1774",
+   "file": "src/api/routes/sales-orders.ts:1783",
    "permissions": [
     "sales-orders:create"
    ],
@@ -11392,7 +11881,7 @@
    "method": "DELETE",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6256",
+   "file": "src/api/routes/sales-orders.ts:6265",
    "permissions": [
     "sales-orders:delete"
    ],
@@ -11401,14 +11890,14 @@
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:3317",
+   "file": "src/api/routes/sales-orders.ts:3336",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11448,7 +11937,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/confirm",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:2539",
+   "file": "src/api/routes/sales-orders.ts:2548",
    "permissions": [
     "sales-orders:confirm"
    ],
@@ -11467,7 +11956,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/customer",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5307",
+   "file": "src/api/routes/sales-orders.ts:5326",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11487,7 +11976,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/dates",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5859",
+   "file": "src/api/routes/sales-orders.ts:5878",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11506,7 +11995,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/fabric",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5982",
+   "file": "src/api/routes/sales-orders.ts:6001",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11525,7 +12014,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/hub",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:4616",
+   "file": "src/api/routes/sales-orders.ts:4635",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11544,7 +12033,7 @@
    "method": "POST",
    "path": "/api/sales-orders/:id/override-edit-lock",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:1560",
+   "file": "src/api/routes/sales-orders.ts:1569",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -11558,7 +12047,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/prices",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6146",
+   "file": "src/api/routes/sales-orders.ts:6165",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11577,7 +12066,7 @@
    "method": "POST",
    "path": "/api/sales-orders/backfill-hub-by-state",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:848",
+   "file": "src/api/routes/sales-orders.ts:850",
    "permissions": [
     "sales-orders:edit"
    ],
@@ -11593,7 +12082,7 @@
    "method": "POST",
    "path": "/api/sales-orders/batch-company",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6744",
+   "file": "src/api/routes/sales-orders.ts:6753",
    "permissions": [
     "sales-orders:update"
    ],
@@ -11613,7 +12102,7 @@
    "method": "POST",
    "path": "/api/sales-orders/check-customer-pos",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:786",
+   "file": "src/api/routes/sales-orders.ts:788",
    "permissions": [
     "sales-orders:read"
    ],
@@ -11629,7 +12118,7 @@
    "method": "POST",
    "path": "/api/sales-orders/copy-for-service-order",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6362",
+   "file": "src/api/routes/sales-orders.ts:6371",
    "permissions": [
     "sales-orders:create"
    ],
@@ -11822,7 +12311,7 @@
    "beforePath": null,
    "audit": "none",
    "tier": "never",
-   "reason": "file upload (binary body) — files are a separate track"
+   "reason": "file upload: a binary file body, which the connector cannot carry (it sends JSON only); upload it in the ERP"
   },
   {
    "method": "POST",
@@ -11925,8 +12414,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/service-cases/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12090,8 +12579,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/service-orders/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12288,8 +12777,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12531,8 +13020,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/supplier-materials/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12766,8 +13255,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/suppliers/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12876,8 +13365,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/three-pl-drivers/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -12960,8 +13449,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/three-pl-vehicles/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13025,8 +13514,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/user-permissions/:userId",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13083,8 +13572,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/users/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13182,8 +13671,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -13240,8 +13729,8 @@
    "bodyPassedOn": false,
    "beforePath": "/api/warehouse/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13425,8 +13914,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13474,13 +13963,16 @@
    "permissions": [
     "worker-penalties:approve"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13724,8 +14216,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13811,8 +14303,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "POST",
@@ -13875,8 +14367,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "PUT",
@@ -13918,13 +14410,16 @@
    "permissions": [
     "attendance:update"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "approvedHours"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "time adjustment approval (approvedHours may be less than requested)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13934,13 +14429,16 @@
    "permissions": [
     "attendance:update"
    ],
-   "bodyKeys": [],
-   "readsBody": false,
-   "bodyPassedOn": true,
+   "bodyKeys": [
+    "reason"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "time adjustment rejection (reason required)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13955,8 +14453,8 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: nonprod-requests/remove"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   },
   {
    "method": "DELETE",
@@ -13971,8 +14469,8 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "high",
-   "reason": "delete"
+   "tier": "never",
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
   }
  ]
 }

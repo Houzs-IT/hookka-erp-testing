@@ -283,7 +283,8 @@ test("4b: the write fence — patterned allowlist, body keys per kind, nothing e
   assert.ok(inner.isAllowlisted("PUT", "/api/purchase-orders/po-1"));
   // Round 5 (owner 2026-12-13): the fence is the generated route catalog — any catalogued write the
   // person could make, never sign-in / the connector itself / uploads (tests/mcp-change.test.mjs).
-  assert.ok(inner.isAllowlisted("DELETE", "/api/purchase-orders/po-1"));
+  // Owner 2026-12-15: and never a delete (tests/mcp-write-coverage.test.mjs).
+  assert.ok(!inner.isAllowlisted("DELETE", "/api/purchase-orders/po-1"));
   assert.ok(!inner.isAllowlisted("PUT", "/api/purchase-orders/po-1/supplier-date"), "supplier-date is POST only");
   assert.ok(!inner.isAllowlisted("POST", "/api/mcp-admin/admin/actions"));
   assert.ok(!inner.isAllowlisted("PUT", "/api/purchase-orders/../payments"));

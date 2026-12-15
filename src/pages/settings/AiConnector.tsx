@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
 import { AiBriefSettings } from "./AiBriefSettings";
 import { AiConnectorModules, type ChangeModule, type ModuleSwitchMap } from "./AiConnectorModules";
+import { AiConnectorApprovals } from "./AiConnectorApprovals";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -458,6 +459,8 @@ export default function AiConnectorPage() {
           <span className="rounded-full bg-[#F3EEDF] px-3 py-1.5 text-[#6B5A2E]">EVERY QUESTION LOGGED</span>
         </div>
       </section>
+
+      {me.actionsEnabled && <AiConnectorApprovals />}
 
       {me.isSuperAdmin && ov && (
         <>

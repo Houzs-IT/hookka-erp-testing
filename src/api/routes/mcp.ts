@@ -35,6 +35,8 @@ import { CATALOG, moduleSwitches } from "../lib/mcp-change";
 import { ACTIONS_PER_DAY, confirmedSince, myDayStartIso } from "../lib/mcp-actions";
 import { summariseCustomer, summariseServiceCases } from "../lib/mcp-round5-read";
 import { WRAPPERS, WRAPPER_MODULE } from "../lib/mcp-change-wrappers";
+import { pendingApprovals } from "../lib/mcp-approvals";
+import { kvReadPaths } from "../lib/mcp-change";
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, armConfirmedAction, mcpInnerSecret, rememberVerified } from "../lib/mcp-inner";
 import { emitAudit } from "../lib/audit";
 import { confirmPending, proposeChange, proposeWrite, WRITE_PERMISSIONS, type ActionDeps, type WriteKind } from "../lib/mcp-write-actions";
@@ -475,7 +477,7 @@ Who created or changed a document, when, and what changed (before -> after): cha
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
 When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
 FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
-ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. HIGH-RISK changes (delete, cancel, void, money, salary, users / access, mass changes) need a second yes: confirm_action returns a second_code; ask again and only then confirm with it. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
+ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. APPROVALS: pending_approvals lists what waits for the person's decision (time adjustments, POs, leave, worker penalties, service-case requests, payment vouchers); approve / reject {kind, id} prepare the decision (approve_time_adjustment {id, approved_minutes?} / reject_time_adjustment {id, reason} for time adjustments), propose_public_holiday_add {date} adds a public holiday. HIGH-RISK changes (cancel, void, money, salary, users / access, mass changes) are not done by confirm_action: after the person's yes they wait for the person's own Approve in Hookka (Settings → AI Connector); you cannot approve them. NOTHING IS EVER DELETED through the connector (no delete or remove, at any setting): tell the person to do that in the ERP. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
 SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the URL bar (the path after the domain, e.g. /procurement/grn) and the visible button / tab / heading labels, then call explain_screen {path, visible_text: [labels]} — the path if you can read it, the labels either way. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly, and if canDo is false tell the person they need to ask their supervisor or admin for the permission. Guides are in English; answer in the person's language.`;
@@ -503,6 +505,7 @@ const ROUND4_TOOLS = [
   { name: "po_overdue", title: "Overdue POs and what is still to be received (quick answer)", description: "Open purchase orders past their expected date (supplier, days late, value RM) and everything still waiting to be received (sent, partly received), due this week and by supplier, in ONE call.", inputSchema: NO_ARGS, annotations: RO },
   { name: "supplier_lateness", title: "Which suppliers are late most often (quick answer)", description: "Late deliveries per supplier over a period: POs received after their expected date (count, average days late, on-time %) and open POs past their date, compared with the period before. Default: the last 90 days.", inputSchema: { type: "object", properties: { ...PERIOD_PROPS, days: { type: "number", description: "Instead of period: the last N days (default 90)." } }, additionalProperties: false }, annotations: RO },
   { name: "service_cases", title: "Service cases (quick answer)", description: "After-sales service cases in ONE call: open by age, status, responsible unit and root cause, the oldest open with links, opened / closed in the last 30 days. Optional customer and status filters.", inputSchema: { type: "object", properties: { customer: { type: "string", description: "Part of the customer name" }, status: { type: "string", enum: ["OPEN", "IN_PROGRESS", "CLOSED", "CANCELLED"] } }, additionalProperties: false }, annotations: RO },
+  { name: "pending_approvals", title: "Waiting for my approval (quick answer)", description: "Everything in Hookka waiting for THIS person's decision, in ONE call: time adjustment requests, purchase orders to confirm, leave applications, worker penalties, service-case approval requests and payment vouchers to check / approve — only the kinds their own permissions let them decide. Each item has kind + id for approve / reject.", inputSchema: NO_ARGS, annotations: RO },
   { name: "customer_overview", title: "One customer at a glance (quick answer)", description: "A customer by code or name: who they are, delivery hubs, open sales orders (count, value RM, past the customer date), service cases and how many products are on their price list.", inputSchema: { type: "object", properties: { customer: { type: "string", description: "Customer code or name" } }, required: ["customer"], additionalProperties: false }, annotations: RO },
   { name: "uninvoiced_deliveries", title: "Delivered but not invoiced (quick answer)", description: "Delivery orders signed / delivered with no invoice yet: count, value (RM), by age (0-7, 8-30, 31-60, over 60 days), by customer, and the oldest with links.", inputSchema: NO_ARGS, annotations: RO },
   { name: "stock_check", title: "Do we have stock? (quick answer)", description: "One item by code or name: raw material on hand, minimum, quantity on open POs with the next ETA; finished goods in stock, reserved and available.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Item code or part of its name" } }, required: ["query"], additionalProperties: false }, annotations: RO },
@@ -908,8 +911,8 @@ const TOOLS = [
   {
     name: "confirm_action",
     title: "Do a confirmed action",
-    description: "Do what a propose_* tool prepared (book, send, change). ONLY after the person has seen the summary and explicitly said yes. Each confirmationId works once and only for 10 minutes. A HIGH-RISK change answers first with a second_code: ask the person again, and only on a second yes call confirm_action again with confirmationId and second_code.",
-    inputSchema: { type: "object", properties: { confirmationId: { type: "string" }, second_code: { type: "string", description: "Only for a high-risk change, from the first confirm_action, after the person's second yes" } }, required: ["confirmationId"], additionalProperties: false },
+    description: "Do what a propose_* tool prepared (book, send, change, approve). ONLY after the person has seen the summary and explicitly said yes. Each confirmationId works once and only for 10 minutes. A HIGH-RISK change is not done here: it then waits for the person's own Approve in Hookka (Settings → AI Connector) — tell them so; you cannot approve it.",
+    inputSchema: { type: "object", properties: { confirmationId: { type: "string" } }, required: ["confirmationId"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   },
   {
@@ -964,13 +967,13 @@ const TOOLS = [
     name: "propose_change",
     title: "Propose any ERP change (needs the person's yes)",
     description:
-      "Prepare ONE write the person could make in the ERP themselves: the ERP API method + path + JSON body (find the route with list_endpoints / how_to; read the record first with erp_get). Nothing is changed yet: it reads the record as the person and returns each field before -> after, and a confirmationId. Prefer a named propose_* tool when one fits. Show the summary to the person and ask them to confirm; only call confirm_action after they explicitly say yes. HIGH-RISK changes (delete, cancel, void, money, salary, users / access, mass changes) need a second yes: confirm_action then returns a second_code. Sign-in, passwords, file uploads and the connector's own settings can never be changed.",
+      "Prepare ONE write the person could make in the ERP themselves: the ERP API method + path + JSON body (find the route with list_endpoints / how_to; read the record first with erp_get). Nothing is changed yet: it reads the record as the person and returns each field before -> after, and a confirmationId. Prefer a named propose_* tool when one fits. Show the summary to the person and ask them to confirm; only call confirm_action after they explicitly say yes. HIGH-RISK changes (cancel, void, money, salary, users / access, mass changes) then wait for the person's own Approve in Hookka. Nothing can ever be deleted or removed through the connector. Sign-in, passwords, file uploads and the connector's own settings can never be changed.",
     inputSchema: {
       type: "object",
       properties: {
-        method: { type: "string", enum: ["POST", "PUT", "PATCH", "DELETE"] },
+        method: { type: "string", enum: ["POST", "PUT", "PATCH"] },
         path: { type: "string", description: "ERP API path, e.g. /api/sales-orders/so-123/dates" },
-        body: { type: "object", description: "The JSON body the ERP screen would send (only the fields being changed for PATCH / PUT)" },
+        body: { description: "The JSON body the ERP screen would send (only the fields being changed for PATCH / PUT). A settings key of list / on-off shape takes the whole list (a JSON array) or true / false." },
       },
       required: ["method", "path"],
       additionalProperties: false,
@@ -1068,7 +1071,7 @@ const TOOLS = [
   {
     name: "propose_so_prices",
     title: "Propose sales order line prices (needs the person's yes)",
-    description: "Change line prices on a sales order (blocked once invoiced), with the reason (required). Shows each line's unit price and line total before -> after and the new order total. confirm_action only after the person says yes.",
+    description: "Change line prices on a sales order (blocked once CLOSED or CANCELLED; an issued invoice is never re-priced), with the reason (required). Shows each line's unit price and line total before -> after and the new order total. confirm_action only after the person says yes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1126,6 +1129,64 @@ const TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  // ── approvals + public holidays (owner 2026-12-15, lib/mcp-approvals.ts) ──
+  {
+    name: "approve",
+    title: "Propose approving something waiting for the person (needs their yes)",
+    description:
+      "Prepare the approval of one item from pending_approvals: give kind and id from there (time_adjustment, purchase_order, leave, worker_penalty, service_case, payment_voucher). Or give path (+ body) of any approve route list_endpoints shows. Runs as the person with their own permission; nothing is done yet: it returns a summary and a confirmationId. Show it and only call confirm_action after they explicitly say yes. A high-risk one (e.g. a payment voucher) then waits for their Approve in Hookka.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["time_adjustment", "purchase_order", "leave", "worker_penalty", "service_case", "payment_voucher"] },
+        id: { type: "string", description: "The id (or document number) from pending_approvals" },
+        approved_minutes: { type: "number", description: "time_adjustment only: approve fewer minutes than asked" },
+        note: { type: "string", description: "service_case only: an optional note" },
+        path: { type: "string", description: "Instead of kind + id: an approve route, e.g. /api/worker-penalties/wp-1/approve" },
+        body: { type: "object" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "reject",
+    title: "Propose rejecting something waiting for the person (needs their yes)",
+    description: "Prepare the rejection of one item from pending_approvals (kind + id), with the reason (required for time adjustments and payment vouchers). Or path (+ body) of any reject route. Nothing is done yet: summary + confirmationId; confirm_action only after the person says yes. Rejecting never deletes the record.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["time_adjustment", "leave", "worker_penalty", "service_case", "payment_voucher"] },
+        id: { type: "string" },
+        reason: { type: "string" },
+        path: { type: "string" },
+        body: { type: "object" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "approve_time_adjustment",
+    title: "Propose approving a time adjustment request (needs the person's yes)",
+    description: "Approve a worker's time adjustment request (non-production hours or extra production time) from pending_approvals, as the Working Hours screen does. approved_minutes approves fewer minutes than asked (never more). Nothing is done yet: summary + confirmationId; confirm_action only after the person says yes.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The request id from pending_approvals" }, approved_minutes: { type: "number", description: "Optional: minutes to approve, up to what was asked" } }, required: ["id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "reject_time_adjustment",
+    title: "Propose rejecting a time adjustment request (needs the person's yes)",
+    description: "Reject a worker's time adjustment request, with the reason (required — the worker sees it). Nothing is done yet: summary + confirmationId; confirm_action only after the person says yes.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, reason: { type: "string" } }, required: ["id", "reason"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: "propose_public_holiday_add",
+    title: "Propose adding a public holiday (needs the person's yes)",
+    description: "Add one or more dates to Hookka's public holiday list (Employees page), which payroll, leave days and working-day counts skip. Only adds; removing a holiday is done in the ERP. Nothing is saved yet: summary + confirmationId; confirm_action only after the person says yes.",
+    inputSchema: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD" }, dates: { type: "array", items: { type: "string" }, description: "Several dates, YYYY-MM-DD" }, name: { type: "string", description: "What the holiday is, for the summary (e.g. Christmas)" } }, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
 ];
 
@@ -1481,8 +1542,10 @@ function actionDeps(c: Context<Env>, id: McpIdentity, token: string): ActionDeps
     tokenId: id.tokenId,
     userId: id.userId,
     userName: id.name,
+    origin: originOf(c),
     read: async (path, query) => {
-      const fixed = MAIL_FIXED.test(path) ? { path, resources: ["mail-center"] } : undefined;
+      // Mail Center reads for propose_mail_reply; the catalogued settings keys (kv-config is not readable through erp_get).
+      const fixed = MAIL_FIXED.test(path) ? { path, resources: ["mail-center"] } : kvReadPaths(path) ? { path, resources: ["users"] } : undefined;
       const r = await readValue(c, token, path, query, fixed);
       return r.ok ? { status: 200, body: r.value } : { status: r.status, body: { error: r.message } };
     },
@@ -1499,8 +1562,8 @@ function actionDeps(c: Context<Env>, id: McpIdentity, token: string): ActionDeps
 }
 
 /** confirm_action, every kind: lib/mcp-write-actions.ts confirmPending (switches → cap → single-use claim → body fence → one write). */
-async function confirmAction(c: Context<Env>, id: McpIdentity, token: string, raw: string, secondCode?: string): Promise<Step> {
-  const o = await confirmPending(actionDeps(c, id, token), raw, secondCode);
+async function confirmAction(c: Context<Env>, id: McpIdentity, token: string, raw: string): Promise<Step> {
+  const o = await confirmPending(actionDeps(c, id, token), raw);
   return { result: text(o.text, !o.ok), status: o.status, target: o.target, note: "" };
 }
 
@@ -1538,7 +1601,7 @@ async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string
         warnings: o.warnings ?? [],
         expiresInMinutes: 10,
         next: high
-          ? "Nothing has been done yet. This is a HIGH-RISK change: show the summary, say it is high-risk, and ask the person to confirm. Only after they explicitly say yes call confirm_action; it returns a second_code, and you must ask them a second time before calling confirm_action again with it."
+          ? "Nothing has been done yet. This is a HIGH-RISK change: show the summary, say it is high-risk, and ask the person to confirm. Only after they explicitly say yes call confirm_action; it is then NOT done yet — it waits for the person's own Approve in Hookka (Settings → AI Connector). Tell them that; you cannot approve it."
           : "Nothing has been done yet. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes; otherwise call cancel_action.",
       }),
     ),
@@ -1587,7 +1650,7 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
   const one = async (name: string): Promise<boolean> => {
     if (WRITE_TOOL_KIND[name]) return writeOk(name);
     if (name === "propose_change") return main && anyModule;
-    if (WRAPPERS[name]) return main && !!modules[WRAPPER_MODULE[name]]?.on;
+    if (WRAPPERS[name]) return main && (WRAPPER_MODULE[name] ? !!modules[WRAPPER_MODULE[name]]?.on : anyModule);
     if (name === "propose_meeting") return main;
     if (name === "propose_email") return main && (await ask("mail-center", "create"));
     if (name === "confirm_action" || name === "cancel_action") return main;
@@ -1856,6 +1919,23 @@ async function round4Tool(c: Context<Env>, token: string, name: string, args: Re
     const a = P.need(await readValue(c, token, "/api/purchase-orders/stats", undefined), "purchase orders");
     if (!a.ok) return fin("supplier_lateness", a.step);
     return fin(`supplier_lateness:${p.from}..${p.to}`, P.done(summariseSupplierLateness(a.value, p, today)));
+  }
+
+  if (name === "pending_approvals") {
+    const read = async (path: string, query?: Record<string, unknown>) => {
+      const r = await readValue(c, token, path, query);
+      return r.ok ? { status: 200, body: r.value } : { status: r.status, body: null };
+    };
+    const out = await pendingApprovals(read, (r, a) => hasPermission(c, r, a));
+    for (const p of out.problems) P.problems.push(p);
+    return fin(`pending_approvals:${today}`, P.done({
+      waiting: out.items.length,
+      byKind: out.items.reduce<Record<string, number>>((m, it) => ({ ...m, [it.kind]: (m[it.kind] ?? 0) + 1 }), {}),
+      items: out.items.slice(0, 200),
+      notYours: out.notChecked.length ? `Not checked (your role does not decide these): ${out.notChecked.join("; ")}.` : undefined,
+      next: out.items.length ? "To decide one: approve / reject {kind, id} (time adjustments: approve_time_adjustment / reject_time_adjustment). Each needs the person's yes; high-risk ones then need their Approve in Hookka." : "Nothing is waiting for this person.",
+      link: `${origin}/settings/ai-connector`,
+    }));
   }
 
   if (name === "service_cases") {
@@ -2625,7 +2705,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         target = r.target;
       }
     } else if (name === "confirm_action") {
-      const r = await confirmAction(c, id, token, String(args.confirmationId ?? ""), args.second_code === undefined ? undefined : String(args.second_code));
+      const r = await confirmAction(c, id, token, String(args.confirmationId ?? ""));
       result = r.result;
       status = r.status;
       target = r.target;

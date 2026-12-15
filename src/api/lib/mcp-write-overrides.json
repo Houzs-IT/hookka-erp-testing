@@ -1,5 +1,5 @@
 {
- "about": "Hand decisions for scripts/gen-mcp-write-catalog.mjs. routes: '<METHOD> <path>' -> {tier, reason, bodyKeys?, beforePath?}. extra: routes registered in a way the scanner cannot read (template-literal paths, register functions).",
+ "about": "Hand decisions for scripts/gen-mcp-write-catalog.mjs. routes: '<METHOD> <path>' -> {tier, reason, bodyKeys?, beforePath?}. extra: routes registered in a way the scanner cannot read (template-literal paths, register functions). kvKeys: each settings key of PUT /api/kv-config/:key that an ERP screen writes, catalogued on its own (the generic :key route is never callable). value: object (default) | boolean | list (item: ymd | text | object with idField; a list can only grow: taking an item out is a delete). Deletes are never callable whatever this file says (the generator and mcp-change.ts isDeleteRoute).",
  "extra": [
   {
    "method": "POST",
@@ -113,6 +113,192 @@
   "POST /api/it-support/tickets/:code/confirm": {
    "tier": "normal",
    "reason": "person-scoped: a ticket the person raises or replies to"
+  },
+  "PUT /api/kv-config/:key": {
+   "tier": "never",
+   "reason": "the generic settings store also holds the AI connector's own switches, so only the named settings keys (PUT /api/kv-config/<key>) are callable"
+  },
+  "POST /api/working-hour-entries/nonprod-requests/:id/approve": {
+   "bodyKeys": [
+    "approvedHours"
+   ],
+   "reason": "time adjustment approval (approvedHours may be less than requested)"
+  },
+  "POST /api/working-hour-entries/nonprod-requests/:id/reject": {
+   "bodyKeys": [
+    "reason"
+   ],
+   "reason": "time adjustment rejection (reason required)"
+  },
+  "POST /api/worker-penalties/:id/reject": {
+   "bodyKeys": [
+    "reason"
+   ]
+  },
+  "PATCH /api/files/:id/cover": {
+   "tier": "normal",
+   "reason": "sets an existing file as the cover photo (no file is sent)"
+  }
+ },
+ "kvKeys": {
+  "public_holidays": {
+   "tier": "normal",
+   "label": "Public holidays (Employees page): add a date",
+   "value": {
+    "type": "list",
+    "item": "ymd"
+   }
+  },
+  "org-departments": {
+   "tier": "normal",
+   "label": "Department names (Settings > Users): add a department",
+   "value": {
+    "type": "list",
+    "item": "text"
+   }
+  },
+  "settings-company-hookka": {
+   "tier": "normal",
+   "label": "Company details: Hookka",
+   "bodyKeys": [
+    "companyName",
+    "registrationNo",
+    "address",
+    "phone",
+    "email",
+    "website",
+    "bankName",
+    "bankAccountNo"
+   ]
+  },
+  "settings-company-ohana": {
+   "tier": "normal",
+   "label": "Company details: Ohana",
+   "bodyKeys": [
+    "companyName",
+    "registrationNo",
+    "address",
+    "phone",
+    "email",
+    "website",
+    "bankName",
+    "bankAccountNo"
+   ]
+  },
+  "settings-numbering": {
+   "tier": "normal",
+   "label": "Document numbering rules",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "id"
+   }
+  },
+  "settings-departments": {
+   "tier": "normal",
+   "label": "Department settings (hours, workers)",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "code"
+   }
+  },
+  "settings-work-calendar": {
+   "tier": "normal",
+   "label": "Work calendar",
+   "bodyKeys": [
+    "workingDays",
+    "startTime",
+    "endTime",
+    "lunchBreakHours",
+    "efficiencyFactor"
+   ]
+  },
+  "settings-lead-times": {
+   "tier": "normal",
+   "label": "Department lead times",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "departmentCode"
+   }
+  },
+  "settings-surcharges": {
+   "tier": "high",
+   "reason": "money: special surcharge amounts",
+   "label": "Special surcharges",
+   "value": {
+    "type": "list",
+    "item": "object",
+    "idField": "id"
+   }
+  },
+  "settings-system": {
+   "tier": "high",
+   "reason": "system settings (session time-out, concurrent sessions)",
+   "label": "System settings",
+   "bodyKeys": [
+    "currency",
+    "currencySymbol",
+    "dateFormat",
+    "timezone",
+    "timezoneAbbr",
+    "utcOffset",
+    "language",
+    "sessionTimeoutHours",
+    "maxConcurrentSessions",
+    "fiscalYearStartMonth",
+    "fiscalYearEndMonth",
+    "systemVersion"
+   ]
+  },
+  "daily-report-config": {
+   "tier": "normal",
+   "label": "Daily report settings (grace days)"
+  },
+  "outsource_issue.enforce": {
+   "tier": "high",
+   "reason": "turns a business control (outsource issue enforcement) on or off",
+   "label": "Outsource issue enforcement on / off",
+   "value": {
+    "type": "boolean"
+   }
+  },
+  "gst_rate_pct": {
+   "tier": "high",
+   "reason": "money: the GST / SST rate",
+   "label": "GST rate %",
+   "bodyKeys": [
+    "pct"
+   ]
+  },
+  "coa_stock_map": {
+   "tier": "high",
+   "reason": "money: stock-group account mapping",
+   "label": "Stock-group account mapping",
+   "bodyKeys": [
+    "rmDefault",
+    "rm",
+    "wip",
+    "fg"
+   ]
+  },
+  "finance_print_footer": {
+   "tier": "normal",
+   "label": "Payment voucher print footer",
+   "bodyKeys": [
+    "pv"
+   ]
+  },
+  "variants-config": {
+   "tier": "high",
+   "reason": "money: option surcharges in the master Maintenance",
+   "label": "Products > Maintenance (options and surcharges)"
+  },
+  ":key{variants-config(?::|%3A)[A-Za-z0-9._~-]+}": {
+   "tier": "high",
+   "reason": "money: a customer's own option surcharges",
+   "label": "Customers > Maintenance (a customer's options and surcharges)"
   }
  }
 }
