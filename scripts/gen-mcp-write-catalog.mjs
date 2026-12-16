@@ -424,6 +424,7 @@ for (const e of entries) {
     if (o.noBody) e.readsBody = false;
     if (Array.isArray(o.subjectKeys)) e.subjectKeys = o.subjectKeys;
     if (o.beforePick) e.beforePick = o.beforePick;
+    if (o.refuseWhen) e.refuseWhen = o.refuseWhen;
     e.reviewed = true;
   }
 }
