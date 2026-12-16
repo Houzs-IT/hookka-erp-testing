@@ -13,6 +13,10 @@ main = "src/index.ts"
 compatibility_date = "2026-04-01"
 compatibility_flags = ["nodejs_compat"]
 
+# HK-18 (2026-12-16): no public *.workers.dev URL. The worker only needs its
+# Cron Triggers; the manual fetch trigger also requires x-cron-secret now.
+workers_dev = false
+
 # account_id is deliberately NOT pinned here.
 #
 # It used to say 816e4573… with the comment "same one the Pages app deploys to".

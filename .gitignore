@@ -64,3 +64,9 @@ scripts/verify-*.ts
 # Scratch space for one-off audit / backfill scripts. Never part of the app —
 # these carry DB connection strings and get swept into unrelated commits.
 tmp/
+
+# HK-07 / HK-12 (security audit 2026-12-15): never commit browser-automation
+# logs (they recorded a real login) or exported business spreadsheets at the
+# repo root (customer and order data). The repo is public.
+.gstack/
+/*.xlsx

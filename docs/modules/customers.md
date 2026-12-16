@@ -75,7 +75,7 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1195` | Effective-dated price lookup |
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
-| `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
+| `app.post("/login")` | `src/api/routes/auth.ts:163` | Office login → `user_sessions` |
 | `app.post("/login")` | `src/api/routes/worker-auth.ts:132` | Factory-worker PIN login (separate system) |
 
 ## Gotchas

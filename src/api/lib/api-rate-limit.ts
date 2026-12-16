@@ -209,7 +209,7 @@ export function apiRateLimit(opts: ApiRateLimitOpts = {}): MiddlewareHandler<Env
     if (minuteCount >= perMinute || hourCount >= perHour) {
       const retryAfterSec = minuteCount >= perMinute ? 60 : 3600;
       const mode = (c.env as { API_RATE_LIMIT_MODE?: string }).API_RATE_LIMIT_MODE;
-      const enforcing = mode === "enforce";
+      const enforcing = mode === "enforce" || cfg.alwaysEnforce === true;
       console.warn(
         `[api-rate-limit] ${enforcing ? "429" : "WOULD-429"} ident=${ident} path=${path} minute=${minuteCount}/${perMinute} hour=${hourCount}/${perHour}`,
       );

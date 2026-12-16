@@ -72,6 +72,8 @@ import {
   Plus,
 } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
+import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
+import { validatePasswordStrength } from "@/api/lib/password-strength";
 import { copyText } from "@/lib/copy-text";
 import { useFormDiscardGuard } from "@/lib/use-discard-guard";
 
@@ -917,8 +919,9 @@ export default function UsersPage() {
   const submitReset = async () => {
     if (!resetForUser) return;
     setResetError(null);
-    if (resetPassword.length < 6) {
-      setResetError("Password must be at least 6 characters");
+    const strength = validatePasswordStrength(resetPassword, resetForUser.email);
+    if (!strength.ok) {
+      setResetError(strength.error ?? "Password is too weak");
       return;
     }
     setResetSubmitting(true);
@@ -2614,11 +2617,12 @@ export default function UsersPage() {
                 autoFocus
                 value={resetPassword}
                 onChange={(e) => setResetPassword(e.target.value)}
-                placeholder="min 6 characters"
+                placeholder="12+ characters, upper, lower, number, symbol"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") submitReset();
                 }}
               />
+              <PasswordStrengthMeter password={resetPassword} email={resetForUser.email} />
               {resetError && (
                 <p className="text-xs text-red-600">{resetError}</p>
               )}

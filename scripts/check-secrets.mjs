@@ -94,9 +94,25 @@ const files = (
   .filter(Boolean)
   .filter((f) => !SKIP_FILE.test(f));
 
+// ---- files that must never be tracked at all ---------------------------------
+// HK-07 (security audit 2026-12-15): `.gstack/browse-audit.jsonl` was committed
+// with every keystroke of a browser-automation session — including the email
+// and password typed into the production login page. A content pattern cannot
+// recognise a password, so these files are refused by NAME.
+const FORBIDDEN_FILE = [
+  { re: /(^|\/)\.gstack\//, kind: "browser-automation state (.gstack/)" },
+  { re: /(^|\/)browse-audit[^/]*\.jsonl?$/i, kind: "browser-automation keystroke log" },
+  { re: /(^|\/)\.dev\.vars(\.[^/]*)?$/, kind: "Worker secrets file (.dev.vars)" },
+];
+
 // ---- scan ------------------------------------------------------------------
 const hits = [];
 for (const f of files) {
+  const banned = FORBIDDEN_FILE.find((b) => b.re.test(f) && !/\.example$/.test(f));
+  if (banned) {
+    hits.push({ file: f, line: 1, kind: banned.kind, host: null, fingerprint: fp(f) });
+    continue;
+  }
   let text;
   try {
     text = readFileSync(f, "utf8");

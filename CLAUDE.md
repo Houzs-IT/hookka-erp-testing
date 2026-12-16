@@ -117,9 +117,11 @@ from the SG project's Storage logs (an upload from staging shows `ObjectCreated`
 - `.dev.vars` holds live credentials. **Never print it, cat it, echo it, paste it into a
   commit, or read it back into a conversation.** Check which project it points at by asking,
   not by dumping the file.
-- The repo was **public** until 2026-09-10 and database passwords are in its git history.
+- The repo is **public** (measured 2026-12-15 through the GitHub API; this line used to say
+  "public until 2026-09-10", which was wrong) and database passwords are in its git history.
   Treat any credential found in history as burned; see
-  `docs/` and the project notes for the rotation checklist.
+  `docs/` and the project notes for the rotation checklist. Never commit `.gstack/`,
+  root `*.xlsx` exports or real staff pay data — `scripts/check-secrets.mjs` refuses the first.
 
 ## NEVER STATE PROD STATE YOU DID NOT MEASURE
 

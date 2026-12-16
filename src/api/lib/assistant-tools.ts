@@ -2786,9 +2786,37 @@ const FORBIDDEN_SQL_KEYWORDS = [
   "INSERT", "UPDATE", "DELETE", "DROP", "CREATE", "ALTER", "TRUNCATE",
   "GRANT", "REVOKE", "COPY", "CALL", "EXECUTE", "DO",
   "PG_SLEEP", "PG_READ_FILE", "PG_LS_DIR", "LO_IMPORT", "LO_EXPORT",
+  // HK-16 (2026-12-16): what the first list missed. Only one SELECT/WITH
+  // statement can reach here, so the danger is SELECT INTO, a MERGE CTE, and
+  // functions with side effects or that run a query string.
+  "MERGE", "INTO",
+  "SET_CONFIG", "CURRENT_SETTING", "NEXTVAL", "SETVAL",
+  "PG_TERMINATE_BACKEND", "PG_CANCEL_BACKEND", "PG_RELOAD_CONF", "PG_ROTATE_LOGFILE",
+  "PG_READ_BINARY_FILE", "PG_STAT_FILE", "PG_NOTIFY",
+  "QUERY_TO_XML", "QUERY_TO_XML_AND_XMLSCHEMA", "CURSOR_TO_XML", "TABLE_TO_XML",
+  "SCHEMA_TO_XML", "DATABASE_TO_XML",
 ];
 
-function checkSqlSafety(rawSql: string): { ok: true } | { ok: false; error: string } {
+// Prefix families: lo_* (large objects), dblink*, pg_advisory_* locks.
+const FORBIDDEN_SQL_PREFIXES = ["LO_", "DBLINK", "PG_ADVISORY", "PG_TRY_ADVISORY"];
+
+// HK-16: tables that hold credentials. `users` is here because `SELECT *`
+// would return password and 2FA columns; the dedicated tools cover people.
+const FORBIDDEN_SQL_TABLES = [
+  "users", "user_sessions", "user_invites", "password_reset_tokens",
+  "worker_pins", "worker_tokens", "worker_sessions",
+  "totp_attempts", "totp_pending_logins", "login_failures",
+  "mcp_tokens", "mcp_oauth_codes", "mcp_oauth_clients", "mcp_proactive_keys",
+  "oauth_identities", "kpi_survey_tokens",
+  "pg_authid", "pg_shadow", "pg_user", "pg_roles", "pg_user_mappings", "pg_hba_file_rules",
+];
+
+const FORBIDDEN_SQL_COLUMNS = [
+  "passwordhash", "password_hash", "totpsecret", "totp_secret", "totp_pending_secret",
+  "totp_recovery_hashes", "pinhash", "pin_hash", "qrtoken", "qr_token",
+];
+
+export function checkSqlSafety(rawSql: string): { ok: true } | { ok: false; error: string } {
   if (!rawSql || typeof rawSql !== "string") return { ok: false, error: "sql is required" };
   const s = rawSql.trim();
   if (!s) return { ok: false, error: "sql is required" };
@@ -2800,21 +2828,45 @@ function checkSqlSafety(rawSql: string): { ok: true } | { ok: false; error: stri
   if (/;\s*\S/.test(s)) {
     return { ok: false, error: "Stacked queries are not allowed." };
   }
+  // Quoted identifiers ("users", "passwordHash") are checked unquoted too.
+  const flat = s.replace(/"/g, "");
   // Word-boundary forbidden keyword check.
   for (const kw of FORBIDDEN_SQL_KEYWORDS) {
     const re = new RegExp(`\\b${kw}\\b`, "i");
-    if (re.test(s)) {
+    if (re.test(flat)) {
       return { ok: false, error: `Disallowed keyword: ${kw}` };
+    }
+  }
+  for (const pre of FORBIDDEN_SQL_PREFIXES) {
+    if (new RegExp(`\\b${pre}\\w*`, "i").test(flat)) {
+      return { ok: false, error: `Disallowed function: ${pre.toLowerCase()}*` };
+    }
+  }
+  // Row-locking clauses (FOR UPDATE / FOR SHARE / FOR [NO] KEY ...).
+  if (/\bFOR\s+(NO\s+KEY\s+)?(UPDATE|SHARE|KEY)\b/i.test(flat)) {
+    return { ok: false, error: "Row-locking clauses are not allowed." };
+  }
+  for (const t of FORBIDDEN_SQL_TABLES) {
+    if (new RegExp(`(^|[^\\w.])((public|pg_catalog)\\.)?${t}\\b`, "i").test(flat)) {
+      return { ok: false, error: `The ${t} table is not available to ad-hoc queries.` };
+    }
+  }
+  for (const col of FORBIDDEN_SQL_COLUMNS) {
+    if (new RegExp(`\\b${col}\\b`, "i").test(flat)) {
+      return { ok: false, error: `The ${col} column is not available to ad-hoc queries.` };
     }
   }
   return { ok: true };
 }
 
+/** HK-16: every ad-hoc query runs in a READ ONLY transaction with a 5-second statement timeout. */
+export const AD_HOC_SQL_TIMEOUT_MS = 5000;
+
 const runSelectQuery: ToolDefinition = {
   schema: {
     name: "run_select_query",
     description:
-      "Run an ad-hoc read-only SELECT query against the live database. Use ONLY when no other tool fits. Tables are camelCase-rewritten-to-snake_case (e.g. `sales_orders.customer_so_id`). The query must start with SELECT or WITH, must contain no INSERT/UPDATE/DELETE/DDL keywords, no stacked queries. Result is capped to 100 rows. Returns rows as a JSON array under `results`.",
+      "Run an ad-hoc read-only SELECT query against the live database. Use ONLY when no other tool fits. Tables are camelCase-rewritten-to-snake_case (e.g. `sales_orders.customer_so_id`). The query must start with SELECT or WITH, must contain no INSERT/UPDATE/DELETE/DDL keywords, no stacked queries. Credential tables (users, sessions, PINs, tokens) are not available. It runs read-only with a 5-second timeout. Result is capped to 100 rows. Returns rows as a JSON array under `results`.",
     input_schema: {
       type: "object",
       properties: {
@@ -2846,8 +2898,12 @@ const runSelectQuery: ToolDefinition = {
     });
 
     try {
-      const rows = await c.var.DB.prepare(wrapped).all<Record<string, unknown>>();
-      const results = rows.results ?? [];
+      const out = await c.var.DB.batch<Record<string, unknown>>([
+        c.var.DB.prepare("SET TRANSACTION READ ONLY"),
+        c.var.DB.prepare(`SET LOCAL statement_timeout = ${AD_HOC_SQL_TIMEOUT_MS}`),
+        c.var.DB.prepare(wrapped),
+      ]);
+      const results = out[2]?.results ?? [];
       return {
         rowCount: results.length,
         results: results.slice(0, 100),

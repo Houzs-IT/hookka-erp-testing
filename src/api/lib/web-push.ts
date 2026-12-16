@@ -235,6 +235,37 @@ async function encryptPayload(
 }
 
 // ============================================================
+// HK-20 (2026-12-16): a subscription endpoint is a URL the browser hands us,
+// and every broadcast POSTs to it. Only real push services are accepted, over
+// https on the default port, so a worker token cannot point the ERP at an
+// arbitrary host (blind SSRF).
+// ============================================================
+const PUSH_HOSTS_EXACT: ReadonlySet<string> = new Set([
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+  "updates.push.services.mozilla.com",
+]);
+const PUSH_HOST_SUFFIXES: readonly string[] = [
+  ".push.apple.com",
+  ".notify.windows.com",
+  ".push.services.mozilla.com",
+];
+
+export function isAllowedPushEndpoint(endpoint: unknown): boolean {
+  if (typeof endpoint !== "string" || endpoint.length > 2048) return false;
+  let u: URL;
+  try {
+    u = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.port !== "" || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  if (PUSH_HOSTS_EXACT.has(host)) return true;
+  return PUSH_HOST_SUFFIXES.some((sfx) => host.endsWith(sfx) && host.length > sfx.length);
+}
+
+// ============================================================
 // Send a single push message to one subscription.
 // ============================================================
 export async function sendPush(
@@ -242,6 +273,9 @@ export async function sendPush(
   payload: PushPayload,
   vapid: VapidConfig,
 ): Promise<SendResult> {
+  if (!isAllowedPushEndpoint(sub.endpoint)) {
+    return { endpoint: sub.endpoint, ok: false, status: 0, gone: false, error: "endpoint is not a known push service" };
+  }
   let audience: string;
   try {
     const u = new URL(sub.endpoint);

@@ -23,6 +23,7 @@ import { normaliseEmail, normaliseRole, isUniqueViolation } from "../lib/user-in
 import { ensureOrgRoles } from "../lib/ensure-org-roles";
 import { ensureDerivedPermissions } from "../lib/ensure-derived-permissions";
 import { hashPassword } from "../lib/password";
+import { validatePasswordStrength } from "../lib/password-strength";
 import { inviteEmailTemplate, sendMail } from "../lib/email";
 import { enqueueEmail } from "../lib/email-outbox";
 import { emitAudit, viaConnector } from "../lib/audit";
@@ -803,18 +804,17 @@ app.post("/:id/reset-password", async (c) => {
       400,
     );
   }
-  if (newPassword.length < 6) {
-    return c.json(
-      { success: false, error: "newPassword must be at least 6 characters" },
-      400,
-    );
-  }
 
   const existing = await c.var.DB.prepare("SELECT * FROM users WHERE id = ?")
     .bind(id)
     .first<UserRow>();
   if (!existing) {
     return c.json({ success: false, error: "User not found" }, 404);
+  }
+  // HK-19 sweep: the same strength rule as reset / change-password.
+  const strength = validatePasswordStrength(newPassword, existing.email);
+  if (!strength.ok) {
+    return c.json({ success: false, error: strength.error }, 400);
   }
 
   const newHash = await hashPassword(newPassword);
@@ -826,6 +826,14 @@ app.post("/:id/reset-password", async (c) => {
     .bind(newHash, id)
     .run();
   await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, id);
+  // HK-11: an admin setting someone else's password is an account-takeover
+  // path — journal who did it (never the password or its hash).
+  await emitAudit(c, {
+    resource: "users",
+    resourceId: id,
+    action: "admin-reset-password",
+    after: { email: existing.email, sessionsRevoked: true },
+  });
 
   return c.json({ success: true });
 });
@@ -1161,6 +1169,15 @@ app.post("/invite", async (c) => {
         409,
       );
     }
+
+    // HK-11: an invite creates an account with a role — journal who sent it.
+    // The token is the invite credential, so only its last 6 characters.
+    await emitAudit(c, {
+      resource: "users",
+      resourceId: trimmedEmail,
+      action: "invite",
+      after: { email: trimmedEmail, role: ro.value, displayName: displayName ?? null, expiresAt, tokenTail: token.slice(-6) },
+    });
 
     // T-012 R5: reserve the newcomer's @hookka.com address at invite time so
     // mail sent to them before they accept is already captured under their

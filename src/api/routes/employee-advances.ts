@@ -22,6 +22,7 @@ import type { Env } from "../worker";
 import { idempotent } from "../lib/idempotency";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 import {
   ensureAdvanceTables,
   rowToAdvance,
@@ -236,6 +237,8 @@ app.post("/", idempotent(), async (c) => {
   )
     .bind(id)
     .first<AdvanceRow>();
+  // HK-11: money advanced to staff is journaled (edits / deletes: entity-audit-routes.ts).
+  await emitAudit(c, { resource: "employee-advances", resourceId: id, action: "create", after: { workerId, date, amountSen, note: note || null } });
   return c.json({ success: true, data: rowToAdvance(row!) }, 201);
 });
 

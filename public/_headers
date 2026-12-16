@@ -22,10 +22,29 @@
 # below re-declares Cache-Control for fingerprinted assets (it must FIRST drop
 # the inherited value with `! Cache-Control` — Pages appends, it does not
 # replace; see the note on that rule).
+#
+# Security headers (HK-17, security audit 2026-12-15). The API's Hono middleware
+# set these only on /api/* — Pages serves the SPA shell and assets as static
+# files, so the HTML had no frame, HSTS or CSP headers at all. Every path gets
+# them here (Pages appends rule headers; no other rule sets these names).
+#   - X-Frame-Options + frame-ancestors 'none': no site can frame the ERP
+#     (clickjacking on approve / confirm buttons). The app's own iframes are
+#     srcdoc / blob: previews, which these do not touch.
+#   - The ENFORCED CSP is the part that cannot break a screen: framing, <base>,
+#     plugins and form targets. The full script/style/img/connect policy is
+#     REPORT-ONLY until it has been watched in the browser console on every
+#     module (email images, Sentry, Google Fonts) — see the PR "Owner decision".
 /*
   Cache-Control: no-cache, no-store, must-revalidate
   Pragma: no-cache
   Expires: 0
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(self), payment=(), usb=()
+  Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.sentry.io; worker-src 'self' blob:; frame-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'
 
 # Hashed assets (Vite fingerprints every chunk + stylesheet) — safe to cache
 # forever. `immutable` tells the browser it won't change, skip conditional

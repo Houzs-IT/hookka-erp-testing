@@ -15,6 +15,11 @@
 //   payroll             "pay-rules"   pay rule versions
 //   service-cases       case id       the case row (fields and status)
 //   customer-products   cp id         the customer's price rows for that product
+//   suppliers           supplier id   the supplier row (incl. bank account)       HK-11
+//   customers           customer id   the customer row                            HK-11
+//   organisations       org id        the organisation row                        HK-11
+//   employee-advances   advance id    the advance row (money advanced to staff)   HK-11
+//   kv-config           key           the stored setting                          HK-11
 // ---------------------------------------------------------------------------
 import type { Context, Hono } from "hono";
 import type { Env } from "../worker";
@@ -136,6 +141,16 @@ export function customerPriceWatch(d: DB, cpId: string): Watch {
         fields: r,
         createFields: ["effectiveFrom", "basePriceSen", "price1Sen", "notes"],
       })),
+  };
+}
+
+// ── single-row master data (HK-11, security audit 2026-12-15) ────────────────
+
+/** One table row by primary key, journaled field by field (create / update / delete). */
+export function rowWatch(d: DB, resource: string, table: string, keyCol: string, id: string): Watch {
+  return {
+    resource,
+    load: async () => (id ? (await rows(d, `SELECT * FROM ${table} WHERE ${keyCol} = ?`, id)).map((r) => ({ key: "row", group: id, label: null, fields: r })) : []),
   };
 }
 
@@ -329,6 +344,14 @@ export function registerEntityAudit(app: Hono<Env>): void {
   app.use("/api/service-cases/:id", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")] }))));
   app.use("/api/service-cases/:id/status", watchWrites(["PUT"], plan((c) => ({ watches: [serviceCaseWatch(db(c), c.req.param("id") ?? "")], action: "status" }))));
   app.use("/api/customer-products/:cpId/prices", watchWrites(["POST"], plan((c) => ({ watches: [customerPriceWatch(db(c), c.req.param("cpId") ?? "")], action: "price" }))));
+
+  // HK-11: supplier bank account / master data, customers, organisations, staff
+  // advances and settings had no audit row at all.
+  app.use("/api/suppliers/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "suppliers", "suppliers", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/customers/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "customers", "customers", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/organisations/:id", watchWrites(["PATCH", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "organisations", "organisations", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/employee-advances/:id", watchWrites(["PUT", "DELETE"], plan((c) => ({ watches: [rowWatch(db(c), "employee-advances", "employee_advances", "id", c.req.param("id") ?? "")] }))));
+  app.use("/api/kv-config/:key", watchWrites(["PUT"], plan((c) => ({ watches: [rowWatch(db(c), "kv-config", "kv_config", "key", c.req.param("key") ?? "")] }))));
 
   // Payroll: generate / regenerate and status flips, per worker's payslip.
   app.use("/api/payslips", watchWrites(["POST", "PUT"], async (c) => {
