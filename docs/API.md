@@ -31,7 +31,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   route module) and is exempt from the rate limiter.
 
 **Counts at generation time:** 166 mounts, 160 route files in
-`src/api/routes/`, 1224 top-level handler registrations discovered.
+`src/api/routes/`, 1225 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -59,8 +59,8 @@ offsets pointing past the end of their own file.
 |---|---|---|---|
 | `/api/public/meetings` | `src/api/routes/meetings.ts` | `GET /links/:code` <sub>:377</sub><br>`GET /links/:code/slots` <sub>:385</sub><br>`GET /links/:code/day` <sub>:396</sub><br>`POST /links/:code/book` <sub>:406</sub><br>`GET /bookings/:token` <sub>:423</sub><br>`POST /bookings/:token/cancel` <sub>:431</sub> | **public** (mounted before the gate) |
 | `/api/push` | `src/api/routes/push.ts` | `GET /vapid-public-key` <sub>:107</sub><br>`POST /subscribe` <sub>:120</sub><br>`POST /unsubscribe` <sub>:180</sub><br>`POST /clock-reminder` <sub>:210</sub> | **public** (mounted before the gate) |
-| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:258</sub><br>`GET /oauth/authorize` <sub>:347</sub><br>`POST /oauth/approve` <sub>:392</sub><br>`POST /oauth/token` <sub>:423</sub><br>`POST /` <sub>:2960</sub><br>`GET /` <sub>:2999</sub><br>`DELETE /` <sub>:3000</sub> | **public** (mounted before the gate) |
-| `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:223</sub><br>`GET /oauth-protected-resource/*` <sub>:224</sub><br>`GET /oauth-authorization-server` <sub>:225</sub><br>`GET /oauth-authorization-server/*` <sub>:226</sub> | **public** (mounted before the gate) |
+| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:260</sub><br>`GET /oauth/authorize` <sub>:349</sub><br>`POST /oauth/approve` <sub>:394</sub><br>`POST /oauth/token` <sub>:425</sub><br>`POST /` <sub>:2990</sub><br>`GET /` <sub>:3029</sub><br>`DELETE /` <sub>:3030</sub> | **public** (mounted before the gate) |
+| `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:225</sub><br>`GET /oauth-protected-resource/*` <sub>:226</sub><br>`GET /oauth-authorization-server` <sub>:227</sub><br>`GET /oauth-authorization-server/*` <sub>:228</sub> | **public** (mounted before the gate) |
 | `/api/internal/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `POST /tick` <sub>:214</sub> | **public** (mounted before the gate) |
 | `/api/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `GET /unsubscribe` <sub>:269</sub><br>`POST /unsubscribe` <sub>:279</sub> | **public** (mounted before the gate) |
 | `/api/customers` | `src/api/routes/customers.ts` | `GET /` <sub>:363</sub><br>`POST /` <sub>:401</sub><br>`GET /:id` <sub>:514</sub><br>`POST /_backfill-snapshot-names` <sub>:543</sub><br>`PUT /:id` <sub>:566</sub><br>`DELETE /:id` <sub>:850</sub> | gated |
@@ -144,7 +144,7 @@ offsets pointing past the end of their own file.
 | `/api/admin` | `src/api/routes/admin.ts` | `POST /archive/run` <sub>:158</sub><br>`POST /rebuild-all-pos` <sub>:566</sub><br>`POST /rebuild-pos/:soId` <sub>:682</sub><br>`POST /ensure-perf-indexes` <sub>:828</sub><br>`POST /dedupe-invoices` <sub>:864</sub><br>`POST /backfill-so-prices` <sub>:999</sub><br>`POST /backfill-invoice-prices` <sub>:1108</sub><br>`GET /backfill-special-order-surcharge` <sub>:1327</sub><br>`POST /backfill-invoice-po-link` <sub>:1504</sub><br>`GET /backfill-invoiced-plan` <sub>:1830</sub><br>`POST /backfill-special-order-surcharge` <sub>:1882</sub><br>`GET /backfill-config-only-specials` <sub>:2176</sub><br>`POST /backfill-config-only-specials` <sub>:2189</sub><br>`GET /fix-ready-to-ship` <sub>:2308</sub><br>`POST /fix-ready-to-ship` <sub>:2315</sub> | gated |
 | `/api/fe-rum` | `src/api/routes/fe-rum.ts` | `POST /event` <sub>:126</sub> | gated (some paths public) |
 | `/api/job-cards` | `src/api/routes/job-cards.ts` | `GET /` <sub>:100</sub><br>`GET /summary` <sub>:261</sub><br>`GET /:id/events` <sub>:430</sub><br>`GET /duedate-original-backup` <sub>:536</sub><br>`GET /completion-pic-original-backup` <sub>:688</sub> | gated |
-| `/api/audit-events` | `src/api/routes/audit-events.ts` | `GET /` <sub>:49</sub> | gated |
+| `/api/audit-events` | `src/api/routes/audit-events.ts` | `GET /` <sub>:50</sub><br>`GET /feed` <sub>:137</sub> | gated |
 | `/api/dashboard/overview` | `src/api/routes/dashboard-overview.ts` | `GET /` <sub>:100</sub><br>`GET /revenue-split` <sub>:2351</sub><br>`GET /missed-target` <sub>:2395</sub><br>`POST /missed-target/seen` <sub>:2421</sub> | gated |
 | `/api/dashboard/prototype` | `src/api/routes/dashboard-prototype.ts` | `GET /labour` <sub>:333</sub><br>`GET /service-sla` <sub>:345</sub><br>`GET /` <sub>:352</sub> | gated |
 | `/api/dashboard/floor-live` | `src/api/routes/floor-live.ts` | `GET /` <sub>:35</sub><br>`GET /summary` <sub>:70</sub><br>`GET /completed` <sub>:98</sub> | gated |
