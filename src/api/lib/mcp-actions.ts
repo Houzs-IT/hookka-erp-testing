@@ -100,6 +100,8 @@ export function ensureActionTables(db: Db): Promise<void> {
       `CREATE INDEX IF NOT EXISTS mcp_pending_actions_user_idx ON mcp_pending_actions (user_id, used_at)`,
       // Round 5 (owner 2026-12-15): a high-risk change waits for the person's own Approve in Hookka.
       `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS awaiting_since TEXT`,
+      // PR E review (2026-12-17): a bulk change counts as several actions against ACTIONS_PER_DAY (NULL = 1).
+      `ALTER TABLE mcp_pending_actions ADD COLUMN IF NOT EXISTS weight INTEGER`,
     ];
     for (const s of stmts) await db.prepare(s).run();
   });
@@ -213,7 +215,7 @@ export async function kindAllowed(db: Db, kind: ActionKind): Promise<string | nu
 
 export async function createPendingAction(
   db: Db,
-  a: { tokenId: string; userId: string; kind: ActionKind; payload: unknown; summary: string },
+  a: { tokenId: string; userId: string; kind: ActionKind; payload: unknown; summary: string; weight?: number },
   now = Date.now(),
 ): Promise<{ id: string; expiresAt: string }> {
   await ensureActionTables(db);
@@ -231,7 +233,16 @@ export async function createPendingAction(
     )
     .bind(id, a.tokenId, a.userId, a.kind, JSON.stringify(a.payload), a.summary.slice(0, 2000), new Date(now).toISOString(), expiresAt)
     .run();
+  if (a.weight && a.weight > 1) await db.prepare("UPDATE mcp_pending_actions SET weight = ? WHERE id = ?").bind(Math.floor(a.weight), id).run();
   return { id, expiresAt };
+}
+
+/** How many actions this proposal counts as against ACTIONS_PER_DAY (1 unless it is a bulk change). */
+export async function actionWeight(db: Db, id: string, userId: string): Promise<number> {
+  await ensureActionTables(db);
+  const r = await db.prepare("SELECT weight FROM mcp_pending_actions WHERE id = ? AND user_id = ?").bind(id, userId).first<Record<string, unknown>>();
+  const w = Number(r ? str(r, "weight") : 0);
+  return Number.isFinite(w) && w > 1 ? Math.floor(w) : 1;
 }
 
 /**
@@ -239,7 +250,7 @@ export async function createPendingAction(
  * AI app: stored already waiting for the person's own Approve (60 minutes), so
  * it shows in Approvals and runs only through approveInApp. No AI token.
  */
-export async function createAwaitingChange(db: Db, a: { userId: string; payload: unknown; summary: string }, now = Date.now()): Promise<{ id: string; expiresAt: string }> {
+export async function createAwaitingChange(db: Db, a: { userId: string; payload: unknown; summary: string; weight?: number }, now = Date.now()): Promise<{ id: string; expiresAt: string }> {
   await ensureActionTables(db);
   const id = newId();
   const iso = new Date(now).toISOString();
@@ -251,6 +262,7 @@ export async function createAwaitingChange(db: Db, a: { userId: string; payload:
     )
     .bind(id, IN_APP_TOKEN, a.userId, "change", JSON.stringify(a.payload), a.summary.slice(0, 2000), iso, expiresAt, iso)
     .run();
+  if (a.weight && a.weight > 1) await db.prepare("UPDATE mcp_pending_actions SET weight = ? WHERE id = ?").bind(Math.floor(a.weight), id).run();
   return { id, expiresAt };
 }
 /** token_id of a change prepared in Hookka itself: no AI token can ever confirm it (confirm_action matches the token). */
@@ -260,7 +272,8 @@ export const IN_APP_TOKEN = "in-app";
 export async function confirmedSince(db: Db, userId: string, sinceIso: string): Promise<number> {
   await ensureActionTables(db);
   const r = await db
-    .prepare("SELECT COUNT(*) AS n FROM mcp_pending_actions WHERE user_id = ? AND used_at IS NOT NULL AND used_at >= ?")
+    // Each used row counts `weight` times (a bulk change: lib/mcp-bulk.ts bulkWeight), a plain one once.
+    .prepare("SELECT COUNT(*) AS n FROM mcp_pending_actions m CROSS JOIN LATERAL generate_series(1, GREATEST(COALESCE(m.weight, 1), 1)) AS w WHERE m.user_id = ? AND m.used_at IS NOT NULL AND m.used_at >= ?")
     .bind(userId, sinceIso)
     .first<Record<string, unknown>>();
   return Number(r ? str(r, "n") : 0) || 0;
@@ -456,7 +469,8 @@ export async function rejectApproval(db: Db, id: string, userId: string, now = D
 export async function finishPendingAction(db: Db, id: string, status: number, note: string): Promise<void> {
   try {
     await db
-      .prepare("UPDATE mcp_pending_actions SET result_status = ?, result_note = ?, payload_json = '{}' WHERE id = ?")
+      // Only once (review 2026-12-17): a late original bulk run cannot overwrite an interrupted / re-proposed close.
+      .prepare("UPDATE mcp_pending_actions SET result_status = ?, result_note = ?, payload_json = '{}' WHERE id = ? AND result_status IS NULL")
       .bind(status, note.slice(0, 300), id)
       .run();
   } catch (e) {

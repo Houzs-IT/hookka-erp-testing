@@ -67,6 +67,7 @@ function fakeDb() {
             Object.assign(r, { cancelled_at: now, payload_json: "{}" });
             return { id };
           }
+          if (q.startsWith("SELECT weight FROM mcp_pending_actions")) return null;
           if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions")) {
             const [user, since] = args;
             return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).length };
@@ -359,7 +360,7 @@ test("wiring: proposals and confirmations are fenced, logged, and the tools say 
   const lib = read("src/api/lib/mcp-write-actions.ts");
   const ca = lib.slice(lib.indexOf("export async function confirmPending("));
   const sw = ca.indexOf('const mainOff = await kindAllowed(deps.db, "change");');
-  const cap = ca.indexOf(">= ACTIONS_PER_DAY");
+  const cap = ca.indexOf("if (await overDailyCap(deps, cid)) {");
   const own = ca.indexOf("const off = await kindAllowed(deps.db, peek);");
   const claim = ca.indexOf("const act = await consumePendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());");
   const fence = ca.indexOf("if (!actionBodyAllowed(act.kind, req.body)) {");

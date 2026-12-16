@@ -508,6 +508,12 @@ export type ChangePayload = {
    */
   undoOf?: string;
   gateTier?: Tier;
+  /**
+   * Bulk change (owner 2026-12-16, PR E; lib/mcp-bulk.ts): row i is requests[i]
+   * + docs[i], with its own module and tier. Always tier "high" as a whole;
+   * on Approve each row runs on its own (stale check, audit, result).
+   */
+  bulkRows?: { module: string; tier: Tier; title: string }[];
 };
 
 /** Keys never accepted from the AI on any route: identity / tenant / actor fields the session decides. */

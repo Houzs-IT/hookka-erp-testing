@@ -6,10 +6,13 @@ export function fakeDb() {
   const kv = new Map();
   /** mcp_ai_changes (lib/mcp-undo.ts): one row per AI change that ran. */
   const changes = new Map();
+  /** mcp_bulk_row_results (lib/mcp-bulk.ts): one row per bulk row started, key "id|row_no". */
+  const bulk = new Map();
   const db = {
     rows,
     kv,
     changes,
+    bulk,
     batches: 0,
     /** All-or-nothing like the real adapter's batch (one transaction): kv is restored if a statement throws. */
     async batch(stmts) {
@@ -41,6 +44,18 @@ export function fakeDb() {
             rows.set(id, { id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, used_at: null, cancelled_at: null, awaiting_since });
             return {};
           }
+          if (q.startsWith("UPDATE mcp_bulk_row_results SET done_at")) {
+            const [done_at, row_json, id, row_no] = args;
+            if (db.failBulkFinishAt && row_no >= db.failBulkFinishAt) throw new Error("db write failed (test)");
+            const r = bulk.get(`${id}|${row_no}`);
+            if (r) Object.assign(r, { done_at, row_json });
+            return {};
+          }
+          if (q.startsWith("UPDATE mcp_pending_actions SET weight")) {
+            const r = rows.get(args[1]);
+            if (r) r.weight = args[0];
+            return {};
+          }
           if (q.startsWith("INSERT INTO mcp_ai_changes")) {
             const [id, user_id, user_name, done_at, module, title, tier, plan_json, reason, undo_of] = args;
             if (!changes.has(id)) changes.set(id, { id, user_id, user_name, done_at, module, title, tier, plan_json, reason, undo_of, undo_cid: null, undone_at: null, undone_by: null });
@@ -59,6 +74,7 @@ export function fakeDb() {
           }
           if (q.startsWith("UPDATE mcp_pending_actions SET result_status")) {
             const r = rows.get(args[2]);
+            if (r && q.includes("AND result_status IS NULL") && r.result_status !== undefined && r.result_status !== null) return {};
             if (r) Object.assign(r, { result_status: args[0], result_note: args[1], payload_json: "{}" });
             return {};
           }
@@ -79,6 +95,10 @@ export function fakeDb() {
             const lim = rest[rest.length - 1];
             return { results: [...changes.values()].filter((r) => r.done_at >= since && (!user || r.user_id === user)).sort((a, b) => (a.done_at < b.done_at ? 1 : -1)).slice(0, lim) };
           }
+          if (q.startsWith("SELECT id, row_no, record, total, started_at, done_at, row_json FROM mcp_bulk_row_results WHERE user_id = ? AND id IN")) {
+            const [user, ...ids] = args;
+            return { results: [...bulk.values()].filter((r) => r.user_id === user && ids.includes(r.id)).sort((a, b) => (a.id === b.id ? a.row_no - b.row_no : a.id < b.id ? -1 : 1)) };
+          }
           if (q.startsWith("SELECT id FROM mcp_pending_actions WHERE id IN")) {
             const now = args[args.length - 1];
             const ids = args.slice(0, -1);
@@ -89,6 +109,22 @@ export function fakeDb() {
         },
         async first() {
           const live = (r, tok, user, now) => r && r.token_id === tok && r.user_id === user && !r.used_at && !r.cancelled_at && r.expires_at > now;
+          if (q.startsWith("INSERT INTO mcp_bulk_row_results")) {
+            const [id, row_no, user_id, record, total, started_at, done_at = null, row_json = null] = args;
+            if (db.failBulkStartAt && row_no >= db.failBulkStartAt) throw new Error("db write failed (test)");
+            const k = `${id}|${row_no}`;
+            if (bulk.has(k)) return null;
+            bulk.set(k, { id, row_no, user_id, record, total, started_at, done_at, row_json });
+            return { row_no };
+          }
+          if (q.startsWith("SELECT result_status FROM mcp_pending_actions WHERE id = ?")) {
+            const r = rows.get(args[0]);
+            return r ? { result_status: r.result_status ?? null } : null;
+          }
+          if (q.startsWith("SELECT user_id, payload_json, used_at, result_status FROM mcp_pending_actions WHERE id = ?")) {
+            const r = rows.get(args[0]);
+            return r ? { user_id: r.user_id, payload_json: r.payload_json, used_at: r.used_at, result_status: r.result_status ?? null } : null;
+          }
           if (q.startsWith("SELECT kind FROM mcp_pending_actions")) {
             const [id, tok, user, now] = args;
             const r = rows.get(id);
@@ -134,8 +170,13 @@ export function fakeDb() {
             return { n: [...rows.values()].filter((r) => r.user_id === user && r.awaiting_since && !r.used_at && !r.cancelled_at && r.expires_at > now).length };
           }
           if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions")) {
+            // weighted like the real query: a bulk row counts `weight` times
             const [user, since] = args;
-            return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).length };
+            return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).reduce((t, r) => t + Math.max(1, r.weight ?? 1), 0) };
+          }
+          if (q.startsWith("SELECT weight FROM mcp_pending_actions")) {
+            const r = rows.get(args[0]);
+            return r && r.user_id === args[1] ? { weight: r.weight ?? null } : null;
           }
           if (q.startsWith("SELECT * FROM mcp_ai_changes WHERE id = ?")) return changes.get(args[0]) ?? null;
           if (q.startsWith("SELECT value FROM kv_config")) return kv.has(args[0]) ? { value: kv.get(args[0]) } : null;

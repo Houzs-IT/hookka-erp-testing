@@ -736,6 +736,46 @@ Undo by reversal (owner 2026-12-16, PR B; `lib/mcp-undo.ts`):
   `switchTierOf`: the stored tier and the tier of each call worked out again
   from the body actually sent — whichever is higher.
 
+Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
+- MCP tool `propose_bulk_change {title?, changes: [{method, path, body}] ≤ 200}`
+  (offered like propose_change: main switch + any module on). Each row is built
+  and checked exactly like propose_change (catalog, never-delete, fence, lines
+  rules, read as the person); existing records only (no creates), one row per
+  record; each row needs its module switch for its own tier (at propose, at
+  confirm and when it runs) and the person's permission for its route.
+- The whole proposal is ALWAYS high: confirm_action never runs it; it waits for
+  the person's Approve. The approval card lists every row before -> after
+  (scrollable table) with **Download Excel** (`src/lib/ai-approvals-excel.ts`,
+  xlsx loaded on click).
+- On Approve each row runs on its own through runChange (`<id>.r<n>`): its own
+  stale re-read (a changed row is skipped, the rest still run), switch, fence,
+  permission, write and audit row. Per row in `mcp_bulk_row_results`
+  (self-applied; a new name — an older canary table `mcp_bulk_results` had
+  another shape) → `/me/approvals` `rowResults`; status 200 all / 207 some /
+  409 none. Each row that ran is its own entry in Activity › AI changes, with
+  its own Undo.
+- Review 2026-12-17:
+  - One row per **document**, not per path (the record's read-back path and
+    module + id: `/x/so-1/dates` and `/x/so-1` are the same record).
+  - **Daily cap:** a bulk counts `ceil(rows / 10)` actions against
+    `ACTIONS_PER_DAY` (30): a 200-row bulk is 20. Stored as
+    `mcp_pending_actions.weight` (set at propose; `confirmedSince` counts each
+    used row `weight` times); an Approve over the cap is refused (429) and the
+    change keeps waiting.
+  - **No chunking, no resume** (the Approve claim is one-shot). A row gets a
+    "started" mark BEFORE it runs and its result right after; if either cannot
+    be written the batch stops there (500, nothing after it runs). A row with a
+    started mark is never run again; started with no result = **uncertain**.
+  - An approved bulk with no finish shows "running"; after `BULK_STALL_MS`
+    (5 min) with no row activity it shows **interrupted**: rows that ran,
+    uncertain rows, rows that did not run. "Propose the remaining rows again"
+    (`POST /me/approvals/:id/repropose-remaining`, owner only, never an AI
+    token, audited `bulk-reproposed`) builds a NEW bulk proposal of the
+    not-run rows only, checked again as the person, waiting for a new Approve;
+    each of those rows is claimed in the old batch first (so it can never run
+    there), then the old one is closed (status 0, "interrupted"). Uncertain
+    rows are never proposed again or re-run: check them in the ERP.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

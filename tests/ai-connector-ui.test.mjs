@@ -152,3 +152,23 @@ test("Activity › AI changes: Undo with an inline confirm, and the row states (
   assert.match(changes, /window\.dispatchEvent\(new Event\(AI_APPROVALS_CHANGED\)\)/);
   assert.match(hook, /window\.addEventListener\(AI_APPROVALS_CHANGED, on\)/);
 });
+
+test("bulk change card: every row before -> after, Excel download, per-row results (PR E)", async () => {
+  const preview = read("src/pages/settings/AiConnectorBulkPreview.tsx");
+  assert.match(approvals, /\{\(r\.bulkRows \?\? 0\) > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{r\.bulkRows \?\? 0\} pairs=\{r\.pairs \?\? \[\]\} results=\{r\.rowResults\} running=\{r\.state === "running"\} progress=\{r\.state === "running" \|\| r\.state === "interrupted" \? r\.bulkProgress : undefined\} onRepropose=\{r\.reproposable && onRepropose && !busy \? \(\) => onRepropose\(r\.id\) : undefined\} \/>\}/);
+  assert.match(preview, /data-testid="ai-bulk-running"/, "a bulk still running or stopped part way says how many rows have run");
+  assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running" \|\| state === "interrupted"/);
+  assert.match(preview, /Download Excel/);
+  assert.match(preview, /downloadBulkExcel\(title, pairs, res\)/);
+  assert.match(preview, /line-through">\{p\.before\}/);
+  const xl = await import("../src/lib/ai-approvals-excel.ts");
+  const pairs = [
+    { doc: "SO-1", field: "customerDeliveryDate", before: "2026-12-20", after: "2026-12-30" },
+    { doc: "SC-4", field: "status", before: "OPEN", after: "IN_PROGRESS" },
+  ];
+  assert.deepEqual(xl.bulkSheetRows(pairs), [["#", "Record", "Field", "Before", "After"], [1, "SO-1", "customerDeliveryDate", "2026-12-20", "2026-12-30"], [2, "SC-4", "status", "OPEN", "IN_PROGRESS"]]);
+  const withResults = xl.bulkSheetRows(pairs, [{ row: 1, record: "SO-1", ok: true, text: "Done" }, { row: 2, record: "SC-4", ok: false, text: "Not done — changed after you saw it" }]);
+  assert.deepEqual(withResults[0].at(-1), "Result");
+  assert.deepEqual(withResults.slice(1).map((r) => r.at(-1)), ["Done", "Not done — changed after you saw it"]);
+  assert.match(read("src/lib/ai-approvals-excel.ts"), /await import\("xlsx"\)/, "xlsx loads only on download");
+});
