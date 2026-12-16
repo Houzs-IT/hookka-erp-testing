@@ -82,11 +82,12 @@ test("everyPriceLookupMatchesTheRealLineNotThePieceNumber", () => {
   const shared = read("src/api/lib/production-revenue.ts");
   assert.match(shared, /soi\.lineNo = \$\{PRODUCTION_ORDER_LINE_SQL\}/);
   assert.match(shared, /coi\.lineNo = \$\{PRODUCTION_ORDER_LINE_SQL\}/);
+  assert.match(shared, /export async function ensureProductionOrderPriceColumns[\s\S]*?ensureProductionOrderSourceLine\(db\)/, "the wrapper still ensures the source-line column");
   for (const file of PRICE_LOOKUP_FILES) {
     const source = read(file);
     assert.doesNotMatch(source, /line(No|_no) = po\.line(No|_no)/, `${file} still joins on the piece number`);
     assert.match(source, /\$\{PRODUCTION_ORDER_PRICE_JOINS_SQL\}/, `${file} must use the shared price joins`);
-    assert.match(source, /await ensureProductionOrderSourceLine\(/, `${file} must make sure the column exists`);
+    assert.match(source, /await ensureProductionOrderPriceColumns\(|await ensureProductionOrderSourceLine\(/, `${file} must make sure the columns exist`);
   }
 });
 

@@ -4,8 +4,8 @@
 //
 // DEPARTMENT REVENUE uses the Production Revenue rule (production-revenue.ts,
 // which is the UPHOLSTERY rule) with the department swapped in: department X
-// books a production order's FULL value — SO line → CO line → product master
-// price, × qty — on the day the LAST of that order's department-X job cards
+// books a production order's FULL value (PRODUCTION_ORDER_UNIT_PRICE_SQL × qty)
+// on the day the LAST of that order's department-X job cards
 // completes, and only once every one of them is COMPLETED/TRANSFERRED with a
 // completedDate. Every department books the full value, so a RM 2,000 sofa
 // through 9 departments shows RM 18,000 across the departments; equal rows
@@ -32,8 +32,7 @@
 //   `unclassified`: it counts in All only, never guessed into Bedframe.
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
-import { ensureProductionOrderSourceLine } from "./production-order-line";
-import { PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "./production-revenue";
+import { ensureProductionOrderPriceColumns, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "./production-revenue";
 
 type Db = Env["Variables"]["DB"];
 
@@ -206,7 +205,7 @@ export const DEPT_DONE_CTES = `
  * department as well.
  */
 export async function loadDeptRevenue(db: Db, orgId: string, from: string, to: string): Promise<DeptRevenueRow[]> {
-  await ensureProductionOrderSourceLine(db);
+  await ensureProductionOrderPriceColumns(db);
   const res = await db
     .prepare(
       `WITH ${DEPT_DONE_CTES},

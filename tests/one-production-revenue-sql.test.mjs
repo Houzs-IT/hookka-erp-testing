@@ -45,3 +45,24 @@ test("the shared rule reaches Postgres as snake_case, with Department Revenue's 
   assert.match(cte, /cj\.wip_label LIKE '%\+%' OR cj\.wip_qty > cpo\.quantity/, "the same combined-card test as dept-revenue.ts");
   assert.match(cte, /NOT EXISTS \(SELECT 1 FROM job_cards sj WHERE sj\.production_order_id = spo\.id AND sj\.department_code = 'UPHOLSTERY'\)/);
 });
+
+test("HK-0222: a billed order books its newest live invoice line's price; the SO line only when unbilled", async () => {
+  const { PRODUCTION_ORDER_UNIT_PRICE_SQL, PRODUCTION_ORDER_PRICE_JOINS_SQL } = await import("../src/api/lib/production-revenue.ts");
+  const squash = (sql) => translateSql(sql).replace(/\s+/g, " ").trim();
+  assert.match(
+    squash(PRODUCTION_ORDER_UNIT_PRICE_SQL),
+    /^COALESCE\( NULLIF\(sip\.si_unit_sen, 0\), NULLIF\(sis\.si_unit_sen, 0\), soi\.unit_price_sen, coi\.unit_price_sen,/,
+    "a 0-sen invoice line is a price miss and falls through to the SO line",
+  );
+  const joins = squash(PRODUCTION_ORDER_PRICE_JOINS_SQL);
+  for (const [link, only] of [["production_order_id", ""], ["so_item_id", " AND COALESCE(ii.production_order_id, '') = ''"]]) {
+    assert.ok(
+      joins.includes(
+        `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unit_price_sen AS si_unit_sen FROM invoice_items ii JOIN invoices inv ON inv.id = ii.invoice_id WHERE inv.status <> 'CANCELLED' AND ii.${link} IS NOT NULL AND ii.${link} <> ''${only} ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoice_date DESC NULLS LAST, inv.id DESC, ii.id DESC)`,
+      ),
+      `one newest live invoice line per ${link}`,
+    );
+  }
+  assert.match(joins, /ON sip\.link_id = po\.id/);
+  assert.match(joins, /ON sis\.link_id = soi\.id/);
+});
