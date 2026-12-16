@@ -131,9 +131,128 @@ const HARD_NEVER: { re: RegExp; reason: string; method?: string }[] = [
   { re: /^\/api\/customer-crm\/send-quote$/, reason: "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)" },
 ];
 
+/**
+ * Settings keys (PUT /api/kv-config/<key>) the AI connector may ever write:
+ * plainly business settings an ERP settings screen writes. Every other key is
+ * never, whatever the catalog JSON says: the connector's own switches,
+ * permission or sign-in switches, secret-like keys, system / session
+ * settings, and any key nobody has reviewed. Checked when the catalog loads
+ * (enforceCatalogRoute), at propose time and again at execute time
+ * (changeRequestAllowed, on the concrete key).
+ */
+export const KV_BUSINESS_KEYS: ReadonlySet<string> = new Set([
+  "gst_rate_pct",
+  "public_holidays",
+  "finance_print_footer",
+  "coa_stock_map",
+  "daily-report-config",
+  "org-departments",
+  "settings-departments",
+  "settings-lead-times",
+  "settings-numbering",
+  "settings-surcharges",
+  "settings-work-calendar",
+  "settings-company-hookka",
+  "settings-company-ohana",
+  "outsource_issue.enforce",
+  "variants-config",
+]);
+/** Never a business key, even if someone adds it to the list above: the connector, access, sign-in, secrets. */
+const KV_NEVER_WORDS = /(^mcp|secret|token|password|passwd|totp|2fa|otp|pin$|api[_-]?key|webhook|oauth|smtp|credential|permission|role|access|auth|session|login)/i;
+const KV_PREFIX = "/api/kv-config/";
+export const KV_NOT_ALLOWED_REASON = "a settings key outside the business allowlist (the AI connector's own switches, access, sign-in and system settings are never changed through it)";
+
+/**
+ * A bank name / account / details key (bankAccount, bankAccountNo, bankName, bank: {account}, bankDetails, iban,
+ * swift, accountNumber). Owner 2026-12-17: never written through the AI connector on ANY route (a swapped worker
+ * or supplier account is salary / payment redirection); staff change them in the ERP themselves. An amount
+ * (bankChargeSen) is not a bank detail. scripts/gen-mcp-write-catalog.mjs keeps the same pattern out of bodyKeys.
+ */
+const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
+export const isBankKey = (k: string): boolean => BANK_KEY.test(k) && !/Sen$/.test(k);
+export function hasBankKey(v: unknown, depth = 0): boolean {
+  if (depth > 20 || !v || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some((x) => hasBankKey(x, depth + 1));
+  return Object.entries(v as Record<string, unknown>).some(([k, x]) => isBankKey(k) || hasBankKey(x, depth + 1));
+}
+
+/**
+ * Bookkeeping, not bank details (owner 2026-12-17): WHICH of the company's own registered accounts a payment or a
+ * cash-flow line belongs to. Only this top-level key on these three routes, only a plain code / id, and only one
+ * the company has registered (companyAccountError, read as the person at propose AND at execute). A free-text
+ * account number or an unregistered value is refused. Everywhere else every bank key stays blocked.
+ */
+export const COMPANY_ACCOUNT_KEYS: Record<string, { key: string; list: string; what: string }> = {
+  "POST /api/payments": { key: "bankAccount", list: "coa", what: "bank (SBK) or cash (SCH) account code" },
+  "POST /api/accounting/other-party-payments": { key: "bankAccount", list: "coa", what: "bank (SBK) or cash (SCH) account code" },
+  "POST /api/cash-flow": { key: "bankAccountId", list: "cash-flow", what: "company bank account" },
+};
+const companyAccountSpec = (method: string, routePath: string) => COMPANY_ACCOUNT_KEYS[`${method.toUpperCase()} ${routePath}`] ?? null;
+/** The body without the one allowed company-account key (so the bank fence still checks everything else). */
+function withoutCompanyAccount(method: string, routePath: string, body: unknown): unknown {
+  const spec = companyAccountSpec(method, routePath);
+  if (!spec || !isPlain(body) || !(spec.key in body)) return body;
+  const { [spec.key]: _picked, ...rest } = body as Record<string, unknown>;
+  return rest;
+}
+/** The company's own registered account codes / ids, read as the person. */
+async function registeredCompanyAccounts(read: ChangeDeps["read"], list: string): Promise<Set<string> | null> {
+  if (list === "coa") {
+    const r = await read("/api/accounting/coa");
+    if (r.status !== 200) return null;
+    const rows = Array.isArray(obj(r.body).data) ? (obj(r.body).data as unknown[]).map(obj) : [];
+    return new Set(rows.filter((x) => x.specialAccountType === "SBK" || x.specialAccountType === "SCH").map((x) => String(x.code ?? "")).filter(Boolean));
+  }
+  const r = await read("/api/cash-flow");
+  if (r.status !== 200) return null;
+  const d = obj(obj(r.body).data ?? r.body);
+  const rows = Array.isArray(d.bankAccounts) ? (d.bankAccounts as unknown[]).map(obj) : [];
+  return new Set(rows.map((x) => String(x.id ?? "")).filter(Boolean));
+}
+/** The picked company account must be exactly one the company registered (propose and execute). */
+export async function companyAccountError(read: ChangeDeps["read"], req: ChangeRequest): Promise<string | null> {
+  const hit = matchRoute(req.method, req.path);
+  const spec = hit ? companyAccountSpec(req.method, hit.route.path) : null;
+  if (!spec || !isPlain(req.body) || !(spec.key in (req.body as Record<string, unknown>))) return null;
+  const v = (req.body as Record<string, unknown>)[spec.key];
+  if (typeof v !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(v)) return `${spec.key} must be one of the company's own registered ${spec.what}s, not free text or an account number.`;
+  const set = await registeredCompanyAccounts(read, spec.list);
+  if (!set) return `The company's registered accounts could not be read, so ${spec.key} cannot be checked.`;
+  if (!set.has(v)) return `"${v.slice(0, 40)}" is not one of the company's own registered ${spec.what}s.`;
+  return null;
+}
+
+/** The concrete settings key of a PUT /api/kv-config/<key> path (decoded), or null for any other path. */
+export function kvKeyOf(path: string): string | null {
+  const p = path.split("?")[0];
+  if (!p.startsWith(KV_PREFIX)) return null;
+  const raw = p.slice(KV_PREFIX.length);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** Whether the AI connector may write this settings key at all. A customer's Maintenance copy is variants-config:<customer id>. */
+export function kvKeyAllowed(key: string): boolean {
+  const k = key.trim();
+  if (!k || k.includes("/") || KV_NEVER_WORDS.test(k)) return false;
+  if (KV_BUSINESS_KEYS.has(k)) return true;
+  return /^variants-config:[A-Za-z0-9._~-]+$/.test(k);
+}
+
 /** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
 export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
+  const picked = COMPANY_ACCOUNT_KEYS[`${r.method} ${r.path}`]?.key;
+  if (r.bodyKeys?.some((k) => isBankKey(k) && k !== picked)) r = { ...r, bodyKeys: r.bodyKeys.filter((k) => !isBankKey(k) || k === picked) };
   if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
+  if (r.path.startsWith(KV_PREFIX) && r.tier !== "never") {
+    // A catalogued key route: its own key, or the customer-copy pattern (":key{variants-config…}").
+    const key = r.path.slice(KV_PREFIX.length);
+    const ok = key.startsWith(":key{variants-config") ? true : !key.startsWith(":") && kvKeyAllowed(key);
+    if (!ok) return { ...r, tier: "never", reason: KV_NOT_ALLOWED_REASON };
+  }
   const dr = r.deletesRows;
   if (dr) {
     const unallowed = dr.unallowed ?? dr.tables;
@@ -609,6 +728,11 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   const r = hit.route;
   if (isDeleteRoute(req.method, r.path) || isDeleteRoute(req.method, req.path)) return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${NO_DELETE_REASON}.` };
   if (r.tier === "never") return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${r.reason}.` };
+  // The concrete settings key, checked on its own (propose and execute both come through here).
+  const kvKey = kvKeyOf(req.path);
+  if (kvKey !== null && !kvKeyAllowed(kvKey)) return { ok: false, error: `The AI connector can never change the setting "${kvKey.slice(0, 60)}": ${KV_NOT_ALLOWED_REASON}.` };
+  // Bank details (every route, any depth): a swapped account is salary / payment redirection. Never written through the connector.
+  if (hasBankKey(withoutCompanyAccount(req.method, r.path, req.body))) return { ok: false, error: `The AI connector can never send bank details (bank name / account / IBAN / SWIFT)${kvKey !== null ? ` in "${kvKey.slice(0, 60)}"` : ` to ${r.method} ${r.path}`}: change them in the ERP yourself.` };
   if (r.value && r.value.type !== "object") {
     const bad = valueShapeError(r.value, req.body) ?? deepBodyError(req.body, r.module);
     return bad ? { ok: false, error: bad } : { ok: true, route: r };
@@ -974,6 +1098,8 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (!fence.ok) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — blocked by the AI connector's write fence: ${fence.error}` });
     const lacks = await missingRoutePermission(deps, fence.route);
     if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${shownPath(req.path)}.` });
+    const acct = await companyAccountError(deps.read, req);
+    if (acct) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — ${acct}` });
     // Never more access than the person approving holds — checked again against the record now.
     if (fence.route.revokes || roleGranted(fence.route, req.body)) {
       const hitNow = matchRoute(req.method, req.path);

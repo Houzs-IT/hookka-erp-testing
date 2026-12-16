@@ -3,8 +3,8 @@
  "totals": {
   "routes": 791,
   "normal": 232,
-  "high": 257,
-  "never": 302,
+  "high": 256,
+  "never": 303,
   "neverDelete": 126,
   "neverDeletesRows": 9,
   "noOwnAudit": 477,
@@ -1324,7 +1324,6 @@
    ],
    "bodyKeys": [
     "address",
-    "bankAccount",
     "contactPerson",
     "currency",
     "email",
@@ -1369,7 +1368,6 @@
    ],
    "bodyKeys": [
     "address",
-    "bankAccount",
     "contactPerson",
     "currency",
     "email",
@@ -1575,7 +1573,6 @@
     "accounting:update"
    ],
    "bodyKeys": [
-    "bankAccount",
     "date",
     "reference",
     "allocations"
@@ -3392,7 +3389,6 @@
     "action",
     "amountSen",
     "bankAccountId",
-    "bankTransactionId",
     "date",
     "description",
     "journalEntryId",
@@ -4511,7 +4507,6 @@
     "customers:create"
    ],
    "bodyKeys": [
-    "bankAccount",
     "code",
     "companyAddress",
     "contactName",
@@ -4564,7 +4559,6 @@
     "customers:update"
    ],
    "bodyKeys": [
-    "bankAccount",
     "code",
     "companyAddress",
     "contactName",
@@ -8498,16 +8492,14 @@
     "address",
     "phone",
     "email",
-    "website",
-    "bankName",
-    "bankAccountNo"
+    "website"
    ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-hookka",
    "audit": "none",
    "tier": "high",
-   "reason": "company profile and bank details (printed on every invoice / PV)",
+   "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector",
    "label": "Company details: Hookka",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
@@ -8526,16 +8518,14 @@
     "address",
     "phone",
     "email",
-    "website",
-    "bankName",
-    "bankAccountNo"
+    "website"
    ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-ohana",
    "audit": "none",
    "tier": "high",
-   "reason": "company profile and bank details (printed on every invoice / PV)",
+   "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector",
    "label": "Company details: Ohana",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
@@ -8662,8 +8652,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-system",
    "audit": "none",
-   "tier": "high",
-   "reason": "system settings (session time-out, concurrent sessions)",
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions",
    "label": "System settings",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
@@ -16119,8 +16109,6 @@
     "workers:create"
    ],
    "bodyKeys": [
-    "bankAccount",
-    "bankName",
     "basicSalarySen",
     "categories",
     "departmentCodes",
@@ -16197,8 +16185,6 @@
    ],
    "bodyKeys": [
     "annualLeaveEntitlementDays",
-    "bankAccount",
-    "bankName",
     "basicSalarySen",
     "categories",
     "dailyRateSen",

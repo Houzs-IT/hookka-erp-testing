@@ -784,11 +784,9 @@
     "address",
     "phone",
     "email",
-    "website",
-    "bankName",
-    "bankAccountNo"
+    "website"
    ],
-   "reason": "company profile and bank details (printed on every invoice / PV)"
+   "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector"
   },
   "settings-company-ohana": {
    "tier": "high",
@@ -799,11 +797,9 @@
     "address",
     "phone",
     "email",
-    "website",
-    "bankName",
-    "bankAccountNo"
+    "website"
    ],
-   "reason": "company profile and bank details (printed on every invoice / PV)"
+   "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector"
   },
   "settings-numbering": {
    "tier": "normal",
@@ -854,8 +850,8 @@
    }
   },
   "settings-system": {
-   "tier": "high",
-   "reason": "system settings (session time-out, concurrent sessions)",
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions",
    "label": "System settings",
    "bodyKeys": [
     "currency",
