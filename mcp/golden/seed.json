@@ -1,0 +1,738 @@
+{
+ "note": "Golden exam seed: ZZTEST rows only, never real data. today = 2026-12-20 Malaysia time.",
+ "now": "2026-12-20T02:00:00Z",
+ "principals": {
+  "admin": {
+   "userId": "zztest-admin",
+   "role": "ADMIN",
+   "label": "ZZTEST Admin",
+   "deny": []
+  },
+  "admin_books_late": {
+   "userId": "zztest-admin-2",
+   "role": "ADMIN",
+   "label": "ZZTEST Admin (books not closed)",
+   "deny": [],
+   "routes": {
+    "/api/accounting/dashboard": {
+     "body": {
+      "success": true,
+      "data": {
+       "rows": [
+        {
+         "key": "2026-10",
+         "actual": {
+          "sales": 800000,
+          "cogs": 560000,
+          "gross": 240000,
+          "materials": 0,
+          "labour": 0,
+          "overhead": 0,
+          "stockMovement": 0,
+          "otherIncome": 0,
+          "expenses": 160000,
+          "staffCost": 0,
+          "otherOpex": 0,
+          "net": 80000
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "no_access": {
+   "userId": "zztest-none",
+   "role": "ZZTEST_NO_ACCESS",
+   "label": "ZZTEST no permissions",
+   "deny": [
+    "/api/"
+   ]
+  }
+ },
+ "routes": {
+  "/api/dashboard/overview": {
+   "body": {
+    "success": true,
+    "salesThisMonthSen": 500000,
+    "deliveredThisMonthSen": 300000,
+    "invoicesThisMonthSen": 250000,
+    "monthlyRevenue": [
+     {
+      "month": "2026-11",
+      "salesOrderSen": 400000
+     },
+     {
+      "month": "2026-12",
+      "salesOrderSen": 500000
+     }
+    ],
+    "aovCompany": {
+     "bedframeUnits": 12,
+     "sofaSets": 5,
+     "bedframeAvgSen": 20000,
+     "sofaAvgSen": 50000
+    }
+   }
+  },
+  "/api/sales-orders/stats": {
+   "body": {
+    "success": true,
+    "byStatus": {
+     "CONFIRMED": 2,
+     "IN_PRODUCTION": 1,
+     "READY_TO_SHIP": 1
+    },
+    "revenueByStatus": {
+     "CONFIRMED": 210000,
+     "IN_PRODUCTION": 250000,
+     "READY_TO_SHIP": 80000
+    },
+    "outstandingItemsSen": 540000
+   }
+  },
+  "/api/sales-orders": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-so-1",
+     "companySOId": "ZZTEST-SO-1",
+     "customerName": "ZZTEST Customer A",
+     "status": "CONFIRMED",
+     "hookkaExpectedDD": "2026-12-10",
+     "totalSen": 150000
+    },
+    {
+     "id": "zz-so-2",
+     "companySOId": "ZZTEST-SO-2",
+     "customerName": "ZZTEST Customer A",
+     "status": "IN_PRODUCTION",
+     "hookkaExpectedDD": "2026-12-15",
+     "totalSen": 250000
+    },
+    {
+     "id": "zz-so-3",
+     "companySOId": "ZZTEST-SO-3",
+     "customerName": "ZZTEST Customer B",
+     "status": "READY_TO_SHIP",
+     "hookkaExpectedDD": "2026-12-21",
+     "totalSen": 80000
+    },
+    {
+     "id": "zz-so-4",
+     "companySOId": "ZZTEST-SO-4",
+     "customerName": "ZZTEST Customer B",
+     "status": "CONFIRMED",
+     "hookkaExpectedDD": "2026-12-20",
+     "totalSen": 60000
+    },
+    {
+     "id": "zz-so-5",
+     "companySOId": "ZZTEST-SO-5",
+     "customerName": "ZZTEST Customer C",
+     "status": "CONFIRMED",
+     "hookkaExpectedDD": "",
+     "totalSen": 40000
+    },
+    {
+     "id": "zz-so-6",
+     "companySOId": "ZZTEST-SO-6",
+     "customerName": "ZZTEST Customer C",
+     "status": "DELIVERED",
+     "hookkaExpectedDD": "2026-11-01",
+     "totalSen": 90000
+    }
+   ]
+  },
+  "/api/purchase-orders/stats": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-po-1",
+     "poNo": "ZZTEST-PO-1",
+     "supplierName": "ZZTEST Supplier X",
+     "status": "SUBMITTED",
+     "expectedDate": "2026-12-05",
+     "receivedDate": "",
+     "totalSen": 100000
+    },
+    {
+     "id": "zz-po-2",
+     "poNo": "ZZTEST-PO-2",
+     "supplierName": "ZZTEST Supplier X",
+     "status": "PARTIAL_RECEIVED",
+     "expectedDate": "2026-12-12",
+     "receivedDate": "",
+     "totalSen": 50000
+    },
+    {
+     "id": "zz-po-3",
+     "poNo": "ZZTEST-PO-3",
+     "supplierName": "ZZTEST Supplier Y",
+     "status": "CONFIRMED",
+     "expectedDate": "2026-12-23",
+     "receivedDate": "",
+     "totalSen": 30000
+    },
+    {
+     "id": "zz-po-4",
+     "poNo": "ZZTEST-PO-4",
+     "supplierName": "ZZTEST Supplier Y",
+     "status": "RECEIVED",
+     "expectedDate": "2026-11-10",
+     "receivedDate": "2026-11-14",
+     "totalSen": 20000
+    },
+    {
+     "id": "zz-po-5",
+     "poNo": "ZZTEST-PO-5",
+     "supplierName": "ZZTEST Supplier X",
+     "status": "RECEIVED",
+     "expectedDate": "2026-11-20",
+     "receivedDate": "2026-11-18",
+     "totalSen": 10000
+    },
+    {
+     "id": "zz-po-6",
+     "poNo": "ZZTEST-PO-6",
+     "supplierName": "ZZTEST Supplier Y",
+     "status": "RECEIVED",
+     "expectedDate": "2026-12-01",
+     "receivedDate": "2026-12-01",
+     "totalSen": 15000
+    }
+   ]
+  },
+  "/api/purchase-orders": {
+   "list": true,
+   "rows": []
+  },
+  "/api/grn/stats": {
+   "body": {
+    "success": true,
+    "data": []
+   }
+  },
+  "/api/delivery-orders": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-do-1",
+     "doNo": "ZZTEST-DO-1",
+     "customerName": "ZZTEST Customer A",
+     "status": "DISPATCHED",
+     "deliveryDate": "2026-12-20",
+     "invoiceNo": ""
+    },
+    {
+     "id": "zz-do-2",
+     "doNo": "ZZTEST-DO-2",
+     "customerName": "ZZTEST Customer B",
+     "status": "LOADED",
+     "deliveryDate": "2026-12-18",
+     "invoiceNo": ""
+    },
+    {
+     "id": "zz-do-3",
+     "doNo": "ZZTEST-DO-3",
+     "customerName": "ZZTEST Customer A",
+     "status": "DELIVERED",
+     "deliveryDate": "2026-12-02",
+     "deliveredAt": "2026-12-02",
+     "invoiceNo": "",
+     "valueSen": 70000
+    },
+    {
+     "id": "zz-do-4",
+     "doNo": "ZZTEST-DO-4",
+     "customerName": "ZZTEST Customer C",
+     "status": "SIGNED",
+     "deliveryDate": "2026-10-01",
+     "signedAt": "2026-10-01",
+     "invoiceNo": "",
+     "valueSen": 30000
+    },
+    {
+     "id": "zz-do-5",
+     "doNo": "ZZTEST-DO-5",
+     "customerName": "ZZTEST Customer C",
+     "status": "DELIVERED",
+     "deliveryDate": "2026-11-25",
+     "deliveredAt": "2026-11-25",
+     "invoiceNo": "ZZTEST-INV-5",
+     "valueSen": 50000
+    }
+   ],
+   "filters": {
+    "status": "status"
+   }
+  },
+  "/api/accounting/aging": {
+   "body": {
+    "success": true,
+    "data": {
+     "ar": [
+      {
+       "customerName": "ZZTEST Customer A",
+       "currentSen": 100000,
+       "days30Sen": 50000,
+       "days60Sen": 0,
+       "days90Sen": 0,
+       "over90Sen": 20000,
+       "docs": [
+        {
+         "no": "ZZTEST-INV-1",
+         "date": "2026-08-01",
+         "mo": 4,
+         "amountSen": 20000
+        }
+       ]
+      },
+      {
+       "customerName": "ZZTEST Customer B",
+       "currentSen": 30000,
+       "days30Sen": 0,
+       "days60Sen": 0,
+       "days90Sen": 0,
+       "over90Sen": 0,
+       "docs": []
+      }
+     ],
+     "ap": [
+      {
+       "supplierName": "ZZTEST Supplier X",
+       "currentSen": 80000,
+       "days30Sen": 40000,
+       "days60Sen": 0,
+       "days90Sen": 0,
+       "over90Sen": 0,
+       "docs": [
+        {
+         "no": "ZZTEST-PI-1",
+         "date": "2026-11-01",
+         "due": "2026-12-01",
+         "amountSen": 40000
+        },
+        {
+         "no": "ZZTEST-PI-2",
+         "date": "2026-12-05",
+         "due": "2026-12-24",
+         "amountSen": 80000
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "/api/accounting/dashboard": {
+   "body": {
+    "success": true,
+    "data": {
+     "rows": [
+      {
+       "key": "2026-10",
+       "actual": {
+        "sales": 800000,
+        "cogs": 560000,
+        "gross": 240000,
+        "materials": 0,
+        "labour": 0,
+        "overhead": 0,
+        "stockMovement": 0,
+        "otherIncome": 0,
+        "expenses": 160000,
+        "staffCost": 0,
+        "otherOpex": 0,
+        "net": 80000
+       }
+      },
+      {
+       "key": "2026-11",
+       "actual": {
+        "sales": 1000000,
+        "cogs": 650000,
+        "gross": 350000,
+        "materials": 0,
+        "labour": 0,
+        "overhead": 0,
+        "stockMovement": 0,
+        "otherIncome": 0,
+        "expenses": 230000,
+        "staffCost": 0,
+        "otherOpex": 0,
+        "net": 120000
+       }
+      }
+     ]
+    }
+   }
+  },
+  "/api/mrp/plan": {
+   "body": {
+    "success": true,
+    "data": {
+     "calculatedAt": "2026-12-20T01:00:00Z",
+     "materials": [
+      {
+       "code": "ZZTEST-RM-1",
+       "description": "ZZTEST foam",
+       "uom": "PCS",
+       "short": 10,
+       "needed": 30,
+       "stock": 15,
+       "poOutstanding": 5,
+       "firstNeedBy": "2026-12-22",
+       "orders": [
+        {},
+        {}
+       ]
+      },
+      {
+       "code": "ZZTEST-RM-2",
+       "description": "ZZTEST wood",
+       "uom": "PCS",
+       "short": 0,
+       "needed": 5,
+       "stock": 10,
+       "poOutstanding": 0,
+       "orders": []
+      },
+      {
+       "code": "ZZTEST-RM-3",
+       "description": "ZZTEST fabric",
+       "uom": "M",
+       "short": 4,
+       "needed": 8,
+       "stock": 4,
+       "poOutstanding": 0,
+       "firstNeedBy": "2026-12-21",
+       "orders": [
+        {}
+       ]
+      }
+     ],
+     "productionOrders": {
+      "open": 6,
+      "noBom": 1
+     },
+     "bomLinesNotMapped": 0
+    }
+   }
+  },
+  "/api/inventory": {
+   "body": {
+    "success": true,
+    "data": {
+     "rawMaterials": [
+      {
+       "itemCode": "ZZTEST-RM-1",
+       "description": "ZZTEST foam",
+       "itemGroup": "FOAM",
+       "baseUOM": "PCS",
+       "isActive": true,
+       "balanceQty": 15,
+       "minStock": 20
+      },
+      {
+       "itemCode": "ZZTEST-RM-2",
+       "description": "ZZTEST wood",
+       "itemGroup": "WOOD",
+       "baseUOM": "PCS",
+       "isActive": true,
+       "balanceQty": -3,
+       "minStock": 0
+      },
+      {
+       "itemCode": "ZZTEST-RM-3",
+       "description": "ZZTEST fabric",
+       "itemGroup": "FABRIC",
+       "baseUOM": "M",
+       "isActive": true,
+       "balanceQty": 0,
+       "minStock": 5
+      },
+      {
+       "itemCode": "ZZTEST-RM-4",
+       "description": "ZZTEST old",
+       "itemGroup": "FOAM",
+       "baseUOM": "PCS",
+       "isActive": false,
+       "balanceQty": 9,
+       "minStock": 1
+      }
+     ]
+    }
+   }
+  },
+  "/api/inventory/fg-stock": {
+   "body": {
+    "success": true,
+    "data": {
+     "counts": [],
+     "dyn": []
+    }
+   }
+  },
+  "/api/procurement-reports/outstanding-lines": {
+   "list": true,
+   "rows": [
+    {
+     "poNo": "ZZTEST-PO-1",
+     "supplierName": "ZZTEST Supplier X",
+     "materialCode": "ZZTEST-RM-1",
+     "outstanding": 5,
+     "expectedDate": "2026-12-05"
+    }
+   ]
+  },
+  "/api/products": {
+   "list": true,
+   "rows": [],
+   "filters": {
+    "search": [
+     "code",
+     "name"
+    ]
+   }
+  },
+  "/api/production-orders/board": {
+   "body": {
+    "success": true,
+    "data": {
+     "items": [
+      {
+       "id": "zz-pdo-1",
+       "poNo": "ZZTEST-PDO-1",
+       "companySOId": "ZZTEST-SO-1",
+       "customerName": "ZZTEST Customer A",
+       "status": "IN_PROGRESS",
+       "targetEndDate": "2026-12-10",
+       "currentDepartment": "UPHOLSTERY"
+      },
+      {
+       "id": "zz-pdo-2",
+       "poNo": "ZZTEST-PDO-2",
+       "companySOId": "ZZTEST-SO-2",
+       "customerName": "ZZTEST Customer A",
+       "status": "IN_PROGRESS",
+       "targetEndDate": "2026-12-28",
+       "currentDepartment": "WOOD"
+      },
+      {
+       "id": "zz-pdo-3",
+       "poNo": "ZZTEST-PDO-3",
+       "companySOId": "ZZTEST-SO-3",
+       "customerName": "ZZTEST Customer B",
+       "status": "PENDING",
+       "targetEndDate": "2026-12-01",
+       "currentDepartment": "FAB_CUT"
+      },
+      {
+       "id": "zz-pdo-4",
+       "poNo": "ZZTEST-PDO-4",
+       "companySOId": "ZZTEST-SO-6",
+       "customerName": "ZZTEST Customer C",
+       "status": "COMPLETED",
+       "targetEndDate": "2026-11-01",
+       "currentDepartment": "PACKING"
+      }
+     ]
+    }
+   }
+  },
+  "/api/attendance": {
+   "list": true,
+   "rows": [
+    {
+     "employeeId": "zz-w-1",
+     "status": "PRESENT"
+    },
+    {
+     "employeeId": "zz-w-2",
+     "status": "ABSENT"
+    },
+    {
+     "employeeId": "zz-w-3",
+     "status": "PRESENT"
+    }
+   ]
+  },
+  "/api/leaves": {
+   "list": true,
+   "filters": {
+    "status": "status"
+   },
+   "rows": [
+    {
+     "workerId": "zz-w-4",
+     "status": "APPROVED",
+     "startDate": "2026-12-19",
+     "endDate": "2026-12-22"
+    },
+    {
+     "workerId": "zz-w-5",
+     "status": "PENDING",
+     "startDate": "2026-12-28",
+     "endDate": "2026-12-29"
+    }
+   ]
+  },
+  "/api/workers": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-w-1",
+     "empNo": "ZZ01",
+     "name": "ZZTEST Worker 1",
+     "status": "ACTIVE",
+     "departmentCode": "WOOD"
+    },
+    {
+     "id": "zz-w-2",
+     "empNo": "ZZ02",
+     "name": "ZZTEST Worker 2",
+     "status": "ACTIVE",
+     "departmentCode": "WOOD"
+    },
+    {
+     "id": "zz-w-3",
+     "empNo": "ZZ03",
+     "name": "ZZTEST Worker 3",
+     "status": "ACTIVE",
+     "departmentCode": ""
+    },
+    {
+     "id": "zz-w-4",
+     "empNo": "ZZ04",
+     "name": "ZZTEST Worker 4",
+     "status": "ACTIVE",
+     "departmentCode": "PACKING"
+    },
+    {
+     "id": "zz-w-5",
+     "empNo": "ZZ05",
+     "name": "ZZTEST Worker 5",
+     "status": "ACTIVE",
+     "departmentCode": "PACKING"
+    },
+    {
+     "id": "zz-w-6",
+     "empNo": "ZZ06",
+     "name": "ZZTEST Worker 6",
+     "status": "RESIGNED",
+     "departmentCode": ""
+    }
+   ]
+  },
+  "/api/mail-center/threads": {
+   "list": true,
+   "rows": []
+  },
+  "/api/service-cases/approvals": {
+   "list": true,
+   "rows": []
+  },
+  "/api/service-cases": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-sc-1",
+     "caseNo": "ZZTEST-SC-1",
+     "customerName": "ZZTEST Customer A",
+     "status": "OPEN",
+     "createdAt": "2026-12-15",
+     "responsibleUnit": "WOOD"
+    },
+    {
+     "id": "zz-sc-2",
+     "caseNo": "ZZTEST-SC-2",
+     "customerName": "ZZTEST Customer A",
+     "status": "IN_PROGRESS",
+     "createdAt": "2026-10-01",
+     "responsibleUnit": "UPHOLSTERY"
+    },
+    {
+     "id": "zz-sc-3",
+     "caseNo": "ZZTEST-SC-3",
+     "customerName": "ZZTEST Customer B",
+     "status": "CLOSED",
+     "createdAt": "2026-11-01",
+     "closedAt": "2026-12-01"
+    }
+   ]
+  },
+  "/api/products/setup-incomplete": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-p-1",
+     "code": "ZZTEST-P-1",
+     "missing": [
+      "bom"
+     ]
+    },
+    {
+     "id": "zz-p-2",
+     "code": "ZZTEST-P-2",
+     "missing": [
+      "bom",
+      "price"
+     ]
+    }
+   ]
+  },
+  "/api/product-costing/summary": {
+   "body": {
+    "success": true,
+    "data": {
+     "ZZTEST-P-3": {
+      "otherLines": 0,
+      "fabricLines": 1,
+      "missingLines": 0,
+      "totalSen": 1000
+     },
+     "ZZTEST-P-4": {
+      "otherLines": 2,
+      "fabricLines": 1,
+      "missingLines": 1,
+      "totalSen": 2000
+     },
+     "ZZTEST-P-5": {
+      "otherLines": 3,
+      "fabricLines": 1,
+      "missingLines": 0,
+      "totalSen": 5000
+     }
+    }
+   }
+  },
+  "/api/suppliers": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-s-1",
+     "code": "ZZTEST-S-1",
+     "name": "ZZTEST Supplier X",
+     "status": "ACTIVE"
+    },
+    {
+     "id": "zz-s-2",
+     "code": "ZZTEST-S-2",
+     "name": "ZZTEST Supplier Y",
+     "status": "ACTIVE"
+    }
+   ]
+  },
+  "/api/supplier-materials": {
+   "list": true,
+   "rows": [
+    {
+     "supplierId": "zz-s-1",
+     "materialCode": "ZZTEST-RM-1"
+    }
+   ]
+  }
+ }
+}

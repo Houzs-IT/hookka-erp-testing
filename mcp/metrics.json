@@ -1,0 +1,1406 @@
+{
+  "system": "Hookka ERP",
+  "version": 1,
+  "note": "The metric registry: what every figure the AI connector's quick answers give means. Checked by tests/mcp-contract.test.mjs.",
+  "metrics": [
+    {
+      "id": "hookka.sales.orders_rm",
+      "label": "Sales orders (RM)",
+      "definition_text": "Sales orders plus consignment orders by order date in the month, in RM (the Dashboard's sales figure).",
+      "source": "Dashboard overview (GET /api/dashboard/overview)",
+      "formula": "salesThisMonthSen / 100",
+      "grain": "month",
+      "filters": [
+        "not cancelled"
+      ],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "sales",
+        "revenue",
+        "sold",
+        "turnover"
+      ]
+    },
+    {
+      "id": "hookka.sales.delivered_rm",
+      "label": "Delivered this month (RM)",
+      "definition_text": "Value of goods delivered in the month.",
+      "source": "Dashboard overview",
+      "formula": "deliveredThisMonthSen / 100",
+      "grain": "month",
+      "filters": [],
+      "owner_role": "Logistics (delivery)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "delivered value"
+      ]
+    },
+    {
+      "id": "hookka.sales.invoiced_rm",
+      "label": "Invoiced this month (RM)",
+      "definition_text": "Value of invoices dated in the month.",
+      "source": "Dashboard overview",
+      "formula": "invoicesThisMonthSen / 100",
+      "grain": "month",
+      "filters": [],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "invoiced",
+        "billing"
+      ]
+    },
+    {
+      "id": "hookka.sales.bedframe_units",
+      "label": "Bedframe units sold",
+      "definition_text": "Bedframe units on the month's sales orders.",
+      "source": "Dashboard overview (aovCompany)",
+      "formula": "bedframeUnits",
+      "grain": "month",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "bedframes sold",
+        "beds sold"
+      ]
+    },
+    {
+      "id": "hookka.sales.sofa_sets",
+      "label": "Sofa sets sold",
+      "definition_text": "Sofa sets on the month's sales orders.",
+      "source": "Dashboard overview (aovCompany)",
+      "formula": "sofaSets",
+      "grain": "month",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "sofas sold"
+      ]
+    },
+    {
+      "id": "hookka.production.revenue_rm",
+      "label": "Production revenue (RM)",
+      "definition_text": "Value of orders whose last Upholstery job card finished in the range.",
+      "source": "Production revenue (GET /api/working-hour-entries/production-revenue)",
+      "formula": "sum(order value) / 100",
+      "grain": "date range",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "production revenue",
+        "output value"
+      ]
+    },
+    {
+      "id": "hookka.orders.in_production_rm",
+      "label": "Orders in production (RM)",
+      "definition_text": "Value of sales orders in production.",
+      "source": "Sales order stats (GET /api/sales-orders/stats)",
+      "formula": "revenueByStatus.IN_PRODUCTION / 100",
+      "grain": "today",
+      "filters": [
+        "stock and service orders excluded"
+      ],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "backlog",
+        "in production"
+      ]
+    },
+    {
+      "id": "hookka.orders.ready_to_ship_rm",
+      "label": "Orders ready to ship (RM)",
+      "definition_text": "Value of sales orders ready to ship.",
+      "source": "Sales order stats",
+      "formula": "revenueByStatus.READY_TO_SHIP / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "ready to ship"
+      ]
+    },
+    {
+      "id": "hookka.orders.not_delivered_rm",
+      "label": "Ordered but not yet delivered (RM)",
+      "definition_text": "Value of order lines not delivered yet.",
+      "source": "Sales order stats",
+      "formula": "outstandingItemsSen / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "not delivered",
+        "outstanding orders"
+      ]
+    },
+    {
+      "id": "hookka.ar.total_rm",
+      "label": "Owed by customers (RM)",
+      "definition_text": "Unpaid customer invoices, aged by invoice month (Accounting > Debtor Aging).",
+      "source": "Accounting aging (GET /api/accounting/aging, ar)",
+      "formula": "sum(current + 30 + 60 + 90 + over 90) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "receivables",
+        "debtors",
+        "customers owe"
+      ]
+    },
+    {
+      "id": "hookka.ar.over_90_rm",
+      "label": "Owed by customers over 90 days (RM)",
+      "definition_text": "Customer invoices more than 90 days old by invoice month.",
+      "source": "Accounting aging (ar)",
+      "formula": "sum(over90Sen) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "over 90 days"
+      ]
+    },
+    {
+      "id": "hookka.ar.shipped_not_invoiced",
+      "label": "Shipped but not invoiced",
+      "definition_text": "Delivery orders loaded, dispatched, in transit, signed or delivered with no invoice, among the 500 most recent.",
+      "source": "Delivery orders (GET /api/delivery-orders)",
+      "formula": "count(no invoiceNo)",
+      "grain": "today",
+      "filters": [
+        "the 500 most recent shipped DOs"
+      ],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "not invoiced"
+      ]
+    },
+    {
+      "id": "hookka.ar.uninvoiced_dos",
+      "label": "Delivered but not invoiced",
+      "definition_text": "Signed or delivered delivery orders with no invoice yet.",
+      "source": "Delivery orders (status SIGNED, DELIVERED)",
+      "formula": "count(no invoiceNo)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "uninvoiced",
+        "unbilled"
+      ]
+    },
+    {
+      "id": "hookka.ar.uninvoiced_rm",
+      "label": "Delivered but not invoiced (RM)",
+      "definition_text": "Value of signed or delivered delivery orders with no invoice yet.",
+      "source": "Delivery orders (status SIGNED, DELIVERED)",
+      "formula": "sum(DO value) / 100",
+      "grain": "today",
+      "filters": [
+        "needs price permission"
+      ],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.ap.total_rm",
+      "label": "Owed to suppliers (RM)",
+      "definition_text": "Unpaid supplier invoices, aged by invoice month (Accounting > Creditor Aging).",
+      "source": "Accounting aging (GET /api/accounting/aging, ap)",
+      "formula": "sum(current + 30 + 60 + 90 + over 90) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Finance (accounts payable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "payables",
+        "creditors",
+        "owe suppliers"
+      ]
+    },
+    {
+      "id": "hookka.ap.past_due_rm",
+      "label": "Supplier invoices past due (RM)",
+      "definition_text": "Unpaid supplier invoices past their own due date.",
+      "source": "Accounting aging (ap docs)",
+      "formula": "sum(amount where due < today) / 100",
+      "grain": "today",
+      "filters": [
+        "invoices with a due date"
+      ],
+      "owner_role": "Finance (accounts payable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.ap.due_next_7_days_rm",
+      "label": "Supplier invoices due in 7 days (RM)",
+      "definition_text": "Unpaid supplier invoices due from today through the next 7 days.",
+      "source": "Accounting aging (ap docs)",
+      "formula": "sum(amount where today <= due <= today+7) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Finance (accounts payable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.mrp.materials_short",
+      "label": "Materials short",
+      "definition_text": "Materials needed by open production orders beyond stock and open PO quantity (the MRP page's rule).",
+      "source": "MRP plan (GET /api/mrp/plan)",
+      "formula": "count(short > 0)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Production planning (MRP)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "shortage",
+        "short materials"
+      ]
+    },
+    {
+      "id": "hookka.mrp.orders_without_bom",
+      "label": "Production orders without a BOM",
+      "definition_text": "Open production orders whose product has no BOM, so MRP cannot plan them.",
+      "source": "MRP plan",
+      "formula": "productionOrders.withoutBom",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.stock.raw_active",
+      "label": "Active raw materials",
+      "definition_text": "Raw materials on the Inventory page that are active.",
+      "source": "Inventory (GET /api/inventory?buckets=rawMaterials)",
+      "formula": "count(active)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Store / inventory",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.stock.raw_negative",
+      "label": "Raw materials with negative stock",
+      "definition_text": "Raw materials where more was issued than received (a stock count or a missing GRN).",
+      "source": "Inventory",
+      "formula": "count(balance < 0)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Store / inventory",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "negative stock"
+      ]
+    },
+    {
+      "id": "hookka.stock.raw_below_minimum",
+      "label": "Raw materials below minimum",
+      "definition_text": "Raw materials below their own minimum stock (no minimum = never low).",
+      "source": "Inventory",
+      "formula": "count(balance < min)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Store / inventory",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "low stock",
+        "below minimum"
+      ]
+    },
+    {
+      "id": "hookka.purchasing.open_orders",
+      "label": "Open purchase orders",
+      "definition_text": "Purchase orders not received, closed, cancelled or billed in full.",
+      "source": "PO stats (GET /api/purchase-orders/stats)",
+      "formula": "count(open)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "open po"
+      ]
+    },
+    {
+      "id": "hookka.purchasing.open_rm",
+      "label": "Open purchase orders (RM)",
+      "definition_text": "Value of open purchase orders.",
+      "source": "PO stats",
+      "formula": "sum(totalSen) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.purchasing.po_overdue",
+      "label": "Overdue purchase orders",
+      "definition_text": "Open purchase orders past their expected date (the Procurement page's rule).",
+      "source": "PO stats",
+      "formula": "count(open and expectedDate < today)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "overdue po",
+        "late po"
+      ]
+    },
+    {
+      "id": "hookka.purchasing.po_overdue_rm",
+      "label": "Value of overdue purchase orders (RM)",
+      "definition_text": "Whole-PO value of the overdue purchase orders.",
+      "source": "PO stats",
+      "formula": "sum(totalSen) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.purchasing.awaiting_receipt",
+      "label": "Purchase orders awaiting receipt",
+      "definition_text": "Submitted, confirmed or partly received purchase orders.",
+      "source": "PO stats",
+      "formula": "count(status in SUBMITTED, CONFIRMED, PARTIAL_RECEIVED)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "awaiting grn",
+        "awaiting receipt"
+      ]
+    },
+    {
+      "id": "hookka.purchasing.pos_received",
+      "label": "Purchase orders received",
+      "definition_text": "Purchase orders received (or closed) in the window, by received date.",
+      "source": "PO stats",
+      "formula": "count(receivedDate in window)",
+      "grain": "window (default 90 days)",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.purchasing.late_deliveries",
+      "label": "Late supplier deliveries",
+      "definition_text": "Received purchase orders whose received date is after the expected date.",
+      "source": "PO stats",
+      "formula": "count(receivedDate > expectedDate)",
+      "grain": "window (default 90 days)",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "supplier late",
+        "late suppliers"
+      ]
+    },
+    {
+      "id": "hookka.purchasing.on_time_pct",
+      "label": "Supplier on-time rate (%)",
+      "definition_text": "Share of purchase orders received in the window on or before their expected date.",
+      "source": "PO stats",
+      "formula": "(received - late) / received * 100, 1 decimal",
+      "grain": "window (default 90 days)",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "on time"
+      ]
+    },
+    {
+      "id": "hookka.sales.so_overdue",
+      "label": "Overdue sales orders",
+      "definition_text": "Open sales orders (not delivered, invoiced, closed or cancelled) past the Hookka expected delivery date, among the 50 due soonest.",
+      "source": "Orders due (GET /api/sales-orders?fields=orders-due)",
+      "formula": "count(hookkaExpectedDD < today)",
+      "grain": "today",
+      "filters": [
+        "the 50 orders due soonest"
+      ],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "late orders",
+        "overdue orders"
+      ]
+    },
+    {
+      "id": "hookka.sales.so_overdue_rm",
+      "label": "Value of overdue sales orders (RM)",
+      "definition_text": "Total value of the overdue sales orders.",
+      "source": "Orders due",
+      "formula": "sum(totalSen) / 100",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.delivery.dos_due",
+      "label": "Delivery orders due",
+      "definition_text": "Delivery orders not yet delivered whose delivery date is in the range asked (today by default).",
+      "source": "Delivery orders (status DRAFT, LOADED, DISPATCHED, IN_TRANSIT)",
+      "formula": "count(deliveryDate in range)",
+      "grain": "today / week / next week",
+      "filters": [],
+      "owner_role": "Logistics (delivery)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "deliveries due",
+        "deliveries today"
+      ]
+    },
+    {
+      "id": "hookka.delivery.sos_due",
+      "label": "Sales orders due for delivery",
+      "definition_text": "Sales orders whose Hookka expected delivery date is in the range asked.",
+      "source": "Orders due",
+      "formula": "count(hookkaExpectedDD in range)",
+      "grain": "today / week / next week",
+      "filters": [],
+      "owner_role": "Logistics (delivery)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.delivery.dos_past_date",
+      "label": "Delivery orders past their date",
+      "definition_text": "Delivery orders not yet delivered whose delivery date is before today.",
+      "source": "Delivery orders",
+      "formula": "count(deliveryDate < today)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Logistics (delivery)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "late deliveries"
+      ]
+    },
+    {
+      "id": "hookka.production.live_orders",
+      "label": "Live production orders",
+      "definition_text": "Production orders not completed, cancelled or transferred.",
+      "source": "Production board (GET /api/production-orders/board)",
+      "formula": "count(live)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "production orders"
+      ]
+    },
+    {
+      "id": "hookka.production.late_orders",
+      "label": "Late production orders",
+      "definition_text": "Live production orders past their target end date.",
+      "source": "Production board",
+      "formula": "count(targetEndDate < today)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "late production",
+        "behind schedule"
+      ]
+    },
+    {
+      "id": "hookka.hr.attendance_records",
+      "label": "Attendance records today",
+      "definition_text": "Attendance rows recorded for today.",
+      "source": "Attendance (GET /api/attendance?date=today)",
+      "formula": "count(rows)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "HR",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "attendance"
+      ]
+    },
+    {
+      "id": "hookka.hr.on_leave_today",
+      "label": "On approved leave today",
+      "definition_text": "Workers with approved leave covering today.",
+      "source": "Leaves (GET /api/leaves?status=APPROVED)",
+      "formula": "count(leave covers today)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "HR",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "on leave"
+      ]
+    },
+    {
+      "id": "hookka.hr.no_record_yet",
+      "label": "No attendance record yet",
+      "definition_text": "Active workers with no attendance row today and no approved leave.",
+      "source": "Attendance + workers",
+      "formula": "count(active workers not seen)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "HR",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "not clocked in"
+      ]
+    },
+    {
+      "id": "hookka.brief.items",
+      "label": "Items needing attention",
+      "definition_text": "Everything the daily brief lists for this person (overdue and due-soon orders and POs, mail, approvals).",
+      "source": "Daily brief",
+      "formula": "sum(section counts)",
+      "grain": "today",
+      "filters": [
+        "what the person may read"
+      ],
+      "owner_role": "ERP admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.brief.so_overdue",
+      "label": "Sales orders overdue (brief)",
+      "definition_text": "Sales orders past their Hookka expected delivery date, as the daily brief counts them.",
+      "source": "Orders due",
+      "formula": "count(hookkaExpectedDD < today)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.brief.po_overdue",
+      "label": "Purchase orders overdue (brief)",
+      "definition_text": "Open purchase orders past their expected date, as the daily brief counts them.",
+      "source": "PO stats",
+      "formula": "count(expectedDate < today)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.brief.leave_approvals",
+      "label": "Leave waiting for your approval",
+      "definition_text": "Pending leave requests, shown to people who may approve leave.",
+      "source": "Leaves (status PENDING)",
+      "formula": "count(pending)",
+      "grain": "today",
+      "filters": [
+        "approvers only"
+      ],
+      "owner_role": "HR",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "leave approval"
+      ]
+    },
+    {
+      "id": "hookka.service.cases",
+      "label": "Service cases",
+      "definition_text": "Service cases matching the filter (customer, status).",
+      "source": "Service cases (GET /api/service-cases)",
+      "formula": "count(rows)",
+      "grain": "today",
+      "filters": [
+        "customer / status filter"
+      ],
+      "owner_role": "After-sales service",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "complaints",
+        "service cases"
+      ]
+    },
+    {
+      "id": "hookka.service.open_cases",
+      "label": "Open service cases",
+      "definition_text": "Service cases OPEN or IN_PROGRESS.",
+      "source": "Service cases",
+      "formula": "count(status in OPEN, IN_PROGRESS)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "After-sales service",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "open cases"
+      ]
+    },
+    {
+      "id": "hookka.customer.open_sos",
+      "label": "A customer's open sales orders",
+      "definition_text": "The customer's sales orders not delivered, invoiced, closed or cancelled.",
+      "source": "Sales orders (customerId)",
+      "formula": "count(open)",
+      "grain": "customer",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.customer.open_sos_rm",
+      "label": "A customer's open sales orders (RM)",
+      "definition_text": "Value of the customer's open sales orders.",
+      "source": "Sales orders (customerId)",
+      "formula": "sum(totalSen) / 100",
+      "grain": "customer",
+      "filters": [
+        "needs price permission"
+      ],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.customer.open_cases",
+      "label": "A customer's open service cases",
+      "definition_text": "The customer's service cases still open.",
+      "source": "Service cases (customerId)",
+      "formula": "count(open)",
+      "grain": "customer",
+      "filters": [],
+      "owner_role": "After-sales service",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.stock.item_stock",
+      "label": "Stock of one item",
+      "definition_text": "Per matching raw material or finished good: balance, open PO quantity and ETA.",
+      "source": "Inventory + products + FG stock + outstanding PO lines",
+      "formula": "per item",
+      "grain": "item, today",
+      "filters": [],
+      "owner_role": "Store / inventory",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "stock",
+        "in stock"
+      ]
+    },
+    {
+      "id": "hookka.costing.product_cost",
+      "label": "A product's cost",
+      "definition_text": "The product's BOM costing: labour plus materials with a price, fabric at the tier asked.",
+      "source": "Product costing (GET /api/product-costing/:id)",
+      "formula": "BOM cost",
+      "grain": "product",
+      "filters": [
+        "needs cost permission"
+      ],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "product cost",
+        "bom cost"
+      ]
+    },
+    {
+      "id": "hookka.production.bedframe_units",
+      "label": "Bedframe units produced",
+      "definition_text": "Bedframe units completed in the period (Floor Live / Department Completed rules).",
+      "source": "Floor Live (GET /api/dashboard/floor-live/completed)",
+      "formula": "sum(bedframe units)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "bedframes produced",
+        "output"
+      ]
+    },
+    {
+      "id": "hookka.production.sofa_sets",
+      "label": "Sofa sets produced",
+      "definition_text": "Sofa sets completed in the period.",
+      "source": "Floor Live",
+      "formula": "sum(sofa sets)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "sofas produced"
+      ]
+    },
+    {
+      "id": "hookka.production.efficiency_pct",
+      "label": "Factory efficiency (%)",
+      "definition_text": "Earned minutes (standard time of the work done) divided by clocked minutes, helpers left out.",
+      "source": "Floor Live",
+      "formula": "earned / clocked * 100",
+      "grain": "period",
+      "filters": [
+        "helpers left out"
+      ],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "efficiency"
+      ]
+    },
+    {
+      "id": "hookka.production.workers_rated",
+      "label": "Workers rated for efficiency",
+      "definition_text": "Workers with clocked time in the period who get an efficiency figure.",
+      "source": "Floor Live summary",
+      "formula": "count(workers)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.mrp.short_for_production",
+      "label": "Raw materials short for production",
+      "definition_text": "Raw materials short for open production orders (MRP).",
+      "source": "MRP plan",
+      "formula": "count(short > 0)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Production planning (MRP)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.purchasing.price_changes",
+      "label": "Supplier price changes",
+      "definition_text": "Supplier price changes recorded in the period.",
+      "source": "Price history (GET /api/price-history)",
+      "formula": "count(changes in period)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "price changes"
+      ]
+    },
+    {
+      "id": "hookka.gp.revenue_rm",
+      "label": "Invoiced revenue (RM)",
+      "definition_text": "Invoice lines dated in the period, cancelled invoices left out.",
+      "source": "Invoice line summary (GET /api/invoices/line-summary)",
+      "formula": "sum(line value) / 100",
+      "grain": "period",
+      "filters": [
+        "cancelled left out"
+      ],
+      "owner_role": "Finance (accounts receivable)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "invoice revenue"
+      ]
+    },
+    {
+      "id": "hookka.gp.gross_profit_rm",
+      "label": "Gross profit at standard cost (RM)",
+      "definition_text": "Invoiced revenue minus today's BOM cost times quantity (a standard cost, not the actual cost then).",
+      "source": "Invoice line summary + product costing",
+      "formula": "revenue with cost - standard cost",
+      "grain": "period",
+      "filters": [
+        "lines with a BOM cost"
+      ],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "gross profit",
+        "gp"
+      ]
+    },
+    {
+      "id": "hookka.gp.margin_pct",
+      "label": "Gross margin at standard cost (%)",
+      "definition_text": "Gross profit at standard cost as a percentage of the revenue that has a cost.",
+      "source": "Invoice line summary + product costing",
+      "formula": "gross profit / revenue with cost * 100",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "margin",
+        "gross margin"
+      ]
+    },
+    {
+      "id": "hookka.production.orders_completed",
+      "label": "Production orders completed",
+      "definition_text": "Production orders completed in the period.",
+      "source": "Production orders (status COMPLETED)",
+      "formula": "count(completed in period)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.production.median_lead_days",
+      "label": "Median production lead time (days)",
+      "definition_text": "Typical days from a production order's start date to its completed date.",
+      "source": "Production orders (status COMPLETED)",
+      "formula": "median(completed - start)",
+      "grain": "period",
+      "filters": [],
+      "owner_role": "Production planning",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "lead time"
+      ]
+    },
+    {
+      "id": "hookka.pnl.revenue_rm",
+      "label": "Revenue in the books (RM)",
+      "definition_text": "Revenue from the Finance dashboard's monthly ledger figures for the months asked.",
+      "source": "Finance dashboard (GET /api/accounting/dashboard)",
+      "formula": "sum(actual.sales) / 100",
+      "grain": "month / quarter / year",
+      "filters": [
+        "closed months"
+      ],
+      "owner_role": "Finance (general ledger)",
+      "freshness": {
+        "kind": "books_posted",
+        "how": "From the Finance dashboard's monthly ledger figures (the Board Report's source). A month has figures only after finance closes it; until then the report lists it under monthsWithoutFigures."
+      },
+      "stale_after": "15d",
+      "version": 1,
+      "aliases": [
+        "revenue in the books",
+        "p&l",
+        "profit and loss"
+      ]
+    },
+    {
+      "id": "hookka.pnl.gross_profit_rm",
+      "label": "Gross profit in the books (RM)",
+      "definition_text": "Revenue minus cost of sales from the ledger.",
+      "source": "Finance dashboard",
+      "formula": "sum(actual.gross) / 100",
+      "grain": "month / quarter / year",
+      "filters": [
+        "closed months"
+      ],
+      "owner_role": "Finance (general ledger)",
+      "freshness": {
+        "kind": "books_posted",
+        "how": "From the Finance dashboard's monthly ledger figures (the Board Report's source). A month has figures only after finance closes it; until then the report lists it under monthsWithoutFigures."
+      },
+      "stale_after": "15d",
+      "version": 1,
+      "aliases": [
+        "book gross profit"
+      ]
+    },
+    {
+      "id": "hookka.pnl.gross_margin_pct",
+      "label": "Gross margin in the books (%)",
+      "definition_text": "Gross profit as a percentage of revenue, from the ledger.",
+      "source": "Finance dashboard",
+      "formula": "gross / sales * 100, 1 decimal",
+      "grain": "month / quarter / year",
+      "filters": [
+        "closed months"
+      ],
+      "owner_role": "Finance (general ledger)",
+      "freshness": {
+        "kind": "books_posted",
+        "how": "From the Finance dashboard's monthly ledger figures (the Board Report's source). A month has figures only after finance closes it; until then the report lists it under monthsWithoutFigures."
+      },
+      "stale_after": "15d",
+      "version": 1,
+      "aliases": [
+        "book margin"
+      ]
+    },
+    {
+      "id": "hookka.pnl.net_profit_rm",
+      "label": "Net profit (RM)",
+      "definition_text": "Net profit from the ledger for the months asked.",
+      "source": "Finance dashboard",
+      "formula": "sum(actual.net) / 100",
+      "grain": "month / quarter / year",
+      "filters": [
+        "closed months"
+      ],
+      "owner_role": "Finance (general ledger)",
+      "freshness": {
+        "kind": "books_posted",
+        "how": "From the Finance dashboard's monthly ledger figures (the Board Report's source). A month has figures only after finance closes it; until then the report lists it under monthsWithoutFigures."
+      },
+      "stale_after": "15d",
+      "version": 1,
+      "aliases": [
+        "net profit",
+        "profit"
+      ]
+    },
+    {
+      "id": "hookka.data.products_without_bom",
+      "label": "Products without a BOM",
+      "definition_text": "Active products with no BOM.",
+      "source": "Products set-up incomplete (GET /api/products/setup-incomplete)",
+      "formula": "count(missing bom)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.data.products_without_price",
+      "label": "Products without a selling price",
+      "definition_text": "Active products with no selling price.",
+      "source": "Products set-up incomplete",
+      "formula": "count(missing price)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.data.boms_missing_materials",
+      "label": "BOMs with no material besides fabric",
+      "definition_text": "BOMs whose only material line is the fabric (or none).",
+      "source": "Product costing summary",
+      "formula": "count(otherLines = 0)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.data.products_without_cost",
+      "label": "Products without a full cost",
+      "definition_text": "Products whose BOM has lines without a price, or a zero cost.",
+      "source": "Product costing summary",
+      "formula": "count(missingLines > 0 or total = 0)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Costing (product BOM)",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.data.sos_without_delivery_date",
+      "label": "Open sales orders without a delivery date",
+      "definition_text": "Open sales orders with no Hookka expected delivery date, among the 500 newest.",
+      "source": "Sales orders (newest 500)",
+      "formula": "count(open, no hookkaExpectedDD)",
+      "grain": "today",
+      "filters": [
+        "the 500 newest"
+      ],
+      "owner_role": "Sales admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.data.workers_without_department",
+      "label": "Workers without a department",
+      "definition_text": "Active workers with no department.",
+      "source": "Workers (GET /api/workers)",
+      "formula": "count(no department)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "HR",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.data.suppliers_without_binding",
+      "label": "Suppliers without a material binding",
+      "definition_text": "Active suppliers with no supplier-material binding.",
+      "source": "Suppliers + supplier materials",
+      "formula": "count(unbound)",
+      "grain": "today",
+      "filters": [],
+      "owner_role": "Purchasing",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1
+    },
+    {
+      "id": "hookka.approvals.waiting",
+      "label": "Approvals waiting for you",
+      "definition_text": "Requests this person may decide that are waiting (overtime, POs, leave, penalties, service cases, payment vouchers).",
+      "source": "Pending approvals (several lists)",
+      "formula": "count(items)",
+      "grain": "today",
+      "filters": [
+        "what the person may decide"
+      ],
+      "owner_role": "ERP admin",
+      "freshness": {
+        "kind": "live",
+        "how": "Read live from the ERP when the question is asked, as the signed-in person."
+      },
+      "stale_after": null,
+      "version": 1,
+      "aliases": [
+        "pending approvals",
+        "waiting for approval"
+      ]
+    }
+  ]
+}

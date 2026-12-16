@@ -121,6 +121,7 @@ import {
   type ReportPeriod,
 } from "../lib/mcp-round4";
 import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
+import { booksCheckMonth, METRIC_DEFINITION_TOOL, METRIC_RULE, metricById, metricDefinitionAnswer, staleChecks, TOOL_METRICS, withGapOwners, withMetricsResult } from "../lib/mcp-metrics";
 import { decodeDataUrl, dedupeRefs, documentDigest, FILE_SOURCES, fileList, findFile, type FileRef, parseFileRefId, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
 import { renderPurchaseOrderPdf, renderServerPdf, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
 import { base64, FILE_MAX_BYTES, filePart, fileUri, partArg, type FileInput, type ResourceItem } from "../lib/mcp-file-parts";
@@ -460,7 +461,7 @@ app.post("/oauth/token", async (c) => {
 
 type RpcReq = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
-const INSTRUCTIONS = `You are connected to Hookka ERP (a furniture manufacturer's ERP: sales, production, MRP, warehouse, delivery, procurement, finance, HR) as the signed-in staff member.
+export const INSTRUCTIONS = `You are connected to Hookka ERP (a furniture manufacturer's ERP: sales, production, MRP, warehouse, delivery, procurement, finance, HR) as the signed-in staff member.
 Reading is limited to what this person may see in the ERP; fields they may not see (cost, salary, price) are removed — never guess them.
 ANSWER FAST — use a quick answer first, it is one call and already summarised:
 - Sales (this month, a month, quarter or year; by customer, top products, daily, trend): sales_summary {period: "YYYY-MM" | "YYYY-Qn" | "YYYY"}.
@@ -485,6 +486,7 @@ ACTIONS (only if the admin switched them on): to book a meeting call propose_mee
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
 WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT ticket (no confirmation needed, nothing in the ERP changes); tell them the ticket number it returns. If it says IT must set the hub key, tell them exactly that.
+${METRIC_RULE}
 SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the URL bar (the path after the domain, e.g. /procurement/grn) and the visible button / tab / heading labels, then call explain_screen {path, visible_text: [labels]} — the path if you can read it, the labels either way. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly, and if canDo is false tell the person they need to ask their supervisor or admin for the permission. Guides are in English; answer in the person's language.`;
 
 const PART_PARAM = { type: "integer", minimum: 1, description: "Which part of a file over 10 MB (1..N, default 1); the reply says how many parts there are" };
@@ -589,8 +591,9 @@ const HOWTO_TOOLS = [
 ];
 const HELP_TOOLS = new Set(HOWTO_TOOLS.map((t) => t.name));
 
-const TOOLS = [
+export const TOOLS = [
   WRONG_ANSWER_TOOL,
+  METRIC_DEFINITION_TOOL,
   {
     name: "sales_summary",
     title: "Sales summary (quick answer)",
@@ -1864,6 +1867,8 @@ async function quickTool(c: Context<Env>, id: McpIdentity, token: string, name: 
       readValue(c, token, "/api/suppliers", undefined),
       readValue(c, token, "/api/supplier-materials", undefined),
     ]);
+    const booksMonth = booksCheckMonth(today);
+    const books = await readValue(c, token, "/api/accounting/dashboard", { granularity: "month", from: booksMonth, to: booksMonth });
     if (reads.every((r) => !r.ok && r.status === 403)) {
       return fin("data_gaps", { result: text("You don't have access to any of the lists data_gaps checks (products, product costing, sales orders, workers, suppliers).", true), status: 403, note: "no permission" });
     }
@@ -1871,16 +1876,19 @@ async function quickTool(c: Context<Env>, id: McpIdentity, token: string, name: 
     return fin(
       "data_gaps",
       P.done(
-        summariseDataGaps({
-          today,
-          origin,
-          setupIncomplete: P.opt(setup, "products"),
-          costSummary: P.opt(cost, "product costing"),
-          salesOrders: P.opt(sos, "sales orders"),
-          workers: P.opt(wk, "workers"),
-          suppliers: P.opt(sup, "suppliers"),
-          bindings: P.opt(bind, "supplier material bindings"),
-        }),
+        withGapOwners(
+          summariseDataGaps({
+            today,
+            origin,
+            setupIncomplete: P.opt(setup, "products"),
+            costSummary: P.opt(cost, "product costing"),
+            salesOrders: P.opt(sos, "sales orders"),
+            workers: P.opt(wk, "workers"),
+            suppliers: P.opt(sup, "suppliers"),
+            bindings: P.opt(bind, "supplier material bindings"),
+          }),
+          staleChecks(books.ok ? { value: books.value } : { unavailable: books.status === 403 ? "no access to the finance dashboard" : "the finance dashboard could not be read" }, today),
+        ),
       ),
     );
   }
@@ -2465,6 +2473,12 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       question = o.questionRedacted;
       metricIds = o.metricIds;
       result = o.ok && o.structured ? text(JSON.stringify({ message: o.text, ...o.structured })) : text(o.text, !o.ok);
+    } else if (name === METRIC_DEFINITION_TOOL.name) {
+      const o = metricDefinitionAnswer(args);
+      result = text(JSON.stringify(o.body));
+      note = o.note;
+      target = o.target;
+      metricIds = typeof o.body.metric === "object" && o.body.metric ? [String((o.body.metric as { id?: unknown }).id ?? "")].filter(Boolean) : null;
     } else if (cached) {
       result = cached.result;
       target = cached.target;
@@ -2774,6 +2788,8 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
     result = text(`Failed: ${e instanceof Error ? e.message : String(e)}`, true);
     status = 500;
   }
+  if (!cached && !result.isError && status === 200) result = withMetricsResult(name, result, t0);
+  if (TOOL_METRICS[name] && !result.isError) metricIds ??= TOOL_METRICS[name].map((b) => b.id);
   if (cacheKey && !cached && !result.isError && status === 200) answerCache.set(cacheKey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(c));
   const done = logCall(c.var.DB, {
@@ -2792,11 +2808,13 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
 }
 
 /**
- * The definition sent as meta.metric_definition. Hookka has no metric registry
- * on main yet (track M adds mcp/metrics.json), so the glossary is the source:
- * a term or alias equal to the metric id (case, "_" and "." ignored), else null.
+ * The definition sent as meta.metric_definition: the registered metric's
+ * definition (mcp/metrics.json) first, else the glossary term or alias equal to
+ * the metric id (case, "_" and "." ignored), else null.
  */
 export function metricDefinition(metricId: string): string | null {
+  const registered = metricById(metricId.trim());
+  if (registered) return registered.definition_text.slice(0, 500);
   const norm = (v: string) => v.trim().toLowerCase().replace(/[_.\s]+/g, " ");
   const k = norm(metricId);
   if (!k) return null;

@@ -1,0 +1,36 @@
+name: MCP exam baseline guard
+
+# The golden exam (tests/mcp-exam.test.mjs, run by `npm test` in deploy.yml)
+# fails when the score drops below mcp/golden/baseline.json. This guard stops
+# the baseline itself from being lowered without a reviewed PR that carries the
+# exam-baseline-lowered label.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - "mcp/golden/**"
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Baseline may only go down with the exam-baseline-lowered label
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          LOWER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'exam-baseline-lowered') }}
+        run: |
+          set -eu
+          new=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("mcp/golden/baseline.json","utf8")).score)')
+          old=$(git show "origin/${BASE_REF}:mcp/golden/baseline.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).score)}catch{console.log(0)}})')
+          echo "baseline score: ${old} -> ${new}"
+          if [ "${new}" -lt "${old}" ] && [ "${LOWER_OK}" != "true" ]; then
+            echo "::error::mcp/golden/baseline.json lowers the exam score from ${old} to ${new}. That needs a reviewed PR with the exam-baseline-lowered label."
+            exit 1
+          fi
