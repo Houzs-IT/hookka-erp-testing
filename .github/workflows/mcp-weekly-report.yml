@@ -1,0 +1,137 @@
+name: MCP weekly AI report
+
+# Every Monday 09:00 Malaysia time (01:00 UTC): builds last week's AI report
+# (AI Connector PR F, src/api/lib/mcp-weekly-report.ts). This job measures the
+# two facts the Worker cannot see:
+#   - the golden exam score: it runs tests/mcp-exam.test.mjs on main;
+#   - the AI-connector fixes merged last week: merged PRs whose title names
+#     mcp / AI connector.
+# It POSTs them to /api/internal/mcp-weekly-report (x-cron-secret, the same
+# CRON_SECRET as the other crons). The server adds the questions asked, the
+# wrong answers reported and the top unanswered topics from its own tables,
+# then stores the report. It sends no email or WhatsApp: the report is read in
+# Settings › AI Connector › Activity › Wrong answers › "Open last report".
+# Idempotent per week: a re-run for the same week keeps the first report.
+# A missed week can be filled later: run it by hand with `week` = that week's
+# Monday (YYYY-MM-DD). The fixes are then the PRs merged that week; the exam
+# is measured on today's main (there is no past score to re-run).
+# If the exam fails (or no score is found), the job stops before the POST and
+# fails: nothing is stored for that week, so a later run (scheduled or
+# manual) can still fill it. The server also refuses a body without a score.
+on:
+  schedule:
+    - cron: '0 1 * * 1'  # Monday 01:00 UTC = Monday 09:00 Malaysia time (UTC+8)
+  workflow_dispatch:
+    inputs:
+      week:
+        description: 'Fill a missed week: its Monday, YYYY-MM-DD (Malaysia time). Empty = last week.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: mcp-weekly-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Which week
+        id: week
+        env:
+          WEEK: ${{ inputs.week }}
+        run: |
+          # Empty = last full week (the server works it out). Otherwise a Monday;
+          # the server checks it again (real Monday, week already over).
+          if [ -n "$WEEK" ]; then
+            if ! printf '%s' "$WEEK" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' || [ "$(date -u -d "$WEEK" +%u 2>/dev/null)" != "1" ]; then
+              echo "::error::week must be a Monday, YYYY-MM-DD."
+              exit 1
+            fi
+            from="$WEEK"
+            to=$(date -u -d "$WEEK + 6 days" +%Y-%m-%d)
+          else
+            # last Monday–Sunday in Malaysia time
+            today=$(TZ=Asia/Kuala_Lumpur date +%Y-%m-%d)
+            dow=$(TZ=Asia/Kuala_Lumpur date +%u)
+            from=$(date -u -d "$today - $((dow + 6)) days" +%Y-%m-%d)
+            to=$(date -u -d "$from + 6 days" +%Y-%m-%d)
+          fi
+          echo "week=${WEEK}" >> "$GITHUB_OUTPUT"
+          echo "from=${from}" >> "$GITHUB_OUTPUT"
+          echo "to=${to}" >> "$GITHUB_OUTPUT"
+          echo "week: ${from} to ${to}"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+
+      - name: Golden exam score
+        id: exam
+        run: |
+          set +e
+          out=$(node --import tsx/esm --test tests/mcp-exam.test.mjs 2>&1)
+          rc=$?
+          set -e
+          line=$(printf '%s\n' "$out" | grep -o 'golden exam: [0-9]*/[0-9]*' | head -n1 || true)
+          score=$(printf '%s' "$line" | sed -E 's/.*: ([0-9]+)\/([0-9]+)/\1/')
+          total=$(printf '%s' "$line" | sed -E 's/.*: ([0-9]+)\/([0-9]+)/\2/')
+          echo "exam: ${score:-?}/${total:-?} (exit ${rc})"
+          # A failed exam or no score: stop here. Nothing is stored for this
+          # week, so a later run can fill it once the exam passes.
+          if [ "$rc" -ne 0 ] || ! printf '%s' "$score" | grep -qE '^[0-9]+$' || ! printf '%s' "$total" | grep -qE '^[0-9]+$'; then
+            echo "::error::golden exam failed or gave no score: no report stored for this week (re-run once it passes)."
+            exit 1
+          fi
+          echo "score=${score}" >> "$GITHUB_OUTPUT"
+          echo "total=${total}" >> "$GITHUB_OUTPUT"
+
+      - name: AI-connector fixes merged that week
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ steps.week.outputs.from }}
+          TO: ${{ steps.week.outputs.to }}
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --state merged --limit 100 \
+            --search "merged:${FROM}..${TO}" --json number,title \
+            | jq -c '[.[] | select(.title | test("mcp|ai.connector|ai-connector|AI Connector"; "i")) | {number, title: (.title | .[0:120])}]' > fixes.json
+          echo "fixes: $(jq length fixes.json)"
+
+      - name: POST /api/internal/mcp-weekly-report
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          WEEK: ${{ steps.week.outputs.week }}
+          SCORE: ${{ steps.exam.outputs.score }}
+          TOTAL: ${{ steps.exam.outputs.total }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET repo secret is empty (see distill-ocr-rules.yml for setup)."
+            exit 1
+          fi
+          body=$(jq -nc --argjson s "$SCORE" --argjson t "$TOTAL" --arg w "$WEEK" --slurpfile f fixes.json '{exam: {score: $s, total: $t}, fixes: $f[0]} + (if $w == "" then {} else {week: $w} end)')
+          # The secret header is read from stdin (--header @-), never put on
+          # curl's argv where the process list could show it.
+          response=$(printf 'x-cron-secret: %s\n' "$CRON_SECRET" | curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
+            --max-time 120 --request POST \
+            --header "Content-Type: application/json" \
+            --header @- \
+            --data "$body" \
+            'https://erp.hookka.com/api/internal/mcp-weekly-report')
+          status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')
+          # The log carries the shape and counts only, never the report text (scripts/ci/log-safe-body.jq).
+          body=$(echo "$response" | sed '$d')
+          echo "Status: $status"
+          echo "Body (counts only): $(printf '%s' "$body" | jq -rc 'if type == "object" then [to_entries[] | .key as $k | .value as $v | ($v | type) as $t | "\($k)=" + (if $t == "array" then "\($v | length) items" elif $t == "object" then "{\($v | length) keys}" elif $t == "boolean" or $t == "null" then ($v | tostring) elif $t == "number" and ($k | test("count|processed|skipped|failed|sent|created|updated|deleted|scanned|checked|posted|rebuilt|attempted|replayed|remaining|pending|errors|ms$|^n[A-Z_]"; "i")) and (($k | test("Rm$|Sen$|_rm$|_sen$")) or ($k | test("amount|price|cost|value|balance|total"; "i")) | not) then ($v | tostring) else "<\($t)>" end)] | join(" ") elif type == "array" then "[\(length) items]" else "<\(type)>" end' 2>/dev/null || echo "<${#body} bytes, not JSON>")"
+          if [ "$status" -ne 200 ]; then
+            echo "::error::weekly report failed with HTTP $status"
+            exit 1
+          fi
