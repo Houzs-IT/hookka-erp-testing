@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
 import { AI_APPROVALS_MOBILE_HREF, isPhoneViewport, niceModule } from "@/lib/ai-approvals";
 import { AiBriefSettings } from "./AiBriefSettings";
+import { AlertsCard, MyAlertsCard } from "./AiConnectorAlerts";
 import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnectorModules";
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 import { AiConnectorChanges } from "./AiConnectorChanges";
@@ -539,7 +540,7 @@ export default function AiConnectorPage() {
       </div>
 
       {shownTab === "perms" && admin && (
-        <div role="tabpanel" id="ai-panel-perms" aria-labelledby="ai-tab-perms">
+        <div role="tabpanel" id="ai-panel-perms" aria-labelledby="ai-tab-perms" className="space-y-5">
           {plan ? (
             <AiConnectorPermissions
               plan={plan}
@@ -551,6 +552,7 @@ export default function AiConnectorPage() {
           ) : (
             <p className="text-sm text-[#6B6B66]">Loading…</p>
           )}
+          <AlertsCard />
         </div>
       )}
 
@@ -626,6 +628,8 @@ export default function AiConnectorPage() {
               )}
             </section>
           )}
+
+          <MyAlertsCard />
 
           {(me.allowed || admin) && <AiBriefSettings />}
 

@@ -137,6 +137,7 @@ import { componentBadgeLabel } from "../../lib/wip-types";
 import { workerCjkFontLoader } from "../lib/worker-cjk-font";
 import { buildXlsx, EXPORT_LISTS, EXPORT_MAX_ROWS, EXPORT_PAGE_SIZE, exportFileName, exportRows, exportTotal, filterRows, pagesToRead, pickColumns } from "../lib/mcp-export";
 import { ALL_PAGES_MAX_ROWS, joinedReply, readAllPages } from "../lib/mcp-all-pages";
+import { MY_ALERTS_TOOL, myAlertsAnswer } from "./mcp-alerts";
 import { AnswerCache, CACHEABLE_TOOLS, countRecentCalls, MAX_BATCH, RATE_LIMIT_STATUS, RATE_PER_DAY, RATE_PER_MINUTE, rateDecision } from "../lib/mcp-limits";
 import {
   consumeCode,
@@ -831,6 +832,7 @@ export const TOOLS = [
   },
   ...ROUND4_TOOLS,
   ...ROUND4D_TOOLS,
+  MY_ALERTS_TOOL,
   ...HOWTO_TOOLS,
   {
     name: "export_excel",
@@ -2549,6 +2551,10 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         note = NO_GUIDE_NOTE;
         target = scrubQuestion(String(args.question ?? args.topic ?? args.text ?? args.thing ?? args.path ?? args.module ?? args.term ?? args.role ?? (Array.isArray(args.visible_text) ? args.visible_text.slice(0, 8).join(" | ") : "")));
       }
+    } else if (name === MY_ALERTS_TOOL.name) {
+      // PR D: the person's own alerts, live (routes/mcp-alerts.ts). Read-only.
+      result = text(JSON.stringify(await myAlertsAnswer(c, originOf(c))));
+      target = `my_alerts:${myToday()}`;
     } else if (name === "export_excel") {
       const r = await exportExcel(c, token, args);
       result = r.result;

@@ -1,6 +1,6 @@
 # Hookka ERP MCP connector — plan
 
-> **Last verified: 2026-12-13** — every file the connector hands out (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me's annotated picture) is the file itself in the reply, never a link; over 10 MB in parts (§ Files, below). Before that, 2026-11-27: round 4d (morning brief email, urgent alerts, `data_gaps`) on `feat/mcp-4d` (§3f). Before that: v1 live (#1610); actions with confirmation, document flow and the SO PDF (§3b); round 3 quick answers, daily brief, Excel export, rate limit (§3c); round 4 Hookka K1–K12 + `company_report` (§3d); round 4b write actions + 4c platform quality on `feat/mcp-4bc` (§3e).
+> **Last verified: 2026-12-17** — PR D proactive alerts to the person responsible + `my_alerts` (§3i). Before that, 2026-12-13: every file the connector hands out (get_pdf, get_document, get_file, get_sticker_pdf, export_excel, show_me's annotated picture) is the file itself in the reply, never a link; over 10 MB in parts (§ Files, below). Before that, 2026-11-27: round 4d (morning brief email, urgent alerts, `data_gaps`) on `feat/mcp-4d` (§3f). Before that: v1 live (#1610); actions with confirmation, document flow and the SO PDF (§3b); round 3 quick answers, daily brief, Excel export, rate limit (§3c); round 4 Hookka K1–K12 + `company_report` (§3d); round 4b write actions + 4c platform quality on `feat/mcp-4bc` (§3e).
 
 Owner 2026-11-25: 「我的全套系统都要有mcp」, staff (non-IT) should ask Claude / ChatGPT
 questions about the ERP the way the owner asks in this session; 「按员工自己的权限」 —
@@ -571,6 +571,7 @@ press; the `?highlight=` link stays alongside it.
 - `explain_error` with no match offers `report_wrong_answer`.
 - Tests: `tests/mcp-wrong-answer.test.mjs` (fake hub, concurrency, 4xx handling, control characters and code-point cuts, redaction cases, warm/cold self-apply, the purge).
 
+<<<<<<< HEAD
 ## 3i. Approval delegation — "Away? Let someone approve for you" (PR C, owner 2026-12-17)
 
 > **Last verified: 2026-12-17** against `src/api/lib/mcp-delegation.ts`, `src/api/routes/mcp-admin.ts` (`/me/delegation*`, `/me/delegated/:id/:decision`), `src/pages/settings/AiDelegationPanel.tsx`.
@@ -593,6 +594,16 @@ press; the `?highlight=` link stays alongside it.
   - A Super Admin can **Stop** (reject) someone else's waiting change. It is audited with both people, and the owner gets an in-app notification.
   - A Super Admin can never approve someone else's change. The in-app Approve claims only the caller's own rows, and the delegated route needs an active delegation.
   - The bulk buttons are hidden in this view.
+=======
+## 3i. Proactive alerts to the person responsible (PR D, 2026-12-17)
+
+Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.ts` (tables, read-only loaders, delivery), `src/api/routes/mcp-alerts.ts`; UI `src/pages/settings/AiConnectorAlerts.tsx` (AI permissions › Alerts, Connect › My alerts). Tests `tests/mcp-alerts.test.mjs`.
+
+- Types (Super Admin switch each, `kv_config['mcp_alert_types']`, default OFF): SO overdue → customer's salesperson; PO late from supplier → the PO's creator (audit trail), else PROCUREMENT; stock below minimum → PROCUREMENT; invoices unpaid 30+ days → salesperson + FINANCE; service case past stage target → case owner. Each person can opt out (`mcp_alert_prefs`).
+- `POST /api/internal/mcp-alerts/run` (CRON_SECRET) on every heartbeat; works once per Malaysia day from 08:00 (`mcp_alert_runs` claim). Delivery = in-app notifications only, never email / WhatsApp.
+- Dedupe per person + item on `type|id|status` (`mcp_alert_sent`); 10 per person per day. Scoped as the person: same org only, module read, customer scope, money via `makeRedactor`.
+- `my_alerts` MCP tool (read-only): the person's alerts live, narrowed to their org in SQL.
+>>>>>>> 28d892643 (docs(mcp): proactive alerts (§3i))
 
 ## 4. OAuth (what Claude / ChatGPT need)
 

@@ -111,6 +111,20 @@ app.post("/heartbeat", async (c) => {
       })
       .catch((err) => console.error("[agents/heartbeat] mcp-proactive tick failed:", err)),
   );
+  // PR D: proactive alerts to the person responsible (routes/mcp-alerts.ts).
+  // Same pattern: its own invocation; it does its work once per Malaysia day
+  // (the day is claimed first), so every other beat is a cheap no-op.
+  c.executionCtx.waitUntil(
+    fetch(new URL("/api/internal/mcp-alerts/run", c.req.url).toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-cron-secret": expected },
+      body: "{}",
+    })
+      .then((r) => {
+        if (!r.ok) console.warn(`[agents/heartbeat] mcp-alerts run HTTP ${r.status}`);
+      })
+      .catch((err) => console.error("[agents/heartbeat] mcp-alerts run failed:", err)),
+  );
   if (await isKillSwitchOn(db)) {
     return c.json({ ok: true, ran: [], skipped: [{ task: "ALL", reason: "kill switch" }] });
   }
