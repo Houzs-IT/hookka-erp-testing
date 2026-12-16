@@ -753,6 +753,14 @@ Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
   (self-applied) → `/me/approvals` `rowResults`; status 200 all / 207 some /
   409 none. Each row that ran is its own entry in Activity › AI changes, with
   its own Undo.
+- Review 2026-12-17: one row per **document**, not per path (the record's
+  read-back path and module + id: `/x/so-1/dates` and `/x/so-1` are the same
+  record). A bulk counts `ceil(rows / 10)` actions against the daily cap
+  (`mcp_pending_actions.weight`, set at propose; `confirmedSince` counts each
+  used row `weight` times). Each row's result is written to `mcp_bulk_results`
+  (one row per bulk row, key id + row) as soon as it has run; a run that stops
+  part way shows as "running" with the rows that ran, and a row with a result is
+  never run again (the single-use claim already stops a second Approve).
 
 ## 6. Phases
 

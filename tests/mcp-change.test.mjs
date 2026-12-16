@@ -801,6 +801,75 @@ test("bulk: at most 200 rows, one row per record, existing records only, never a
   assert.equal(erp.writes.length, 0);
 });
 
+test("#1782 review 1: one row per DOCUMENT — another route or a trailing slash on the same record is refused", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "sales-orders", "service-cases");
+  const dates = { method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-30" } };
+  for (const second of [
+    { method: "PUT", path: "/api/sales-orders/so-1", body: { notes: "x" } },
+    { method: "PATCH", path: "/api/sales-orders/so-1/dates/", body: { customerDeliveryDate: "2026-12-31" } },
+  ]) {
+    const p = await propose(erp, db, "propose_bulk_change", { changes: [dates, second] });
+    assert.equal(p.ok, false, second.path);
+    assert.match(p.text, /Row 2: .*already in this bulk change — one row per record/);
+  }
+  assert.deepEqual(bulk.bulkDocKeys({ resource: "sales-orders", id: "so-1", readPath: "/api/sales-orders/so-1/" }, "/api/sales-orders/so-1/dates"), ["doc:sales-orders|so-1", "read:/api/sales-orders/so-1"]);
+  assert.equal(erp.writes.length, 0);
+});
+
+test("#1782 review 2: a bulk change counts one action per 10 rows against the daily cap, never as 1", async () => {
+  assert.deepEqual([1, 10, 11, 50, 200].map(bulk.bulkWeight), [1, 1, 2, 5, 20]);
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  // the stored weight is what the cap reads (2 rows → 1); a 200-row one would be 20
+  db.rows.get(p.confirmationId).weight = 20;
+  // 11 actions used today (one of them a 10-weight bulk): 11 + 20 > 30
+  db.rows.set("mcpa_used1", { id: "mcpa_used1", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:00:00.000Z", weight: 10 });
+  db.rows.set("mcpa_used2", { id: "mcpa_used2", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:05:00.000Z" });
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 11, "a used bulk counts its weight");
+  const a = await approveInApp(erp, db, p.confirmationId);
+  assert.equal(a.status, 429);
+  assert.match(a.text, /counts as 20 of your 30 AI actions a day \(one per 10 rows\)/);
+  assert.equal(erp.writes.length, 0);
+  assert.equal(db.rows.get(p.confirmationId).used_at, null, "not used up: it can still be approved another day");
+  // under the cap it runs, and then counts its weight
+  db.rows.get(p.confirmationId).weight = 5;
+  const ok = await approveInApp(erp, db, p.confirmationId);
+  assert.equal(ok.ok, true, ok.text);
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 16);
+  // the weight is set when the proposal is made
+  const made = await actions.createPendingAction(db, { tokenId: "t1", userId: "u1", kind: "change", payload: {}, summary: "x", weight: 7 });
+  assert.equal(db.rows.get(made.id).weight, 7);
+  assert.match(readFileSync("src/api/lib/mcp-write-actions.ts", "utf8"), /weight: p\.bulkRows \? bulkWeight\(p\.bulkRows\.length\) : 1/);
+});
+
+test("#1782 review 3: each row's result is kept as soon as it has run — a run killed part way shows the done rows and never runs them again", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  const stored = JSON.parse(db.rows.get(p.confirmationId).payload_json);
+  const { tokenId: _t, auditEntry, ...d } = erp.deps(db);
+  const cdeps = { ...d, audit: auditEntry, userId: "u1" };
+  // the run dies right after row 1 (e.g. the Worker is stopped)
+  await assert.rejects(bulk.runBulkChange(cdeps, p.confirmationId, stored, async () => { throw new Error("killed"); }));
+  assert.equal(erp.writes.length, 1);
+  const kept = await bulk.bulkResultsFor(db, "u1", [p.confirmationId]);
+  assert.deepEqual(kept[p.confirmationId].map((r) => [r.row, r.ok]), [[1, true]], "row 1 is kept before row 2 starts");
+  // run again for the same approval: row 1 is not run again, row 2 runs once
+  const again = await bulk.runBulkChange(cdeps, p.confirmationId, stored);
+  assert.equal(erp.writes.length, 2);
+  assert.deepEqual(erp.writes.map((w) => w.path), ["/api/sales-orders/so-1/dates", "/api/service-cases/sc-1/status"]);
+  assert.match(again.text, /Done: 2 of 2 rows changed/);
+  assert.deepEqual((await bulk.bulkResultsFor(db, "u1", [p.confirmationId]))[p.confirmationId].map((r) => r.row), [1, 2]);
+  // the approvals card: an approved bulk with no result yet is "running", and its rows are shown
+  const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
+  assert.match(admin, /r\.resultStatus === null && Array\.isArray\(p\.bulkRows\)\s*\? "running"/);
+  assert.match(admin, /d\.state === "running"\)/);
+  assert.match(readFileSync("src/pages/settings/AiConnectorBulkPreview.tsx", "utf8"), /a row that ran is never run again/);
+});
+
 test("bulk: the tool is offered like propose_change, and the AI is told it waits for Approve", () => {
   const mcp = readFileSync("src/api/routes/mcp.ts", "utf8");
   assert.match(mcp, /name: "propose_bulk_change"/);

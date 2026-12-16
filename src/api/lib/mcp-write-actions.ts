@@ -31,6 +31,7 @@
 import {
   ACTIONS_PER_DAY,
   actionTarget,
+  actionWeight,
   confirmedSince,
   consumePendingAction,
   createPendingAction,
@@ -51,7 +52,7 @@ import {
 import { buildGenericChange, changeLines, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload, companyAccountError } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
-import { BULK_TOOL, buildBulkChange, bulkGateRows, bulkSummary, runBulkChange } from "./mcp-bulk";
+import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkGateRows, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -466,6 +467,17 @@ export function awaitingApprovalText(title: string | undefined, origin?: string)
   );
 }
 
+/** The daily cap: what is used today plus what this one counts as (a bulk change: one per BULK_ROWS_PER_ACTION rows). */
+async function overDailyCap(deps: { db: D1Database; userId: string; now?: () => number }, id: string): Promise<boolean> {
+  const used = await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()));
+  return used + (await actionWeight(deps.db, id, deps.userId)) > ACTIONS_PER_DAY;
+}
+function capText(weight: number): string {
+  return weight > 1
+    ? `This bulk change counts as ${weight} of your ${ACTIONS_PER_DAY} AI actions a day (one per ${BULK_ROWS_PER_ACTION} rows), and that is more than you have left today. Make it smaller, do it in the ERP, or try again tomorrow.`
+    : `You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`;
+}
+
 /**
  * confirm_action, for every kind: the main switch → under the daily cap → the
  * action's own switch (peeked, so a switched-off action is refused without
@@ -479,8 +491,8 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   // The main switch only here; each kind's own switch (incl. "Meetings & email") is checked on the peek below.
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
-  if ((await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()))) >= ACTIONS_PER_DAY) {
-    return fail(`You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`, 429);
+  if (await overDailyCap(deps, cid)) {
+    return fail(capText(await actionWeight(deps.db, cid, deps.userId)), 429);
   }
   const peek = await peekPendingKind(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
   if (peek) {
@@ -564,8 +576,8 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return fail("Unknown approval.", 400);
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
-  if ((await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()))) >= ACTIONS_PER_DAY) {
-    return fail(`You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`, 429);
+  if (await overDailyCap(deps, id)) {
+    return fail(capText(await actionWeight(deps.db, id, deps.userId)), 429);
   }
   const act = await claimApproval(deps.db, id, deps.userId, deps.now?.());
   if (!act) return fail("This change is no longer waiting: it was already approved or rejected, or it expired (60 minutes). Ask the AI to prepare it again.", 404);
@@ -679,6 +691,6 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   const unreadable = await readBefore(cd, p);
   if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
   const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
-  const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary }, deps.now?.());
+  const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary, weight: p.bulkRows ? bulkWeight(p.bulkRows.length) : 1 }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };
 }

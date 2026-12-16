@@ -34,6 +34,7 @@ const DONE: Record<Approval["state"], { text: string; cls: string }> = {
   failed: { text: "Approved — the ERP refused it", cls: "text-[#B42318]" },
   rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
   expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
+  running: { text: "Approved — running", cls: "text-[#8A6A1F]" },
 };
 
 function ago(iso: string): string {
@@ -55,7 +56,7 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
-        {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} />}
+        {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} />}
         {!(r.bulkRows ?? 0) && (r.pairs ?? []).map((p, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
             <span className="text-[#5A5550]">

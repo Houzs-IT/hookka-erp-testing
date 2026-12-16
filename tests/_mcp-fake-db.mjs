@@ -6,7 +6,7 @@ export function fakeDb() {
   const kv = new Map();
   /** mcp_ai_changes (lib/mcp-undo.ts): one row per AI change that ran. */
   const changes = new Map();
-  /** mcp_bulk_results (lib/mcp-bulk.ts): per-row results of an approved bulk change. */
+  /** mcp_bulk_results (lib/mcp-bulk.ts): one row per bulk row that has run, key "id|row_no". */
   const bulk = new Map();
   const db = {
     rows,
@@ -45,8 +45,14 @@ export function fakeDb() {
             return {};
           }
           if (q.startsWith("INSERT INTO mcp_bulk_results")) {
-            const [id, user_id, done_at, rows_json] = args;
-            if (!bulk.has(id)) bulk.set(id, { id, user_id, done_at, rows_json });
+            const [id, row_no, user_id, done_at, row_json] = args;
+            const k = `${id}|${row_no}`;
+            if (!bulk.has(k)) bulk.set(k, { id, row_no, user_id, done_at, row_json });
+            return {};
+          }
+          if (q.startsWith("UPDATE mcp_pending_actions SET weight")) {
+            const r = rows.get(args[1]);
+            if (r) r.weight = args[0];
             return {};
           }
           if (q.startsWith("INSERT INTO mcp_ai_changes")) {
@@ -87,9 +93,9 @@ export function fakeDb() {
             const lim = rest[rest.length - 1];
             return { results: [...changes.values()].filter((r) => r.done_at >= since && (!user || r.user_id === user)).sort((a, b) => (a.done_at < b.done_at ? 1 : -1)).slice(0, lim) };
           }
-          if (q.startsWith("SELECT id, rows_json FROM mcp_bulk_results WHERE user_id = ? AND id IN")) {
+          if (q.startsWith("SELECT id, row_no, row_json FROM mcp_bulk_results WHERE user_id = ? AND id IN")) {
             const [user, ...ids] = args;
-            return { results: ids.map((id) => bulk.get(id)).filter((r) => r && r.user_id === user) };
+            return { results: [...bulk.values()].filter((r) => r.user_id === user && ids.includes(r.id)).sort((a, b) => (a.id === b.id ? a.row_no - b.row_no : a.id < b.id ? -1 : 1)) };
           }
           if (q.startsWith("SELECT id FROM mcp_pending_actions WHERE id IN")) {
             const now = args[args.length - 1];
@@ -146,8 +152,13 @@ export function fakeDb() {
             return { n: [...rows.values()].filter((r) => r.user_id === user && r.awaiting_since && !r.used_at && !r.cancelled_at && r.expires_at > now).length };
           }
           if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions")) {
+            // weighted like the real query: a bulk row counts `weight` times
             const [user, since] = args;
-            return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).length };
+            return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).reduce((t, r) => t + Math.max(1, r.weight ?? 1), 0) };
+          }
+          if (q.startsWith("SELECT weight FROM mcp_pending_actions")) {
+            const r = rows.get(args[0]);
+            return r && r.user_id === args[1] ? { weight: r.weight ?? null } : null;
           }
           if (q.startsWith("SELECT * FROM mcp_ai_changes WHERE id = ?")) return changes.get(args[0]) ?? null;
           if (q.startsWith("SELECT value FROM kv_config")) return kv.has(args[0]) ? { value: kv.get(args[0]) } : null;

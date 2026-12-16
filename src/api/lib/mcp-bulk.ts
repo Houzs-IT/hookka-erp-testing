@@ -14,7 +14,10 @@
 //            before-read) and can be downloaded as Excel.
 //   approve  each row runs on its own through runChange: its own stale check
 //            (refused rows are skipped, the rest still run), its own audit row,
-//            its own result — kept in mcp_bulk_results for the card.
+//            its own result — written to mcp_bulk_results as soon as that row
+//            has run (one row per row), so a run stopped part way still shows
+//            which rows are done, and a done row is never run again.
+//   limit    a bulk counts as bulkWeight(rows) actions against the daily cap.
 // ---------------------------------------------------------------------------
 import { memoizeSelfApply } from "./self-apply";
 import { buildGenericChange, callTier, matchRoute, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload, type Tier } from "./mcp-change";
@@ -32,10 +35,12 @@ function ensureBulkTables(db: Db): Promise<void> {
     await db
       .prepare(
         `CREATE TABLE IF NOT EXISTS mcp_bulk_results (
-           id          TEXT PRIMARY KEY,
+           id          TEXT NOT NULL,
+           row_no      INTEGER NOT NULL,
            user_id     TEXT NOT NULL,
            done_at     TEXT NOT NULL,
-           rows_json   TEXT NOT NULL
+           row_json    TEXT NOT NULL,
+           PRIMARY KEY (id, row_no)
          )`,
       )
       .run();
@@ -47,6 +52,23 @@ export function _resetBulkStoreForTests(): void {
 
 const s = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Rows per counted action: a bulk of n rows counts as ceil(n / 10) against ACTIONS_PER_DAY (review 2026-12-17). */
+export const BULK_ROWS_PER_ACTION = 10;
+export function bulkWeight(rows: number): number {
+  return Math.max(1, Math.ceil(rows / BULK_ROWS_PER_ACTION));
+}
+
+/**
+ * One row per DOCUMENT, not per path: /sales-orders/so-1 and /sales-orders/so-1/dates
+ * are the same record (review 2026-12-17). The keys of a row: its read-back path
+ * (the record as the ERP shows it) and its module + record id.
+ */
+export function bulkDocKeys(doc: { resource?: string; id?: string; readPath?: string }, path: string): string[] {
+  const keys = [`doc:${s(doc.resource)}|${s(doc.id) || path}`];
+  if (doc.readPath) keys.push(`read:${doc.readPath.replace(/\/+$/, "")}`);
+  return keys;
+}
 
 /** Build the bulk proposal: every row like propose_change, then one payload (rows = requests[i] + docs[i]). */
 export async function buildBulkChange(deps: ChangeDeps, args: Obj): Promise<{ ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number }> {
@@ -66,8 +88,9 @@ export async function buildBulkChange(deps: ChangeDeps, args: Obj): Promise<{ ok
     const doc = p.docs[0];
     if (p.requests.length !== 1 || p.docs.length !== 1) return { ok: false, status: 400, error: `Row ${i + 1}: one change per row.` };
     if (doc.createdBy) return { ok: false, status: 400, error: `Row ${i + 1}: a bulk change edits existing records only — create records one by one with propose_change.` };
-    if (seen.has(req.path)) return { ok: false, status: 400, error: `Row ${i + 1}: ${req.path} is already in this bulk change — one row per record.` };
-    seen.add(req.path);
+    const keys = bulkDocKeys(doc, req.path);
+    if (keys.some((k) => seen.has(k))) return { ok: false, status: 400, error: `Row ${i + 1}: ${doc.number || req.path} is already in this bulk change — one row per record (put all of its fields in one row).` };
+    for (const k of keys) seen.add(k);
     payload.requests.push(req);
     payload.docs.push(doc);
     payload.bulkRows!.push({ module: p.module, tier: p.tier, title: p.title });
@@ -114,9 +137,16 @@ export async function runBulkChange(
   p: ChangePayload,
   record?: (rowCid: string, row: ChangePayload) => Promise<void>,
 ): Promise<ChangeOutcome & { rows: BulkChangeRowResult[] }> {
-  const rows: BulkChangeRowResult[] = [];
   const n = p.bulkRows?.length ?? 0;
+  // Rows already run for this approval (a run that stopped part way): kept, never run again.
+  const already = new Map((await bulkResultsFor(deps.db, deps.userId, [cid]).catch(() => ({}) as Record<string, BulkChangeRowResult[]>))[cid]?.map((r) => [r.row, r]) ?? []);
+  const rows: BulkChangeRowResult[] = [];
   for (let i = 0; i < n; i++) {
+    const prev = already.get(i + 1);
+    if (prev) {
+      rows.push(prev);
+      continue;
+    }
     const row = bulkRow(p, i);
     const rowCid = `${cid}.r${i + 1}`;
     let o: ChangeOutcome;
@@ -126,10 +156,12 @@ export async function runBulkChange(
       o = { ok: false, status: 500, text: `Not done — ${e instanceof Error ? e.message : String(e)}` };
     }
     const record_ = row.docs[0]?.number || row.docs[0]?.id || row.requests[0].path;
-    rows.push({ row: i + 1, record: record_, ok: o.ok, status: o.status, text: o.text.split("\n")[0].slice(0, 300) });
+    const result: BulkChangeRowResult = { row: i + 1, record: record_, ok: o.ok, status: o.status, text: o.text.split("\n")[0].slice(0, 300) };
+    rows.push(result);
+    // Kept the moment the row has run, before the next one starts.
+    await saveBulkRow(deps.db, cid, deps.userId, result, deps.now?.() ?? Date.now());
     if (o.ok && record) await record(rowCid, row);
   }
-  await saveBulkResults(deps.db, cid, deps.userId, rows, deps.now?.() ?? Date.now());
   const done = rows.filter((r) => r.ok).length;
   const failed = rows.filter((r) => !r.ok);
   const text =
@@ -140,15 +172,15 @@ export async function runBulkChange(
   return { ok: done > 0, status: done === n ? 200 : done ? 207 : failed[0]?.status ?? 409, text, rows };
 }
 
-async function saveBulkResults(db: Db, id: string, userId: string, rows: BulkChangeRowResult[], now: number): Promise<void> {
+async function saveBulkRow(db: Db, id: string, userId: string, row: BulkChangeRowResult, now: number): Promise<void> {
   try {
     await ensureBulkTables(db);
     await db
-      .prepare("INSERT INTO mcp_bulk_results (id, user_id, done_at, rows_json) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
-      .bind(id, userId, new Date(now).toISOString(), JSON.stringify(rows))
+      .prepare("INSERT INTO mcp_bulk_results (id, row_no, user_id, done_at, row_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id, row_no) DO NOTHING")
+      .bind(id, row.row, userId, new Date(now).toISOString(), JSON.stringify(row))
       .run();
   } catch (e) {
-    console.warn("[mcp-bulk] results not kept:", e instanceof Error ? e.message : String(e));
+    console.warn("[mcp-bulk] row result not kept:", e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -158,17 +190,18 @@ export async function bulkResultsFor(db: Db, userId: string, ids: string[]): Pro
   if (!want.length) return {};
   await ensureBulkTables(db);
   const res = await db
-    .prepare(`SELECT id, rows_json FROM mcp_bulk_results WHERE user_id = ? AND id IN (${want.map(() => "?").join(", ")})`)
+    .prepare(`SELECT id, row_no, row_json FROM mcp_bulk_results WHERE user_id = ? AND id IN (${want.map(() => "?").join(", ")}) ORDER BY id, row_no`)
     .bind(userId, ...want)
     .all<Obj>();
   const out: Record<string, BulkChangeRowResult[]> = {};
   for (const r of res.results ?? []) {
     try {
-      out[s(r.id)] = JSON.parse(s(r.rows_json ?? r.rowsJson)) as BulkChangeRowResult[];
+      (out[s(r.id)] ??= []).push(JSON.parse(s(r.row_json ?? r.rowJson)) as BulkChangeRowResult);
     } catch {
       /* skip a broken row */
     }
   }
+  for (const k of Object.keys(out)) out[k].sort((a, b) => a.row - b.row);
   return out;
 }
 

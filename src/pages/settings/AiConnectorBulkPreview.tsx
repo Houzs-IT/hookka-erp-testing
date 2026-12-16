@@ -8,7 +8,7 @@ import { downloadBulkExcel, type BulkPair, type BulkRowOutcome } from "@/lib/ai-
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]";
 
-export function AiConnectorBulkPreview({ title, rows, pairs, results }: { title: string; rows: number; pairs: BulkPair[]; results?: BulkRowOutcome[] }) {
+export function AiConnectorBulkPreview({ title, rows, pairs, results, running = false }: { title: string; rows: number; pairs: BulkPair[]; results?: BulkRowOutcome[]; running?: boolean }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const res = results ?? [];
@@ -34,6 +34,11 @@ export function AiConnectorBulkPreview({ title, rows, pairs, results }: { title:
           {busy ? "Preparing…" : "Download Excel"}
         </button>
       </div>
+      {running && (
+        <p className="text-[13px] text-[#8A6A1F]" data-testid="ai-bulk-running">
+          {res.length} of {rows} rows have run so far. Each row is saved as soon as it has run. If this number stops moving, the run stopped part way: the rows that ran are kept, a row that ran is never run again, and the rest did not run — ask the AI to propose them again.
+        </p>
+      )}
       {pairs.length > 0 && (
         <div className="max-h-80 overflow-auto rounded-lg border border-[#EFEBE2]">
           <table className="w-full min-w-[560px] border-collapse text-[13px]">

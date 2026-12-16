@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 
-export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired";
+export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired" | "running";
 export type Approval = {
   id: string;
   state: ApprovalState;

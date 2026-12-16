@@ -62,6 +62,7 @@ function fakeDb() {
             r.used_at = now;
             return { kind: r.kind, payloadJson: r.payload_json, summary: r.summary };
           }
+          if (q.startsWith("SELECT weight FROM mcp_pending_actions")) return null;
           if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions")) {
             const [user, since] = args;
             return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).length };
