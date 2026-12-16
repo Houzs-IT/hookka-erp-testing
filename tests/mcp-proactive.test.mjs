@@ -303,9 +303,9 @@ test("data_gaps is a registered, gated, cached, leak-checked read tool", () => {
   const mcp = read("src/api/routes/mcp.ts");
   assert.match(mcp, /name: "data_gaps"/);
   assert.match(mcp, /if \(name === "data_gaps"\)/);
-  // every data_gaps read goes through readValue (gate + redaction)
+  // every data_gaps read goes through readValue (gate + redaction): the six lists + the finance dashboard for the stale check (Track M)
   const block = mcp.slice(mcp.indexOf('if (name === "data_gaps")'), mcp.indexOf("// ── round 4 (owner 2026-11-26)"));
-  assert.equal((block.match(/readValue\(c, token, "/g) || []).length, 6);
+  assert.equal((block.match(/readValue\(c, token, "/g) || []).length, 7);
   assert.ok(!/innerGet\(|appRef/.test(block));
 });
 

@@ -309,7 +309,7 @@ export const WRONG_ANSWER_TOOL = {
     properties: {
       question: { type: "string", description: "The question the person asked, in their words" },
       call_id: { type: "string", description: "The id of the tool call that gave the number, if known" },
-      metric_id: { type: "string", description: "The metric or figure name, e.g. the field the number came from, if known" },
+      metric_id: { type: "string", description: "The metric id from the answer's metrics[] (e.g. hookka.sales.orders_rm), or the figure name if there is none" },
       mcp_value: { type: "string", description: "The number the AI gave (numbers, RM, %, units only)" },
       staff_value: { type: "string", description: "The number the staff member sees in the app (numbers, RM, %, units only)" },
       note: { type: "string", description: "Where the staff member sees their number (page, filter, date range), optional" },
