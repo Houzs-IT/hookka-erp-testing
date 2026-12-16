@@ -144,6 +144,97 @@ export function looksExecutable(b64: string): boolean {
   return s.startsWith("MZ") || s.startsWith("\x7fELF") || s.startsWith("#!") || s.startsWith("PK\x03\x04") || s.startsWith("\xca\xfe\xba\xbe") || /^\s*</.test(s);
 }
 
+/** The whole file (at most 5 MB, checked before this is called). */
+function bytesOf(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Bytes after the end of the image, other than zero padding: a file hidden behind a photo. */
+const trailing = (b: Uint8Array, end: number) => b.subarray(end).some((x) => x !== 0);
+
+/** PNG: walk the chunks to IEND; nothing may follow it. */
+function pngProblem(b: Uint8Array): string | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let i = 8;
+  while (i + 12 <= b.length) {
+    const len = v.getUint32(i);
+    const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+    const next = i + 12 + len;
+    if (next > b.length) return "the PNG is cut short";
+    if (type === "IEND") return trailing(b, next) ? "data is hidden after the end of the PNG" : null;
+    i = next;
+  }
+  return "the PNG has no end marker";
+}
+
+/** JPEG: walk the segments and scans to EOI (FFD9); nothing may follow it (Android "motion photos" carry a video there). */
+function jpegProblem(b: Uint8Array): string | null {
+  let i = 2;
+  while (i + 1 < b.length) {
+    if (b[i] !== 0xff) return "the JPEG is damaged";
+    const m = b[i + 1];
+    if (m === 0xff) {
+      i += 1; // fill byte
+      continue;
+    }
+    if (m === 0xd9) return trailing(b, i + 2) ? "data is hidden after the end of the JPEG" : null;
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    if (i + 3 >= b.length) break;
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (len < 2) return "the JPEG is damaged";
+    i += 2 + len;
+    if (m === 0xda) {
+      // Entropy-coded scan data: runs to the next marker that is not a stuffed 00 or a restart marker.
+      while (i + 1 < b.length && !(b[i] === 0xff && b[i + 1] !== 0x00 && !(b[i + 1] >= 0xd0 && b[i + 1] <= 0xd7))) i += 1;
+    }
+  }
+  return "the JPEG has no end marker";
+}
+
+/** WebP: the RIFF size must cover the whole file. */
+function webpProblem(b: Uint8Array): string | null {
+  const size = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(4, true);
+  const end = 8 + size + (size % 2);
+  if (end > b.length) return "the WebP is cut short";
+  return trailing(b, end) ? "data is hidden after the end of the WebP" : null;
+}
+
+/**
+ * PDF: no active content. A PDF that runs JavaScript, starts an action on open, has
+ * per-page / per-field actions, launches a program or carries embedded files is refused.
+ * Names are compared after #xx decoding (/J#61vaScript = /JavaScript). Objects packed in
+ * compressed object streams are not inflated here; the ERP's own viewer does not run PDF scripts.
+ */
+const PDF_ACTIVE = /\/(JavaScript|JS|OpenAction|AA|Launch|EmbeddedFile|EmbeddedFiles|RichMedia|SubmitForm|ImportData|GoToE|XFA)(?![A-Za-z0-9])/;
+function pdfProblem(b: Uint8Array): string | null {
+  let text = "";
+  for (let i = 0; i < b.length; i += 0x8000) text += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  const names = text.replace(/\/[^\s/<>[\]()]*/g, (n) => n.replace(/#([0-9a-fA-F]{2})/g, (_x, h: string) => String.fromCharCode(parseInt(h, 16))));
+  const hit = PDF_ACTIVE.exec(names);
+  return hit ? `the PDF contains active content (/${hit[1]}); print it to a plain PDF or send a photo` : null;
+}
+
+/** The content checks past the first bytes, by type. */
+export function contentProblem(mime: string, b64: string): string | null {
+  let b: Uint8Array;
+  try {
+    b = bytesOf(b64);
+  } catch {
+    return "the file is not valid base64";
+  }
+  if (mime === "image/png") return pngProblem(b);
+  if (mime === "image/jpeg") return jpegProblem(b);
+  if (mime === "image/webp") return webpProblem(b);
+  if (mime === "application/pdf") return pdfProblem(b);
+  return "unknown type";
+}
+
 /** A safe file name: no path, plain characters, the type's own extension. */
 export function safeFileName(raw: unknown, mime: string): string {
   const base = String(raw ?? "").split(/[\\/]/).pop() ?? "";
@@ -168,7 +259,9 @@ export function attachmentFileError(mime: unknown, b64: unknown, fileName: unkno
   if (looksExecutable(data)) return "That file is a program, archive or web page, not a photo or PDF; it cannot be attached.";
   const real = sniff(data);
   if (!real) return "The file is not a readable photo or PDF.";
-  if (real !== m && !(m === "image/jpeg" && real === "image/jpeg")) return `The file is a ${real}, not the ${m} it says it is.`;
+  if (real !== m) return `The file is a ${real}, not the ${m} it says it is.`;
+  const bad = contentProblem(m, data);
+  if (bad) return `That file cannot be attached: ${bad}.`;
   return null;
 }
 

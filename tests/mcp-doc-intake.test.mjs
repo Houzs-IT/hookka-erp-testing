@@ -13,9 +13,18 @@ const di = await import("../src/api/lib/mcp-doc-intake.ts");
 
 // Tiny real files (headers only), base64.
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");
-const JPEG = b64([0xff, 0xd8, 0xff, 0xe0, ...new Array(60).fill(1)]);
-const PNG = b64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(60).fill(2)]);
-const PDF = b64([...Buffer.from("%PDF-1.4\n"), ...new Array(60).fill(3)]);
+// Minimal well-formed files: JPEG = SOI, APP0, SOS + scan data (with a stuffed FF00), EOI; PNG = signature, IHDR, IEND.
+const JPEG_BYTES = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Buffer.from("JFIF\0"), 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0, 0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, 0xff, 0xd9];
+const JPEG = b64(JPEG_BYTES);
+const chunk = (type, data) => {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  return [...len, ...Buffer.from(type), ...data, 0, 0, 0, 0];
+};
+const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk("IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]), ...chunk("IDAT", [1, 2, 3]), ...chunk("IEND", [])];
+const PNG = b64(PNG_BYTES);
+const pdfOf = (body) => b64([...Buffer.from(`%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R ${body} >> endobj\n%%EOF\n`)]);
+const PDF = pdfOf("");
 const EXE = b64([...Buffer.from("MZ"), ...new Array(60).fill(4)]);
 const HTML = b64([...Buffer.from("<html><script>x</script>"), ...new Array(40).fill(32)]);
 
@@ -144,6 +153,25 @@ test("file checks: allowlisted types whose content matches, 5 MB cap, nothing ex
   big[0] = 0xff; big[1] = 0xd8; big[2] = 0xff;
   assert.match(at.attachmentFileError("image/jpeg", big.toString("base64"), "big.jpg"), /at most 5 MB/);
   assert.equal(at.safeFileName("../../etc/passwd", "application/pdf"), "passwd.pdf");
+  // Active PDF content is refused, also with #xx-encoded names; a plain PDF passes.
+  for (const bad of ["/OpenAction 3 0 R", "/AA << /O 4 0 R >>", "/Names << /JavaScript 5 0 R >>", "/S /JS (app.alert(1))", "/S /Launch /F (cmd.exe)", "/J#61vaScript 6 0 R", "/Names << /EmbeddedFiles 7 0 R >>"]) {
+    assert.match(at.attachmentFileError("application/pdf", pdfOf(bad), "x.pdf"), /active content/, bad);
+  }
+  assert.equal(at.attachmentFileError("application/pdf", pdfOf("/Title (ZZTEST JSON AAA invoice) /JSONish 1"), "x.pdf"), null, "only the exact names");
+  // Data after the image's end marker is refused (a file hidden behind a photo); zero padding is fine.
+  assert.match(at.attachmentFileError("image/jpeg", b64([...JPEG_BYTES, ...Buffer.from("PK\x03\x04hidden")]), "x.jpg"), /after the end of the JPEG/);
+  assert.match(at.attachmentFileError("image/png", b64([...PNG_BYTES, ...Buffer.from("<script>")]), "x.png"), /after the end of the PNG/);
+  assert.equal(at.attachmentFileError("image/jpeg", b64([...JPEG_BYTES, 0, 0, 0]), "x.jpg"), null);
+  assert.match(at.attachmentFileError("image/jpeg", b64(JPEG_BYTES.slice(0, -2)), "x.jpg"), /no end marker/);
+  assert.match(at.attachmentFileError("image/png", b64(PNG_BYTES.slice(0, -12)), "x.png"), /no end marker|cut short/);
+  const webp = (extra) => {
+    const body = [...Buffer.from("WEBPVP8 "), 4, 0, 0, 0, 1, 2, 3, 4];
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(body.length);
+    return b64([...Buffer.from("RIFF"), ...size, ...body, ...extra]);
+  };
+  assert.equal(at.attachmentFileError("image/webp", webp([]), "x.webp"), null);
+  assert.match(at.attachmentFileError("image/webp", webp([...Buffer.from("MZhidden")]), "x.webp"), /after the end of the WebP/);
 });
 
 test("propose_attachment: POD photo is HIGH, one upload request, nothing written; the raw routes stay never", async () => {
