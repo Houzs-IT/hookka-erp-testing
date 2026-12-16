@@ -30,6 +30,7 @@
 import catalog from "./mcp-write-catalog.json" with { type: "json" };
 import { hasArray, linesDropError } from "./keep-lines";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
+import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -68,6 +69,12 @@ export type CatalogRoute = {
   allowDelete?: { tables: string[]; why: string; soft?: boolean; ownLines?: OwnLinesSpec };
   /** List fields a call may shorten: an access change, not a deleted record (PUT /api/user-permissions/:userId); every entry taken away is listed for the person. */
   revokes?: { keys: string[]; why: string };
+  /** The type of each body key, from the route's own validation (mcp-write-overrides.json body); a list = the only values allowed. */
+  bodyTypes?: Record<string, BodyType>;
+  /** Keys that name the record's SUBJECT, not the actor (a KPI rating's userId): allowed although they are identity keys elsewhere. */
+  subjectKeys?: string[];
+  /** The before-reader is a list: the record is the row whose fields equal these (":param" from the path). */
+  beforePick?: Record<string, string>;
 };
 
 /**
@@ -91,9 +98,20 @@ const DELETE_PHRASE = /zero-?out/i;
 export const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
 export const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 
+/**
+ * Routes whose path carries a delete word but that keep the record, read from
+ * the handler (mcp-gaps 2026-12-16): revoking a worker penalty puts it back to
+ * DRAFT (UPDATE, no row removed). Exact method + path only; the generator
+ * holds the same list (tests/mcp-write-coverage.test.mjs checks).
+ */
+export const NOT_A_DELETE: readonly { method: string; re: RegExp; why: string }[] = [
+  { method: "POST", re: /^\/api\/worker-penalties\/(?::id|[A-Za-z0-9._~-]{1,120})\/revoke$/, why: "un-approves the penalty: it goes back to DRAFT and every line is kept" },
+];
+
 /** A DELETE, or a path with a delete word in a literal segment (or in a param's allowed values): never callable. */
 export function isDeleteRoute(method: string, pattern: string): boolean {
   if (method.toUpperCase() === "DELETE") return true;
+  if (NOT_A_DELETE.some((x) => x.method === method.toUpperCase() && x.re.test(pattern))) return false;
   const words = pattern
     .split("/")
     .filter(Boolean)
@@ -333,6 +351,8 @@ export type DocWatch = {
   number: string;
   /** GET that shows the document ("" = none); `{id}` is filled from the create reply. */
   readPath: string;
+  /** readPath is a list: the document is the row whose fields equal these values. */
+  pick?: Record<string, string>;
   fields: DocField[];
   /** For a create: which request makes it, and where its id / number are in the reply. */
   createdBy?: { request: number; idAt: string; numberAt: string; readPath: string };
@@ -400,7 +420,7 @@ const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array
  * identity or tenant field, no password or PIN, no file the AI built, no
  * prototype keys. `serverKeys` are allowed at the top level only.
  */
-export function deepBodyError(body: unknown, module: string, serverKeys: string[] = []): string | null {
+export function deepBodyError(body: unknown, module: string, serverKeys: string[] = [], subjectKeys: string[] = []): string | null {
   const walk = (v: unknown, depth: number, where: string): string | null => {
     if (depth > 12) return "The body is nested too deeply.";
     if (Array.isArray(v)) {
@@ -419,7 +439,8 @@ export function deepBodyError(body: unknown, module: string, serverKeys: string[
       if (ACTIVE_KEY.test(k) && isOffFlag(val) && HIDE_ON_DEACTIVATE.has(module)) return `"${at}: ${JSON.stringify(val)}" takes the record off every list — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
       if (SECRET_KEY.test(k)) return `"${at}" is a password / PIN — never set through the AI connector.`;
       if (FILE_KEY.test(k)) return `"${at}" is a file the AI built — the AI connector never sends one; the ERP makes its own documents.`;
-      if (BLOCKED_KEYS.has(k) && !(depth === 0 && serverKeys.includes(k))) return `"${at}" is set by the ERP from who is signed in — it cannot be sent.`;
+      if (BLOCKED_KEYS.has(k) && !(depth === 0 && serverKeys.includes(k)) && !subjectKeys.includes(k)) return `"${at}" is set by the ERP from who is signed in — it cannot be sent.`;
+      if (STATUS_KEY.test(k) && typeof val === "string" && DELETE_VALUE.test(val.trim())) return `"${at}: ${JSON.stringify(val)}" deletes or hides the record — the AI connector never deletes. Do that in the ERP.`;
       const e = walk(val, depth + 1, at);
       if (e) return e;
     }
@@ -610,7 +631,7 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   if (typeof req.body !== "object" || Array.isArray(req.body)) return { ok: false, error: "The body must be a JSON object." };
   const allowed = new Set([...r.bodyKeys, ...(req.extraKeys ?? [])]);
   const server = new Set(req.serverKeys ?? []);
-  const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
+  const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)), r.subjectKeys ?? []);
   if (deep) return { ok: false, error: deep };
   const login = loginIdentifierError(r, req.body);
   if (login) return { ok: false, error: login };
@@ -621,6 +642,8 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
       return { ok: false, error: `${r.method} ${r.path} does not take "${k}".${known.length ? ` It takes: ${known.slice(0, 40).join(", ")}.` : " Its fields could not be read from the code, so it can only be used through a named tool."}` };
     }
   }
+  const typed = bodyTypeError(r.bodyTypes, req.body);
+  if (typed) return { ok: false, error: `${r.method} ${r.path}: ${typed}` };
   return { ok: true, route: r };
 }
 
@@ -719,7 +742,15 @@ async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: true; va
   const [rp, qs] = d.readPath.split("?");
   const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
   if (r.status !== 200) return { ok: false, status: r.status, error: r.status === 403 ? "you cannot read it" : r.status === 404 ? "it was not found" : `HTTP ${r.status}` };
-  const doc = docOf(r.body);
+  let doc = docOf(r.body);
+  if (d.pick) {
+    const rows = Array.isArray(obj(r.body).data) ? (obj(r.body).data as unknown[]) : Array.isArray(r.body) ? (r.body as unknown[]) : [];
+    const want = Object.entries(d.pick);
+    const row = rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v));
+    // Not in the list the person can read = not theirs to change (or not on its first page): refused, never guessed.
+    if (!row) return { ok: false, status: 404, error: "it was not found in the list you can read" };
+    doc = row as Obj;
+  }
   return { ok: true, values: d.fields.map((f) => (!f.get ? undefined : f.get === "@data" ? obj(r.body).data : getPath(f.get.startsWith("data[") ? r.body : doc, f.get))) };
 }
 
@@ -778,14 +809,22 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   // User management: the record before the change is what the access check and the summary compare against.
   const userAdmin = !!route.revokes || !!roleGranted(route, body) || reenablesUser(route, body, null);
-  if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin)) {
+  if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin || route.beforePick)) {
     const cur = await deps.read(readPath);
     if (cur.status === 200) {
       current = obj(cur.body).data;
       currentDoc = docOf(cur.body);
+      if (route.beforePick) {
+        const want = Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)] as const);
+        const rows = Array.isArray(current) ? current : [];
+        currentDoc = (rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) as Obj | undefined) ?? null;
+        // Not on the list the person can read = not theirs to change: refused, never guessed.
+        if (!currentDoc) return { ok: false, status: 404, error: `${route.label ?? shownPath(req.path)} was not found in the list you can read, so the change cannot be checked.` };
+        current = currentDoc;
+      }
       // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
-      if (!shaped && keysUnknown) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
-    } else if (shaped || kvKey || hasLines || route.revokes) return { ok: false, status: cur.status, error: `${route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
+      if (!shaped && keysUnknown && currentDoc) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
+    } else if (shaped || kvKey || hasLines || route.revokes || route.beforePick) return { ok: false, status: cur.status, error: `${route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
   }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
@@ -825,6 +864,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     id: shaped || kvKey ? route.label ?? id : id,
     number: shaped || kvKey ? route.label ?? id : id,
     readPath,
+    ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)])) } : {}),
     fields: shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
   };
   if (method === "POST" && !route.path.includes(":")) {

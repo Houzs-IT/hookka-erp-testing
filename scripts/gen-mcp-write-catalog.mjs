@@ -416,6 +416,14 @@ for (const e of entries) {
     if (o.allowDelete) e.allowDelete = o.allowDelete;
     if (o.revokes) e.revokes = o.revokes;
     if (Array.isArray(o.noClear)) e.noClear = o.noClear;
+    // Body schema (mcp-gaps 2026-12-16): {key: type}; its keys are the only keys the route takes.
+    if (o.body && typeof o.body === "object") {
+      e.bodyKeys = Object.keys(o.body).sort();
+      e.bodyTypes = o.body;
+    }
+    if (o.noBody) e.readsBody = false;
+    if (Array.isArray(o.subjectKeys)) e.subjectKeys = o.subjectKeys;
+    if (o.beforePick) e.beforePick = o.beforePick;
     e.reviewed = true;
   }
 }
@@ -450,12 +458,15 @@ for (const [key, k] of Object.entries(overrides.kvKeys ?? {})) {
 // Keep in step with mcp-change.ts DELETE_WORD / DELETE_PHRASE (tests/mcp-write-coverage.test.mjs checks).
 const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive|dedupe|dedup|merge|clear|rebuild|revoke|scrap|hide)$/i;
 const DELETE_PHRASE = /zero-?out/i;
+// Keep in step with mcp-change.ts NOT_A_DELETE: a delete word in the path, a handler that keeps the record.
+const NOT_A_DELETE = [{ method: "POST", re: /^\/api\/worker-penalties\/(?::id|[A-Za-z0-9._~-]{1,120})\/revoke$/ }];
 const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
 const OWN_LINES_NO_READ_REASON = "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete";
 const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 for (const e of entries) {
   const words = e.path.split("/").filter(Boolean).flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg])).flatMap((w) => w.split(/[-_.]/));
-  if (e.method === "DELETE" || words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(e.path)) {
+  const keeps = NOT_A_DELETE.some((x) => x.method === e.method && x.re.test(e.path));
+  if (e.method === "DELETE" || (!keeps && (words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(e.path)))) {
     e.tier = "never";
     e.reason = NO_DELETE_REASON;
   } else if (e.deletesRows) {
