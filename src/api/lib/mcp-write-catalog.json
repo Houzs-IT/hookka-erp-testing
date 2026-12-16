@@ -2,14 +2,14 @@
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
   "routes": 792,
-  "normal": 232,
-  "high": 256,
-  "never": 304,
-  "neverDelete": 126,
+  "normal": 215,
+  "high": 251,
+  "never": 326,
+  "neverDelete": 125,
   "neverDeletesRows": 9,
   "noOwnAudit": 478,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 81
+  "noBeforeReader": 62
  },
  "routes": [
   {
@@ -46,7 +46,8 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -62,7 +63,8 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -338,13 +340,19 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "map"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/bs/section-map",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "map": "object"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -442,13 +450,21 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "months",
+    "tf"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/cashflow-forecast-inputs",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "months": "object",
+    "tf": "object"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -828,13 +844,22 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reference"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/fund-transfers",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "reference": "string"
+   },
+   "beforePick": {
+    "no": ":no"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -844,13 +869,25 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/fund-transfers",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePick": {
+    "no": ":no"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -964,13 +1001,22 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/accounting/journals/:id",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -1074,13 +1120,27 @@
    "permissions": [
     "accounting:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "date",
+    "description",
+    "lines",
+    "payTo",
+    "receivedFrom"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "date": "ymd",
+    "payTo": "string",
+    "receivedFrom": "string",
+    "description": "string",
+    "lines": "array"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1090,13 +1150,25 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/official-receipts",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1106,7 +1178,13 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "date",
+    "description",
+    "lines",
+    "payTo",
+    "receivedFrom"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -1123,13 +1201,32 @@
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete",
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
    "allowDelete": {
     "tables": [
      "official_receipt_lines"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/official-receipts",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "bodyTypes": {
+    "date": "ymd",
+    "payTo": "string",
+    "receivedFrom": "string",
+    "description": "string",
+    "lines": "array"
    },
    "reviewed": true
   },
@@ -1502,13 +1599,25 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/other-party-bills",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePick": {
+    "billNo": ":billNo"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1556,13 +1665,25 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/other-party-payments",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePick": {
+    "paymentNo": ":paymentNo"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1749,10 +1870,12 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "bankSen"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/payment-vouchers",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -1774,6 +1897,12 @@
     ],
     "why": "internal recompute"
    },
+   "bodyTypes": {
+    "bankSen": "integer"
+   },
+   "beforePick": {
+    "id": ":id"
+   },
    "reviewed": true
   },
   {
@@ -1784,10 +1913,12 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/payment-vouchers",
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
@@ -1808,6 +1939,15 @@
      "trade_finance_repay_allocs"
     ],
     "why": "internal recompute"
+   },
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePick": {
+    "id": ":id"
    },
    "reviewed": true
   },
@@ -1927,13 +2067,19 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "map"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/pnl/section-map",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "map": "object"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2312,8 +2458,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2328,8 +2475,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2376,8 +2524,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2424,8 +2573,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
-   "tier": "high",
-   "reason": "users / roles / access / settings"
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2520,8 +2670,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "agent console control (switches the ERP's background automation agents on, off or to another phase; Super Admin): run it in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2536,8 +2687,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "agent console control (switches the ERP's background automation agents on, off or to another phase; Super Admin): run it in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2586,8 +2738,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "agent console control (switches the ERP's background automation agents on, off or to another phase; Super Admin): run it in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2623,21 +2776,15 @@
      "schedule_proposals"
     ],
     "soft": false,
-    "allowed": [
+    "allowed": [],
+    "unallowed": [
      "schedule_proposals"
     ],
-    "unallowed": [],
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "normal",
-   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
-   "allowDelete": {
-    "tables": [
-     "schedule_proposals"
-    ],
-    "why": "internal recompute"
-   },
+   "tier": "never",
+   "reason": "runs an agent now, and that is not only suggestions: brief emails the report to its recipients, delivery sends ERP data to an outside AI service, proposals with auto-approve writes and deletes schedule_proposals",
    "reviewed": true
   },
   {
@@ -2648,7 +2795,18 @@
    "permissions": [
     "announcements:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "body",
+    "category",
+    "expiresAt",
+    "note",
+    "orderIds",
+    "priority",
+    "targetDeptCodes",
+    "targetUserIds",
+    "targetWorkerIds",
+    "title"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -2665,13 +2823,25 @@
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "normal",
-   "reason": "",
+   "tier": "high",
+   "reason": "an announcement to staff / workers (a broadcast: every target gets it)",
    "allowDelete": {
     "tables": [
      "push_subscriptions"
     ],
     "why": "internal recompute: push endpoints the browser reports gone are cleared while the announcement is sent"
+   },
+   "bodyTypes": {
+    "title": "string",
+    "body": "string",
+    "priority": "string",
+    "targetUserIds": "string[]",
+    "targetDeptCodes": "string[]",
+    "targetWorkerIds": "string[]",
+    "orderIds": "string[]",
+    "note": "string",
+    "category": "string",
+    "expiresAt": "string"
    },
    "reviewed": true
   },
@@ -2699,13 +2869,34 @@
    "permissions": [
     "announcements:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "body",
+    "category",
+    "expiresAt",
+    "isActive",
+    "targetDeptCodes",
+    "targetWorkerIds",
+    "title"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/announcements",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "isActive": "boolean",
+    "title": "string",
+    "body": "string",
+    "targetDeptCodes": "string[]",
+    "targetWorkerIds": "string[]",
+    "category": "string",
+    "expiresAt": "string"
+   },
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2749,7 +2940,7 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change",
+   "reason": "the ERP's own in-app AI assistant chat: its messages go to an outside AI service, and its history is the person's own private chat",
    "reviewed": true
   },
   {
@@ -2779,7 +2970,7 @@
    "beforePath": "/api/assistant/conversations/:id",
    "audit": "none",
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change",
+   "reason": "the ERP's own in-app AI assistant chat: its messages go to an outside AI service, and its history is the person's own private chat",
    "reviewed": true
   },
   {
@@ -2794,7 +2985,7 @@
    "beforePath": "/api/assistant/conversations/:id",
    "audit": "none",
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change",
+   "reason": "the ERP's own in-app AI assistant chat: its messages go to an outside AI service, and its history is the person's own private chat",
    "reviewed": true
   },
   {
@@ -3174,8 +3365,9 @@
     "softAllowed": false,
     "replacesOwnLines": true
    },
-   "tier": "high",
-   "reason": "a whole-record edit that rewrites its own lines (bom_master_templates): high, and a call may never drop a line"
+   "tier": "never",
+   "reason": "replaces the master template list from the body (replaceAll deletes every template) and the connector cannot check it line by line: the AI connector never deletes",
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -3234,12 +3426,13 @@
     "bom:update"
    ],
    "bodyKeys": [],
-   "readsBody": true,
+   "readsBody": false,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3351,13 +3544,19 @@
    "permissions": [
     "bom:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ids"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "action: templates/bulk-activate"
+   "reason": "action: templates/bulk-activate",
+   "bodyTypes": {
+    "ids": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3694,10 +3893,29 @@
    "permissions": [
     "consignment-notes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "acknowledgedAt",
+    "branchName",
+    "consignmentOrderId",
+    "deliveredAt",
+    "dispatchedAt",
+    "driverContactPerson",
+    "driverId",
+    "driverName",
+    "driverPhone",
+    "hubId",
+    "inTransitAt",
+    "notes",
+    "providerId",
+    "sentDate",
+    "status",
+    "vehicleId",
+    "vehicleNo",
+    "vehicleType"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -3712,7 +3930,31 @@
     "replacesOwnLines": true
    },
    "tier": "high",
-   "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line"
+   "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line",
+   "bodyTypes": {
+    "status": "string",
+    "driverId": "string",
+    "driverName": "string",
+    "driverPhone": "string",
+    "driverContactPerson": "string",
+    "vehicleId": "string",
+    "vehicleNo": "string",
+    "vehicleType": "string",
+    "hubId": "string",
+    "providerId": "string",
+    "notes": "string",
+    "sentDate": "string",
+    "dispatchedAt": "string",
+    "inTransitAt": "string",
+    "deliveredAt": "string",
+    "acknowledgedAt": "string",
+    "branchName": "string",
+    "consignmentOrderId": "string"
+   },
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3750,8 +3992,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3957,13 +4200,19 @@
    "permissions": [
     "consignments:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/consignment-orders/:id",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "action: override-edit-lock"
+   "reason": "action: override-edit-lock",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4148,8 +4397,9 @@
     "softAllowed": false,
     "replacesOwnLines": true
    },
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "rewrites the note's items and invoice allocations whole (allocations deleted and inserted again): items have no id or code to tell them apart, so the AI cannot check that no line or allocation is dropped",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4705,8 +4955,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "screen layout of an ERP grid (column order, widths, shared views): a display preference with no business data, set on the screen itself",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4719,8 +4970,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "screen layout of an ERP grid (column order, widths, shared views): a display preference with no business data, set on the screen itself",
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -4747,8 +4999,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "screen layout of an ERP grid (column order, widths, shared views): a display preference with no business data, set on the screen itself",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4993,8 +5246,9 @@
    "bodyPassedOn": false,
    "beforePath": "/api/delivery-orders/:id",
    "audit": "watched (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5045,8 +5299,9 @@
    "bodyPassedOn": false,
    "beforePath": "/api/delivery-orders/:id",
    "audit": "watched (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company (a forced re-send of the delivery / invoice email): new outside sends stay out of the AI connector (owner rule 2026-12-16)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5157,13 +5412,19 @@
    "permissions": [
     "delivery-returns:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "expectedStatus"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-returns/:id",
    "audit": "none",
    "tier": "high",
-   "reason": "action: cancel"
+   "reason": "action: cancel",
+   "bodyTypes": {
+    "expectedStatus": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5173,13 +5434,19 @@
    "permissions": [
     "delivery-returns:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "expectedStatus"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-returns/:id",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "expectedStatus": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5189,13 +5456,19 @@
    "permissions": [
     "delivery-returns:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "expectedStatus"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-returns/:id",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "expectedStatus": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5454,13 +5727,25 @@
    "permissions": [
     "payslips:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "amountSen",
+    "date",
+    "note",
+    "workerId"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "workerId": "string",
+    "date": "ymd",
+    "amountSen": "integer",
+    "note": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -5486,13 +5771,26 @@
    "permissions": [
     "payslips:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "amountSen",
+    "date",
+    "note"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/employee-advances",
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "date": "ymd",
+    "amountSen": "integer",
+    "note": "string"
+   },
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5585,7 +5883,25 @@
    "permissions": [
     "fabric-tracking:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "bedframePriceTier",
+    "fabricCategory",
+    "fabricCode",
+    "fabricDescription",
+    "lastMonthUsage",
+    "leadTimeDays",
+    "oneMonthUsage",
+    "oneWeekUsage",
+    "poOutstanding",
+    "price",
+    "priceTier",
+    "reorderPoint",
+    "shortage",
+    "sofaPriceTier",
+    "soh",
+    "supplier",
+    "twoWeeksUsage"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
@@ -5609,6 +5925,25 @@
      "(dynamic)"
     ],
     "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "bodyTypes": {
+    "fabricCode": "string",
+    "fabricDescription": "string",
+    "fabricCategory": "string",
+    "priceTier": "string",
+    "sofaPriceTier": "string",
+    "bedframePriceTier": "string",
+    "price": "number",
+    "soh": "number",
+    "poOutstanding": "number",
+    "lastMonthUsage": "number",
+    "oneWeekUsage": "number",
+    "twoWeeksUsage": "number",
+    "oneMonthUsage": "number",
+    "shortage": "number",
+    "reorderPoint": "number",
+    "supplier": "string",
+    "leadTimeDays": "number"
    },
    "reviewed": true
   },
@@ -5890,13 +6225,31 @@
    "permissions": [
     "forecasts:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "confidence",
+    "forecastQty",
+    "method",
+    "period",
+    "productCode",
+    "productId",
+    "productName"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "productId": "string",
+    "productName": "string",
+    "productCode": "string",
+    "period": "string",
+    "forecastQty": "number",
+    "method": "string",
+    "confidence": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -8136,13 +8489,30 @@
    "module": "it-support",
    "file": "src/api/routes/it-support.ts:156",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "description",
+    "module",
+    "occurred_at",
+    "page_url",
+    "priority",
+    "title",
+    "type"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
    "reason": "person-scoped: a ticket the person raises or replies to",
+   "bodyTypes": {
+    "title": "string",
+    "description": "string",
+    "type": "string",
+    "priority": "string",
+    "occurred_at": "string",
+    "page_url": "string",
+    "module": "string"
+   },
    "reviewed": true
   },
   {
@@ -8166,13 +8536,18 @@
    "module": "it-support",
    "file": "src/api/routes/it-support.ts:177",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "body"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/it-support/tickets/:code",
    "audit": "none",
    "tier": "normal",
    "reason": "person-scoped: a ticket the person raises or replies to",
+   "bodyTypes": {
+    "body": "string"
+   },
    "reviewed": true
   },
   {
@@ -8215,13 +8590,22 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "assignees"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "assignees": "array"
+   },
+   "subjectKeys": [
+    "userId"
+   ],
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -8247,13 +8631,28 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "note",
+    "period",
+    "score",
+    "userId"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "userId": "string",
+    "score": "number",
+    "note": "string",
+    "period": "ym"
+   },
+   "subjectKeys": [
+    "userId"
+   ],
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -8263,13 +8662,35 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "earlyBonusPerStep",
+    "earlyMaxBonus",
+    "earlyStepPct",
+    "penaltyPerPct",
+    "urgentBasePoints",
+    "urgentDays",
+    "urgentFullPoints",
+    "urgentPointsPerStep",
+    "urgentStepPct"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "penaltyPerPct": "number",
+    "earlyStepPct": "number",
+    "earlyBonusPerStep": "number",
+    "earlyMaxBonus": "number",
+    "urgentDays": "number",
+    "urgentBasePoints": "number",
+    "urgentStepPct": "number",
+    "urgentPointsPerStep": "number",
+    "urgentFullPoints": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -8279,13 +8700,32 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "answers",
+    "comment",
+    "customerId",
+    "customerName",
+    "period",
+    "userId"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/survey/:kpiKey",
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "answers": "array",
+    "userId": "string",
+    "period": "ym",
+    "customerId": "string",
+    "customerName": "string",
+    "comment": "string"
+   },
+   "subjectKeys": [
+    "userId"
+   ],
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -8295,13 +8735,30 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "customerId",
+    "customerName",
+    "days",
+    "period",
+    "userId"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/survey/:kpiKey",
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "userId": "string",
+    "period": "ym",
+    "days": "integer",
+    "customerId": "string",
+    "customerName": "string"
+   },
+   "subjectKeys": [
+    "userId"
+   ],
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -9194,13 +9651,25 @@
    "permissions": [
     "users:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "config",
+    "effectiveFrom",
+    "notes",
+    "scope"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "scope": "string",
+    "effectiveFrom": "ymd",
+    "config": "object",
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -9262,7 +9731,7 @@
    "method": "DELETE",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:3060",
+   "file": "src/api/routes/mcp.ts:3087",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9276,7 +9745,7 @@
    "method": "POST",
    "path": "/api/mcp",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:3020",
+   "file": "src/api/routes/mcp.ts:3047",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9697,7 +10166,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/approve",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:397",
+   "file": "src/api/routes/mcp.ts:398",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9711,7 +10180,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/register",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:263",
+   "file": "src/api/routes/mcp.ts:264",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9725,7 +10194,7 @@
    "method": "POST",
    "path": "/api/mcp/oauth/token",
    "module": "mcp",
-   "file": "src/api/routes/mcp.ts:428",
+   "file": "src/api/routes/mcp.ts:429",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -9789,13 +10258,39 @@
    "module": "meetings",
    "file": "src/api/routes/meetings.ts:351",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "audience",
+    "days",
+    "from",
+    "hosts",
+    "length",
+    "name",
+    "rooms",
+    "to",
+    "until"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": "person-scoped: Meetings checks organiser / attendee itself",
+   "tier": "high",
+   "reason": "creates a guest booking link for staff of the group's companies; audience must be \"staff\" (\"anyone\", or left out, is a public link outside the company)",
+   "noClear": [
+    "audience"
+   ],
+   "bodyTypes": {
+    "name": "string",
+    "rooms": "array",
+    "hosts": "string[]",
+    "days": "array",
+    "length": "integer",
+    "from": "integer",
+    "to": "integer",
+    "audience": [
+     "staff"
+    ],
+    "until": "ymd"
+   },
    "reviewed": true
   },
   {
@@ -9805,23 +10300,30 @@
    "file": "src/api/routes/meetings.ts:359",
    "permissions": [],
    "bodyKeys": [
-    "company",
-    "department",
-    "email",
-    "end",
-    "name",
-    "people",
-    "phone",
-    "roomId",
-    "start",
-    "title"
+    "active"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": "person-scoped: Meetings checks organiser / attendee itself",
+   "reason": "turns a staff guest booking link on or off (only a link whose audience is \"staff\"; a public or unknown audience is refused: it could open company booking to people outside)",
+   "bodyTypes": {
+    "active": "boolean"
+   },
+   "onlyWhen": {
+    "read": "/api/meetings/links",
+    "rows": "links",
+    "pick": {
+     "id": ":id"
+    },
+    "after": "cursor",
+    "field": "audience",
+    "allow": [
+     "staff"
+    ],
+    "why": "this link's audience is not \"staff\": a public guest link that people outside the company can open is not changed through the AI connector — do it in Hookka."
+   },
    "reviewed": true
   },
   {
@@ -9918,13 +10420,47 @@
    "module": "meetings",
    "file": "src/api/routes/meetings.ts:316",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "active",
+    "address",
+    "advanceDays",
+    "bufferMin",
+    "closures",
+    "color",
+    "days",
+    "equipment",
+    "floor",
+    "location",
+    "maxHours",
+    "name",
+    "openFrom",
+    "openTo",
+    "seats"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "adds a meeting room (Manage meeting rooms)",
+   "bodyTypes": {
+    "name": "string",
+    "location": "string",
+    "address": "string",
+    "floor": "string",
+    "seats": "integer",
+    "equipment": "string[]",
+    "days": "array",
+    "openFrom": "integer",
+    "openTo": "integer",
+    "closures": "array",
+    "color": "string",
+    "bufferMin": "integer",
+    "maxHours": "integer",
+    "advanceDays": "integer",
+    "active": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -9937,8 +10473,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "tier": "never",
+   "reason": "replaces the whole room and its closure dates from the body: a closure left out is deleted, and the hub has no read-back the connector can check (the AI connector never deletes)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -9964,13 +10501,19 @@
    "permissions": [
     "mrp:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "leadTimes"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/mrp/lead-times",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "leadTimes": "object"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10001,13 +10544,19 @@
    "permissions": [
     "notifications:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ids"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "ids": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10073,7 +10622,10 @@
    "permissions": [
     "users:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "managerKey",
+    "personKey"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -10091,7 +10643,12 @@
     "replacesOwnLines": true
    },
    "tier": "high",
-   "reason": "users / roles / access / settings"
+   "reason": "users / roles / access / settings",
+   "bodyTypes": {
+    "personKey": "string",
+    "managerKey": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10101,13 +10658,45 @@
    "permissions": [
     "organisations:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "address",
+    "businessType",
+    "code",
+    "displayOrder",
+    "email",
+    "isDefault",
+    "legalName",
+    "letterheadUrl",
+    "msic",
+    "msicCode",
+    "name",
+    "phone",
+    "regNo",
+    "tin"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "company details (legal name, registration, tax numbers on every document)",
+   "bodyTypes": {
+    "code": "string",
+    "name": "string",
+    "legalName": "string",
+    "regNo": "string",
+    "tin": "string",
+    "msicCode": "string",
+    "msic": "string",
+    "address": "string",
+    "phone": "string",
+    "email": "string",
+    "businessType": "string",
+    "letterheadUrl": "string",
+    "isDefault": "boolean",
+    "displayOrder": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -10153,13 +10742,48 @@
    "permissions": [
     "organisations:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "address",
+    "businessType",
+    "code",
+    "displayOrder",
+    "email",
+    "isDefault",
+    "legalName",
+    "letterheadUrl",
+    "msic",
+    "msicCode",
+    "name",
+    "phone",
+    "regNo",
+    "tin"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/organisations",
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "company details (legal name, registration, tax numbers on every document)",
+   "bodyTypes": {
+    "code": "string",
+    "name": "string",
+    "legalName": "string",
+    "regNo": "string",
+    "tin": "string",
+    "msicCode": "string",
+    "msic": "string",
+    "address": "string",
+    "phone": "string",
+    "email": "string",
+    "businessType": "string",
+    "letterheadUrl": "string",
+    "isDefault": "boolean",
+    "displayOrder": "number"
+   },
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10337,13 +10961,28 @@
    "module": "party-aliases",
    "file": "src/api/routes/party-aliases.ts:93",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "partyId",
+    "partyType",
+    "rawName"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)",
+   "bodyTypes": {
+    "partyType": [
+     "CUSTOMER",
+     "SUPPLIER",
+     "customer",
+     "supplier"
+    ],
+    "partyId": "string",
+    "rawName": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10452,13 +11091,22 @@
    "permissions": [
     "payments:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/payments/:id",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10468,13 +11116,45 @@
    "permissions": [
     "payments:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "allocations",
+    "amountSen",
+    "method",
+    "reference"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/payments/:id",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "restate a customer receipt: moves money between invoices (allocations is the whole list; one left out comes off its invoice, so every allocation there now must be sent again)",
+   "allowDelete": {
+    "tables": [],
+    "why": "own lines: the receipt's invoice allocations (a JSON list on the receipt, replaced by the one sent)",
+    "ownLines": {
+     "read": "/api/payments",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "allocations",
+     "body": "allocations",
+     "key": [
+      "invoiceId"
+     ],
+     "positive": "amount"
+    }
+   },
+   "noClear": [
+    "allocations"
+   ],
+   "bodyTypes": {
+    "method": "string",
+    "reference": "string",
+    "bankAccount": "string",
+    "allocations": "array",
+    "amountSen": "integer"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10519,7 +11199,12 @@
    "permissions": [
     "payslips:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "date",
+    "hours",
+    "note",
+    "workerId"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -10543,6 +11228,12 @@
      "payroll_hour_deductions"
     ],
     "why": "internal recompute"
+   },
+   "bodyTypes": {
+    "workerId": "string",
+    "date": "ymd",
+    "hours": "number",
+    "note": "string"
    },
    "reviewed": true
   },
@@ -10570,7 +11261,12 @@
    "permissions": [
     "payslips:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "clockIn",
+    "clockOut",
+    "date",
+    "workerId"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -10594,6 +11290,12 @@
      "payroll_hour_deductions"
     ],
     "why": "internal recompute"
+   },
+   "bodyTypes": {
+    "workerId": "string",
+    "date": "ymd",
+    "clockIn": "string",
+    "clockOut": "string"
    },
    "reviewed": true
   },
@@ -10605,7 +11307,9 @@
    "permissions": [
     "payslips:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "period"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -10630,6 +11334,9 @@
     ],
     "why": "internal recompute"
    },
+   "bodyTypes": {
+    "period": "ym"
+   },
    "reviewed": true
   },
   {
@@ -10640,7 +11347,11 @@
    "permissions": [
     "payslips:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "onlyWorkerIds",
+    "period",
+    "regenerate"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
@@ -10667,6 +11378,11 @@
      "payslips"
     ],
     "why": "internal recompute"
+   },
+   "bodyTypes": {
+    "period": "ym",
+    "regenerate": "boolean",
+    "onlyWorkerIds": "string[]"
    },
    "reviewed": true
   },
@@ -10798,8 +11514,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "a typing-presence signal of the ERP screen (who has the record open), not a change",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10893,13 +11610,19 @@
    "permissions": [
     "products:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "tiers"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/product-costing/fabric-tiers",
    "audit": "route (after only)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "fabric price tiers (product costing: money)",
+   "bodyTypes": {
+    "tiers": "json"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10928,13 +11651,23 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "description",
+    "jobCardIds",
+    "name"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "name": "string",
+    "description": "string",
+    "jobCardIds": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -10976,13 +11709,19 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "jobCardIds"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/production-folders/:id",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "jobCardIds": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11015,13 +11754,27 @@
    "permissions": [
     "production-leadtimes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "BEDFRAME",
+    "SOFA",
+    "effectiveFrom",
+    "hookkaDDBuffer",
+    "notes"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/production-leadtimes",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "BEDFRAME": "object",
+    "SOFA": "object",
+    "hookkaDDBuffer": "object",
+    "effectiveFrom": "ymd",
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -11063,13 +11816,32 @@
    "permissions": [
     "production-leadtimes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "category",
+    "days",
+    "deptCode",
+    "effectiveFrom",
+    "kind",
+    "notes"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "kind": [
+     "hookkaBuffer",
+     "leadTime"
+    ],
+    "category": "string",
+    "effectiveFrom": "ymd",
+    "days": "number",
+    "notes": "string",
+    "deptCode": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -11079,13 +11851,19 @@
    "permissions": [
     "production-leadtimes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "autoScheduleEnabled"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/production-leadtimes",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "autoScheduleEnabled": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -11234,13 +12012,21 @@
    "permissions": [
     "production-orders:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "deptCode",
+    "workerId"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/production-orders/:id",
    "audit": "watched (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "deptCode": "string",
+    "workerId": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11291,8 +12077,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: bulk-patch"
+   "tier": "never",
+   "reason": "re-sends each patch as its own request outside the connector's checks (each job-card body would go unchecked): change job cards one by one",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11326,8 +12113,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: resync-po-numbers"
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11359,13 +12147,27 @@
    "permissions": [
     "production-leadtimes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "BEDFRAME",
+    "SOFA",
+    "effectiveFrom",
+    "hookkaDDBuffer",
+    "notes"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/production/leadtimes",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "BEDFRAME": "object",
+    "SOFA": "object",
+    "hookkaDDBuffer": "object",
+    "effectiveFrom": "ymd",
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -11407,13 +12209,32 @@
    "permissions": [
     "production-leadtimes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "category",
+    "days",
+    "deptCode",
+    "effectiveFrom",
+    "kind",
+    "notes"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "kind": [
+     "hookkaBuffer",
+     "leadTime"
+    ],
+    "category": "string",
+    "effectiveFrom": "ymd",
+    "days": "number",
+    "notes": "string",
+    "deptCode": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -11423,13 +12244,19 @@
    "permissions": [
     "production-leadtimes:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "autoScheduleEnabled"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/production/leadtimes",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "autoScheduleEnabled": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11621,8 +12448,9 @@
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "action: bulk-import"
+   "tier": "never",
+   "reason": "mass import from a spreadsheet: one call can rename codes and take items off every list (status), which the connector cannot check row by row; import it in the ERP",
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -12427,13 +13255,19 @@
     "qc-inspections:create",
     "files:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -12479,13 +13313,19 @@
    "permissions": [
     "qc-inspections:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "slot"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "slot": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -12606,13 +13446,45 @@
    "permissions": [
     "raw-materials:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "balanceQty",
+    "baseUOM",
+    "description",
+    "itemCode",
+    "itemGroup",
+    "itemType",
+    "mainSupplierCode",
+    "maxStock",
+    "minStock",
+    "notes",
+    "sheetLengthIn",
+    "sheetWidthIn",
+    "unit",
+    "uomCount"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "itemCode": "string",
+    "description": "string",
+    "baseUOM": "string",
+    "unit": "string",
+    "itemGroup": "string",
+    "balanceQty": "number",
+    "minStock": "number",
+    "maxStock": "number",
+    "notes": "string",
+    "uomCount": "number",
+    "itemType": "string",
+    "mainSupplierCode": "string",
+    "sheetLengthIn": "number",
+    "sheetWidthIn": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -12706,8 +13578,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (after only)",
-   "tier": "high",
-   "reason": "action: bulk-import"
+   "tier": "never",
+   "reason": "mass import from a spreadsheet: one call can rename codes and take items off every list (status), which the connector cannot check row by row; import it in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13120,13 +13993,21 @@
    "permissions": [
     "accounting:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "month",
+    "text"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "month": "ym",
+    "text": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13205,8 +14086,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "normal",
-   "reason": ""
+   "tier": "never",
+   "reason": "sets who receives the scheduled report emails: a new address would be sent company reports every day (company data leaving the company)",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13703,13 +14585,19 @@
    "module": "sales-orders",
    "file": "src/api/routes/sales-orders.ts:1570",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/sales-orders/:id",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -13793,13 +14681,19 @@
    "permissions": [
     "sales-orders:read"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "pos"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "pos": "array"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13910,13 +14804,21 @@
    "permissions": [
     "purchase-orders:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "correctedJson",
+    "gold"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "correctedJson": "json",
+    "gold": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "PATCH",
@@ -14024,13 +14926,21 @@
    "permissions": [
     "purchase-orders:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "correctedJson",
+    "gold"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "correctedJson": "json",
+    "gold": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -14423,8 +15333,9 @@
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
-   "tier": "high",
-   "reason": "action: backfill"
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -14773,10 +15684,12 @@
    "permissions": [
     "invoices:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "action"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/supplier-payments",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -14797,6 +15710,15 @@
      "trade_finance_repay_allocs"
     ],
     "why": "internal recompute"
+   },
+   "bodyTypes": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePick": {
+    "paymentNo": ":paymentNo"
    },
    "reviewed": true
   },
@@ -15676,13 +16598,23 @@
    "permissions": [
     "bom:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "deptCode",
+    "minutes",
+    "wipLabel"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "wipLabel": "string",
+    "deptCode": "string",
+    "minutes": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -15692,13 +16624,21 @@
    "permissions": [
     "bom:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "dryRun",
+    "items"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "action: bulk-import"
+   "reason": "action: bulk-import",
+   "bodyTypes": {
+    "items": "array",
+    "dryRun": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -15913,8 +16853,9 @@
    "bodyPassedOn": true,
    "beforePath": "/api/worker-penalties/:id",
    "audit": "route (after only)",
-   "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+   "tier": "high",
+   "reason": "un-approves an approved worker penalty (payroll): it goes back to DRAFT, every line kept",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -16275,7 +17216,11 @@
    "permissions": [
     "workers:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "basicSalarySen",
+    "effectiveFrom",
+    "note"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/workers/:id",
@@ -16299,6 +17244,11 @@
      "worker_salary_history"
     ],
     "why": "upsert: replaces the one history row with the same effectiveFrom by the row sent (an edit of that row, never a drop)"
+   },
+   "bodyTypes": {
+    "effectiveFrom": "ymd",
+    "basicSalarySen": "integer",
+    "note": "string"
    },
    "reviewed": true
   },
@@ -16382,13 +17332,31 @@
    "permissions": [
     "attendance:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "attendanceId",
+    "category",
+    "date",
+    "departmentCode",
+    "hours",
+    "notes",
+    "workerId"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "working hours (payroll)",
+   "bodyTypes": {
+    "attendanceId": "string",
+    "workerId": "string",
+    "date": "ymd",
+    "departmentCode": "string",
+    "category": "string",
+    "hours": "number",
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -16414,13 +17382,25 @@
    "permissions": [
     "attendance:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "category",
+    "departmentCode",
+    "hours",
+    "notes"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "watched (before+after)",
-   "tier": "normal",
-   "reason": ""
+   "tier": "high",
+   "reason": "working hours (payroll)",
+   "bodyTypes": {
+    "departmentCode": "string",
+    "category": "string",
+    "hours": "number",
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",

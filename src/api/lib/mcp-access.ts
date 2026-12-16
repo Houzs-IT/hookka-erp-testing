@@ -16,7 +16,7 @@
 //   3. Read-only is enforced in auth-middleware.ts (an MCP token can only GET).
 // ---------------------------------------------------------------------------
 
-/** Never readable through the connector, for anyone. */
+/** Never readable through the connector, for anyone (the reason for each: MCP_BLOCKED_REASONS). */
 export const MCP_BLOCKED_PREFIXES = [
   "/api/auth",
   "/api/users",
@@ -33,16 +33,42 @@ export const MCP_BLOCKED_PREFIXES = [
   "/api/sheets-sync",
   "/api/fe-rum",
   "/api/connect",
-  "/api/agents",
   "/api/assistant",
-  "/api/scan-queue",
   "/api/import",
   "/api/doc-import",
   "/api/datagrid-layouts",
   "/api/presence",
-  "/api/maintenance-config",
   "/api/files",
 ];
+
+/**
+ * Why each blocked prefix stays closed (mcp-gaps 2026-12-16). A file is read
+ * through get_file / get_document (the record it belongs to is read first),
+ * the change journal through change_history.
+ */
+export const MCP_BLOCKED_REASONS: Record<(typeof MCP_BLOCKED_PREFIXES)[number], string> = {
+  "/api/auth": "sign-in, passwords and sessions",
+  "/api/users": "user accounts: one user's safe fields are read only for a user-admin change (userAdminBeforeRead); invite links and the full list never",
+  "/api/user-permissions": "who may do what: one user's permissions are read only for a user-admin change (userAdminBeforeRead)",
+  "/api/mcp": "the AI connector's own settings and sign-in",
+  "/api/internal": "internal job (cron / service) routes",
+  "/api/public": "no-login public pages and webhooks",
+  "/api/worker-auth": "worker phone app sign-in (PIN)",
+  "/api/worker": "worker phone app (worker PIN token): the same data is read through the office modules",
+  "/api/kv-config": "the generic settings store also holds the AI connector's own switches",
+  "/api/admin": "IT maintenance and health tools (backfills, error logs), not business data",
+  "/api/audit-events": "the change journal is read through change_history, document by document",
+  "/api/push": "browser push subscriptions (device keys)",
+  "/api/sheets-sync": "internal job (cron / service)",
+  "/api/fe-rum": "browser performance telemetry",
+  "/api/connect": "Houzs Connect checking a Hookka account (machine-to-machine)",
+  "/api/assistant": "the ERP's own in-app AI assistant chat: the person's private chat history",
+  "/api/import": "data import / repair script reports",
+  "/api/doc-import": "data import / repair script",
+  "/api/datagrid-layouts": "screen layout of an ERP grid: a display preference with no business data",
+  "/api/presence": "a typing-presence signal (who has a record open)",
+  "/api/files": "files are read through get_file / get_document, after the record they belong to",
+};
 
 /**
  * Readable path prefix → the resource(s) whose `read` opens it (any one).
@@ -171,6 +197,23 @@ export const MCP_PREFIX_RESOURCES: Record<string, string[]> = {
   "/api/search": ["sales-orders", "customers", "products", "production-orders", "purchase-orders"],
   "/api/organisations": ["organisations"],
   "/api/meetings": ["announcements"],
+  // mcp-gaps 2026-12-16 — each route keeps its own permission check and scope;
+  // these are the module gates on top (read through the app's routes, so the
+  // #1768 read gates apply).
+  "/api/agents": ["agent-console"],
+  "/api/cnc-cut-list": ["production-orders"],
+  "/api/cs-agent": ["sales-orders", "purchase-orders"],
+  "/api/delivery-agent": ["delivery-orders"],
+  "/api/dashboard/prototype": ["dashboard", "dashboard-experimental"],
+  "/api/it-support": ["announcements"],
+  "/api/mail-center": ["mail-center"],
+  "/api/mdm": ["customers", "suppliers"],
+  "/api/ocr-accuracy": ["sales-orders"],
+  "/api/party-aliases": ["customers", "suppliers"],
+  "/api/rd-team-members": ["rd-projects"],
+  "/api/scan-po": ["purchase-orders"],
+  "/api/scan-queue": ["purchase-orders"],
+  "/api/maintenance-config": ["products"],
 };
 
 export type PathDecision =

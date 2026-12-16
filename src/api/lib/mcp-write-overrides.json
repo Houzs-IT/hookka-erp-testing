@@ -80,7 +80,7 @@
   },
   "POST /api/assistant/chat": {
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+   "reason": "the ERP's own in-app AI assistant chat: its messages go to an outside AI service, and its history is the person's own private chat"
   },
   "DELETE /api/assistant/conversations/:id": {
    "tier": "never",
@@ -88,11 +88,11 @@
   },
   "PATCH /api/assistant/conversations/:id": {
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+   "reason": "the ERP's own in-app AI assistant chat: its messages go to an outside AI service, and its history is the person's own private chat"
   },
   "PUT /api/assistant/conversations/:id": {
    "tier": "never",
-   "reason": "the ERP's own in-app AI assistant chat — an AI driving another AI's chat history is not an employee change"
+   "reason": "the ERP's own in-app AI assistant chat: its messages go to an outside AI service, and its history is the person's own private chat"
   },
   "POST /api/meetings/meetings": {
    "tier": "normal",
@@ -103,12 +103,44 @@
    "reason": "person-scoped: Meetings checks organiser / attendee itself"
   },
   "POST /api/meetings/links": {
-   "tier": "normal",
-   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+   "tier": "high",
+   "reason": "creates a guest booking link for staff of the group's companies; audience must be \"staff\" (\"anyone\", or left out, is a public link outside the company)",
+   "body": {
+    "name": "string",
+    "rooms": "array",
+    "hosts": "string[]",
+    "days": "array",
+    "length": "integer",
+    "from": "integer",
+    "to": "integer",
+    "audience": [
+     "staff"
+    ],
+    "until": "ymd"
+   },
+   "noClear": [
+    "audience"
+   ]
   },
   "PATCH /api/meetings/links/:id": {
    "tier": "normal",
-   "reason": "person-scoped: Meetings checks organiser / attendee itself"
+   "reason": "turns a staff guest booking link on or off (only a link whose audience is \"staff\"; a public or unknown audience is refused: it could open company booking to people outside)",
+   "body": {
+    "active": "boolean"
+   },
+   "onlyWhen": {
+    "read": "/api/meetings/links",
+    "rows": "links",
+    "pick": {
+     "id": ":id"
+    },
+    "after": "cursor",
+    "field": "audience",
+    "allow": [
+     "staff"
+    ],
+    "why": "this link's audience is not \"staff\": a public guest link that people outside the company can open is not changed through the AI connector — do it in Hookka."
+   }
   },
   "POST /api/meetings/meet-link": {
    "tier": "normal",
@@ -120,15 +152,28 @@
   },
   "POST /api/it-support/tickets": {
    "tier": "normal",
-   "reason": "person-scoped: a ticket the person raises or replies to"
+   "reason": "person-scoped: a ticket the person raises or replies to",
+   "body": {
+    "title": "string",
+    "description": "string",
+    "type": "string",
+    "priority": "string",
+    "occurred_at": "string",
+    "page_url": "string",
+    "module": "string"
+   }
   },
   "POST /api/it-support/tickets/:code/replies": {
    "tier": "normal",
-   "reason": "person-scoped: a ticket the person raises or replies to"
+   "reason": "person-scoped: a ticket the person raises or replies to",
+   "body": {
+    "body": "string"
+   }
   },
   "POST /api/it-support/tickets/:code/confirm": {
    "tier": "normal",
-   "reason": "person-scoped: a ticket the person raises or replies to"
+   "reason": "person-scoped: a ticket the person raises or replies to",
+   "noBody": true
   },
   "PUT /api/kv-config/:key": {
    "tier": "never",
@@ -278,7 +323,26 @@
     "tables": [
      "official_receipt_lines"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/accounting/official-receipts",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "body": {
+    "date": "ymd",
+    "payTo": "string",
+    "receivedFrom": "string",
+    "description": "string",
+    "lines": "array"
    }
   },
   "POST /api/accounting/other-party-payments/:paymentNo/restate": {
@@ -337,6 +401,16 @@
      "trade_finance_repay_allocs"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePath": "/api/supplier-payments",
+   "beforePick": {
+    "paymentNo": ":paymentNo"
    }
   },
   "POST /api/accounting/payment-vouchers/:id/lifecycle": {
@@ -347,6 +421,16 @@
      "trade_finance_repay_allocs"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePath": "/api/accounting/payment-vouchers",
+   "beforePick": {
+    "id": ":id"
    }
   },
   "POST /api/accounting/purchase-credit-notes/:id/void": {
@@ -367,6 +451,13 @@
      "supplier_payments"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "bankSen": "integer"
+   },
+   "beforePath": "/api/accounting/payment-vouchers",
+   "beforePick": {
+    "id": ":id"
    }
   },
   "POST /api/grn/:id/cancel": {
@@ -437,6 +528,11 @@
      "worker_salary_history"
     ],
     "why": "upsert: replaces the one history row with the same effectiveFrom by the row sent (an edit of that row, never a drop)"
+   },
+   "body": {
+    "effectiveFrom": "ymd",
+    "basicSalarySen": "integer",
+    "note": "string"
    }
   },
   "POST /api/payroll-hour-deductions": {
@@ -447,6 +543,12 @@
      "payroll_hour_deductions"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "workerId": "string",
+    "date": "ymd",
+    "hours": "number",
+    "note": "string"
    }
   },
   "POST /api/payroll-hour-deductions/auto-from-punch": {
@@ -457,6 +559,12 @@
      "payroll_hour_deductions"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "workerId": "string",
+    "date": "ymd",
+    "clockIn": "string",
+    "clockOut": "string"
    }
   },
   "POST /api/payroll-hour-deductions/settle-period": {
@@ -467,6 +575,9 @@
      "payroll_hour_deductions"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "period": "ym"
    }
   },
   "POST /api/payslips": {
@@ -478,6 +589,11 @@
      "payslips"
     ],
     "why": "internal recompute"
+   },
+   "body": {
+    "period": "ym",
+    "regenerate": "boolean",
+    "onlyWorkerIds": "string[]"
    }
   },
   "POST /api/delivery-orders/packing-list-first": {
@@ -578,14 +694,8 @@
    }
   },
   "POST /api/agents/run-now": {
-   "tier": "normal",
-   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
-   "allowDelete": {
-    "tables": [
-     "schedule_proposals"
-    ],
-    "why": "internal recompute"
-   }
+   "tier": "never",
+   "reason": "runs an agent now, and that is not only suggestions: brief emails the report to its recipients, delivery sends ERP data to an outside AI service, proposals with auto-approve writes and deletes schedule_proposals"
   },
   "PUT /api/dashboard/finance/valuation": {
    "tier": "high",
@@ -606,6 +716,20 @@
      "push_subscriptions"
     ],
     "why": "internal recompute: push endpoints the browser reports gone are cleared while the announcement is sent"
+   },
+   "tier": "high",
+   "reason": "an announcement to staff / workers (a broadcast: every target gets it)",
+   "body": {
+    "title": "string",
+    "body": "string",
+    "priority": "string",
+    "targetUserIds": "string[]",
+    "targetDeptCodes": "string[]",
+    "targetWorkerIds": "string[]",
+    "orderIds": "string[]",
+    "note": "string",
+    "category": "string",
+    "expiresAt": "string"
    }
   },
   "PATCH /api/consignment-orders/:id/hub": {
@@ -747,6 +871,25 @@
      "(dynamic)"
     ],
     "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "body": {
+    "fabricCode": "string",
+    "fabricDescription": "string",
+    "fabricCategory": "string",
+    "priceTier": "string",
+    "sofaPriceTier": "string",
+    "bedframePriceTier": "string",
+    "price": "number",
+    "soh": "number",
+    "poOutstanding": "number",
+    "lastMonthUsage": "number",
+    "oneWeekUsage": "number",
+    "twoWeeksUsage": "number",
+    "oneMonthUsage": "number",
+    "shortage": "number",
+    "reorderPoint": "number",
+    "supplier": "string",
+    "leadTimeDays": "number"
    }
   },
   "PUT /api/fabric-tracking/:id": {
@@ -756,6 +899,677 @@
     ],
     "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
    }
+  },
+  "POST /api/accounting/fund-transfers/:no/lifecycle": {
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePath": "/api/accounting/fund-transfers",
+   "beforePick": {
+    "no": ":no"
+   }
+  },
+  "POST /api/accounting/official-receipts/:id/lifecycle": {
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePath": "/api/accounting/official-receipts",
+   "beforePick": {
+    "id": ":id"
+   }
+  },
+  "POST /api/accounting/other-party-bills/:billNo/lifecycle": {
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePath": "/api/accounting/other-party-bills",
+   "beforePick": {
+    "billNo": ":billNo"
+   }
+  },
+  "POST /api/accounting/other-party-payments/:paymentNo/lifecycle": {
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   },
+   "beforePath": "/api/accounting/other-party-payments",
+   "beforePick": {
+    "paymentNo": ":paymentNo"
+   }
+  },
+  "POST /api/accounting/journals/:id/lifecycle": {
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   }
+  },
+  "POST /api/payments/:id/lifecycle": {
+   "body": {
+    "action": [
+     "void",
+     "unvoid"
+    ]
+   }
+  },
+  "POST /api/accounting/official-receipts": {
+   "body": {
+    "date": "ymd",
+    "payTo": "string",
+    "receivedFrom": "string",
+    "description": "string",
+    "lines": "array"
+   }
+  },
+  "PUT /api/accounting/bs/section-map": {
+   "body": {
+    "map": "object"
+   },
+   "beforePath": "/api/accounting/bs/section-map"
+  },
+  "PUT /api/accounting/pnl/section-map": {
+   "body": {
+    "map": "object"
+   },
+   "beforePath": "/api/accounting/pnl/section-map"
+  },
+  "PUT /api/accounting/cashflow-forecast-inputs": {
+   "body": {
+    "months": "object",
+    "tf": "object"
+   },
+   "beforePath": "/api/accounting/cashflow-forecast-inputs"
+  },
+  "PUT /api/accounting/fund-transfers/:no/description": {
+   "body": {
+    "reference": "string"
+   },
+   "beforePath": "/api/accounting/fund-transfers",
+   "beforePick": {
+    "no": ":no"
+   }
+  },
+  "POST /api/payments/:id/restate": {
+   "tier": "high",
+   "reason": "restate a customer receipt: moves money between invoices (allocations is the whole list; one left out comes off its invoice, so every allocation there now must be sent again)",
+   "noClear": [
+    "allocations"
+   ],
+   "allowDelete": {
+    "tables": [],
+    "why": "own lines: the receipt's invoice allocations (a JSON list on the receipt, replaced by the one sent)",
+    "ownLines": {
+     "read": "/api/payments",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "allocations",
+     "body": "allocations",
+     "key": [
+      "invoiceId"
+     ],
+     "positive": "amount"
+    }
+   },
+   "body": {
+    "method": "string",
+    "reference": "string",
+    "bankAccount": "string",
+    "allocations": "array",
+    "amountSen": "integer"
+   }
+  },
+  "POST /api/admin/backfill-config-only-specials": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/admin/backfill-invoice-po-link": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/admin/backfill-special-order-surcharge": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/admin/fix-ready-to-ship": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/accounting/ap-control/rebuild-counter": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/accounting/ar-control/rebuild-counter": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/production-orders/resync-po-numbers": {
+   "tier": "never",
+   "reason": "data import / repair script (IT runs it once to fix stored data), not an employee action"
+  },
+  "POST /api/agents/config-proposals/decide": {
+   "tier": "never",
+   "reason": "agent console control (switches the ERP's background automation agents on, off or to another phase; Super Admin): run it in the ERP"
+  },
+  "POST /api/agents/gate": {
+   "tier": "never",
+   "reason": "agent console control (switches the ERP's background automation agents on, off or to another phase; Super Admin): run it in the ERP"
+  },
+  "POST /api/agents/phase": {
+   "tier": "never",
+   "reason": "agent console control (switches the ERP's background automation agents on, off or to another phase; Super Admin): run it in the ERP"
+  },
+  "POST /api/datagrid-layouts/shared": {
+   "tier": "never",
+   "reason": "screen layout of an ERP grid (column order, widths, shared views): a display preference with no business data, set on the screen itself"
+  },
+  "PUT /api/datagrid-layouts": {
+   "tier": "never",
+   "reason": "screen layout of an ERP grid (column order, widths, shared views): a display preference with no business data, set on the screen itself"
+  },
+  "PUT /api/datagrid-layouts/shared/:id": {
+   "tier": "never",
+   "reason": "screen layout of an ERP grid (column order, widths, shared views): a display preference with no business data, set on the screen itself"
+  },
+  "POST /api/presence": {
+   "tier": "never",
+   "reason": "a typing-presence signal of the ERP screen (who has the record open), not a change"
+  },
+  "POST /api/sheets-sync/backfill": {
+   "tier": "never",
+   "reason": "internal job (cron / service), not an employee action"
+  },
+  "PUT /api/reports/settings": {
+   "tier": "never",
+   "reason": "sets who receives the scheduled report emails: a new address would be sent company reports every day (company data leaving the company)"
+  },
+  "POST /api/products/bulk-import": {
+   "tier": "never",
+   "reason": "mass import from a spreadsheet: one call can rename codes and take items off every list (status), which the connector cannot check row by row; import it in the ERP"
+  },
+  "POST /api/raw-materials/bulk-import": {
+   "tier": "never",
+   "reason": "mass import from a spreadsheet: one call can rename codes and take items off every list (status), which the connector cannot check row by row; import it in the ERP"
+  },
+  "PUT /api/bom-master-templates": {
+   "tier": "never",
+   "reason": "replaces the master template list from the body (replaceAll deletes every template) and the connector cannot check it line by line: the AI connector never deletes"
+  },
+  "PATCH /api/meetings/rooms/:id": {
+   "tier": "never",
+   "reason": "replaces the whole room and its closure dates from the body: a closure left out is deleted, and the hub has no read-back the connector can check (the AI connector never deletes)"
+  },
+  "PATCH /api/announcements/:id": {
+   "body": {
+    "isActive": "boolean",
+    "title": "string",
+    "body": "string",
+    "targetDeptCodes": "string[]",
+    "targetWorkerIds": "string[]",
+    "category": "string",
+    "expiresAt": "string"
+   },
+   "beforePath": "/api/announcements",
+   "beforePick": {
+    "id": ":id"
+   }
+  },
+  "POST /api/bom/audit-contamination": {
+   "noBody": true
+  },
+  "POST /api/bom/templates/bulk-activate": {
+   "body": {
+    "ids": "string[]"
+   }
+  },
+  "POST /api/production-orders/:id/scan-complete-dept": {
+   "body": {
+    "deptCode": "string",
+    "workerId": "string"
+   }
+  },
+  "POST /api/production-orders/bulk-patch": {
+   "tier": "never",
+   "reason": "re-sends each patch as its own request outside the connector's checks (each job-card body would go unchecked): change job cards one by one"
+  },
+  "POST /api/production/leadtimes/schedule": {
+   "body": {
+    "kind": [
+     "hookkaBuffer",
+     "leadTime"
+    ],
+    "category": "string",
+    "effectiveFrom": "ymd",
+    "days": "number",
+    "notes": "string",
+    "deptCode": "string"
+   }
+  },
+  "PUT /api/production/leadtimes": {
+   "body": {
+    "BEDFRAME": "object",
+    "SOFA": "object",
+    "hookkaDDBuffer": "object",
+    "effectiveFrom": "ymd",
+    "notes": "string"
+   },
+   "beforePath": "/api/production/leadtimes"
+  },
+  "PUT /api/production/leadtimes/settings": {
+   "body": {
+    "autoScheduleEnabled": "boolean"
+   },
+   "beforePath": "/api/production/leadtimes"
+  },
+  "POST /api/production-leadtimes/schedule": {
+   "body": {
+    "kind": [
+     "hookkaBuffer",
+     "leadTime"
+    ],
+    "category": "string",
+    "effectiveFrom": "ymd",
+    "days": "number",
+    "notes": "string",
+    "deptCode": "string"
+   }
+  },
+  "PUT /api/production-leadtimes": {
+   "body": {
+    "BEDFRAME": "object",
+    "SOFA": "object",
+    "hookkaDDBuffer": "object",
+    "effectiveFrom": "ymd",
+    "notes": "string"
+   },
+   "beforePath": "/api/production-leadtimes"
+  },
+  "PUT /api/production-leadtimes/settings": {
+   "body": {
+    "autoScheduleEnabled": "boolean"
+   },
+   "beforePath": "/api/production-leadtimes"
+  },
+  "POST /api/production-folders": {
+   "body": {
+    "name": "string",
+    "description": "string",
+    "jobCardIds": "string[]"
+   }
+  },
+  "POST /api/production-folders/:id/add-jcs": {
+   "body": {
+    "jobCardIds": "string[]"
+   }
+  },
+  "PUT /api/wip-times": {
+   "body": {
+    "wipLabel": "string",
+    "deptCode": "string",
+    "minutes": "number"
+   }
+  },
+  "POST /api/wip-times/bulk-import": {
+   "body": {
+    "items": "array",
+    "dryRun": "boolean"
+   }
+  },
+  "PUT /api/product-costing/fabric-tiers": {
+   "body": {
+    "tiers": "json"
+   },
+   "beforePath": "/api/product-costing/fabric-tiers",
+   "tier": "high",
+   "reason": "fabric price tiers (product costing: money)"
+  },
+  "PUT /api/mrp/lead-times": {
+   "body": {
+    "leadTimes": "object"
+   },
+   "beforePath": "/api/mrp/lead-times"
+  },
+  "POST /api/qc-pending/:id/skip": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/qc-pending/generate-now": {
+   "body": {
+    "slot": "string"
+   }
+  },
+  "PUT /api/consignment-notes/:id": {
+   "body": {
+    "status": "string",
+    "driverId": "string",
+    "driverName": "string",
+    "driverPhone": "string",
+    "driverContactPerson": "string",
+    "vehicleId": "string",
+    "vehicleNo": "string",
+    "vehicleType": "string",
+    "hubId": "string",
+    "providerId": "string",
+    "notes": "string",
+    "sentDate": "string",
+    "dispatchedAt": "string",
+    "inTransitAt": "string",
+    "deliveredAt": "string",
+    "acknowledgedAt": "string",
+    "branchName": "string",
+    "consignmentOrderId": "string"
+   },
+   "beforePath": "/api/consignment-notes",
+   "beforePick": {
+    "id": ":id"
+   }
+  },
+  "POST /api/consignment-orders/:id/override-edit-lock": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/sales-orders/:id/override-edit-lock": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/sales-orders/check-customer-pos": {
+   "body": {
+    "pos": "array"
+   }
+  },
+  "POST /api/delivery-orders/:id/notify-customer": {
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)"
+  },
+  "POST /api/delivery-orders/:id/resend-notice": {
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company (a forced re-send of the delivery / invoice email): new outside sends stay out of the AI connector (owner rule 2026-12-16)"
+  },
+  "POST /api/delivery-returns/:id/cancel": {
+   "body": {
+    "expectedStatus": "string"
+   }
+  },
+  "POST /api/delivery-returns/:id/mark-redelivered": {
+   "body": {
+    "expectedStatus": "string"
+   }
+  },
+  "POST /api/delivery-returns/:id/return-to-stock": {
+   "body": {
+    "expectedStatus": "string"
+   }
+  },
+  "POST /api/employee-advances": {
+   "body": {
+    "workerId": "string",
+    "date": "ymd",
+    "amountSen": "integer",
+    "note": "string"
+   }
+  },
+  "PUT /api/employee-advances/:id": {
+   "body": {
+    "date": "ymd",
+    "amountSen": "integer",
+    "note": "string"
+   },
+   "beforePath": "/api/employee-advances",
+   "beforePick": {
+    "id": ":id"
+   }
+  },
+  "POST /api/working-hour-entries": {
+   "body": {
+    "attendanceId": "string",
+    "workerId": "string",
+    "date": "ymd",
+    "departmentCode": "string",
+    "category": "string",
+    "hours": "number",
+    "notes": "string"
+   },
+   "tier": "high",
+   "reason": "working hours (payroll)"
+  },
+  "PUT /api/working-hour-entries/:id": {
+   "body": {
+    "departmentCode": "string",
+    "category": "string",
+    "hours": "number",
+    "notes": "string"
+   },
+   "tier": "high",
+   "reason": "working hours (payroll)"
+  },
+  "PUT /api/org-chart/reporting": {
+   "body": {
+    "personKey": "string",
+    "managerKey": "string"
+   }
+  },
+  "PUT /api/kpi/rules/:kpiKey": {
+   "body": {
+    "penaltyPerPct": "number",
+    "earlyStepPct": "number",
+    "earlyBonusPerStep": "number",
+    "earlyMaxBonus": "number",
+    "urgentDays": "number",
+    "urgentBasePoints": "number",
+    "urgentStepPct": "number",
+    "urgentPointsPerStep": "number",
+    "urgentFullPoints": "number"
+   },
+   "beforePath": null
+  },
+  "PUT /api/kpi/rating/:kpiKey": {
+   "body": {
+    "userId": "string",
+    "score": "number",
+    "note": "string",
+    "period": "ym"
+   },
+   "subjectKeys": [
+    "userId"
+   ]
+  },
+  "POST /api/kpi/survey/:kpiKey": {
+   "body": {
+    "answers": "array",
+    "userId": "string",
+    "period": "ym",
+    "customerId": "string",
+    "customerName": "string",
+    "comment": "string"
+   },
+   "subjectKeys": [
+    "userId"
+   ]
+  },
+  "POST /api/kpi/survey/:kpiKey/link": {
+   "body": {
+    "userId": "string",
+    "period": "ym",
+    "days": "integer",
+    "customerId": "string",
+    "customerName": "string"
+   },
+   "subjectKeys": [
+    "userId"
+   ]
+  },
+  "PUT /api/kpi/kpi/:kpiKey/assignees": {
+   "body": {
+    "assignees": "array"
+   },
+   "subjectKeys": [
+    "userId"
+   ]
+  },
+  "POST /api/forecasts": {
+   "body": {
+    "productId": "string",
+    "productName": "string",
+    "productCode": "string",
+    "period": "string",
+    "forecastQty": "number",
+    "method": "string",
+    "confidence": "number"
+   }
+  },
+  "POST /api/raw-materials": {
+   "body": {
+    "itemCode": "string",
+    "description": "string",
+    "baseUOM": "string",
+    "unit": "string",
+    "itemGroup": "string",
+    "balanceQty": "number",
+    "minStock": "number",
+    "maxStock": "number",
+    "notes": "string",
+    "uomCount": "number",
+    "itemType": "string",
+    "mainSupplierCode": "string",
+    "sheetLengthIn": "number",
+    "sheetWidthIn": "number"
+   }
+  },
+  "POST /api/organisations": {
+   "tier": "high",
+   "reason": "company details (legal name, registration, tax numbers on every document)",
+   "body": {
+    "code": "string",
+    "name": "string",
+    "legalName": "string",
+    "regNo": "string",
+    "tin": "string",
+    "msicCode": "string",
+    "msic": "string",
+    "address": "string",
+    "phone": "string",
+    "email": "string",
+    "businessType": "string",
+    "letterheadUrl": "string",
+    "isDefault": "boolean",
+    "displayOrder": "number"
+   }
+  },
+  "PATCH /api/organisations/:id": {
+   "tier": "high",
+   "reason": "company details (legal name, registration, tax numbers on every document)",
+   "body": {
+    "code": "string",
+    "name": "string",
+    "legalName": "string",
+    "regNo": "string",
+    "tin": "string",
+    "msicCode": "string",
+    "msic": "string",
+    "address": "string",
+    "phone": "string",
+    "email": "string",
+    "businessType": "string",
+    "letterheadUrl": "string",
+    "isDefault": "boolean",
+    "displayOrder": "number"
+   },
+   "beforePath": "/api/organisations",
+   "beforePick": {
+    "id": ":id"
+   }
+  },
+  "POST /api/party-aliases": {
+   "body": {
+    "partyType": [
+     "CUSTOMER",
+     "SUPPLIER",
+     "customer",
+     "supplier"
+    ],
+    "partyId": "string",
+    "rawName": "string"
+   }
+  },
+  "POST /api/maintenance-config/changes": {
+   "body": {
+    "scope": "string",
+    "effectiveFrom": "ymd",
+    "config": "object",
+    "notes": "string"
+   }
+  },
+  "PUT /api/notifications": {
+   "body": {
+    "ids": "string[]"
+   }
+  },
+  "PUT /api/reports/board/notes": {
+   "body": {
+    "month": "ym",
+    "text": "string"
+   }
+  },
+  "POST /api/scan-po/samples/:id/confirm": {
+   "body": {
+    "correctedJson": "json",
+    "gold": "boolean"
+   }
+  },
+  "POST /api/scan-supplier/samples/:id/confirm": {
+   "body": {
+    "correctedJson": "json",
+    "gold": "boolean"
+   }
+  },
+  "POST /api/worker-penalties/:id/revoke": {
+   "tier": "high",
+   "reason": "un-approves an approved worker penalty (payroll): it goes back to DRAFT, every line kept",
+   "noBody": true
+  },
+  "POST /api/meetings/rooms": {
+   "tier": "high",
+   "reason": "adds a meeting room (Manage meeting rooms)",
+   "body": {
+    "name": "string",
+    "location": "string",
+    "address": "string",
+    "floor": "string",
+    "seats": "integer",
+    "equipment": "string[]",
+    "days": "array",
+    "openFrom": "integer",
+    "openTo": "integer",
+    "closures": "array",
+    "color": "string",
+    "bufferMin": "integer",
+    "maxHours": "integer",
+    "advanceDays": "integer",
+    "active": "boolean"
+   }
+  },
+  "POST /api/consignment-notes/:id/notify-customer": {
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)"
+  },
+  "PUT /api/credit-notes/:id/edit": {
+   "tier": "never",
+   "reason": "rewrites the note's items and invoice allocations whole (allocations deleted and inserted again): items have no id or code to tell them apart, so the AI cannot check that no line or allocation is dropped"
   }
  },
  "kvKeys": {
