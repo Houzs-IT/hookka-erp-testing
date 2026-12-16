@@ -4,9 +4,12 @@
 export function fakeDb() {
   const rows = new Map();
   const kv = new Map();
+  /** mcp_ai_changes (lib/mcp-undo.ts): one row per AI change that ran. */
+  const changes = new Map();
   const db = {
     rows,
     kv,
+    changes,
     batches: 0,
     /** All-or-nothing like the real adapter's batch (one transaction): kv is restored if a statement throws. */
     async batch(stmts) {
@@ -34,8 +37,24 @@ export function fakeDb() {
           if (q.startsWith("CREATE") || q.startsWith("ALTER")) return {};
           if (q.startsWith("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <=")) return {};
           if (q.startsWith("INSERT INTO mcp_pending_actions")) {
-            const [id, token_id, user_id, kind, payload_json, summary, created_at, expires_at] = args;
-            rows.set(id, { id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, used_at: null, cancelled_at: null, awaiting_since: null });
+            const [id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, awaiting_since = null] = args;
+            rows.set(id, { id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, used_at: null, cancelled_at: null, awaiting_since });
+            return {};
+          }
+          if (q.startsWith("INSERT INTO mcp_ai_changes")) {
+            const [id, user_id, user_name, done_at, module, title, tier, plan_json, reason, undo_of] = args;
+            if (!changes.has(id)) changes.set(id, { id, user_id, user_name, done_at, module, title, tier, plan_json, reason, undo_of, undo_cid: null, undone_at: null, undone_by: null });
+            return {};
+          }
+          if (q.startsWith("UPDATE mcp_ai_changes SET undone_at")) {
+            const [at, by, id] = args;
+            const r = changes.get(id);
+            if (r && !r.undone_at) Object.assign(r, { undone_at: at, undone_by: by });
+            return {};
+          }
+          if (q.startsWith("UPDATE mcp_ai_changes SET undo_cid")) {
+            const r = changes.get(args[1]);
+            if (r) r.undo_cid = args[0];
             return {};
           }
           if (q.startsWith("UPDATE mcp_pending_actions SET result_status")) {
@@ -53,6 +72,17 @@ export function fakeDb() {
           if (q.startsWith("SELECT id, summary, payload_json, awaiting_since")) {
             const [user, since] = args;
             return { results: [...rows.values()].filter((r) => r.user_id === user && r.awaiting_since && r.awaiting_since >= since) };
+          }
+          if (q.startsWith("SELECT * FROM mcp_ai_changes WHERE done_at >= ?")) {
+            const [since, ...rest] = args;
+            const user = q.includes("AND user_id = ?") ? rest[0] : null;
+            const lim = rest[rest.length - 1];
+            return { results: [...changes.values()].filter((r) => r.done_at >= since && (!user || r.user_id === user)).sort((a, b) => (a.done_at < b.done_at ? 1 : -1)).slice(0, lim) };
+          }
+          if (q.startsWith("SELECT id FROM mcp_pending_actions WHERE id IN")) {
+            const now = args[args.length - 1];
+            const ids = args.slice(0, -1);
+            return { results: ids.map((id) => rows.get(id)).filter((r) => r && !r.used_at && !r.cancelled_at && r.expires_at > now).map((r) => ({ id: r.id })) };
           }
           if (q.startsWith("SELECT key, value FROM kv_config WHERE key IN")) return { results: args.filter((k) => kv.has(k)).map((k) => ({ key: k, value: kv.get(k) })) };
           throw new Error(`unexpected all: ${q}`);
@@ -107,6 +137,7 @@ export function fakeDb() {
             const [user, since] = args;
             return { n: [...rows.values()].filter((r) => r.user_id === user && r.used_at && r.used_at >= since).length };
           }
+          if (q.startsWith("SELECT * FROM mcp_ai_changes WHERE id = ?")) return changes.get(args[0]) ?? null;
           if (q.startsWith("SELECT value FROM kv_config")) return kv.has(args[0]) ? { value: kv.get(args[0]) } : null;
           throw new Error(`unexpected first: ${q}`);
         },

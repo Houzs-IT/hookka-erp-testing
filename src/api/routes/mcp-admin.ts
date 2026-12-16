@@ -18,6 +18,7 @@ import { buildAuditStatement, emitAudit } from "../lib/audit";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { ensureNotificationsUserColumn } from "./it-support";
 import { appLabel, ensureMcpTables, hasMcpAccess, listWrongAnswers, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
+import { listAiChanges, proposeUndo } from "../lib/mcp-undo";
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
 import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
 import { hasPermission } from "../lib/rbac";
@@ -237,6 +238,15 @@ app.get("/me/approvals", async (c) => {
 });
 
 /** The person's own Approve in Hookka, for one row: claim, the same stale re-read, run and audit (approveInApp). */
+/** A GET as the signed-in person, with the same narrow user-admin before-reads as the connector (mcp-access.ts userAdminBeforeRead). */
+function sessionRead(c: Context<Env>) {
+  return async (path: string, query?: Record<string, unknown>) => {
+    const userRead = userAdminBeforeRead(path);
+    const r = await asMe(c, "GET", path, undefined, userRead ? undefined : query);
+    return userRead && r.status === 200 ? { status: 200, body: pickSafeFields(r.body, userRead.fields) } : r;
+  };
+}
+
 async function approveOne(c: Context<Env>, id: string) {
   const db = c.var.DB;
   const me = uid(c);
@@ -246,12 +256,7 @@ async function approveOne(c: Context<Env>, id: string) {
       db,
       userId: me,
       userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
-      read: async (path, query) => {
-        // The same narrow user-admin before-reads as the connector (mcp-access.ts userAdminBeforeRead).
-        const userRead = userAdminBeforeRead(path);
-        const r = await asMe(c, "GET", path, undefined, userRead ? undefined : query);
-        return userRead && r.status === 200 ? { status: 200, body: pickSafeFields(r.body, userRead.fields) } : r;
-      },
+      read: sessionRead(c),
       write: (_actionId, req) => asMe(c, req.method, req.path, req.body),
       can: (r, a) => hasPermission(c, r, a),
       role: role(c),
@@ -286,6 +291,36 @@ app.get("/me/wrong-answers", async (c) => {
   const all = role(c) === "SUPER_ADMIN";
   const rows = await listWrongAnswers(c.var.DB, all ? null : uid(c));
   return c.json({ success: true, data: { everyone: all, rows } });
+});
+
+/**
+ * Activity › AI changes (owner 2026-12-16, PR B): the changes the AI made in the
+ * last 30 days with their Undo state. Staff: their own; Super Admin: everyone's
+ * (or one person's with ?userId=). Never from an AI token.
+ */
+app.get("/me/ai-changes", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  const all = role(c) === "SUPER_ADMIN";
+  const who = all ? c.req.query("userId") || null : uid(c);
+  const rows = await listAiChanges(c.var.DB, { userId: uid(c), superAdmin: all }, who);
+  return c.json({ success: true, data: { everyone: all && !who, rows } });
+});
+
+/**
+ * Undo by reversal: within 7 days, the person who made the change or a Super
+ * Admin. Builds the reverse from the stored before-read, refuses if the record
+ * changed since (stale), and puts it in the caller's Approvals — it runs only
+ * on their Approve (approveInApp: switches, stale re-read, permission, audit).
+ * Never deletes; the original stays in the history. Never from an AI token.
+ */
+app.post("/me/ai-changes/:id/undo", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can undo this, in Hookka itself." }, 403);
+  const id = c.req.param("id");
+  if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return c.json({ success: false, error: "Unknown AI change." }, 400);
+  const o = await proposeUndo({ db: c.var.DB, read: sessionRead(c), can: (r, a) => hasPermission(c, r, a), role: role(c), userId: uid(c) }, id);
+  if (!o.ok) return c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
+  await emitAudit(c, { resource: "ai-connector", resourceId: `undo:${id}`, action: "undo-requested", before: { change: id }, after: { approvalId: o.approvalId, waitsForApprove: true }, source: "ai-connector" });
+  return c.json({ success: true, data: { message: o.text, approvalId: o.approvalId } });
 });
 
 /**

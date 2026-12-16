@@ -9,8 +9,9 @@
 //   Connect         how to connect, the URL + Copy, my connected apps, request
 //                   access, my morning brief; Super Admin: access requests,
 //                   connected people (Disconnect) and who may connect.
-//   Activity        AI changes (what the AI looked up and did: own rows for
-//                   staff, everyone's for Super Admin), Wrong answers (own /
+//   Activity        AI changes (the changes the AI made, with Undo for 7 days —
+//                   AiConnectorChanges — then everything it looked up and did;
+//                   own rows for staff, everyone's for Super Admin), Wrong answers (own /
 //                   everyone's) and Usage & checks (Super Admin: stats, speed,
 //                   leak check, questions with no guide).
 // No capability of the earlier page was dropped; each moved into a tab.
@@ -22,6 +23,7 @@ import { AI_APPROVALS_MOBILE_HREF, isPhoneViewport, niceModule } from "@/lib/ai-
 import { AiBriefSettings } from "./AiBriefSettings";
 import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnectorModules";
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
+import { AiConnectorChanges } from "./AiConnectorChanges";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -755,10 +757,12 @@ export default function AiConnectorPage() {
             ))}
           </div>
 
+          {shownSub === "changes" && <AiConnectorChanges admin={admin} who={who} />}
+
           {shownSub === "changes" && (
             <section className={`${CARD} overflow-hidden`}>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] px-5 py-4">
-                <h2 className="text-base font-bold">{admin ? "What the AI did for everyone" : "What the AI did for you"}</h2>
+                <h2 className="text-base font-bold">{admin ? "Everything the AI looked up and did, for everyone" : "Everything the AI looked up and did for you"}</h2>
                 {admin && ov && (
                   <label className="flex items-center gap-2 text-[13px] text-[#55534E]">
                     Person

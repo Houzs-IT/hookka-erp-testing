@@ -137,3 +137,18 @@ test("phone: /m/ai-approvals with before → after first and big buttons; header
   assert.match(mBadge, /if \(waiting <= 0\) return null;/);
   assert.equal(lib.AI_APPROVALS_MOBILE_HREF, "/m/ai-approvals");
 });
+
+test("Activity › AI changes: Undo with an inline confirm, and the row states (PR B)", () => {
+  const changes = read("src/pages/settings/AiConnectorChanges.tsx");
+  assert.match(page, /\{shownSub === "changes" && <AiConnectorChanges admin=\{admin\} who=\{who\} \/>\}/);
+  assert.match(changes, /Undo works for 7 days\. It records a reverse change; nothing is deleted\./);
+  assert.match(changes, /\{c\.canUndo && asking !== c\.id && \(/);
+  assert.match(changes, /role="alertdialog" aria-label="Confirm undo"/);
+  assert.match(changes, /Put it back to \{c\.putBack \|\| "what it was"\}\?/);
+  assert.match(changes, /Undo change/);
+  for (const l of ["Undo window passed", "Undo waiting for your Approve", "Can't undo automatically", "Undone"]) assert.ok(changes.includes(`"${l}"`), l);
+  assert.match(changes, /\/api\/mcp-admin\/me\/ai-changes\/\$\{encodeURIComponent\(id\)\}\/undo/);
+  // the undo lands in Approvals at once
+  assert.match(changes, /window\.dispatchEvent\(new Event\(AI_APPROVALS_CHANGED\)\)/);
+  assert.match(hook, /window\.addEventListener\(AI_APPROVALS_CHANGED, on\)/);
+});
