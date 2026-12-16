@@ -21,7 +21,7 @@ import { appLabel, ensureMcpTables, hasMcpAccess, issueTokens, randomToken, revo
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
 import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
 import { hasPermission } from "../lib/rbac";
-import { approvalsFor, rejectApproval } from "../lib/mcp-actions";
+import { approvalsFor, rejectApproval, waitingApprovalCount } from "../lib/mcp-actions";
 import { approveInApp } from "../lib/mcp-write-actions";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, type ChangePayload } from "../lib/mcp-change";
@@ -196,6 +196,13 @@ async function asMe(c: Context<Env>, method: string, path: string, body?: unknow
   );
   return { status: res.status, body: await res.json().catch(() => null) };
 }
+
+// The top-bar badge "N AI changes waiting for your approval" (owner 2026-12-16):
+// only the number, polled once a minute, for every signed-in person.
+app.get("/me/approvals/count", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  return c.json({ success: true, data: { waiting: await waitingApprovalCount(c.var.DB, uid(c)) } });
+});
 
 app.get("/me/approvals", async (c) => {
   if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);

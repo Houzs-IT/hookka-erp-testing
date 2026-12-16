@@ -570,7 +570,10 @@ export function Sidebar({
   // path prefixes (owner 2026-08-05: "直接从 backend 就挡掉嘛"). The browser
   // never learns which resource guards which page, so the menu cannot drift
   // from the gate that enforces it.
-  const isNavItemAllowed = (href: string): boolean => isNavAllowed(href);
+  // AI Connector is every person's own page (their connections and the AI
+  // changes waiting for their Approve), so it stays in the menu even for an
+  // account whose Settings link is hidden; its API decides what each one sees.
+  const isNavItemAllowed = (href: string): boolean => href === "/settings/ai-connector" || isNavAllowed(href);
 
 
 

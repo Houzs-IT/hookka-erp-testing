@@ -4,6 +4,7 @@ import { readThemePref, setThemePref, type ThemePref } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { GlobalSearch } from "./global-search";
 import { NotificationBell } from "./notification-bell";
+import { AiApprovalsBadge } from "./ai-approvals-badge";
 import { WorkspaceTabs } from "./workspace-tabs";
 import { clearAuth, getCurrentUser } from "@/lib/auth";
 import { SignedInDevicesDialog } from "./signed-in-devices-dialog";
@@ -104,6 +105,9 @@ export function Topbar({ user }: TopbarProps) {
           </div>
         )}
       </div>
+
+      {/* High-risk AI changes waiting for this person's own Approve (hidden at 0). */}
+      <AiApprovalsBadge />
 
       {/* Notifications — real feed + real unread count (see notification-bell.tsx) */}
       <NotificationBell />

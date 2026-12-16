@@ -3,9 +3,14 @@
 // prepared (and the person said yes to in chat) is not done until the person
 // presses Approve here, in their own Hookka session. Every staff member sees
 // only their own. Rendered from AiConnector.tsx.
+//
+// Owner 2026-12-16: always shown, for every signed-in person, at the top of
+// the page (anchor #ai-approvals — the link confirm_action gives the AI and the
+// top-bar badge point here), with an empty state that says what it is for.
 // ---------------------------------------------------------------------------
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
+import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 
 type Approval = {
   id: string;
@@ -47,6 +52,7 @@ export function AiConnectorApprovals() {
   const { toast } = useToast();
   const [rows, setRows] = useState<Approval[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const ref = useRef<HTMLElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +66,12 @@ export function AiConnectorApprovals() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on open; state is set after the await
     void load();
   }, [load]);
+  // Opened from the link (#ai-approvals): bring the list into view once it is
+  // filled, since the page above it loads at the same time and shifts it.
+  const loaded = rows !== null;
+  useEffect(() => {
+    if (loaded && window.location.hash === "#ai-approvals") ref.current?.scrollIntoView({ block: "start" });
+  }, [loaded]);
 
   const decide = async (id: string, what: "approve" | "reject") => {
     setBusy(id);
@@ -71,19 +83,29 @@ export function AiConnectorApprovals() {
     } finally {
       setBusy(null);
       await load();
+      window.dispatchEvent(new Event(AI_APPROVALS_CHANGED));
     }
   };
 
-  if (!rows) return null;
-  const waiting = rows.filter((r) => r.state === "waiting");
+  const waiting = (rows ?? []).filter((r) => r.state === "waiting");
   return (
-    <section id="ai-approvals" className="overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
+    <section ref={ref} id="ai-approvals" aria-labelledby="ai-approvals-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-4">
-        <h2 className="text-base font-bold">AI changes waiting for your approval ({waiting.length})</h2>
+        <h2 id="ai-approvals-title" className="text-base font-bold">
+          AI changes waiting for your approval{rows ? ` (${waiting.length})` : ""}
+        </h2>
         <span className="text-[13px] text-[#55534E]">High-risk changes you said yes to in Claude or ChatGPT. Nothing is changed until you press Approve here.</span>
       </div>
-      {rows.length === 0 && <p className="px-5 py-4 text-sm text-[#6B6B66]">Nothing waiting.</p>}
-      {rows.map((r) => (
+      {!rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
+      {rows?.length === 0 && (
+        <div className="space-y-1 px-5 py-4 text-sm text-[#55534E]">
+          <p className="font-semibold text-[#1F1D1A]">Nothing waiting for you.</p>
+          <p>
+            When you ask Claude or ChatGPT for a high-risk change in Hookka (cancel, void, money, salary, users and access, or a mass change) and say yes in the chat, it is not done yet: it appears here, and only your own Approve on this page makes the change. Reject drops it; after 60 minutes it expires. The AI gives you a direct link to this list.
+          </p>
+        </div>
+      )}
+      {(rows ?? []).map((r) => (
         <div key={r.id} className="space-y-2 border-t border-[#EFEBE2] px-5 py-3.5 first:border-t-0">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-[420px] space-y-1">

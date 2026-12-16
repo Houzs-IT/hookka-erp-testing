@@ -334,6 +334,16 @@ export async function approvalsFor(db: Db, userId: string, now = Date.now()): Pr
   });
 }
 
+/** A row still waiting for the person's Approve: not decided, not used, not expired (same rule as GET /me/approvals). */
+export function isWaitingApproval(r: ApprovalRow, now = Date.now()): boolean {
+  return !r.cancelledAt && !r.usedAt && Date.parse(r.expiresAt) > now;
+}
+
+/** How many high-risk AI changes wait for this person's Approve — the top-bar badge (owner 2026-12-16). */
+export async function waitingApprovalCount(db: Db, userId: string, now = Date.now()): Promise<number> {
+  return (await approvalsFor(db, userId, now)).filter((r) => isWaitingApproval(r, now)).length;
+}
+
 /** The person's Approve in Hookka: single use, theirs only, still waiting and not expired. */
 export async function claimApproval(db: Db, id: string, userId: string, now = Date.now()): Promise<{ kind: ActionKind; payload: unknown; summary: string } | null> {
   await ensureActionTables(db);
