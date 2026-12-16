@@ -560,6 +560,15 @@ press; the `?highlight=` link stays alongside it.
 - Audit source: any write made with an MCP token is logged with source `ai-connector` (`audit.ts viaConnector`). Service-case PUT / status and customer price POST now journal field diffs (`entity-audit-routes.ts`).
 - Not used: `/api/production-orders/bulk-patch` (it re-calls PATCH over the network with the caller's token, which the fence refuses); bulk dates are sequential PATCHes.
 
+## 3h. Wrong-answer reports + call-log fields (phase 2, owner 2026-12-16)
+
+- `report_wrong_answer {question, call_id?, metric_id?, mcp_value, staff_value, note?}` (`lib/mcp-wrong-answer.ts`): staff use it when a number they can see in the ERP disagrees with the AI's number. Read tier, no confirm, always listed; it changes no ERP data.
+- It files ONE IT Hub ticket (`POST /api/v1/sys/tickets`) with the same `IT_HUB_URL` / `IT_HUB_API_KEY` and `X-Reporter-Id` (the ERP user id) as IT Support (`routes/it-support.ts`), plus `X-Person-*`. Body: type bug, priority medium, `source_kind=mcp_error`, `idempotency_key` = sha256(call_id or question | person | Malaysia day), `meta` {system HK, question, call_id, mcp_version, metric_id, metric_definition, mcp_value, staff_value}. Defaults are the `WRONG_ANSWER` constant.
+- Local record `mcp_feedback` (self-applied in `ensureMcpTables`): status `filed` / `hub_not_configured` / `hub_failed`. 20 reports a person in 24 hours. The same report twice a day returns the ticket already filed. No hub key: "IT must set the hub key", and the attempt is logged.
+- `mcp_calls` gains `question_redacted` (the tool's own question / query / text argument, secrets AND values scrubbed, at most 300 characters), `metric_ids` (JSON text), `error_class` and `client_version` (User-Agent). Runtime `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. The proactive tick clears `question_redacted` after 180 days (`QUESTION_RETENTION_DAYS`); no call row is deleted.
+- `explain_error` with no match offers `report_wrong_answer`.
+- Tests: `tests/mcp-wrong-answer.test.mjs` (fake hub).
+
 ## 4. OAuth (what Claude / ChatGPT need)
 
 - `/.well-known/oauth-protected-resource[/api/mcp]` and
