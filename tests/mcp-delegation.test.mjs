@@ -543,3 +543,45 @@ test("UI: Everyone toggle for Super Admin, banner, Stop, and no bulk buttons the
   assert.match(src, /"\/me\/approvals\/everyone"/);
   assert.match(src, /"\/me\/approvals\/:id\/stop"/);
 });
+
+test("never shown: bank account, IC and passport numbers never reach the delegate or the Everyone view", async () => {
+  const view = {
+    module: "workers",
+    title: "Update ZZTEST worker",
+    pairs: [
+      { doc: "ZZTEST-W1", field: "bank account no", before: "ZZTEST-1111", after: "ZZTEST-2222" },
+      { doc: "ZZTEST-W1", field: "icNumber", before: "ZZTEST-IC-1", after: "ZZTEST-IC-2" },
+      { doc: "ZZTEST-W1", field: "passport", before: "ZZTEST-P1", after: "ZZTEST-P2" },
+      { doc: "ZZTEST-W1", field: "department", before: "SEW", after: "CUT" },
+    ],
+    requests: [{ method: "PUT", path: "/api/workers/zztest-w1", body: { bankAccountNo: "ZZTEST-2222", icNumber: "ZZTEST-IC-2", nested: { passportNo: "ZZTEST-P2" }, department: "CUT" } }],
+  };
+  const v = await dl.viewForDelegate(structuredClone(view), "", async () => true);
+  const out = JSON.stringify(v);
+  for (const secret of ["ZZTEST-1111", "ZZTEST-2222", "ZZTEST-IC", "ZZTEST-P1", "ZZTEST-P2"]) assert.ok(!out.includes(secret), secret);
+  assert.deepEqual(v.pairs.map((p) => p.field), ["department"]);
+  assert.equal(v.requests[0].body.department, "CUT");
+
+  // Everyone view: the same rule over the stored before-read
+  const d = db();
+  const payload = {
+    ...CASE_CANCEL,
+    docs: [
+      {
+        resource: "workers",
+        id: "zztest-w1",
+        number: "ZZTEST-W1",
+        readPath: "",
+        fields: [
+          { label: "bankAccountNo", get: "bankAccountNo", intended: "ZZTEST-2222", before: "ZZTEST-1111" },
+          { label: "department", get: "department", intended: "CUT", before: "SEW" },
+        ],
+      },
+    ],
+  };
+  waitingChange(d, OWNER, payload);
+  const r = await ov.everyoneApprovals({ db: d, nameOf: async (x) => x, now: () => NOW }, SA);
+  const all = JSON.stringify(r.rows);
+  assert.ok(!all.includes("ZZTEST-1111") && !all.includes("ZZTEST-2222"));
+  assert.ok(r.rows[0].pairs.some((p) => p.field === "department"));
+});

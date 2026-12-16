@@ -20,6 +20,7 @@
 import { ensureActionTables } from "./mcp-actions";
 import { ensureDelegationTables } from "./mcp-delegation";
 import { changePairs, type ChangePayload } from "./mcp-change";
+import { neverShownPairs } from "./mcp-delegation";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -120,7 +121,8 @@ export async function everyoneApprovals(
       module: typeof p.module === "string" ? p.module : "",
       title: typeof p.title === "string" && p.title ? p.title : str(r, "summary").split("\n")[0],
       // The payload is blanked once decided; before → after is shown while it waits.
-      pairs: Array.isArray(p.docs) ? changePairs(p as ChangePayload) : [],
+      // Never bank account / IC / passport numbers or secrets (audit-modules NEVER_SHOWN_KEY).
+      pairs: Array.isArray(p.docs) ? neverShownPairs(changePairs(p as ChangePayload)) : [],
       waitingSince: str(r, "awaiting_since", "awaitingSince"),
       expiresAt: str(r, "expires_at", "expiresAt"),
       decidedBy,
