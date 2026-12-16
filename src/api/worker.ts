@@ -1208,6 +1208,9 @@ app.route("/.well-known", mcpWellKnown);
 // token is the credential). Both do their own auth; see routes/mcp-proactive.ts.
 app.route("/api/internal/mcp-proactive", mcpProactiveInternal);
 app.route("/api/mcp-proactive", mcpProactivePublic);
+// PR D (proactive alerts to the person responsible): the once-a-day run,
+// fired by the agent heartbeat (CRON_SECRET). See routes/mcp-alerts.ts.
+app.route("/api/internal/mcp-alerts", mcpAlertsInternal);
 
 // Global auth gate for /api/* — skips PUBLIC_PATHS (login/logout/health) and
 // PUBLIC_PREFIXES (worker-auth, worker, fg-units) handled inside the middleware.
@@ -1818,10 +1821,12 @@ import { BUILD_COMMIT } from "./build-stamp";
 import mcp, { wellKnown as mcpWellKnown, setMcpApp } from "./routes/mcp";
 import mcpAdmin from "./routes/mcp-admin";
 import { internal as mcpProactiveInternal, publicRoutes as mcpProactivePublic, me as mcpProactiveMe } from "./routes/mcp-proactive";
+import { internal as mcpAlertsInternal, settings as mcpAlertsSettings } from "./routes/mcp-alerts";
 app.route("/api/agents", agentConsole);
 app.route("/api/org-chart", orgChart);
 app.route("/api/user-permissions", userPermissions);
 app.route("/api/mcp-admin/proactive", mcpProactiveMe);
+app.route("/api/mcp-admin/alerts", mcpAlertsSettings);
 app.route("/api/mcp-admin", mcpAdmin);
 
 // Catch-all error handler (Sprint 5). Hono's default behaviour is to surface
