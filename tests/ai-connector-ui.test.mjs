@@ -1,9 +1,10 @@
 // ---------------------------------------------------------------------------
-// ai-connector-ui.test.mjs — Settings › AI Connector switch layout (owner
-// 2026-12-16, "the switches are confusing"): approvals on top for everyone,
-// the main switch named as the main switch, module switches right under it,
-// the named actions as "Built-in actions", and a top-bar badge linking to the
-// approvals. UI and text only: the API calls behind each switch are unchanged.
+// ai-connector-ui.test.mjs — Settings › AI Connector, redesigned 2026-12-16
+// from Claude Design Main.dc.html: header chips, four tabs (Approvals · AI
+// permissions · Connect · Activity), Approve all / Reject all with an inline
+// confirm, the status filter, presets and Off / Normal / + High-risk per
+// module, the phone approvals screen and badges. Every section of the earlier
+// page must still be reachable.
 // ---------------------------------------------------------------------------
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,96 +13,127 @@ import { resolve } from "node:path";
 
 const read = (p) => readFileSync(resolve(process.cwd(), p), "utf8").replace(/\r\n/g, "\n");
 const page = read("src/pages/settings/AiConnector.tsx");
-const modules = read("src/pages/settings/AiConnectorModules.tsx");
+const perms = read("src/pages/settings/AiConnectorModules.tsx");
 const approvals = read("src/pages/settings/AiConnectorApprovals.tsx");
+const hook = read("src/pages/settings/useAiApprovals.ts");
 const badge = read("src/components/layout/ai-approvals-badge.tsx");
+const count = read("src/lib/use-ai-approvals-count.ts");
 const topbar = read("src/components/layout/topbar.tsx");
 const sidebar = read("src/components/layout/sidebar.tsx");
-const admin = read("src/api/routes/mcp-admin.ts");
+const phone = read("src/pages/m/screens/AiApprovalsScreen.tsx");
+const mBadge = read("src/pages/m/components/AiApprovalsMobileBadge.tsx");
+const mHeader = read("src/pages/m/components/MobileHeader.tsx");
+const mLayout = read("src/pages/m/MobileLayout.tsx");
 const lib = await import("../src/lib/ai-approvals.ts");
 
-const at = (s, needle) => {
-  const i = s.indexOf(needle);
-  assert.ok(i >= 0, `missing: ${needle}`);
-  return i;
-};
-
-test("approvals: rendered for every signed-in person, first thing under the page header", () => {
-  assert.match(page, /\n {6}<AiConnectorApprovals \/>\n/, "not behind any condition");
-  assert.ok(!/actionsEnabled && <AiConnectorApprovals/.test(page), "no longer hidden when the main switch is off");
-  assert.ok(at(page, "<PageHeader") < at(page, "<AiConnectorApprovals />"));
-  assert.ok(at(page, "<AiConnectorApprovals />") < at(page, "Connector URL — paste"), "above everything else");
+test("header: two status chips — AI changes on / Read-only, and modules (staff: the ones they can change)", () => {
+  assert.match(page, /\{mainOn \? "AI changes on" : "Read-only"\}/);
+  assert.match(page, /modules can change`/);
+  assert.match(page, /`You can change: \$\{\(me\.myChangeModules \?\? \[\]\)\.map\(niceModule\)\.join\(", "\)\}`/);
 });
 
-test("approvals: anchor #ai-approvals, empty state that explains it, scrolls into view from the link", () => {
+test("tabs: Approvals · AI permissions (Super Admin only) · Connect · Activity, with a count bubble on Approvals", () => {
+  assert.match(page, /\[\["approvals", "Approvals"\], \["perms", "AI permissions"\], \["connect", "Connect"\], \["activity", "Activity"\]\]/);
+  assert.match(page, /\.filter\(\(\[k\]\) => admin \|\| k !== "perms"\)/);
+  assert.match(page, /role="tablist"/);
+  assert.match(page, /k === "approvals" && waitingCount > 0/);
+  // #ai-approvals (the AI's link, the top-bar badge) opens the Approvals tab; a phone goes to /m
+  assert.match(page, /approvals: "#ai-approvals"/);
+  assert.match(page, /window\.location\.hash === "#ai-approvals" && isPhoneViewport\(\)\) navigate\(AI_APPROVALS_MOBILE_HREF/);
+  assert.match(page, /if \(location\.hash\) setTabState\(tabFromHash\(location\.hash\)\);/);
+});
+
+test("approvals: tag, meta, title, before → after, collapsed 'Exactly what runs', Reject / Approve", () => {
+  assert.match(approvals, /\{high \? "HIGH-RISK" : "NORMAL"\}/);
+  assert.match(approvals, /\(r\.pairs \?\? \[\]\)\.map/);
+  assert.match(approvals, /line-through">\{p\.before\}/);
+  assert.match(approvals, /<summary[^>]*>Exactly what runs<\/summary>/);
+  assert.match(approvals, /onDecide\(r\.id, "reject"\)/);
+  assert.match(approvals, /onDecide\(r\.id, "approve"\)/);
   assert.match(approvals, /id="ai-approvals"/);
-  assert.ok(!/if \(!rows\) return null;/.test(approvals), "the section is always there, even while loading");
-  assert.match(approvals, /AI changes waiting for your approval/);
-  assert.match(approvals, /Nothing waiting for you\./);
-  assert.match(approvals, /only your own Approve on this page makes the change/);
-  assert.match(approvals, /window\.location\.hash === "#ai-approvals"/);
-  assert.match(approvals, /window\.dispatchEvent\(new Event\(AI_APPROVALS_CHANGED\)\)/, "badge refreshes after a decision");
 });
 
-test("main switch: named as the main switch; help says off = nothing below, on = each module still needs its own", () => {
-  assert.match(page, /Allow AI to make changes \(main switch\)/);
-  assert.ok(!/Allow AI actions \(meetings, email\)/.test(page), "old title gone");
-  assert.match(page, /When this is off, nothing below works/);
-  assert.match(page, /When it is on, each module \(and each built-in action\) below still needs its own switch/);
-  // same API call as before
-  assert.match(page, /api\("\/api\/mcp-admin\/admin\/actions", \{ method: "POST", body: JSON\.stringify\(\{ enabled: !ov\.actionsEnabled \}\) \}\)/);
+test("approvals: Approve all / Reject all only when more than one waits, each behind an inline confirm with counts", () => {
+  assert.match(approvals, /\{waitingCount > 1 && filter === "waiting" && \(/);
+  assert.match(approvals, /Approve all \(\{waitingCount\}\)/);
+  assert.match(approvals, /role="alertdialog" aria-label="Confirm approve all"/);
+  assert.match(approvals, /role="alertdialog" aria-label="Confirm reject all"/);
+  assert.match(approvals, /approveAllText\(waitingCount, highCount\)/);
+  assert.equal(lib.approveAllText(3, 2), "Approve 3 changes at once? 2 of them are high-risk. They run straight away, one after another, and each is logged.");
+  assert.match(lib.rejectAllText(2, 1), /Reject 2 changes \(1 high-risk\)/);
+  // server-side, own rows; the outcome of every row is shown
+  assert.match(hook, /"\/api\/mcp-admin\/me\/approvals\/bulk", \{ method: "POST", body: JSON\.stringify\(\{ action: what, ids \}\) \}/);
+  assert.match(approvals, /bulk\.map\(\(b\) =>/);
 });
 
-test("order: main switch → AI changes by module → Built-in actions, before the rest of the admin page", () => {
-  const main = at(page, "Allow AI to make changes (main switch)</h2>");
-  const mods = at(page, "<AiConnectorModules");
-  const built = at(page, "<AiConnectorBuiltIn");
-  assert.ok(main < mods && mods < built, "main → modules → built-in");
-  assert.ok(built < at(page, '"Allowed to connect"'), "switches come before the stats and people");
-  assert.ok(!/AI write actions/.test(page), "the old separate card is folded into Built-in actions");
+test("approvals: status filter Waiting (default) / Done / Rejected / Expired", () => {
+  assert.match(approvals, /useState<ApprovalFilter>\("waiting"\)/);
+  assert.deepEqual(lib.APPROVAL_FILTERS.map((f) => f.label), ["Waiting", "Done", "Rejected", "Expired"]);
+  assert.equal(lib.inFilter("approved", "done"), true);
+  assert.equal(lib.inFilter("failed", "done"), true);
+  assert.equal(lib.inFilter("rejected", "done"), false);
+  assert.equal(lib.inFilter("expired", "expired"), true);
+  assert.match(approvals, /All done — nothing waiting for you\./);
 });
 
-test("module rows: name, N normal · M high-risk changes, Normal switch, High-risk disabled until Normal is on", () => {
-  assert.match(modules, /AI changes by module/);
-  assert.match(modules, /moduleCounts\(m\)/);
-  assert.match(modules, /<SwitchCell title="Normal"/);
-  assert.match(modules, /<SwitchCell title="High-risk"/);
-  assert.match(modules, /disabled=\{busy \|\| !s\.on\}/, "High-risk waits for Normal");
-  assert.match(modules, /onSet\(m\.module, false, !s\.on\)/);
-  assert.match(modules, /onSet\(m\.module, true, !s\.high\)/);
-  assert.match(modules, /placeholder="Find a module"/, "search kept");
-  assert.match(modules, /Only modules that are on/, "filter kept");
-  assert.match(modules, /High-risk = cancel, void, money, salary, users and access, and mass changes\. Each one also needs the person's own Approve/);
-  assert.equal(lib.moduleCounts({ normal: 3, high: 1 }), "3 normal · 1 high-risk changes");
-  assert.equal(lib.niceModule("sales-orders"), "Sales orders");
+test("AI permissions: presets with Current / Custom and a Full-access confirm; main switch dims the modules", () => {
+  assert.deepEqual(lib.PRESETS.map((p) => p.name), ["Read-only", "Everyday", "Full access"]);
+  assert.match(perms, /p\.key === "full" \? setConfirmFull\(true\) : onPreset\(p\.key\)/);
+  assert.match(perms, /role="alertdialog" aria-label="Confirm full access"/);
+  assert.match(perms, /plan\.preset === "custom"/);
+  assert.match(perms, /Current/);
+  assert.match(perms, /\$\{plan\.main \? "" : "opacity-45"\}/);
+  assert.match(perms, /label="Allow AI to make changes \(main switch\)"/);
 });
 
-test("built-in actions: meetings, email, Mail Center replies, notes, PO approve — same switch API", () => {
-  for (const l of ["Book meetings", "Send emails", "Reply to Mail Center threads", "Add notes to purchase orders and service cases", "Approve purchase orders"]) {
-    assert.ok(page.includes(l), l);
+test("AI permissions: Off / Normal / + High-risk per module, All off / All Normal / All + High-risk per group, search kept", () => {
+  for (const l of ['label="Off"', 'label="Normal"', 'label="+ High-risk"']) assert.ok(perms.includes(l), l);
+  assert.match(perms, /no high-risk/);
+  for (const l of ["All off", "All Normal", "All + High-risk"]) assert.ok(perms.includes(l), l);
+  assert.match(perms, /placeholder="e\.g\. Invoices"/);
+  assert.match(perms, /Only modules that are on/);
+  // one call for every change
+  assert.match(page, /api\("\/api\/mcp-admin\/admin\/switches", \{ method: "POST", body: JSON\.stringify\(body\) \}\)/);
+  assert.ok(!/Built-in actions/.test(page + perms), "the separate Built-in actions section is gone");
+});
+
+test("Connect: how-to, URL + Copy, my apps, request access; Super Admin: access requests, connected people + Disconnect, allowed list", () => {
+  const connect = page.slice(page.indexOf('shownTab === "connect"'), page.indexOf('shownTab === "activity"'));
+  for (const s of ["<HowTo url={url} />", "Copy", "My connected apps", "Request access", "<AiBriefSettings />", "Access requests (", "Turn on for someone without a request", "Connected people", "/api/mcp-admin/admin/revoke", "Allowed to connect", "Remove access for"]) {
+    assert.ok(connect.includes(s), s);
   }
-  assert.match(modules, /Built-in actions/);
-  assert.match(page, /on: null/, "meetings and email follow the main switch (no switch of their own, as before)");
-  assert.match(page, /api\("\/api\/mcp-admin\/admin\/write-actions", \{ method: "POST", body: JSON\.stringify\(\{ action: key, enabled \}\) \}\)/);
+  assert.match(connect, /\{admin && ov && \(\s*<section id="approve"/);
 });
 
-test("top bar: badge links to the approvals, only the count is polled, hidden at 0", () => {
+test("Activity: AI changes (own / everyone's), Wrong answers, Usage & checks (Super Admin: stats, speed, leak check, no-guide)", () => {
+  const act = page.slice(page.indexOf('shownTab === "activity"'));
+  assert.match(page, /\[\["changes", "AI changes"\], \["wrong", "Wrong answers"\], \["usage", "Usage & checks"\]\]/);
+  assert.match(page, /\.filter\(\(\[k\]\) => admin \|\| k !== "usage"\)/);
+  assert.match(act, /<CallsTable calls=\{admin && ov \? ov\.calls : me\.calls\} showWho=\{admin\} \/>/);
+  assert.match(act, /"\/api\/mcp-admin\/me\/wrong-answers"|Wrong answers reported/);
+  assert.match(page, /api<\{ rows: WrongAnswer\[\] \}>\("\/api\/mcp-admin\/me\/wrong-answers"\)/);
+  for (const s of ['"Allowed to connect"', '"Connected now"', '"Questions today"', '"Refused (no permission)"', "<LatencyCard", "<LeakCheck people={ov.allowed} />", "Questions with no guide yet"]) {
+    assert.ok(act.includes(s), s);
+  }
+});
+
+test("top bar + sidebar: badge (hidden at 0, phone → /m) and the menu link for every login", () => {
   assert.match(topbar, /<AiApprovalsBadge \/>/);
-  assert.match(badge, /to=\{AI_APPROVALS_HREF\}/);
-  assert.equal(lib.AI_APPROVALS_HREF, "/settings/ai-connector#ai-approvals");
-  assert.match(badge, /\/api\/mcp-admin\/me\/approvals\/count/);
-  assert.match(badge, /useInterval\(.*, 60_000, /);
+  assert.match(badge, /to=\{isPhoneViewport\(\) \? AI_APPROVALS_MOBILE_HREF : AI_APPROVALS_HREF\}/);
   assert.match(badge, /if \(waiting <= 0\) return null;/);
-  assert.equal(lib.aiApprovalsLabel(1), "1 AI change waiting for your approval");
-  assert.equal(lib.aiApprovalsLabel(3), "3 AI changes waiting for your approval");
-  // the count endpoint: the person's own session only, never an AI token
-  const route = admin.slice(at(admin, 'app.get("/me/approvals/count"'), at(admin, 'app.get("/me/approvals", '));
-  assert.match(route, /viaAiToken\(c\)/);
-  assert.match(route, /waitingApprovalCount\(c\.var\.DB, uid\(c\)\)/);
+  assert.match(count, /\/api\/mcp-admin\/me\/approvals\/count/);
+  assert.match(count, /useInterval\(.*, 60_000, /);
+  assert.match(sidebar, /href === "\/settings\/ai-connector" \|\| isNavAllowed\(href\)/);
 });
 
-test("every login reaches the page: no role guard on the route, menu link always shown", () => {
-  const routes = read("src/dashboard-routes.tsx");
-  assert.match(routes, /\{ path: '\/settings\/ai-connector', element: <S><SettingsAiConnector \/><\/S> \}/);
-  assert.match(sidebar, /href === "\/settings\/ai-connector" \|\| isNavAllowed\(href\)/);
+test("phone: /m/ai-approvals with before → after first and big buttons; header badge with the count", () => {
+  assert.match(mLayout, /<Route path="ai-approvals" element=\{<AiApprovalsScreen \/>\} \/>/);
+  assert.match(phone, /Waiting for your approval/);
+  assert.match(phone, /textDecoration: "line-through"/);
+  assert.match(phone, /height: 48/);
+  assert.ok(phone.indexOf("line-through") < phone.indexOf('"approve")'), "before / after come before the buttons");
+  assert.match(mHeader, /<AiApprovalsMobileBadge \/>/);
+  assert.match(mBadge, /navigate\(AI_APPROVALS_MOBILE_HREF\)/);
+  assert.match(mBadge, /if \(waiting <= 0\) return null;/);
+  assert.equal(lib.AI_APPROVALS_MOBILE_HREF, "/m/ai-approvals");
 });

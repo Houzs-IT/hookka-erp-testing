@@ -17,3 +17,46 @@ export const niceModule = (m: string): string => m.replace(/-/g, " ").replace(/^
 export function moduleCounts(m: { normal: number; high: number }): string {
   return `${m.normal} normal · ${m.high} high-risk change${m.normal + m.high === 1 ? "" : "s"}`;
 }
+
+/** The phone screen for the same list (src/pages/m/screens/AiApprovalsScreen.tsx). */
+export const AI_APPROVALS_MOBILE_HREF = "/m/ai-approvals";
+
+/** Is this a phone-sized screen (the /m app's breakpoint)? Used to send the approval link to /m. */
+export function isPhoneViewport(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 767px)").matches;
+}
+
+/** "56 min left" / "expired" for an approval's expiresAt. */
+export function timeLeft(expiresAt: string, now = Date.now()): string {
+  const t = Date.parse(expiresAt);
+  if (Number.isNaN(t)) return "";
+  const mins = Math.ceil((t - now) / 60000);
+  return mins <= 0 ? "expired" : `${mins} min left`;
+}
+
+/** Approvals tab filter (owner 2026-12-16): Waiting (default) / Done / Rejected / Expired. Done = approved, incl. ones the ERP refused. */
+export type ApprovalFilter = "waiting" | "done" | "rejected" | "expired";
+export const APPROVAL_FILTERS: { key: ApprovalFilter; label: string }[] = [
+  { key: "waiting", label: "Waiting" },
+  { key: "done", label: "Done" },
+  { key: "rejected", label: "Rejected" },
+  { key: "expired", label: "Expired" },
+];
+export function inFilter(state: string, f: ApprovalFilter): boolean {
+  return f === "done" ? state === "approved" || state === "failed" : state === f;
+}
+
+/** The inline confirm for "Approve all" — how many, and how many are high-risk. */
+export function approveAllText(n: number, high: number): string {
+  return `Approve ${n} change${n === 1 ? "" : "s"} at once? ${high} of them ${high === 1 ? "is" : "are"} high-risk. They run straight away, one after another, and each is logged.`;
+}
+export function rejectAllText(n: number, high: number): string {
+  return `Reject ${n} change${n === 1 ? "" : "s"} (${high} high-risk)? Nothing will be changed. You can ask the AI again.`;
+}
+
+/** AI permissions presets (labels; the switch sets are built on the server, lib/mcp-switch-plan.ts). */
+export const PRESETS: { key: "read" | "everyday" | "full"; name: string; help: string }[] = [
+  { key: "read", name: "Read-only", help: "AI can look things up but change nothing." },
+  { key: "everyday", name: "Everyday", help: "Normal changes in every module. No high-risk." },
+  { key: "full", name: "Full access", help: "Everything, including high-risk. Each high-risk change still needs Approve." },
+];

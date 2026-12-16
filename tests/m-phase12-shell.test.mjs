@@ -146,8 +146,8 @@ test("unknown /m routes and detail-less modules show Not Found, not Home or a pl
 
 test("every /m path written in the app resolves to a real route (nothing relied on the old Home catch-all)", () => {
   const layout = read("src/pages/m/MobileLayout.tsx");
-  const known = new Set(["more", "dashboard", "meetings", "it-support", "updates", "outsource-issue", "finance", "receivables", "serviceorders", ...SLUGS]);
-  for (const seg of ["more", "dashboard", "meetings", "it-support", "updates", "outsource-issue", "finance"]) {
+  const known = new Set(["more", "dashboard", "meetings", "it-support", "updates", "outsource-issue", "finance", "receivables", "serviceorders", "ai-approvals", ...SLUGS]);
+  for (const seg of ["more", "dashboard", "meetings", "it-support", "updates", "outsource-issue", "finance", "ai-approvals"]) {
     assert.match(layout, new RegExp(`path="/?${seg}(/|")`), seg);
   }
   const bad = new Set();

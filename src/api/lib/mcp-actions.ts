@@ -35,6 +35,13 @@ export const APPROVAL_TTL_MS = 60 * 60 * 1000;
 export const ACTIONS_PER_DAY = 30;
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
+/**
+ * "Meetings & email" (owner 2026-12-16, AI Connector redesign): its own switch
+ * for propose_meeting / propose_email, on top of the main switch. DEFAULT ON —
+ * no row means on — so nothing changes until a Super Admin turns it off.
+ */
+export const MEETINGS_EMAIL_KEY = "mcp_action_meetings_email";
+export const MEETINGS_EMAIL_OFF_MESSAGE = '"Meetings & email" is switched off by your admin.';
 /** "change" = round 5: any catalogued write route (generic propose_change or a named wrapper), lib/mcp-change.ts. */
 export type ActionKind = "meeting" | "email" | "mail_reply" | "po_note" | "case_note" | "po_approval" | "change";
 export const ACTION_KINDS: readonly ActionKind[] = ["meeting", "email", "mail_reply", "po_note", "case_note", "po_approval", "change"];
@@ -146,6 +153,21 @@ export function setActionsEnabled(db: Db, enabled: boolean, by: string): Promise
   return setSwitch(db, ACTIONS_SWITCH_KEY, enabled, by);
 }
 
+/** The "Meetings & email" switch: on unless a Super Admin explicitly turned it off (default ON). */
+export async function meetingsEmailEnabled(db: Db): Promise<boolean> {
+  try {
+    const r = await db.prepare("SELECT value FROM kv_config WHERE key = ?").bind(MEETINGS_EMAIL_KEY).first<Record<string, unknown>>();
+    if (!r) return true;
+    return (JSON.parse(str(r, "value")) as { enabled?: unknown })?.enabled !== false;
+  } catch {
+    return true;
+  }
+}
+
+export function setMeetingsEmailEnabled(db: Db, enabled: boolean, by: string): Promise<void> {
+  return setSwitch(db, MEETINGS_EMAIL_KEY, enabled, by);
+}
+
 /** One write action's own switch (off unless explicitly on). Does NOT include the main switch. */
 export function writeActionSwitch(db: Db, a: WriteAction): Promise<boolean> {
   return switchOn(db, writeSwitchKey(a));
@@ -167,6 +189,7 @@ export async function writeActionSwitches(db: Db): Promise<Record<WriteAction, b
  */
 export async function kindAllowed(db: Db, kind: ActionKind): Promise<string | null> {
   if (!(await actionsEnabled(db))) return ACTIONS_OFF_MESSAGE;
+  if ((kind === "meeting" || kind === "email") && !(await meetingsEmailEnabled(db))) return MEETINGS_EMAIL_OFF_MESSAGE;
   const sw = switchForKind(kind);
   if (sw && !(await writeActionSwitch(db, sw))) return actionOffMessage(sw);
   return null;
@@ -339,9 +362,20 @@ export function isWaitingApproval(r: ApprovalRow, now = Date.now()): boolean {
   return !r.cancelledAt && !r.usedAt && Date.parse(r.expiresAt) > now;
 }
 
-/** How many high-risk AI changes wait for this person's Approve — the top-bar badge (owner 2026-12-16). */
+/**
+ * How many high-risk AI changes wait for this person's Approve — the top-bar
+ * badge (owner 2026-12-16). One COUNT(*), the same rule as isWaitingApproval.
+ */
 export async function waitingApprovalCount(db: Db, userId: string, now = Date.now()): Promise<number> {
-  return (await approvalsFor(db, userId, now)).filter((r) => isWaitingApproval(r, now)).length;
+  await ensureActionTables(db);
+  const r = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM mcp_pending_actions
+        WHERE user_id = ? AND awaiting_since IS NOT NULL AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > ?`,
+    )
+    .bind(userId, new Date(now).toISOString())
+    .first<Record<string, unknown>>();
+  return Number(r?.n ?? 0) || 0;
 }
 
 /** The person's Approve in Hookka: single use, theirs only, still waiting and not expired. */

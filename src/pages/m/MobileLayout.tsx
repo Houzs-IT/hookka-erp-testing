@@ -50,6 +50,7 @@ import { AnnouncementsScreen } from "./screens/comms/announcements/Announcements
 import { AnnouncementDetail } from "./screens/comms/announcements/AnnouncementDetail";
 import { UpdatesScreen } from "./screens/UpdatesScreen";
 import { OutsourceIssueScreen } from "./screens/OutsourceIssueScreen";
+import { AiApprovalsScreen } from "./screens/AiApprovalsScreen";
 // Mail Centre v3 (Batch 2, Claude Design "Mail Centre (standalone)"): list (CUSTOM_L1) + thread (CUSTOM_L2).
 import { MailCenterScreen, MailThreadScreen } from "./screens/comms/mail/MailScreens";
 import { MODULE_CONFIGS } from "./config/modules";
@@ -573,6 +574,8 @@ export default function MobileLayout() {
               config, so it sits beside the module routes, not inside them. */}
           <Route path="updates" element={<UpdatesScreen />} />
           <Route path="outsource-issue" element={<OutsourceIssueScreen />} />
+          {/* AI changes waiting for this person's Approve (owner 2026-12-16): every login, own rows only. */}
+          <Route path="ai-approvals" element={<AiApprovalsScreen />} />
           {/* Finance (Batch 3): the menu, its report screens and Payment
               Vouchers, each gated like its desktop page. */}
           <Route path="finance" element={<FinanceRouteShell />} />

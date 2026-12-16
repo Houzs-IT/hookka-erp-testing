@@ -642,6 +642,48 @@ export function changeLines(p: ChangePayload, full = false): string[] {
 }
 
 /**
+ * Before -> after per field, from the before-read stored with the proposal
+ * (the in-app Approve list, redesign 2026-12-16). Never shortened. A watched
+ * field (checked again before it runs) has no "after" of its own.
+ */
+export function changePairs(p: ChangePayload): { doc: string; field: string; before: string; after: string }[] {
+  const out: { doc: string; field: string; before: string; after: string }[] = [];
+  for (const d of p.docs ?? []) {
+    const doc = escCtl(d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id || d.resource}`);
+    for (const f of d.fields ?? []) {
+      if (f.watch) continue;
+      out.push({ doc, field: escCtl(f.label), before: show(f.label, f.before, true), after: show(f.label, f.intended, true) });
+    }
+  }
+  return out;
+}
+
+/**
+ * The switched-on modules this person could change themselves (their ERP
+ * permission for at least one of the module's routes) — the staff header chip.
+ */
+export async function modulesYouCanChange(deps: Pick<ChangeDeps, "can" | "role">, switches: Record<string, { on: boolean; high: boolean }>): Promise<string[]> {
+  const memo = new Map<string, Promise<boolean>>();
+  const can = (r: string, a: string) => {
+    const k = `${r}:${a}`;
+    if (!memo.has(k)) memo.set(k, deps.can(r, a));
+    return memo.get(k)!;
+  };
+  const out: string[] = [];
+  for (const [module, sw] of Object.entries(switches)) {
+    if (!sw.on) continue;
+    for (const r of CATALOG) {
+      if (r.module !== module || r.tier === "never" || (r.tier === "high" && !sw.high)) continue;
+      if (!(await missingRoutePermission({ can, role: deps.role }, r))) {
+        out.push(module);
+        break;
+      }
+    }
+  }
+  return out.sort();
+}
+
+/**
  * A path as it may be shown or logged: an invite token in the path (POST
  * /api/users/invites/:token/resend) is a live sign-in secret, so titles, the
  * summary, the "Done" text and audit entries show "[invite token]" instead

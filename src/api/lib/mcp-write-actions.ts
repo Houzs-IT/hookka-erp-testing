@@ -43,6 +43,9 @@ import {
   readMailboxes,
   markAwaitingApproval,
   claimApproval,
+  approvalsFor,
+  isWaitingApproval,
+  rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
 import { buildGenericChange, changeSummary, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
@@ -322,6 +325,8 @@ export type ActionDeps = {
   role?: string;
   /** The ERP's own address, for links in answers. */
   origin?: string;
+  /** The app's own address for the in-app Approve link (env APP_URL, else the request origin). */
+  appOrigin?: string;
   now?: () => number;
 };
 export type Outcome = { ok: boolean; text: string; status: number; target: string };
@@ -469,7 +474,8 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   let target = `confirm:${cid}`;
   const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
   if (!/^mcpa_[a-f0-9]{24}$/.test(cid)) return fail("Give the confirmationId from the propose_… tool.", 400);
-  const mainOff = await kindAllowed(deps.db, "meeting");
+  // The main switch only here; each kind's own switch (incl. "Meetings & email") is checked on the peek below.
+  const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
   if ((await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()))) >= ACTIONS_PER_DAY) {
     return fail(`You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`, 429);
@@ -491,7 +497,7 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
           ok: true,
           status: 202,
           target: `await-approval:${cid}`,
-          text: awaitingApprovalText(cp.title, deps.origin),
+          text: awaitingApprovalText(cp.title, deps.appOrigin ?? deps.origin),
         };
       }
       return fail("That confirmation is unknown, already used, cancelled, expired (10 minutes) or not yours. Propose it again.", 404);
@@ -565,6 +571,40 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   const o = await runChange({ db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) }, id, cp);
   await finishPendingAction(deps.db, id, o.status, o.text);
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
+}
+
+export type BulkRowResult = { id: string; ok: boolean; status: number; message: string };
+
+/**
+ * "Approve all" / "Reject all" (owner 2026-12-16): only the caller's own rows
+ * that still wait (approvalsFor reads user_id = the caller); any other id is
+ * refused. Each row goes through the single-row path — approveInApp (claim,
+ * stale re-read, run, audit) or rejectApproval — one after another; a row that
+ * fails does not stop the rest. The route refuses AI tokens before this.
+ */
+export async function bulkDecide(
+  deps: Omit<ActionDeps, "tokenId">,
+  action: "approve" | "reject",
+  ids: string[],
+  approve: (id: string) => Promise<Outcome> = (id) => approveInApp(deps, id),
+): Promise<BulkRowResult[]> {
+  const now = deps.now?.() ?? Date.now();
+  const mine = new Set((await approvalsFor(deps.db, deps.userId, now)).filter((r) => isWaitingApproval(r, now)).map((r) => r.id));
+  const out: BulkRowResult[] = [];
+  for (const id of [...new Set(ids)]) {
+    if (!mine.has(id)) {
+      out.push({ id, ok: false, status: 404, message: "Not one of your changes waiting for approval." });
+      continue;
+    }
+    if (action === "reject") {
+      const ok = await rejectApproval(deps.db, id, deps.userId);
+      out.push({ id, ok, status: ok ? 200 : 404, message: ok ? "Rejected. Nothing was changed." : "This change is no longer waiting." });
+      continue;
+    }
+    const o = await approve(id);
+    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300) });
+  }
+  return out;
 }
 
 // ── round 5: propose_change + the named change tools (lib/mcp-change*.ts) ──
