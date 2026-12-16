@@ -369,25 +369,58 @@ export function questionScope(question: string): "kpi" | "detail" {
   for (let i = 0; i < all.length - 1; i++) if (PERSON_WORDS.has(all[i]) && !known(all[i + 1])) return "detail";
   const content = all.filter((w) => !STOP.has(w));
   if (!content.length) return "detail";
-  return content.every(known) ? "kpi" : "detail";
+  const inAlias = productAliasWords(new Set(terms(zh)));
+  return content.every((w) => known(w) || inAlias.has(stem(w))) ? "kpi" : "detail";
+}
+
+/** A product word is KPI vocabulary only inside a metric's own alias that the question contains whole ("sofas sold this month"). */
+function productAliasWords(qs: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const m of METRICS)
+    for (const a of m.aliases ?? []) {
+      const t = terms(a);
+      if (t.some((w) => PRODUCT_WORDS.has(w)) && t.every((w) => qs.has(w))) t.forEach((w) => out.add(w));
+    }
+  return out;
 }
 
 const GENERIC = new Set(["%", "rm", "pct"]);
+
+export type Unit = "count" | "money" | "percent";
+/** A metric's unit: RM (label "(RM)", id _rm, product cost), % (label "(%)", id _pct), else a count. */
+export const unitOf = (m: Metric): Unit =>
+  /\(RM\)/.test(m.label) || /_rm$/.test(m.id) || m.id.startsWith("hookka.costing.") ? "money" : /\(%\)/.test(m.label) || /_pct$/.test(m.id) ? "percent" : "count";
+/** The units a question asks for, read before any word is dropped: how many / number / count; RM / value / amount; % / margin / rate / ratio. Empty = no unit asked. */
+export function questionUnits(question: string): Set<Unit> {
+  const u = new Set<Unit>();
+  if (/\bhow many\b|\bnumber of\b|\bno\. of\b|\bcount\b|多少个|几张|几个|几单|几位|几间|几次/i.test(question)) u.add("count");
+  if (/\brm\b|\bringgit\b|\bvalue\b|\bamount\b|金额|多少钱/i.test(question)) u.add("money");
+  if (/%|\bpct\b|\bpercent(age)?\b|\bmargins?\b|\brates?\b|\bratios?\b|率/i.test(question)) u.add("percent");
+  return u;
+}
+/** Unit words: they set the unit (questionUnits), not which figure. */
+const UNIT_WORDS: Record<Unit, Set<string>> = { count: new Set(["count", "number"]), money: new Set(["value", "amount", "rm", "ringgit"]), percent: new Set(["pct", "percent", "percentage"]) }; // "%" stays a word: "gp %" and "gross margin %" are aliases
 
 /** Registered metrics a KPI question names, best first (at most 3). Token overlap: every meaningful word of the question (time / scope words aside) must be one of the metric's own words, and the question must contain one of its aliases or all of its label's words; the most words matched wins. No match beats a wrong match. null = nothing to match on. */
 export function matchMetrics(question: string): Metric[] | null {
   const zh = ZH_TERMS.reduce((t, [re, en]) => t.replace(re, en), question);
   const anyMetric = vocabMetricOnly();
-  const q = [...new Set(terms(zh).filter((w) => !FILLER.has(w) && !(/^\d+$/.test(w) && !anyMetric.has(w))))];
+  const units = questionUnits(question);
+  // The asked unit's own words say which unit, not which figure: drop them from the question and from the metric's anchors.
+  const unitWords = new Set([...units].flatMap((u) => [...UNIT_WORDS[u]]));
+  const q = [...new Set(terms(zh).filter((w) => !FILLER.has(w) && !unitWords.has(w) && !(/^\d+$/.test(w) && !anyMetric.has(w))))];
   if (!q.length) return null;
   const qs = new Set(q);
   const set = (t: string) => terms(t).filter((w) => !GENERIC.has(w) && !FILLER.has(w));
-  return METRICS.map((m) => {
-    const own = new Set([...set(`${m.label} ${m.id.replace(/[._]/g, " ")}`), ...(m.aliases ?? []).flatMap((a) => terms(a)), ...(/%|pct/.test(m.label + m.id) ? ["%"] : [])]);
-    const anchors = [set(m.label), ...(m.aliases ?? []).map((a) => terms(a).filter((w) => !FILLER.has(w)))].filter((a) => a.length && a.every((w) => qs.has(w)));
-    const best = Math.max(0, ...anchors.map((a) => a.length));
-    return { m, ok: q.every((w) => own.has(w)) && best > 0, best, size: own.size };
-  })
+  return METRICS.filter((m) => !units.size || units.has(unitOf(m))) // a metric in another unit is never the answer
+    .map((m) => {
+      const own = new Set([...set(`${m.label} ${m.id.replace(/[._]/g, " ")}`), ...(m.aliases ?? []).flatMap((a) => terms(a)), ...(/%|pct/.test(m.label + m.id) ? ["%"] : [])]);
+      const anchors = [set(m.label), ...(m.aliases ?? []).map((a) => terms(a).filter((w) => !FILLER.has(w)))]
+        .map((a) => a.filter((w) => !unitWords.has(w)))
+        .filter((a) => a.length && a.every((w) => qs.has(w)));
+      const best = Math.max(0, ...anchors.map((a) => a.length));
+      return { m, ok: q.every((w) => own.has(w)) && best > 0, best, size: own.size };
+    })
     .filter((x) => x.ok)
     .sort((a, b) => b.best - a.best || a.size - b.size)
     .slice(0, 3)

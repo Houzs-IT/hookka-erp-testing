@@ -112,7 +112,8 @@
       "version": 1,
       "aliases": [
         "sofas sold",
-        "sofa sets"
+        "sofa sets",
+        "sofa sets sold"
       ]
     },
     {
@@ -729,7 +730,6 @@
       "version": 1,
       "aliases": [
         "deliveries due",
-        "deliveries today",
         "dos due",
         "delivery orders due"
       ]
@@ -1121,7 +1121,6 @@
       "version": 1,
       "aliases": [
         "bedframes produced",
-        "output",
         "bedframe output"
       ]
     },
@@ -1427,7 +1426,6 @@
       "aliases": [
         "net profit",
         "profit",
-        "net margin amount",
         "bottom line"
       ]
     },

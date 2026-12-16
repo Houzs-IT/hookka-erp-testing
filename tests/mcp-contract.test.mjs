@@ -27,6 +27,20 @@ test("registry: every metric has every field, a unique id and a known freshness"
   }
 });
 
+test("units: every metric has one unit, and a question's unit never picks a metric in another unit", () => {
+  for (const m of M.METRICS) {
+    const u = M.unitOf(m);
+    if (/\(RM\)/.test(m.label) || /_rm$/.test(m.id)) assert.equal(u, "money", m.id);
+    else if (/\(%\)/.test(m.label) || /_pct$/.test(m.id)) assert.equal(u, "percent", m.id);
+  }
+  assert.deepEqual([...M.questionUnits("how many sales orders")], ["count"]);
+  assert.deepEqual([...M.questionUnits("overdue PO amount")], ["money"]);
+  assert.deepEqual([...M.questionUnits("net profit margin")], ["percent"]);
+  assert.deepEqual([...M.questionUnits("December sales")], []);
+  for (const [q, u] of [["how many invoices this month", "count"], ["AR count", "count"], ["uninvoiced RM", "money"], ["value of overdue pos", "money"], ["gross margin", "percent"]])
+    for (const m of M.matchMetrics(q) ?? []) assert.equal(M.unitOf(m), u, `${q} -> ${m.id}`);
+});
+
 test("bindings: every number tool declares metric ids that exist, and no metric is orphaned", () => {
   const bound = new Set();
   for (const [tool, binds] of Object.entries(M.TOOL_METRICS)) {
