@@ -6,17 +6,25 @@
 // bent without review: on a PR, compared with the base branch,
 //   - baseline.json must hold an integer score between 0 and total, and total
 //     must equal the number of cases;
-//   - lowering the score, changing or deleting an existing case, or changing /
-//     removing a seed.json value that exists on the base branch needs the
-//     exam-baseline-lowered label (adding new cases or new seed values is free).
+//   - lowering the score, changing or deleting an existing case, changing /
+//     removing a seed.json value that exists on the base branch, adding anything
+//     under an existing principal (routes, permissions, deny), adding a
+//     principal route that shadows a shared route, or changing the grading
+//     code (GRADERS) needs the exam-baseline-lowered label. Adding new cases,
+//     new principals and new shared routes is free.
+//
+// The workflow runs the BASE branch's copy of this script, so a PR cannot
+// relax the guard that judges it.
 //
 //   BASE_REF=main LOWER_OK=true|false node scripts/check-exam-baseline.mjs
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const DIR = "mcp/golden";
 export const LABEL = "exam-baseline-lowered";
+/** The grading code: a change here changes every score. */
+export const GRADERS = ["tests/_mcp-golden.mjs", "tests/mcp-exam.test.mjs", "scripts/check-exam-baseline.mjs"];
 
 const parseCases = (text) =>
   text
@@ -62,7 +70,20 @@ export function compareExam(base, head) {
   const was = leaves(base.seed ?? {});
   const is = leaves(head.seed ?? {});
   const changed = [...was].filter(([k, v]) => is.get(k) !== v).map(([k]) => k);
-  if (changed.length) needsLabel.push(`seed.json values the existing cases may depend on are changed or removed: ${changed.slice(0, 10).join(", ")}${changed.length > 10 ? ` and ${changed.length - 10} more` : ""}`);
+  const list = (xs) => `${xs.slice(0, 10).join(", ")}${xs.length > 10 ? ` and ${xs.length - 10} more` : ""}`;
+  if (changed.length) needsLabel.push(`seed.json values the existing cases may depend on are changed or removed: ${list(changed)}`);
+  const oldPrincipals = Object.keys(base.seed?.principals ?? {});
+  const added = [...is.keys()].filter((k) => !was.has(k) && oldPrincipals.some((p) => k.startsWith(`principals/${p}/`)));
+  if (added.length) needsLabel.push(`an existing principal gets new routes, permissions or denials: ${list(added)}`);
+  const shared = new Set([...Object.keys(base.seed?.routes ?? {}), ...Object.keys(head.seed?.routes ?? {})]);
+  const oldShadows = new Set(Object.entries(base.seed?.principals ?? {}).flatMap(([p, w]) => Object.keys(w?.routes ?? {}).map((r) => `${p} ${r}`)));
+  const shadows = Object.entries(head.seed?.principals ?? {}).flatMap(([p, w]) => Object.keys(w?.routes ?? {}).filter((r) => shared.has(r) && !oldShadows.has(`${p} ${r}`)).map((r) => `${p} ${r}`));
+  if (shadows.length) needsLabel.push(`new principal routes shadow a shared seed route: ${list(shadows)}`);
+  for (const f of GRADERS) {
+    const a = base.files?.[f];
+    const b = head.files?.[f];
+    if (a !== undefined && a !== b) needsLabel.push(`the grading code ${f} is changed`);
+  }
   return { errors, needsLabel };
 }
 
@@ -71,20 +92,22 @@ function readHead() {
     baseline: JSON.parse(readFileSync(`${DIR}/baseline.json`, "utf8")),
     cases: parseCases(readFileSync(`${DIR}/cases.jsonl`, "utf8")),
     seed: JSON.parse(readFileSync(`${DIR}/seed.json`, "utf8")),
+    files: Object.fromEntries(GRADERS.map((f) => [f, existsSync(f) ? readFileSync(f, "utf8") : undefined])),
   };
 }
 
 function readBase(ref) {
-  const show = (f) => {
+  const show = (f, dir = DIR) => {
     try {
-      return execFileSync("git", ["show", `${ref}:${DIR}/${f}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+      return execFileSync("git", ["show", `${ref}:${dir ? `${dir}/` : ""}${f}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
     } catch {
       return null;
     }
   };
   const b = show("baseline.json");
   if (b === null) return null;
-  return { baseline: JSON.parse(b), cases: parseCases(show("cases.jsonl") ?? ""), seed: JSON.parse(show("seed.json") ?? "{}") };
+  const files = Object.fromEntries(GRADERS.map((f) => [f, show(f, "") ?? undefined]));
+  return { baseline: JSON.parse(b), cases: parseCases(show("cases.jsonl") ?? ""), seed: JSON.parse(show("seed.json") ?? "{}"), files };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

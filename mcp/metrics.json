@@ -223,7 +223,10 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "over 90 days"
+        "over 90 days",
+        "accounts receivable over 90 days",
+        "receivables over 90 days",
+        "debtors over 90 days"
       ]
     },
     {
@@ -574,7 +577,10 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "on time"
+        "on time",
+        "supplier on time delivery rate",
+        "on time delivery rate of suppliers",
+        "supplier on time rate"
       ]
     },
     {
@@ -1243,7 +1249,10 @@
       "stale_after": "15d",
       "version": 1,
       "aliases": [
-        "book margin"
+        "book margin",
+        "gp %",
+        "gross margin %",
+        "gp margin %"
       ]
     },
     {

@@ -21,7 +21,7 @@ test("baseline.json holds an integer score between 0 and the number of cases", (
   assert.deepEqual(baselineErrors(BASELINE, CASES.length), []);
 });
 
-test("the baseline guard: lowering, changing or deleting a case, or changing a seed value needs the label; adding a case is free", () => {
+test("the baseline guard: lowering, changing or deleting a case, a seed value, a principal or the grading code needs the label; adding a case is free", () => {
   const base = { baseline: { score: 2, total: 2 }, cases: [{ id: "a", checks: [1] }, { id: "b", checks: [2] }], seed: { routes: { x: { rows: [1, 2] } } } };
   const same = structuredClone(base);
   assert.deepEqual(compareExam(base, same), { errors: [], needsLabel: [] });
@@ -34,6 +34,18 @@ test("the baseline guard: lowering, changing or deleting a case, or changing a s
   for (const score of [2.5, -1, 3, "2", null, 1e9]) assert.ok(compareExam(base, { ...same, baseline: { score, total: 2 } }).errors.length, `score ${JSON.stringify(score)} must fail`);
   assert.ok(compareExam(base, { ...same, baseline: { score: 2, total: 5 } }).errors.length, "total must equal the case count");
   assert.deepEqual(compareExam(null, { baseline: BASELINE, cases: CASES, seed: SEED }), { errors: [], needsLabel: [] });
+  // principals: anything new under an existing principal, or a principal route shadowing a shared one, needs the label; a new principal is free
+  const pbase = { ...structuredClone(base), seed: { routes: { "/api/x": { body: 1 } }, principals: { p: { role: "R", deny: [] } } } };
+  const withP = (principals) => ({ ...structuredClone(pbase), seed: { ...structuredClone(pbase.seed), principals } });
+  assert.equal(compareExam(pbase, withP({ p: { role: "R", deny: [], routes: { "/api/y": { body: 2 } } } })).needsLabel.length, 1);
+  assert.equal(compareExam(pbase, withP({ p: { role: "R", deny: [], permissions: ["x:read"] } })).needsLabel.length, 1);
+  assert.deepEqual(compareExam(pbase, withP({ p: { role: "R", deny: [] }, q: { role: "Q", deny: [] } })).needsLabel, []);
+  assert.equal(compareExam(pbase, withP({ p: { role: "R", deny: [] }, q: { role: "Q", deny: [], routes: { "/api/x": { body: 9 } } } })).needsLabel.length, 1);
+  // grading code
+  const gbase = { ...structuredClone(base), files: { "tests/_mcp-golden.mjs": "a", "tests/mcp-exam.test.mjs": "b" } };
+  assert.deepEqual(compareExam(gbase, structuredClone(gbase)).needsLabel, []);
+  assert.equal(compareExam(gbase, { ...structuredClone(gbase), files: { "tests/_mcp-golden.mjs": "a2", "tests/mcp-exam.test.mjs": "b" } }).needsLabel.length, 1);
+  assert.equal(compareExam(gbase, { ...structuredClone(gbase), files: { "tests/_mcp-golden.mjs": "a" } }).needsLabel.length, 1);
 });
 
 test("the golden exam score does not drop below the baseline", async () => {

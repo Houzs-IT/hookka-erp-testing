@@ -13,6 +13,8 @@ on:
       - "mcp/golden/**"
       - "scripts/check-exam-baseline.mjs"
       - ".github/workflows/mcp-exam-baseline.yml"
+      - "tests/_mcp-golden.mjs"
+      - "tests/mcp-exam.test.mjs"
 
 permissions:
   contents: read
@@ -31,4 +33,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           LOWER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'exam-baseline-lowered') }}
-        run: node scripts/check-exam-baseline.mjs
+        # The base branch's copy of the guard judges the PR (a PR cannot relax it); the PR's copy only when the base has none yet.
+        run: |
+          set -eu
+          if git show "origin/${BASE_REF}:scripts/check-exam-baseline.mjs" > "${RUNNER_TEMP}/check-exam-baseline.mjs" 2>/dev/null; then
+            node "${RUNNER_TEMP}/check-exam-baseline.mjs"
+          else
+            node scripts/check-exam-baseline.mjs
+          fi
