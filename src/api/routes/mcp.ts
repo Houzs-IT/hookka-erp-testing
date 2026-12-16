@@ -125,6 +125,7 @@ import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
 import { auditModuleOf, mayReadAudit } from "../lib/audit-modules";
 import { runSystemChanges, SYSTEM_CHANGES_TOOL } from "../lib/mcp-system-changes";
 import { booksCheckMonth, METRIC_DEFINITION_TOOL, METRIC_RULE, metricById, metricDefinitionAnswer, staleChecks, TOOL_METRICS, withGapOwners, withMetricsResult } from "../lib/mcp-metrics";
+import { findRouteFile, parseRouteFileId, ROUTE_FILES, routeFileKindFor, routeFileList } from "../lib/mcp-route-files";
 import { decodeDataUrl, dedupeRefs, documentDigest, FILE_SOURCES, fileList, findFile, type FileRef, parseFileRefId, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
 import { renderPurchaseOrderPdf, renderServerPdf, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
 import { base64, FILE_MAX_BYTES, filePart, fileUri, partArg, type FileInput, type ResourceItem } from "../lib/mcp-file-parts";
@@ -713,7 +714,7 @@ export const TOOLS = [
   {
     name: "get_file",
     title: "One uploaded file of a document",
-    description: "One file from get_document's files list, by its fileId. Returns the file itself, never a link: an image as an image, anything else (PDF, Excel, Word, video) as an attached file. Big files come in parts (part=1..N, at most 10 MB each): a PDF as whole PDFs by pages, anything else as pieces to join in order. Over 100 MB it is not sent. Only files on records this person may open.",
+    description: "One file from get_document's files list, or from the files list erp_get adds under a meeting, an outbox email or an IT Support ticket, by its fileId. Returns the file itself, never a link: an image as an image, anything else (PDF, Excel, Word, video) as an attached file. Big files come in parts (part=1..N, at most 10 MB each): a PDF as whole PDFs by pages, anything else as pieces to join in order. Over 100 MB it is not sent. Only files on records this person may open.",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "A fileId from get_document's files list" }, part: PART_PARAM }, required: ["id"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -1347,7 +1348,10 @@ async function readEndpoint(
 ): Promise<{ result: ToolResult; status: number; note: string; target: string }> {
   const r = await readValue(c, token, rawPath, query);
   if (!r.ok) return { result: text(r.message, true), status: r.status, note: r.note, target: r.target };
-  let out = JSON.stringify(pickFields(r.value, fields));
+  // A record whose files live behind its own download route: list them as get_file ids (never the bytes, never a link).
+  const rf = routeFileKindFor(r.target);
+  const files = rf ? routeFileList(rf.kind, rf.recordId, r.value) : [];
+  let out = JSON.stringify(files.length ? { ...(pickFields(r.value, fields) as Record<string, unknown>), filesForGetFile: files } : pickFields(r.value, fields));
   let cut = false;
   if (out.length > MAX_RESULT_CHARS) {
     out = out.slice(0, MAX_RESULT_CHARS);
@@ -2323,6 +2327,7 @@ async function fileBytes(c: Context<Env>, token: string, f: FileRef): Promise<Ui
 
 /** get_file: one uploaded file, after re-reading its record as the person and finding it in that record's list. */
 async function getFileTool(c: Context<Env>, token: string, rawId: unknown, rawPart: unknown): Promise<Step> {
+  if (parseRouteFileId(rawId)) return routeFileTool(c, token, rawId, rawPart);
   const ref = parseFileRefId(rawId);
   const target = `file:${String(rawId ?? "")}`.slice(0, 200);
   if (!ref) return { result: text("Give a fileId from get_document's files list.", true), status: 400, target, note: "" };
@@ -2339,6 +2344,28 @@ async function getFileTool(c: Context<Env>, token: string, rawId: unknown, rawPa
   if (!bytes) return { result: text("The file could not be read just now.", true), status: 502, target, note: "read failed" };
   const callFor = (k: number) => `get_file {id: "${String(rawId)}", part: ${k}}`;
   return fileStep({ bytes, fileName: f.name, mimeType: f.mimeType, uriKind: ref.kind, uriId: ref.recordId, part, callFor }, {}, target, "");
+}
+
+/** get_file for a file behind a module's own download route: the record is read first, the file must be on its list (lib/mcp-route-files.ts). */
+async function routeFileTool(c: Context<Env>, token: string, rawId: unknown, rawPart: unknown): Promise<Step> {
+  const ref = parseRouteFileId(rawId);
+  const target = `file:${String(rawId ?? "")}`.slice(0, 200);
+  if (!ref) return { result: text("Give a fileId from a files list.", true), status: 400, target, note: "" };
+  const part = partArg(rawPart);
+  if (part === null) return { result: text(BAD_PART, true), status: 400, target, note: "bad part" };
+  const spec = ROUTE_FILES[ref.kind];
+  const read = await readValue(c, token, spec.record(ref.recordId), undefined);
+  if (!read.ok) return { result: text(read.message, true), status: read.status, target, note: read.note };
+  const f = findRouteFile(ref.kind, read.value, ref.key);
+  if (!f) return { result: text("That file is not (or no longer) on this record.", true), status: 404, target, note: "not on record" };
+  if (f.size > FILE_MAX_BYTES) return { result: text(`${f.name} is over the ${FILE_MAX_BYTES / 1048576} MB the connector can send. It is not sent.`, true), status: 413, target, note: "too big" };
+  const res = await innerGet(c, token, spec.download(ref.recordId, f.key));
+  if (res.status !== 200) return { result: text(res.status === 403 ? "Not available to your role." : "The file could not be read just now.", true), status: res.status === 403 ? 403 : 502, target, note: `HTTP ${res.status}` };
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength > FILE_MAX_BYTES) return { result: text(`${f.name} is over the ${FILE_MAX_BYTES / 1048576} MB the connector can send. It is not sent.`, true), status: 413, target, note: "too big" };
+  const mimeType = f.mimeType !== "application/octet-stream" ? f.mimeType : (res.headers.get("content-type") ?? f.mimeType).split(";")[0].trim() || f.mimeType;
+  const callFor = (k: number) => `get_file {id: "${String(rawId)}", part: ${k}}`;
+  return fileStep({ bytes, fileName: f.name, mimeType, uriKind: ref.kind, uriId: ref.recordId, part, callFor }, {}, target, "");
 }
 
 /** get_sticker_pdf: job-card, FG (packing) or Fibre stickers of a production order, job card or sales order, read as the person. */

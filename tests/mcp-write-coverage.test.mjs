@@ -153,6 +153,12 @@ const EXCLUSION_REASONS = [
   /^a typing-presence signal/,
   /^rewrites its own lines from the body, and the ERP has no read-back/,
   /^a bank statement import replaces the month's unmatched bank lines/,
+  /^screen layout of an ERP grid/,
+  /^sets who receives the scheduled report emails/,
+  /^mass import from a spreadsheet/,
+  /^replaces the master template list from the body/,
+  /^replaces the whole room and its closure dates/,
+  /^re-sends each patch as its own request outside the connector's checks/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -545,7 +551,7 @@ test("review should-fix: secrets, hide flags and identity keys are refused at an
   assert.match(bad({ items: [{ createdBy: "boss" }] }), /set by the ERP/);
   assert.match(bad({ items: [{ removedAt: "x" }] }), /never deletes/);
   assert.equal(bad({ isActive: true, trashed: false }), null);
-  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "never"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "never"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
+  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "high"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "never"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
     assert.equal(ch.matchRoute(m, p).route.tier, t, `${m} ${p}`);
   }
 });
@@ -734,7 +740,10 @@ test("round 3 must-fix 2: the bank statement import is never; an 'own lines' rou
     if (!r.allowDelete.ownLines) assert.equal(r.tier, "never", `${r.method} ${r.path}`);
     else assert.ok(r.allowDelete.ownLines.read && r.allowDelete.ownLines.body && r.allowDelete.ownLines.key.length, `${r.method} ${r.path}`);
   }
-  for (const [m, p] of [["POST", "/api/accounting/official-receipts/:id/restate"], ["POST", "/api/supplier-payments/:paymentNo/restate"]]) assert.equal(by(m, p).tier, "never", `${m} ${p}`);
+  assert.equal(by("POST", "/api/supplier-payments/:paymentNo/restate").tier, "never");
+  // An official receipt now reads its lines back from the receipts list (mcp-gaps 2026-12-16), like a payment voucher.
+  assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").tier, "high");
+  assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").allowDelete.ownLines.read, "/api/accounting/official-receipts");
   const noRead = { ...by("POST", "/api/working-hour-entries/bulk"), tier: "high", allowDelete: { tables: ["working_hour_entries"], why: "own lines" } };
   assert.match(await ch.ownLinesError({ read: async () => ({ status: 200, body: { data: [] } }) }, noRead, {}, { entries: [] }), /no read-back/);
   // A POST with no :param (the working-hours bulk) is checked like any other.
