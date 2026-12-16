@@ -54,7 +54,7 @@ test("approvals: tag, meta, title, before → after, collapsed 'Exactly what run
 });
 
 test("approvals: Approve all / Reject all only when more than one waits, each behind an inline confirm with counts", () => {
-  assert.match(approvals, /\{waitingCount > 1 && filter === "waiting" && \(/);
+  assert.match(approvals, /\{!everyone && waitingCount > 1 && filter === "waiting" && \(/);
   assert.match(approvals, /Approve all \(\{waitingCount\}\)/);
   assert.match(approvals, /role="alertdialog" aria-label="Confirm approve all"/);
   assert.match(approvals, /role="alertdialog" aria-label="Confirm reject all"/);

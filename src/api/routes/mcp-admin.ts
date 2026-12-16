@@ -25,6 +25,9 @@ import { hasPermission } from "../lib/rbac";
 import { approvalsFor, rejectApproval, waitingApprovalCount } from "../lib/mcp-actions";
 import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Preset, type SwitchSet } from "../lib/mcp-switch-plan";
 import { approveInApp, bulkDecide } from "../lib/mcp-write-actions";
+import { viewForDelegate, decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
+import type { ApprovalRow } from "../lib/mcp-actions";
+import { everyoneApprovals, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
@@ -205,39 +208,52 @@ async function asMe(c: Context<Env>, method: string, path: string, body?: unknow
 // only the number, polled once a minute, for every signed-in person.
 app.get("/me/approvals/count", async (c) => {
   if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
-  return c.json({ success: true, data: { waiting: await waitingApprovalCount(c.var.DB, uid(c)) } });
+  // Plus the changes of colleagues this person approves for while they are away (PR C, delegation).
+  const forOthers = await delegatedWaitingCount(c.var.DB, uid(c)).catch(() => 0);
+  return c.json({ success: true, data: { waiting: (await waitingApprovalCount(c.var.DB, uid(c))) + forOthers, forOthers } });
 });
 
 app.get("/me/approvals", async (c) => {
   if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
   const now = Date.now();
   const rows = await approvalsFor(c.var.DB, uid(c), now);
-  const data = rows.map((r) => {
-    const p = (r.payload ?? {}) as Partial<ChangePayload>;
-    const state = r.cancelledAt ? "rejected" : r.usedAt ? (r.resultStatus !== null && r.resultStatus >= 200 && r.resultStatus < 300 ? "approved" : "failed") : Date.parse(r.expiresAt) <= now ? "expired" : "waiting";
-    return {
-      id: r.id,
-      state,
-      title: typeof p.title === "string" ? p.title : r.summary.split("\n")[0],
-      // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
-      lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
-      // Before -> after from the before-read stored with the proposal (redesign 2026-12-16).
-      pairs: state === "waiting" && Array.isArray(p.docs) ? changePairs(p as ChangePayload) : [],
-      tier: p.tier === "high" ? "high" : "normal",
-      module: typeof p.module === "string" ? p.module : "",
-      notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
-      calls: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
-      requests: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
-      summary: r.summary,
-      waitingSince: r.awaitingSince,
-      expiresAt: r.expiresAt,
-      result: state === "approved" || state === "failed" ? r.resultNote : "",
-    };
-  });
+  const data: Record<string, unknown>[] = rows.map((r) => approvalView(r, now));
+  // Colleagues' waiting changes this person approves for while they are away (PR C): marked "for <owner>".
+  const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
+  // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
+  for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt });
   return c.json({ success: true, data: { approvals: data } });
 });
 
-/** The person's own Approve in Hookka, for one row: claim, the same stale re-read, run and audit (approveInApp). */
+/** One row of the Approvals list (the person's own, or a colleague's they approve for). */
+function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
+  const p = (r.payload ?? {}) as Partial<ChangePayload>;
+  const state = r.cancelledAt ? "rejected" : r.usedAt ? (r.resultStatus !== null && r.resultStatus >= 200 && r.resultStatus < 300 ? "approved" : "failed") : Date.parse(r.expiresAt) <= now ? "expired" : "waiting";
+  return {
+    id: r.id,
+    state,
+    title: typeof p.title === "string" ? p.title : r.summary.split("\n")[0],
+    // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
+    lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
+    // Before -> after from the before-read stored with the proposal (redesign 2026-12-16).
+    pairs: state === "waiting" && Array.isArray(p.docs) ? changePairs(p as ChangePayload) : [],
+    tier: p.tier === "high" ? "high" : "normal",
+    module: typeof p.module === "string" ? p.module : "",
+    notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
+    calls: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
+    requests: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
+    summary: r.summary,
+    waitingSince: r.awaitingSince,
+    expiresAt: r.expiresAt,
+    result: state === "approved" || state === "failed" ? r.resultNote : "",
+  };
+}
+
+async function userName(c: Context<Env>, id: string): Promise<string> {
+  const u = await c.var.DB.prepare("SELECT displayName, email FROM users WHERE id = ?").bind(id).first<Record<string, unknown>>().catch(() => null);
+  return u ? s(u, "display_name", "displayName", "displayname", "email") : "";
+}
+
 /** A GET as the signed-in person, with the same narrow user-admin before-reads as the connector (mcp-access.ts userAdminBeforeRead). */
 function sessionRead(c: Context<Env>) {
   return async (path: string, query?: Record<string, unknown>) => {
@@ -247,21 +263,23 @@ function sessionRead(c: Context<Env>) {
   };
 }
 
-async function approveOne(c: Context<Env>, id: string) {
+/** The person's own Approve in Hookka, for one row: claim, the same stale re-read, run and audit (approveInApp). */
+async function approveOne(c: Context<Env>, id: string, forOwner?: string) {
   const db = c.var.DB;
   const me = uid(c);
   const who = await db.prepare("SELECT displayName, email FROM users WHERE id = ?").bind(me).first<Record<string, unknown>>().catch(() => null);
   return approveInApp(
     {
       db,
-      userId: me,
+      // A delegate's Approve claims the OWNER's row; reads, writes and permission checks stay the delegate's own (PR C).
+      userId: forOwner ?? me,
       userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
       read: sessionRead(c),
       write: (_actionId, req) => asMe(c, req.method, req.path, req.body),
       can: (r, a) => hasPermission(c, r, a),
       role: role(c),
       auditEntry: async (e) => {
-        await emitAudit(c, { resource: e.resource, resourceId: e.resourceId, action: e.action, before: e.before, after: { ...e.after, approvedInApp: true }, source: "ai-connector" });
+        await emitAudit(c, { resource: e.resource, resourceId: e.resourceId, action: e.action, before: e.before, after: { ...e.after, approvedInApp: true, ...(forOwner ? { approvedFor: forOwner, approvedBy: me } : {}) }, source: "ai-connector" });
       },
     },
     id,
@@ -344,6 +362,123 @@ app.post("/me/approvals/bulk", async (c) => {
     return o;
   });
   return c.json({ success: true, data: { results, done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length } });
+});
+
+// ── "Away? Let someone approve for you" (PR C, lib/mcp-delegation.ts) ──────
+// Every rule is enforced in the lib (AI tokens, 30 days, no chains, never
+// payroll / payment vouchers, the delegate's own permission at approve time);
+// these handlers only pass the session in.
+
+const auditFn = (c: Context<Env>): AuditFn => async (e) => {
+  await emitAudit(c, { resource: e.resource, resourceId: e.resourceId, action: e.action, before: e.before ?? undefined, after: e.after, source: "ui" });
+};
+
+app.get("/me/delegation", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  const db = c.var.DB;
+  const me = uid(c);
+  const mine = await activeDelegationOf(db, me);
+  const toMe = await delegationsToMe(db, me);
+  const decisions = await decisionsForOwner(db, me);
+  const names = new Map<string, string>();
+  const nameOf = async (id: string) => {
+    if (!names.has(id)) names.set(id, (await userName(c, id)) || id);
+    return names.get(id)!;
+  };
+  return c.json({
+    success: true,
+    data: {
+      mine: mine ? { id: mine.id, delegateId: mine.delegateId, delegateName: await nameOf(mine.delegateId), endsAt: mine.endsAt, note: mine.note, startedAt: mine.startsAt } : null,
+      forOthers: await Promise.all(toMe.map(async (d) => ({ ownerId: d.ownerId, ownerName: await nameOf(d.ownerId), endsAt: d.endsAt, note: d.note }))),
+      decisions: await Promise.all(decisions.map(async (x) => ({ ...x, delegateName: await nameOf(x.delegateId) }))),
+    },
+  });
+});
+
+/** Who can be picked: active accounts of the same company, not me (the server checks again on Start). */
+app.get("/me/delegation/colleagues", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  const org = String((c as unknown as { get: (k: string) => unknown }).get("orgId") ?? DEFAULT_ORG_ID);
+  const res = await c.var.DB.prepare("SELECT id, displayName, email FROM users WHERE isActive = 1 AND (orgId = ? OR orgId IS NULL) ORDER BY displayName").bind(org).all<Record<string, unknown>>();
+  const me = uid(c);
+  const people = (res.results ?? []).filter((r) => s(r, "id") !== me).map((r) => ({ id: s(r, "id"), name: s(r, "display_name", "displayName", "displayname", "email") }));
+  return c.json({ success: true, data: { people } });
+});
+
+app.post("/me/delegation", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const org = String((c as unknown as { get: (k: string) => unknown }).get("orgId") ?? DEFAULT_ORG_ID);
+  const r = await startDelegation(
+    {
+      db: c.var.DB,
+      audit: auditFn(c),
+      colleague: async (id) => {
+        const u = await c.var.DB.prepare("SELECT id, displayName, email, isActive, orgId FROM users WHERE id = ?").bind(id).first<Record<string, unknown>>().catch(() => null);
+        if (!u) return null;
+        const uOrg = s(u, "org_id", "orgId");
+        return { id, name: s(u, "display_name", "displayName", "displayname", "email"), active: (u.isActive ?? u.is_active) == 1 && (!uOrg || uOrg === org) };
+      },
+    },
+    { userId: uid(c), viaAiToken: viaAiToken(c), role: role(c) },
+    body,
+  );
+  return r.ok ? c.json({ success: true, data: { id: r.delegation.id, endsAt: r.delegation.endsAt } }) : c.json({ success: false, error: r.error }, r.status as 400);
+});
+
+// ── "Everyone" view for a Super Admin (owner 2026-12-17, lib/mcp-approval-oversight.ts) ──
+// Every person's AI changes; a Super Admin may STOP someone else's waiting one,
+// never approve it (the in-app Approve claims only the caller's own rows).
+
+app.get("/me/approvals/everyone", async (c) => {
+  const r = await everyoneApprovals({ db: c.var.DB, nameOf: (id) => userName(c, id) }, { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) });
+  return r.ok ? c.json({ success: true, data: { approvals: r.rows } }) : c.json({ success: false, error: r.error }, r.status as 403);
+});
+
+app.post("/me/approvals/:id/stop", async (c) => {
+  const db = c.var.DB;
+  const r = await stopOthers(
+    {
+      db,
+      audit: auditFn(c),
+      notify: async (ownerId, title, message) => {
+        await ensureNotificationsUserColumn(db);
+        const u = await db.prepare("SELECT orgId FROM users WHERE id = ?").bind(ownerId).first<Record<string, unknown>>().catch(() => null);
+        await db
+          .prepare(
+            `INSERT INTO notifications (id, type, title, message, severity, is_read, link, created_at, org_id, user_id)
+             VALUES (?, 'SYSTEM', ?, ?, 'WARNING', 0, '/settings/ai-connector#ai-approvals', ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+          )
+          .bind(`aistop-${c.req.param("id")}`, title, message, new Date().toISOString(), (u && s(u, "org_id", "orgId", "orgid")) || DEFAULT_ORG_ID, ownerId)
+          .run();
+      },
+    },
+    { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) },
+    c.req.param("id"),
+  );
+  return r.ok ? c.json({ success: true, data: { message: "Stopped. Nothing was changed; the person was told." } }) : c.json({ success: false, error: r.error }, r.status as 400);
+});
+
+app.post("/me/delegation/:id/stop", async (c) => {
+  const r = await stopDelegation({ db: c.var.DB, audit: auditFn(c) }, { userId: uid(c), viaAiToken: viaAiToken(c) }, c.req.param("id"));
+  return r.ok ? c.json({ success: true, data: { message: "Stopped. Your approvals come only to you again." } }) : c.json({ success: false, error: r.error }, r.status as 400);
+});
+
+app.post("/me/delegated/:id/:decision{approve|reject}", async (c) => {
+  const decision = c.req.param("decision") as "approve" | "reject";
+  const o = await decideAsDelegate(
+    {
+      db: c.var.DB,
+      can: (r, a) => hasPermission(c, r, a),
+      role: role(c),
+      audit: auditFn(c),
+      approveAs: (ownerId, id) => approveOne(c, id, ownerId),
+    },
+    { userId: uid(c), viaAiToken: viaAiToken(c), role: role(c) },
+    c.req.param("id"),
+    decision,
+  );
+  if (o.status >= 500) console.error("[mcp-admin] delegated decision failed:", o.text.slice(0, 300));
+  return o.ok ? c.json({ success: true, data: { message: o.text } }) : c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
 });
 
 // ── Super Admin ─────────────────────────────────────────────────────────────

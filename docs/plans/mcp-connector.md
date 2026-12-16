@@ -571,6 +571,29 @@ press; the `?highlight=` link stays alongside it.
 - `explain_error` with no match offers `report_wrong_answer`.
 - Tests: `tests/mcp-wrong-answer.test.mjs` (fake hub, concurrency, 4xx handling, control characters and code-point cuts, redaction cases, warm/cold self-apply, the purge).
 
+## 3i. Approval delegation — "Away? Let someone approve for you" (PR C, owner 2026-12-17)
+
+> **Last verified: 2026-12-17** against `src/api/lib/mcp-delegation.ts`, `src/api/routes/mcp-admin.ts` (`/me/delegation*`, `/me/delegated/:id/:decision`), `src/pages/settings/AiDelegationPanel.tsx`.
+
+- **Start:** a person picks one colleague (an active account of the same company), a last day at most 30 days ahead (the delegation ends at the end of that day, Malaysia time) and an optional note. One active delegation at a time. Tables: `mcp_approval_delegations` and `mcp_delegated_decisions`. Both are self-applied; `migrations-postgres/0266` is the record. Rows are never deleted.
+- **While it is active:** the delegate sees the owner's waiting high-risk AI changes in their own Approvals tab, tagged "for &lt;owner&gt;" (desktop and /m), and can Approve or Reject them. The change runs in the delegate's own session.
+- **Rules, checked again at decision time:**
+  - the delegation is still active;
+  - the change can be handed over (payroll / payslips / pay rules / penalties / advances / hour deductions, payment vouchers and salary/payroll-tier routes never can; a call that is not in the catalog never can);
+  - the delegate holds the ERP permission of every call. This is checked before the owner's row is claimed, so a refusal leaves the change waiting.
+- **Stop and expiry:** the owner's Stop takes effect at once, and an expired delegation stops working on its own.
+- **No chains:** one hop only. Someone who is away themselves cannot be picked.
+- **AI tokens** can never start, stop, list or decide a delegation.
+- **Audit:** start and stop each write an audit row. Each decision writes an audit row and a decision row, both with the owner and the approver.
+- **Approve all / Reject all** cover only the person's own changes.
+- **What the delegate sees** goes through their own access (`viewForDelegate`). The owner's before-read and request body were taken with the owner's access, so:
+  - if the delegate is blocked, or cannot read the module, they see only the title (RM amounts masked), the owner and the reason;
+  - otherwise money, cost and salary values their role may not read show as "hidden (no access)", and the free-text lines and notes are left out.
+- **Super Admin "Everyone" view** (`lib/mcp-approval-oversight.ts`) shows every person's AI changes from the last 7 days, with who decided them: the person, their stand-in, or the Super Admin who stopped one.
+  - A Super Admin can **Stop** (reject) someone else's waiting change. It is audited with both people, and the owner gets an in-app notification.
+  - A Super Admin can never approve someone else's change. The in-app Approve claims only the caller's own rows, and the delegated route needs an active delegation.
+  - The bulk buttons are hidden in this view.
+
 ## 4. OAuth (what Claude / ChatGPT need)
 
 - `/.well-known/oauth-protected-resource[/api/mcp]` and

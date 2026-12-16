@@ -23,6 +23,11 @@ export type Approval = {
   waitingSince: string;
   expiresAt: string;
   result: string;
+  /** A colleague's change this person approves for while they are away (PR C, delegation). */
+  forOwner?: { id: string; name: string };
+  delegationEndsAt?: string;
+  /** Why this person cannot approve it (the ERP permission they lack); "" = they can. */
+  blocked?: string;
 };
 export type BulkResult = { id: string; ok: boolean; status: number; message: string };
 
@@ -63,18 +68,20 @@ export function useAiApprovals() {
     window.dispatchEvent(new Event(AI_APPROVALS_CHANGED));
   }, [load]);
 
-  /** One row. Returns the server's message (throws with the refusal). */
+  /** One row. Returns the server's message (throws with the refusal). A colleague's row goes to the delegated route. */
   const decide = useCallback(
     async (id: string, what: "approve" | "reject"): Promise<string> => {
       setBusy(id);
       try {
-        const d = await call<{ message: string }>(`/api/mcp-admin/me/approvals/${encodeURIComponent(id)}/${what}`, { method: "POST", body: "{}" });
+        const forOther = (rows ?? []).some((r) => r.id === id && r.forOwner);
+        const base = forOther ? "/api/mcp-admin/me/delegated" : "/api/mcp-admin/me/approvals";
+        const d = await call<{ message: string }>(`${base}/${encodeURIComponent(id)}/${what}`, { method: "POST", body: "{}" });
         return d.message.split("\n")[0];
       } finally {
         await after();
       }
     },
-    [after],
+    [after, rows],
   );
 
   /** Approve all / Reject all: the caller's own waiting rows, decided one by one on the server. */
@@ -93,5 +100,7 @@ export function useAiApprovals() {
   );
 
   const waiting = (rows ?? []).filter((r) => r.state === "waiting");
-  return { rows, waiting, busy, bulk, clearBulk: () => setBulk(null), load, decide, decideAll };
+  /** Only the person's own: "Approve all" / "Reject all" never include a colleague's change (PR C). */
+  const ownWaiting = waiting.filter((r) => !r.forOwner);
+  return { rows, waiting, ownWaiting, busy, bulk, clearBulk: () => setBulk(null), load, decide, decideAll };
 }
