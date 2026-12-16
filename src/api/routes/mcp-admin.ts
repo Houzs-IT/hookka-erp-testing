@@ -8,6 +8,7 @@
 // the question log, and the "Allow AI actions (meetings, email)" switch
 // (owner 2026-11-26, default OFF — lib/mcp-actions.ts).
 // ---------------------------------------------------------------------------
+import { type UploadSpec, uploadBody, uploadRequestError } from "../lib/mcp-attachments";
 import { userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { NO_GUIDE_NOTE } from "../lib/mcp-howto";
 import { Hono } from "hono";
@@ -204,6 +205,28 @@ async function asMe(c: Context<Env>, method: string, path: string, body?: unknow
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
+/**
+ * An approved attachment (lib/mcp-attachments.ts): the file goes to the record's own upload route, in the
+ * person's session, exactly as the ERP screen sends it (JSON data URL for a POD photo, multipart otherwise).
+ * The write fence checked the route shape and the file before this is called (runChange).
+ */
+async function asMeUpload(c: Context<Env>, method: string, path: string, upload: UploadSpec): Promise<{ status: number; body: unknown }> {
+  if (uploadRequestError(method, path, upload)) return { status: 400, body: { success: false, error: "attachment refused" } };
+  const built = uploadBody(upload);
+  if (built.json !== undefined) return asMe(c, method, path, built.json);
+  let ctx: unknown;
+  try {
+    ctx = c.executionCtx;
+  } catch {
+    ctx = undefined;
+  }
+  const headers = asMeHeaders(c);
+  delete headers["content-type"]; // the multipart boundary is set from the form
+  headers[MCP_APPROVED_HEADER] = armApprovedWrite(uid(c), method, path);
+  const res = await mcpAppFetch(new Request(new URL(c.req.url).origin + path, { method, headers, body: built.form }), c.env, ctx);
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
 // The top-bar badge "N AI changes waiting for your approval" (owner 2026-12-16):
 // only the number, polled once a minute, for every signed-in person.
 app.get("/me/approvals/count", async (c) => {
@@ -275,7 +298,7 @@ async function approveOne(c: Context<Env>, id: string, forOwner?: string) {
       userId: forOwner ?? me,
       userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
       read: sessionRead(c),
-      write: (_actionId, req) => asMe(c, req.method, req.path, req.body),
+      write: (_actionId, req) => (req.upload ? asMeUpload(c, req.method, req.path, req.upload) : asMe(c, req.method, req.path, req.body)),
       can: (r, a) => hasPermission(c, r, a),
       role: role(c),
       auditEntry: async (e) => {

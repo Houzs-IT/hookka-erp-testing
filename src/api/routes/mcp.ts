@@ -25,6 +25,8 @@
 // ACTION_ALLOWLIST + takeConfirmedAction, checked in auth-middleware.ts; the
 // owner's switch (default off) and the storage are lib/mcp-actions.ts.
 // ---------------------------------------------------------------------------
+import { PROPOSE_ATTACHMENT_TOOL } from "../lib/mcp-attachments";
+import { draftFromDocument, PROPOSE_FROM_DOCUMENT_TOOL } from "../lib/mcp-doc-intake";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
@@ -497,7 +499,7 @@ Every change anywhere in the ERP (who changed what, when; what the system is use
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
 When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
 FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
-ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. APPROVALS: pending_approvals lists what waits for the person's decision (time adjustments, POs, leave, worker penalties, service-case requests, payment vouchers); approve / reject {kind, id} prepare the decision (approve_time_adjustment {id, approved_minutes?} / reject_time_adjustment {id, reason} for time adjustments), propose_public_holiday_add {date} adds a public holiday. HIGH-RISK changes (cancel, void, reverse, reopen, deactivate, any price / amount / rate / salary / bank field, a list of lines, users / access, mass changes) are not done by confirm_action: after the person's yes they wait for the person's own Approve in Hookka (Settings → AI Connector); you cannot approve them. NOTHING IS EVER DELETED through the connector (no delete, remove, trash, hide, merge, dedupe or clear, no dropping a line from a list, at any setting): tell the person to do that in the ERP. A list of lines must be sent whole (every line kept). Never add a query string to a path. Who may do what (users, permissions), passwords and PINs are never changed, and the connector never sends a file it built. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
+ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. APPROVALS: pending_approvals lists what waits for the person's decision (time adjustments, POs, leave, worker penalties, service-case requests, payment vouchers); approve / reject {kind, id} prepare the decision (approve_time_adjustment {id, approved_minutes?} / reject_time_adjustment {id, reason} for time adjustments), propose_public_holiday_add {date} adds a public holiday. DOCUMENTS (a photo or PDF the person gives you): read it yourself, then propose_from_document {kind: supplier_invoice | supplier_do | customer_po, party, document_no, date, po_number, lines} returns the draft matched against the ERP (anything unmatched is listed; nothing is proposed until it all matches) and a confirmationId; propose_attachment {target: pod | pv | po | pi, number, mime_type, base64} attaches one photo / PDF (max 5 MB) to that record after the person's Approve in Hookka. HIGH-RISK changes (cancel, void, reverse, reopen, deactivate, any price / amount / rate / salary / bank field, a list of lines, users / access, mass changes) are not done by confirm_action: after the person's yes they wait for the person's own Approve in Hookka (Settings → AI Connector); you cannot approve them. NOTHING IS EVER DELETED through the connector (no delete, remove, trash, hide, merge, dedupe or clear, no dropping a line from a list, at any setting): tell the person to do that in the ERP. A list of lines must be sent whole (every line kept). Never add a query string to a path. Who may do what (users, permissions), passwords and PINs are never changed, and the connector never sends a file it built. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
 WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT ticket (no confirmation needed, nothing in the ERP changes); tell them the ticket number it returns. If it says IT must set the hub key, tell them exactly that.
@@ -1156,6 +1158,9 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+  // ── owner 2026-12-17 (PR L): a photo / PDF -> a draft; a file attached to a record ──
+  PROPOSE_FROM_DOCUMENT_TOOL,
+  PROPOSE_ATTACHMENT_TOOL,
   // ── approvals + public holidays (owner 2026-12-15, lib/mcp-approvals.ts) ──
   {
     name: "approve",
@@ -1543,8 +1548,10 @@ async function proposeAction(c: Context<Env>, id: McpIdentity, token: string, ki
  * from lib/mcp-write-actions.ts requestFor, already checked against
  * ACTION_ALLOWLIST and actionBodyAllowed.
  */
-async function innerAction(c: Context<Env>, id: McpIdentity, token: string, actionId: string, route: { method: string; path: string; body: unknown }): Promise<{ status: number; body: unknown }> {
+async function innerAction(c: Context<Env>, id: McpIdentity, token: string, actionId: string, route: { method: string; path: string; body: unknown; upload?: unknown }): Promise<{ status: number; body: unknown }> {
   if (!isCanonicalInnerTarget(route.path)) return { status: 400, body: { success: false, error: "Invalid path" } };
+  // An attachment is always high: it runs only from the person's own Approve in Hookka (mcp-admin.ts), never from the AI token.
+  if (route.upload) return { status: 403, body: { success: false, error: "An attachment waits for the person's Approve in Hookka." } };
   if (!appRef) throw new Error("MCP app not initialised");
   let ctx: unknown;
   try {
@@ -1632,12 +1639,29 @@ async function proposeWriteStep(c: Context<Env>, id: McpIdentity, token: string,
 
 /** propose_change / the named change tools (round 5): build, check, read before, store. Nothing is written yet. */
 async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string, tool: string, args: Record<string, unknown>): Promise<Step> {
+  // propose_from_document: the draft (what matched, what did not) is shown whether or not a proposal could be made.
+  let draft: unknown = undefined;
+  if (tool === "propose_from_document") {
+    const d = await draftFromDocument(actionDeps(c, id, token).read, args);
+    if (!d.ok) return { result: text(d.error, true), status: d.status, target: "propose:propose_from_document", note: "" };
+    draft = d.draft;
+    if (!d.draft.ready) {
+      return {
+        result: text(JSON.stringify({ proposed: false, draft, next: "Nothing proposed: tell the person what did not match (unmatched) and ask how to fix it, or whether to leave those lines out (skip_unmatched_lines: true)." })),
+        status: 200,
+        target: "propose:propose_from_document unmatched",
+        note: "unmatched",
+      };
+    }
+  }
   const o = await proposeChange(actionDeps(c, id, token), tool, args);
+  if (!o.ok && draft !== undefined) return { result: text(JSON.stringify({ proposed: false, draft, why: o.text })), status: 200, target: o.target, note: "not proposed" };
   if (!o.ok) return { result: text(o.text, true), status: o.status, target: o.target, note: "" };
   const high = o.tier === "high";
   return {
     result: text(
       JSON.stringify({
+        ...(draft !== undefined ? { proposed: true, draft } : {}),
         confirmationId: o.confirmationId,
         risk: high ? "HIGH" : "normal",
         summary: o.summary,
