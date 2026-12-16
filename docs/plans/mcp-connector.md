@@ -571,6 +571,22 @@ press; the `?highlight=` link stays alongside it.
 - `explain_error` with no match offers `report_wrong_answer`.
 - Tests: `tests/mcp-wrong-answer.test.mjs` (fake hub, concurrency, 4xx handling, control characters and code-point cuts, redaction cases, warm/cold self-apply, the purge).
 
+## 3i. Approval delegation — "Away? Let someone approve for you" (PR C, owner 2026-12-17)
+
+> **Last verified: 2026-12-17** against `src/api/lib/mcp-delegation.ts`, `src/api/routes/mcp-admin.ts` (`/me/delegation*`, `/me/delegated/:id/:decision`), `src/pages/settings/AiDelegationPanel.tsx`.
+
+- **Start:** a person picks one colleague (an active account of the same company), a last day at most 30 days ahead (the delegation ends at the end of that day, Malaysia time) and an optional note. One active delegation at a time. Tables: `mcp_approval_delegations` and `mcp_delegated_decisions`. Both are self-applied; `migrations-postgres/0266` is the record. Rows are never deleted.
+- **While it is active:** the delegate sees the owner's waiting high-risk AI changes in their own Approvals tab, tagged "for &lt;owner&gt;" (desktop and /m), and can Approve or Reject them. The change runs in the delegate's own session.
+- **Rules, checked again at decision time:**
+  - the delegation is still active;
+  - the change can be handed over (payroll / payslips / pay rules / penalties / advances / hour deductions, payment vouchers and salary/payroll-tier routes never can; a call that is not in the catalog never can);
+  - the delegate holds the ERP permission of every call. This is checked before the owner's row is claimed, so a refusal leaves the change waiting.
+- **Stop and expiry:** the owner's Stop takes effect at once, and an expired delegation stops working on its own.
+- **No chains:** one hop only. Someone who is away themselves cannot be picked.
+- **AI tokens** can never start, stop, list or decide a delegation.
+- **Audit:** start and stop each write an audit row. Each decision writes an audit row and a decision row, both with the owner and the approver.
+- **Approve all / Reject all** cover only the person's own changes.
+
 ## 4. OAuth (what Claude / ChatGPT need)
 
 - `/.well-known/oauth-protected-resource[/api/mcp]` and
