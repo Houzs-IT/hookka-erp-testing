@@ -12,6 +12,9 @@ name: MCP weekly AI report
 # then stores the report. It sends no email or WhatsApp: the report is read in
 # Settings › AI Connector › Activity › Wrong answers › "Open last report".
 # Idempotent per week: a re-run for the same week keeps the first report.
+# If the exam fails (or no score is found), the job stops before the POST and
+# fails: nothing is stored for that week, so a later run (scheduled or
+# manual) can still fill it. The server also refuses a body without a score.
 on:
   schedule:
     - cron: '0 1 * * 1'  # Monday 01:00 UTC = Monday 09:00 Malaysia time (UTC+8)
@@ -43,12 +46,20 @@ jobs:
         run: |
           set +e
           out=$(node --import tsx/esm --test tests/mcp-exam.test.mjs 2>&1)
-          line=$(printf '%s\n' "$out" | grep -o 'golden exam: [0-9]*/[0-9]*' | head -n1)
+          rc=$?
+          set -e
+          line=$(printf '%s\n' "$out" | grep -o 'golden exam: [0-9]*/[0-9]*' | head -n1 || true)
           score=$(printf '%s' "$line" | sed -E 's/.*: ([0-9]+)\/([0-9]+)/\1/')
           total=$(printf '%s' "$line" | sed -E 's/.*: ([0-9]+)\/([0-9]+)/\2/')
+          echo "exam: ${score:-?}/${total:-?} (exit ${rc})"
+          # A failed exam or no score: stop here. Nothing is stored for this
+          # week, so a later run can fill it once the exam passes.
+          if [ "$rc" -ne 0 ] || ! printf '%s' "$score" | grep -qE '^[0-9]+$' || ! printf '%s' "$total" | grep -qE '^[0-9]+$'; then
+            echo "::error::golden exam failed or gave no score: no report stored for this week (re-run once it passes)."
+            exit 1
+          fi
           echo "score=${score}" >> "$GITHUB_OUTPUT"
           echo "total=${total}" >> "$GITHUB_OUTPUT"
-          echo "exam: ${score:-?}/${total:-?}"
 
       - name: AI-connector fixes merged last week
         env:
@@ -70,12 +81,13 @@ jobs:
             echo "::error::CRON_SECRET repo secret is empty (see distill-ocr-rules.yml for setup)."
             exit 1
           fi
-          body=$(jq -nc --arg s "$SCORE" --arg t "$TOTAL" --slurpfile f fixes.json \
-            '{exam: (if ($s | test("^[0-9]+$")) and ($t | test("^[0-9]+$")) then {score: ($s | tonumber), total: ($t | tonumber)} else null end), fixes: $f[0]}')
-          response=$(curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
+          body=$(jq -nc --argjson s "$SCORE" --argjson t "$TOTAL" --slurpfile f fixes.json '{exam: {score: $s, total: $t}, fixes: $f[0]}')
+          # The secret header is read from stdin (--header @-), never put on
+          # curl's argv where the process list could show it.
+          response=$(printf 'x-cron-secret: %s\n' "$CRON_SECRET" | curl --silent --show-error --write-out '\nHTTP_STATUS:%{http_code}' \
             --max-time 120 --request POST \
             --header "Content-Type: application/json" \
-            --header "x-cron-secret: $CRON_SECRET" \
+            --header @- \
             --data "$body" \
             'https://erp.hookka.com/api/internal/mcp-weekly-report')
           status=$(echo "$response" | tail -n1 | sed 's/HTTP_STATUS://')

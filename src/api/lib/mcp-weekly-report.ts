@@ -9,12 +9,17 @@
 //   questions asked        mcp_calls (no leak-check runs, no rate-limited calls)
 //   wrong answers          mcp_feedback (report_wrong_answer rows / IT tickets)
 //   fixes shipped          sent by the workflow: AI-connector PRs merged that week
-//   exam score             sent by the workflow (it runs tests/mcp-exam.test.mjs);
-//                          else mcp/golden/baseline.json, marked as the baseline
-//   top unanswered topics  mcp_calls with no guide found (note "no-guide")
+//   exam score             sent by the workflow (it runs tests/mcp-exam.test.mjs).
+//                          REQUIRED: without a measured score nothing is stored,
+//                          so a later run can still fill that week
+//   top unanswered topics  mcp_calls with no guide found (note "no-guide"), as
+//                          the tool and a count only: the report is kept for
+//                          good, so it holds no question text
 //
-// Two texts are stored. Super Admin: everything, including which question was
-// reported wrong, by whom, and the unanswered questions. Staff: counts only.
+// Two texts are stored. Super Admin: the details: who reported a wrong answer
+// and its ticket, the fix PRs, the unanswered topics by tool. No question text
+// is ever stored (the call log clears it after 180 days; this table keeps
+// rows for good). Staff: counts only.
 // Nothing about another person (no names, no question text) is in that version.
 // Nothing is sent outside the company: no email, no WhatsApp. The report is
 // only stored, and it is read in Settings › AI Connector.
@@ -26,7 +31,6 @@
 import { memoizeSelfApply } from "./self-apply";
 import { NO_GUIDE_NOTE } from "./mcp-howto";
 import { LEAK_CHECK_CLIENT_ID } from "./mcp-limits";
-import baseline from "../../../mcp/golden/baseline.json" with { type: "json" };
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -82,6 +86,7 @@ export function lastWeek(now: number): { id: string; from: string; to: string; f
 export type Fix = { number: number; title: string };
 export type Exam = { score: number; total: number; fromBaseline: boolean };
 export type ReportInput = { exam: Exam; fixes: Fix[] | null };
+export const EXAM_MISSING = "No measured exam score: nothing stored for this week, so a later run can fill it.";
 
 const clean = (v: unknown, max: number): string =>
   String(v ?? "")
@@ -92,14 +97,15 @@ const clean = (v: unknown, max: number): string =>
     .trim()
     .slice(0, max);
 
-/** The workflow's body, checked. A missing or bad exam falls back to the committed baseline; missing fixes = "no record". */
-export function readInput(body: unknown): ReportInput {
+/** The workflow's body, checked. A missing or bad exam = null (the report is not stored); missing fixes = "no record". */
+export function readInput(body: unknown): ReportInput | null {
   const b = body && typeof body === "object" ? (body as Obj) : {};
   const e = b.exam && typeof b.exam === "object" ? (b.exam as Obj) : {};
   const score = Number(e.score);
   const total = Number(e.total);
   const examOk = Number.isInteger(score) && Number.isInteger(total) && total > 0 && total <= 10_000 && score >= 0 && score <= total;
-  const exam: Exam = examOk ? { score, total, fromBaseline: false } : { score: Number(baseline.score) || 0, total: Number(baseline.total) || 0, fromBaseline: true };
+  if (!examOk) return null;
+  const exam: Exam = { score, total, fromBaseline: false };
   let fixes: Fix[] | null = null;
   if (Array.isArray(b.fixes)) {
     fixes = (b.fixes as unknown[])
@@ -117,9 +123,11 @@ export type WeeklyStats = {
   questions: number;
   people: number;
   topTools: { tool: string; n: number }[];
-  wrong: { at: string; name: string; question: string; status: string; ticket: string }[];
+  /** Who and when, the ticket and the metric / kind: never the question text (kept for good). */
+  wrong: { at: string; name: string; topic: string; status: string; ticket: string }[];
   unansweredTotal: number;
-  unanswered: { tool: string; question: string; n: number }[];
+  /** By tool only, with a count: never the question text (kept for good). */
+  unanswered: { tool: string; n: number }[];
 };
 
 export async function gatherStats(db: Db, from: string, to: string): Promise<WeeklyStats> {
@@ -140,7 +148,7 @@ export async function gatherStats(db: Db, from: string, to: string): Promise<Wee
     .all<Obj>();
   const wrong = await db
     .prepare(
-      `SELECT f.created_at, f.status, f.hub_ticket_code, f.question_redacted, f.metric_id, f.kind, u.displayName AS display_name, u.email
+      `SELECT f.created_at, f.status, f.hub_ticket_code, f.metric_id, f.kind, u.displayName AS display_name, u.email
          FROM mcp_feedback f LEFT JOIN users u ON u.id = f.staff_id
         WHERE f.created_at >= ? AND f.created_at < ? ORDER BY f.created_at DESC LIMIT 50`,
     )
@@ -152,9 +160,9 @@ export async function gatherStats(db: Db, from: string, to: string): Promise<Wee
     .first<Obj>();
   const gaps = await db
     .prepare(
-      `SELECT tool, target, COUNT(*) AS n FROM mcp_calls
-        WHERE created_at >= ? AND created_at < ? AND (note = ? OR error_class = 'no_guide') AND COALESCE(target, '') <> ''
-        GROUP BY tool, target ORDER BY n DESC LIMIT 5`,
+      `SELECT tool, COUNT(*) AS n FROM mcp_calls
+        WHERE created_at >= ? AND created_at < ? AND (note = ? OR error_class = 'no_guide')
+        GROUP BY tool ORDER BY n DESC LIMIT 5`,
     )
     .bind(from, to, NO_GUIDE_NOTE)
     .all<Obj>();
@@ -165,12 +173,12 @@ export async function gatherStats(db: Db, from: string, to: string): Promise<Wee
     wrong: (wrong.results ?? []).map((r) => ({
       at: str(r, "created_at", "createdAt"),
       name: str(r, "display_name", "displayName", "displayname", "email"),
-      question: clean(str(r, "question_redacted", "questionRedacted") || str(r, "metric_id", "metricId") || str(r, "kind"), 120),
+      topic: clean(str(r, "metric_id", "metricId") || str(r, "kind"), 80),
       status: str(r, "status"),
       ticket: str(r, "hub_ticket_code", "hubTicketCode"),
     })),
     unansweredTotal: num(gapTotal, "n"),
-    unanswered: (gaps.results ?? []).map((r) => ({ tool: str(r, "tool"), question: clean(str(r, "target"), 120), n: num(r, "n") })),
+    unanswered: (gaps.results ?? []).map((r) => ({ tool: str(r, "tool"), n: num(r, "n") })),
   };
 }
 
@@ -182,7 +190,7 @@ const day = (iso: string): string => (iso ? new Date(Date.parse(iso) + 8 * 3600_
 export function composeReport(week: { fromDay: string; toDay: string }, s: WeeklyStats, input: ReportInput): { admin: string; staff: string } {
   const head = `AI 助手周报（${week.fromDay} 至 ${week.toDay}）`;
   const tickets = s.wrong.filter((w) => w.status === "filed").length;
-  const exam = `${input.exam.score}/${input.exam.total}${input.exam.fromBaseline ? "（基线分数，本周未实测）" : ""}`;
+  const exam = `${input.exam.score}/${input.exam.total}`;
   const fixLine = input.fixes === null ? "本周上线的修复：无记录" : `本周上线的修复：${input.fixes.length} 项`;
   const shared = [
     head,
@@ -197,7 +205,7 @@ export function composeReport(week: { fromDay: string; toDay: string }, s: Weekl
   if (s.topTools.length) admin.push("", "最常用的功能：" + s.topTools.map((t) => `${t.tool} ${t.n} 次`).join("、"));
   if (s.wrong.length) {
     admin.push("", "被报错的回答：");
-    for (const w of s.wrong.slice(0, 10)) admin.push(`- ${day(w.at)} ${w.name || "（未知）"}：「${w.question || "—"}」${w.ticket ? ` · 工单 ${w.ticket}` : ""}`);
+    for (const w of s.wrong.slice(0, 10)) admin.push(`- ${day(w.at)} ${w.name || "（未知）"}${w.topic ? ` · ${w.topic}` : ""}${w.ticket ? ` · 工单 ${w.ticket}` : ""}`);
     if (s.wrong.length > 10) admin.push(`- ……还有 ${s.wrong.length - 10} 条，见「Wrong answers」`);
   }
   if (input.fixes?.length) {
@@ -205,8 +213,8 @@ export function composeReport(week: { fromDay: string; toDay: string }, s: Weekl
     for (const f of input.fixes.slice(0, 15)) admin.push(`- #${f.number} ${f.title}`);
   }
   if (s.unanswered.length) {
-    admin.push("", "没答上的问题（前 5）：");
-    for (const g of s.unanswered) admin.push(`- ${g.tool}「${g.question}」× ${g.n}`);
+    admin.push("", "没答上的问题，按功能（前 5，问题内容见 AI Connector 的帮助缺口）：");
+    for (const g of s.unanswered) admin.push(`- ${g.tool} × ${g.n}`);
   }
   const staff = [...shared, "", "（详细内容只有 Super Admin 看得到。）"];
   return { admin: admin.join("\n"), staff: staff.join("\n") };
@@ -217,11 +225,12 @@ export function composeReport(week: { fromDay: string; toDay: string }, s: Weekl
 export type StoredReport = { id: string; periodFrom: string; periodTo: string; createdAt: string; textAdmin: string; textStaff: string };
 
 /** The cron: build last week's report and store it. A second run for the same week keeps the first. */
-export async function runWeeklyReport(db: Db, body: unknown, now = Date.now()): Promise<{ id: string; created: boolean; questions: number; wrong: number }> {
+export async function runWeeklyReport(db: Db, body: unknown, now = Date.now()): Promise<{ ok: true; id: string; created: boolean; questions: number; wrong: number } | { ok: false; error: string }> {
+  const input = readInput(body);
+  if (!input) return { ok: false, error: EXAM_MISSING };
   await ensureWeeklyReportTable(db);
   const w = lastWeek(now);
   const stats = await gatherStats(db, w.from, w.to);
-  const input = readInput(body);
   const text = composeReport(w, stats, input);
   const r = await db
     .prepare(
@@ -230,7 +239,7 @@ export async function runWeeklyReport(db: Db, body: unknown, now = Date.now()): 
     )
     .bind(w.id, w.from, w.to, new Date(now).toISOString(), JSON.stringify({ ...stats, exam: input.exam, fixes: input.fixes }), text.admin, text.staff)
     .first<Obj>();
-  return { id: w.id, created: !!r, questions: stats.questions, wrong: stats.wrong.length };
+  return { ok: true, id: w.id, created: !!r, questions: stats.questions, wrong: stats.wrong.length };
 }
 
 /** The newest stored report, or null. */

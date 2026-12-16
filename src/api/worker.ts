@@ -915,6 +915,8 @@ app.post("/api/internal/mcp-weekly-report", async (c) => {
     const { runWeeklyReport } = await import("./lib/mcp-weekly-report");
     const body = await c.req.json().catch(() => ({}));
     const r = await runWeeklyReport(c.var.DB, body);
+    // No measured exam score: nothing stored, so a later run can still fill this week.
+    if (!r.ok) return c.json({ ok: false, error: r.error }, 422);
     return c.json({ ok: true, created: r.created, questions: r.questions, wrong: r.wrong });
   } catch (e) {
     console.error("[mcp-weekly-report] error:", e);
