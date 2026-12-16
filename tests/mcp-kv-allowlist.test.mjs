@@ -100,3 +100,23 @@ test("execute time: a stored request for a key off the allowlist is refused befo
   assert.match(o.text, /write fence|never/);
   assert.equal(writes.length, 0);
 });
+
+test("company details: other fields stay high, bank name / account are refused at any depth", async () => {
+  const company = { companyName: "ZZTEST Sdn Bhd", address: "ZZTEST KL", bankName: "ZZTEST Bank", bankAccountNo: "ZZTEST-0001" };
+  const { deps, writes } = await harness({ "/api/kv-config/settings-company-hookka": company });
+  const ok = await wa.proposeChange(deps, "propose_change", { method: "PUT", path: "/api/kv-config/settings-company-hookka", body: { address: "ZZTEST Seremban" } });
+  assert.equal(ok.ok, true, ok.text);
+  assert.equal(ok.tier, "high");
+  for (const body of [{ bankAccountNo: "ZZTEST-9999" }, { bankName: "ZZTEST Other" }, { address: "x", bank: { account: "ZZTEST-9999" } }, { bankDetails: { no: "ZZTEST-9999" } }]) {
+    for (const key of ["settings-company-hookka", "settings-company-ohana"]) {
+      const p = await wa.proposeChange(deps, "propose_change", { method: "PUT", path: `/api/kv-config/${key}`, body });
+      assert.equal(p.ok, false, `${key} ${JSON.stringify(body)}`);
+      assert.equal(ch.changeRequestAllowed({ method: "PUT", path: `/api/kv-config/${key}`, body }).ok, false, `${key} fence ${JSON.stringify(body)}`);
+    }
+  }
+  assert.equal(ch.hasBankKey({ address: "x", notes: "bank holiday" }), false);
+  // Execute time: a stored request with a bank field is refused before any write.
+  const o = await ch.runChange({ ...deps, audit: async () => {} }, "c2", { name: "x", module: "kv-config", tier: "high", requests: [{ method: "PUT", path: "/api/kv-config/settings-company-hookka", body: { bankAccountNo: "ZZTEST-9999" } }], docs: [], title: "" });
+  assert.equal(o.ok, false);
+  assert.equal(writes.length, 0);
+});

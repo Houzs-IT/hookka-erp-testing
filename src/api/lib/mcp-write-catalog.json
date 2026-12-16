@@ -8498,16 +8498,14 @@
     "address",
     "phone",
     "email",
-    "website",
-    "bankName",
-    "bankAccountNo"
+    "website"
    ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-hookka",
    "audit": "none",
    "tier": "high",
-   "reason": "company profile and bank details (printed on every invoice / PV)",
+   "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector",
    "label": "Company details: Hookka",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
@@ -8526,16 +8524,14 @@
     "address",
     "phone",
     "email",
-    "website",
-    "bankName",
-    "bankAccountNo"
+    "website"
    ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-company-ohana",
    "audit": "none",
    "tier": "high",
-   "reason": "company profile and bank details (printed on every invoice / PV)",
+   "reason": "company profile (printed on every invoice / PV); the bank name and account are never changed through the AI connector",
    "label": "Company details: Ohana",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true
