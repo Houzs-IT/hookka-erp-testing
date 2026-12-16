@@ -69,3 +69,34 @@ test("usage coverage: reads a summary, matches the catalog, sorts into three lis
   const byModule = U.usageRows(`Fields hidden for this person: price.\n${JSON.stringify({ byModule: [{ module: "grn", actions: { create: 7 } }] })}`);
   assert.deepEqual(byModule, [{ resource: "grn", action: "create", n: 7 }]);
 });
+
+test("nested bank details are removed too: bank: {account}, bankDetails", () => {
+  const { value, removed } = M.stripNeverShown({ name: "ZZTEST", bank: { account: "ZZTEST-1", name: "ZZTEST Bank" }, bankDetails: { no: "ZZTEST-2" }, banking: "kept", bankruptcyFlag: false });
+  assert.equal(removed, true);
+  assert.deepEqual(value, { name: "ZZTEST", banking: "kept", bankruptcyFlag: false });
+});
+
+test("every audit resource written with a literal name maps to an ERP module or is a Super-Admin-only security event", async () => {
+  const { readFileSync, readdirSync, statSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const files = [];
+  const walk = (d) => {
+    for (const f of readdirSync(d)) {
+      const p = join(d, f);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (p.endsWith(".ts")) files.push(p);
+    }
+  };
+  walk("src/api");
+  const perms = new Set();
+  const resources = new Set();
+  for (const f of files) {
+    const t = readFileSync(f, "utf8");
+    for (const m of t.matchAll(/(?:requirePermission|hasPermission)\(\s*c\s*,\s*"([a-z0-9_-]+)"/g)) perms.add(m[1]);
+    // emitAudit / buildAuditStatement / writeChanges events carry resource: "<name>"
+    for (const m of t.matchAll(/resource:\s*"([A-Za-z0-9_-]+)"/g)) resources.add(m[1]);
+  }
+  assert.ok(resources.size > 50, "the scan found the audit writers");
+  const orphan = [...resources].filter((r) => !M.SECURITY_RESOURCES.has(r) && !perms.has(M.auditModuleOf(r).perm)).sort();
+  assert.deepEqual(orphan, [], "map these in lib/audit-modules.ts ALIAS (or SECURITY_RESOURCES)");
+});
