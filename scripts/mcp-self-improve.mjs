@@ -168,7 +168,21 @@ export function applyDescription(src, oldText, newText) {
   return src.slice(0, at) + `description: ${JSON.stringify(newText)}` + src.slice(at + `description: ${lit}`.length);
 }
 
-const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 64 << 20, ...opts });
+/** The PR branch: unique per run (run id + attempt), so a same-day re-run never collides. */
+export function branchName(today, env = process.env) {
+  const runId = String(env.GITHUB_RUN_ID ?? "").replace(/\D/g, "") || String(Date.now());
+  const attempt = String(env.GITHUB_RUN_ATTEMPT ?? "").replace(/\D/g, "");
+  return `auto/mcp-self-improve-${today}-${runId}${attempt ? `-${attempt}` : ""}`;
+}
+
+/** The environment every child process gets unless one is given: no secrets, no tokens (review of PR I). */
+export function minimalEnv(src = process.env, extra = {}) {
+  const keep = ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "CI", "USER", "SHELL", "NODE_VERSION", "RUNNER_TEMP", "RUNNER_TOOL_CACHE"];
+  const out = {};
+  for (const k of keep) if (src[k] !== undefined) out[k] = src[k];
+  return { ...out, HUSKY: "0", ...extra };
+}
+const sh = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 64 << 20, env: minimalEnv(), ...opts });
 const summary = (line) => {
   console.log(line);
   if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`, { flag: "a" });
@@ -185,7 +199,7 @@ function examScore() {
   const dir = mkdtempSync(join(tmpdir(), "mcp-exam-"));
   const dump = join(dir, "dump.json");
   try {
-    sh("node", ["--import", "tsx/esm", "--test", "tests/mcp-exam.test.mjs"], { env: { ...process.env, MCP_EXAM_DUMP: dump } });
+    sh("node", ["--import", "tsx/esm", "--test", "tests/mcp-exam.test.mjs"], { env: minimalEnv(process.env, { MCP_EXAM_DUMP: dump }) });
   } catch {
     // A failing exam still writes the dump; the score decides.
   }
@@ -323,7 +337,8 @@ export async function main(env = process.env) {
 
   const failingNew = Math.max(0, newCases.length - (after - before));
   const today = new Date().toISOString().slice(0, 10);
-  const branch = `auto/mcp-self-improve-${today}`;
+  // Unique per run, so a same-day re-run never collides with the first run's branch.
+  const branch = branchName(today, env);
   const body = [
     "## Self-improvement loop (draft for human review)",
     `From ${tickets.length} wrong-answer ticket(s) and ${noGuide.length} unanswered question(s) since ${since.slice(0, 10)}. Drafted by ${MODEL}; checked by the golden exam, tsc and npm test. **Review before merging. Never auto-merge.**`,
@@ -340,11 +355,14 @@ export async function main(env = process.env) {
     "",
     "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
   ].join("\n");
-  const ghEnv = { ...process.env, GH_TOKEN: (env.MCP_SELF_IMPROVE_PR_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN || "").trim() };
+  const prToken = (env.MCP_SELF_IMPROVE_PR_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN || "").trim();
+  // Only gh and the push see the token; checkout keeps no credential (persist-credentials: false).
+  const ghEnv = minimalEnv(process.env, { GH_TOKEN: prToken, GH_REPO: env.GITHUB_REPOSITORY ?? "" });
   sh("git", ["checkout", "-b", branch]);
   sh("git", ["add", "mcp/metrics.json", "mcp/golden/cases.jsonl", "mcp/golden/baseline.json", "src/api/routes/mcp.ts", "src/api/lib/mcp-write-catalog.json"]);
-  sh("git", ["-c", "user.name=mcp-self-improve[bot]", "-c", "user.email=mcp-self-improve@users.noreply.github.com", "commit", "-m", `chore(mcp): self-improvement drafts ${today} (human review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`], { env: { ...process.env, HUSKY: "0" } });
-  sh("git", ["push", "-u", "origin", branch], { env: ghEnv });
+  sh("git", ["-c", "user.name=mcp-self-improve[bot]", "-c", "user.email=mcp-self-improve@users.noreply.github.com", "commit", "-m", `chore(mcp): self-improvement drafts ${today} (human review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`], { env: minimalEnv() });
+  const auth = Buffer.from(`x-access-token:${prToken}`).toString("base64");
+  sh("git", ["-c", `http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}`, "push", "-u", "origin", branch], { env: minimalEnv() });
   for (const [name, color] of [[LABELS[0], "5319e7"], [LABELS[1], "d93f0b"]]) {
     try {
       sh("gh", ["label", "create", name, "--color", color, "--force"], { env: ghEnv });

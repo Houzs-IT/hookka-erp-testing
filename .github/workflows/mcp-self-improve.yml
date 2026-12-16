@@ -9,13 +9,18 @@ name: MCP self-improvement (weekly, opens a PR for human review)
 # touches the database. The repository is public: the script commits, logs and
 # writes nothing copied from a ticket (questions are plain KPI words only).
 #
+# Child processes (exam, tsc, npm test) run with a minimal environment and no
+# secrets; the push and gh get the PR token explicitly, nothing else does.
+#
 # Secrets (Settings > Secrets and variables > Actions). Until IT adds the
 # required ones the run prints "skipped" and succeeds, so nothing breaks:
 #   ANTHROPIC_API_KEY          required  Claude API key used to draft (Claude Opus 5.5)
 #   IT_HUB_URL                 required  IT Support hub base URL (same as the Worker's)
 #   IT_HUB_API_KEY             required  Hookka's hub key (reads source_kind=mcp_error tickets)
 #   HOOKKA_API_URL             optional  ERP base URL, for the question log
-#   HOOKKA_QUESTION_LOG_TOKEN  optional  an admin token for GET /api/mcp-admin/admin/overview
+#   HOOKKA_QUESTION_LOG_TOKEN  optional  a DEDICATED, read-only, revocable token used only for
+#                                        GET /api/mcp-admin/admin/overview. Never an admin's own
+#                                        session or sign-in token; leave unset until IT issues one.
 #   MCP_SELF_IMPROVE_PR_TOKEN  optional  token (contents + pull-requests write) that opens the PR
 #                                        so CI runs on it; with the default GITHUB_TOKEN the PR
 #                                        opens but CI waits for a human push / re-run
@@ -65,7 +70,8 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         with:
           fetch-depth: 0
-          token: ${{ secrets.MCP_SELF_IMPROVE_PR_TOKEN || github.token }}
+          # No push credential is left in .git/config: the script passes it to the one push only.
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         if: steps.secrets.outputs.ready == 'true'
@@ -78,9 +84,9 @@ jobs:
         env:
           HUSKY: "0"
         run: |
-          npm ci
-          # The Anthropic SDK is needed only here, so it is not a project dependency.
-          npm install --no-save @anthropic-ai/sdk
+          # @anthropic-ai/sdk is an exact-pinned devDependency (package.json + lockfile): no
+          # unpinned install in a job that holds secrets.
+          npm ci --ignore-scripts
 
       - name: Draft, check and open the PR
         if: steps.secrets.outputs.ready == 'true'

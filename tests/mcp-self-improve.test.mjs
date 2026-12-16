@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const S = await import("../scripts/mcp-self-improve.mjs");
 const M = await import("../src/api/lib/mcp-metrics.ts");
@@ -73,4 +74,18 @@ test("self-improve: new cases are appended after the last id; aliases and descri
   assert.equal(S.applyDescription(src, "Old text.", "New \"text\"."), 'a = { name: "t", description: "New \\"text\\"." }');
   assert.equal(S.applyDescription(src, "Missing.", "New."), null);
   assert.equal(S.applyDescription(`${src}${src}`, "Old text.", "New."), null, "two matches: not applied");
+});
+
+test("child processes get no secrets; the branch is unique per run; the SDK is pinned", async () => {
+  const env = S.minimalEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_API_KEY: "zztest-a", IT_HUB_API_KEY: "zztest-b", HOOKKA_QUESTION_LOG_TOKEN: "zztest-c", GH_TOKEN: "zztest-d", GITHUB_TOKEN: "zztest-e", MCP_SELF_IMPROVE_PR_TOKEN: "zztest-f" }, { MCP_EXAM_DUMP: "/tmp/x" });
+  assert.deepEqual(Object.keys(env).sort(), ["HOME", "HUSKY", "MCP_EXAM_DUMP", "PATH"]);
+  assert.equal(S.branchName("2026-12-21", { GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2" }), "auto/mcp-self-improve-2026-12-21-123-2");
+  assert.notEqual(S.branchName("2026-12-21", { GITHUB_RUN_ID: "123" }), S.branchName("2026-12-21", { GITHUB_RUN_ID: "124" }));
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(pkg.devDependencies["@anthropic-ai/sdk"], /^\d+\.\d+\.\d+$/, "exact version");
+  const wf = readFileSync(new URL("../.github/workflows/mcp-self-improve.yml", import.meta.url), "utf8");
+  assert.doesNotMatch(wf, /npm install/);
+  assert.match(wf, /persist-credentials: false/);
+  const src = readFileSync(new URL("../scripts/mcp-self-improve.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /\.\.\.process\.env/, "no child process inherits the whole environment");
 });
