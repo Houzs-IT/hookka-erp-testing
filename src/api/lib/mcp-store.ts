@@ -17,7 +17,8 @@
 // Tables self-apply (CREATE TABLE IF NOT EXISTS), snake_case, awaited before
 // the first read/write — migrations do not auto-apply on deploy.
 // ---------------------------------------------------------------------------
-import { memoizeSelfApply } from "./self-apply";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import type { FeedbackStore } from "./mcp-wrong-answer";
 
 type Db = D1Database;
 
@@ -91,8 +92,41 @@ export function ensureMcpTables(db: Db): Promise<void> {
        )`,
       `CREATE INDEX IF NOT EXISTS mcp_calls_user_idx ON mcp_calls (user_id, created_at)`,
       `CREATE INDEX IF NOT EXISTS mcp_calls_created_idx ON mcp_calls (created_at)`,
+      // Phase 2 (owner 2026-12-16): what the call was about, never what it answered.
+      // question_redacted: the tool's own question / search text, secrets AND values
+      // scrubbed (lib/mcp-wrong-answer.ts redactQuestion), cleared after 180 days by
+      // the proactive tick. metric_ids: a JSON array of metric ids. error_class: why
+      // a call failed. client_version: the MCP client's User-Agent.
+      `ALTER TABLE mcp_calls ADD COLUMN IF NOT EXISTS question_redacted TEXT`,
+      `ALTER TABLE mcp_calls ADD COLUMN IF NOT EXISTS metric_ids TEXT`,
+      `ALTER TABLE mcp_calls ADD COLUMN IF NOT EXISTS error_class TEXT`,
+      `ALTER TABLE mcp_calls ADD COLUMN IF NOT EXISTS client_version TEXT`,
+      // report_wrong_answer's local link to the hub ticket (the hub is the system of record).
+      `CREATE TABLE IF NOT EXISTS mcp_feedback (
+         id                TEXT PRIMARY KEY,
+         call_id           TEXT,
+         kind              TEXT NOT NULL,
+         metric_id         TEXT,
+         mcp_value         TEXT,
+         staff_value       TEXT,
+         staff_id          TEXT NOT NULL,
+         idempotency_key   TEXT NOT NULL,
+         hub_ticket_code   TEXT,
+         status            TEXT NOT NULL,
+         question_redacted TEXT,
+         created_at        TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS mcp_feedback_staff_idx ON mcp_feedback (staff_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS mcp_feedback_key_idx ON mcp_feedback (idempotency_key)`,
+      // The 180-day purge reads only rows that still hold text: once cleared, a row
+      // leaves these partial indexes and is never scanned again.
+      `CREATE INDEX IF NOT EXISTS mcp_calls_question_idx ON mcp_calls (created_at) WHERE question_redacted IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS mcp_feedback_text_idx ON mcp_feedback (created_at) WHERE question_redacted IS NOT NULL OR mcp_value IS NOT NULL OR staff_value IS NOT NULL`,
     ];
-    for (const s of stmts) await db.prepare(s).run();
+    // runSelfApply reads the catalog first and runs only what is really missing:
+    // an ALTER on mcp_calls takes an ACCESS EXCLUSIVE lock even when the column
+    // already exists (BUG-2026-11-21), so a warm database must run no DDL at all.
+    await runSelfApply(db, "mcp", stmts);
   });
 }
 
@@ -364,14 +398,19 @@ export async function revokeUserTokens(db: Db, userId: string): Promise<number> 
 
 export async function logCall(
   db: Db,
-  c: { tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note?: string; ms: number },
+  c: {
+    tokenId: string; userId: string; clientId: string; tool: string; target: string; status: number; ok: boolean; note?: string; ms: number;
+    /** Phase 2: redacted question text (never a value), metric ids, failure class, client User-Agent. */
+    questionRedacted?: string | null; metricIds?: string[] | null; errorClass?: string | null; clientVersion?: string | null;
+  },
 ): Promise<void> {
   try {
     await ensureMcpTables(db);
     await db
       .prepare(
-        `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO mcp_calls (id, token_id, user_id, client_id, tool, target, status, ok, note, ms, created_at,
+           question_redacted, metric_ids, error_class, client_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         `mcpl_${randomToken(12)}`,
@@ -385,9 +424,91 @@ export async function logCall(
         (c.note ?? "").slice(0, 300),
         c.ms,
         new Date().toISOString(),
+        c.questionRedacted ? c.questionRedacted.slice(0, 300) : null,
+        c.metricIds?.length ? JSON.stringify(c.metricIds.slice(0, 20).map((m) => m.slice(0, 80))) : null,
+        c.errorClass ? c.errorClass.slice(0, 40) : null,
+        c.clientVersion ? c.clientVersion.slice(0, 80) : null,
       )
       .run();
   } catch (e) {
     console.warn("[mcp] call log failed:", e instanceof Error ? e.message : String(e));
   }
+}
+
+/**
+ * Clear question_redacted on calls older than `days` (owner default 180). Only
+ * the question text goes; every call row stays. Run from the proactive tick.
+ */
+/** Rows cleared per table per tick; a backlog drains over the next ticks. */
+const PURGE_BATCH = 2000;
+
+/**
+ * Clear the question text older than `days` (owner default 180) in mcp_calls,
+ * and in mcp_feedback the question and both reported numbers. Only those
+ * fields go; no row is deleted. Each statement reads the partial index of rows
+ * that still hold text, so cleared rows are never rescanned. Never throws.
+ */
+export async function purgeOldQuestions(db: Db, days: number, now = Date.now()): Promise<number> {
+  try {
+    await ensureMcpTables(db);
+    const cutoff = new Date(now - days * 86_400_000).toISOString();
+    const calls = await db
+      .prepare(
+        `UPDATE mcp_calls SET question_redacted = NULL WHERE id IN (
+           SELECT id FROM mcp_calls WHERE question_redacted IS NOT NULL AND created_at < ? LIMIT ${PURGE_BATCH}
+         ) RETURNING id`,
+      )
+      .bind(cutoff)
+      .all();
+    const feedback = await db
+      .prepare(
+        `UPDATE mcp_feedback SET question_redacted = NULL, mcp_value = NULL, staff_value = NULL WHERE id IN (
+           SELECT id FROM mcp_feedback
+           WHERE (question_redacted IS NOT NULL OR mcp_value IS NOT NULL OR staff_value IS NOT NULL) AND created_at < ?
+           LIMIT ${PURGE_BATCH}
+         ) RETURNING id`,
+      )
+      .bind(cutoff)
+      .all();
+    return (calls.results ?? []).length + (feedback.results ?? []).length;
+  } catch (e) {
+    console.warn("[mcp] question purge failed:", e instanceof Error ? e.message : String(e));
+    return 0;
+  }
+}
+
+// ── report_wrong_answer (phase 2) ───────────────────────────────────────────
+
+/** mcp_feedback for lib/mcp-wrong-answer.ts: count, earlier filed report, insert. */
+export function d1FeedbackStore(db: Db): FeedbackStore {
+  return {
+    async findFiled(key) {
+      await ensureMcpTables(db);
+      const r = await db
+        .prepare("SELECT hub_ticket_code FROM mcp_feedback WHERE idempotency_key = ? AND status = 'filed' AND hub_ticket_code IS NOT NULL ORDER BY created_at DESC LIMIT 1")
+        .bind(key)
+        .first<{ hub_ticket_code: string }>();
+      return r?.hub_ticket_code ? { hubTicketCode: String(r.hub_ticket_code) } : null;
+    },
+    async insertPending(f) {
+      await ensureMcpTables(db);
+      await db
+        .prepare(
+          `INSERT INTO mcp_feedback (id, call_id, kind, metric_id, mcp_value, staff_value, staff_id, idempotency_key, hub_ticket_code, status, question_redacted, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)`,
+        )
+        .bind(f.id, f.callId, f.kind, f.metricId, f.mcpValue, f.staffValue, f.staffId, f.idempotencyKey, f.questionRedacted || null, f.createdAt)
+        .run();
+    },
+    async countRecent(staffId, now) {
+      const r = await db
+        .prepare("SELECT COUNT(*) AS n FROM mcp_feedback WHERE staff_id = ? AND status IN ('filed', 'pending') AND created_at > ?")
+        .bind(staffId, new Date(now.getTime() - 86_400_000).toISOString())
+        .first<{ n: number | string }>();
+      return Number(r?.n ?? 0);
+    },
+    async finish(id, status, hubTicketCode) {
+      await db.prepare("UPDATE mcp_feedback SET status = ?, hub_ticket_code = ? WHERE id = ? AND status = 'pending'").bind(status, hubTicketCode, id).run();
+    },
+  };
 }
