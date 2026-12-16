@@ -104,7 +104,7 @@
   },
   "POST /api/meetings/links": {
    "tier": "high",
-   "reason": "creates a guest booking link that people outside the company can open",
+   "reason": "creates a guest booking link for staff of the group's companies; audience must be \"staff\" (\"anyone\", or left out, is a public link outside the company)",
    "body": {
     "name": "string",
     "rooms": "array",
@@ -114,11 +114,13 @@
     "from": "integer",
     "to": "integer",
     "audience": [
-     "staff",
-     "anyone"
+     "staff"
     ],
     "until": "ymd"
-   }
+   },
+   "noClear": [
+    "audience"
+   ]
   },
   "PATCH /api/meetings/links/:id": {
    "tier": "normal",
@@ -676,24 +678,8 @@
    }
   },
   "POST /api/agents/run-now": {
-   "tier": "normal",
-   "reason": "regenerates the scheduling proposals (suggestions only; nothing is applied until approved)",
-   "allowDelete": {
-    "tables": [
-     "schedule_proposals"
-    ],
-    "why": "internal recompute"
-   },
-   "body": {
-    "agent": [
-     "brief",
-     "proposals",
-     "learning",
-     "delivery",
-     "employee",
-     "service"
-    ]
-   }
+   "tier": "never",
+   "reason": "runs an agent now, and that is not only suggestions: brief emails the report to its recipients, delivery sends ERP data to an outside AI service, proposals with auto-approve writes and deletes schedule_proposals"
   },
   "PUT /api/dashboard/finance/valuation": {
    "tier": "high",
@@ -1000,6 +986,27 @@
    }
   },
   "POST /api/payments/:id/restate": {
+   "tier": "high",
+   "reason": "restate a customer receipt: moves money between invoices (allocations is the whole list; one left out comes off its invoice, so every allocation there now must be sent again)",
+   "noClear": [
+    "allocations"
+   ],
+   "allowDelete": {
+    "tables": [],
+    "why": "own lines: the receipt's invoice allocations (a JSON list on the receipt, replaced by the one sent)",
+    "ownLines": {
+     "read": "/api/payments",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "allocations",
+     "body": "allocations",
+     "key": [
+      "invoiceId"
+     ],
+     "positive": "amount"
+    }
+   },
    "body": {
     "method": "string",
     "reference": "string",
@@ -1270,13 +1277,8 @@
    }
   },
   "POST /api/delivery-orders/:id/notify-customer": {
-   "tier": "high",
-   "reason": "sends the delivery notice to the customer on this delivery order (outside the company)",
-   "body": {
-    "kind": "string",
-    "itemsBreakdown": "string",
-    "customerPOIds": "string[]"
-   }
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)"
   },
   "POST /api/delivery-returns/:id/cancel": {
    "body": {
@@ -1540,6 +1542,10 @@
     "advanceDays": "integer",
     "active": "boolean"
    }
+  },
+  "POST /api/consignment-notes/:id/notify-customer": {
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)"
   }
  },
  "kvKeys": {
