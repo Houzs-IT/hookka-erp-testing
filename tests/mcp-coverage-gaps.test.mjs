@@ -230,6 +230,7 @@ test("tiers: money, payroll, company details and outside sends are high; the exc
     ["POST", "/api/delivery-orders/:id/notify-customer", /outside the company/],
     ["POST", "/api/consignment-notes/:id/notify-customer", /outside the company/],
     ["POST", "/api/agents/run-now", /outside AI service/],
+    ["PUT", "/api/credit-notes/:id/edit", /no id or code/],
   ]) {
     assert.equal(by(m, p).tier, "never", `${m} ${p}`);
     assert.match(by(m, p).reason, re, `${m} ${p}`);
@@ -311,6 +312,15 @@ test("meeting link on / off: a staff link may be changed; a public (\"anyone\") 
   assert.equal(p1.ok, false);
   assert.match(p1.text, /outside the company/);
   assert.equal(pub.writes.length, 0);
+  // An allow-list: no audience on the row, another spelling or an unknown value is refused too.
+  for (const row of [{ id: 7, name: "ZZTEST link", active: false }, { ...page("ANYONE").links[0] }, { ...page("Staff").links[0] }, { ...page("guests").links[0] }, { ...page(null).links[0] }]) {
+    const odd = await attempt({ method: "PATCH", path, body: { active: true } });
+    odd.deps.read = raw({ "/api/meetings/links?cursor=8": () => ({ links: [row], nextCursor: null }) });
+    const r = await wa.proposeChange(odd.deps, "propose_change", { method: "PATCH", path, body: { active: true } });
+    assert.equal(r.ok, false, JSON.stringify(row));
+    assert.match(r.text, /not "staff"/, JSON.stringify(row));
+    assert.equal(odd.writes.length, 0);
+  }
   const missing = await attempt({ method: "PATCH", path: "/api/meetings/links/9", body: { active: true } });
   missing.deps.read = raw({ "/api/meetings/links?cursor=10": () => page("staff") });
   const p9 = await wa.proposeChange(missing.deps, "propose_change", { method: "PATCH", path: "/api/meetings/links/9", body: { active: true } });
@@ -322,7 +332,7 @@ test("meeting link on / off: a staff link may be changed; a public (\"anyone\") 
   staff.p = await wa.proposeChange(staff.deps, "propose_change", { method: "PATCH", path, body: { active: true } });
   assert.equal(staff.p.ok, true, staff.p.text);
   assert.equal(staff.writes.length, 0, "propose writes nothing");
-  audience = "anyone";
+  audience = undefined;
   const late = await confirm(staff);
   assert.equal(late.ok, false, "made public after the proposal: refused at confirm");
   assert.match(late.text, /outside the company/);
@@ -335,9 +345,9 @@ test("meeting link on / off: a staff link may be changed; a public (\"anyone\") 
   assert.deepEqual(again.writes, [{ method: "PATCH", path, body: { active: true } }]);
 });
 
-test("outside sends and run-now are refused at propose, nothing written", async () => {
-  for (const path of ["/api/delivery-orders/zz-do-1/notify-customer", "/api/consignment-notes/zz-cn-1/notify-customer", "/api/agents/run-now"]) {
-    const a = await attempt({ method: "POST", path, body: {} });
+test("outside sends, run-now and the credit-note edit are refused at propose, nothing written", async () => {
+  for (const [method, path] of [["POST", "/api/delivery-orders/zz-do-1/notify-customer"], ["POST", "/api/consignment-notes/zz-cn-1/notify-customer"], ["POST", "/api/agents/run-now"], ["PUT", "/api/credit-notes/zz-cn-1/edit"]]) {
+    const a = await attempt({ method, path, body: {} });
     assert.equal(a.p.ok, false, path);
     assert.equal(a.writes.length, 0, path);
   }

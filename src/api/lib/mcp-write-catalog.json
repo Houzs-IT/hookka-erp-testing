@@ -3,8 +3,8 @@
  "totals": {
   "routes": 784,
   "normal": 218,
-  "high": 253,
-  "never": 313,
+  "high": 252,
+  "never": 314,
   "neverDelete": 125,
   "neverDeletesRows": 9,
   "noOwnAudit": 473,
@@ -4424,8 +4424,9 @@
     "softAllowed": false,
     "replacesOwnLines": true
    },
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "rewrites the note's items and invoice allocations whole (allocations deleted and inserted again): items have no id or code to tell them apart, so the AI cannot check that no line or allocation is dropped",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -10172,11 +10173,11 @@
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": "turns a staff guest booking link on or off (a public \"anyone\" link is refused: it would open company booking to people outside)",
+   "reason": "turns a staff guest booking link on or off (only a link whose audience is \"staff\"; a public or unknown audience is refused: it could open company booking to people outside)",
    "bodyTypes": {
     "active": "boolean"
    },
-   "refuseWhen": {
+   "onlyWhen": {
     "read": "/api/meetings/links",
     "rows": "links",
     "pick": {
@@ -10184,10 +10185,10 @@
     },
     "after": "cursor",
     "field": "audience",
-    "values": [
-     "anyone"
+    "allow": [
+     "staff"
     ],
-    "why": "this is a public guest link (audience \"anyone\") that people outside the company can open; the AI connector does not change it — do it in Hookka."
+    "why": "this link's audience is not \"staff\": a public guest link that people outside the company can open is not changed through the AI connector — do it in Hookka."
    },
    "reviewed": true
   },

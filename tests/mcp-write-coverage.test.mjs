@@ -160,6 +160,7 @@ const EXCLUSION_REASONS = [
   /^re-sends each patch as its own request outside the connector's checks/,
   /^sends the notice to the customer by email \/ WhatsApp, outside the company/,
   /^runs an agent now, and that is not only suggestions/,
+  /^rewrites the note's items and invoice allocations whole/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
