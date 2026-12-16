@@ -73,6 +73,10 @@ const by = (m, p) => CATALOG.find((r) => r.method === m && r.path === p);
 
 // ── the schema itself ───────────────────────────────────────────────────────
 
+// Same rule as scripts/gen-mcp-write-catalog.mjs (#1781).
+const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
+const COMPANY_ACCOUNT_KEYS = { "POST /api/payments": "bankAccount", "POST /api/accounting/other-party-payments": "bankAccount", "POST /api/cash-flow": "bankAccountId" };
+
 test("schema: every override body is copied into the catalog as the only keys, with its types", () => {
   let n = 0;
   for (const [k, o] of Object.entries(OVERRIDES)) {
@@ -81,7 +85,8 @@ test("schema: every override body is copied into the catalog as the only keys, w
     const [m, p] = k.split(" ");
     const r = by(m, p);
     assert.ok(r, k);
-    assert.deepEqual(r.bodyKeys, Object.keys(o.body).sort(), k);
+    // #1781: a bank-account key never reaches the AI, except the company's own account on a payment (generator BANK_KEY filter).
+    assert.deepEqual(r.bodyKeys, Object.keys(o.body).filter((x) => !(BANK_KEY.test(x) && !/Sen$/.test(x)) || COMPANY_ACCOUNT_KEYS[k] === x).sort(), k);
     assert.deepEqual(r.bodyTypes, o.body, k);
   }
   assert.ok(n >= 70, `only ${n} routes carry a body schema`);
