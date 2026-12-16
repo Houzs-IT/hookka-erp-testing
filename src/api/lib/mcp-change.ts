@@ -76,17 +76,18 @@ export type CatalogRoute = {
   subjectKeys?: string[];
   /** The before-reader is a list: the record is the row whose fields equal these (":param" from the path). */
   beforePick?: Record<string, string>;
-  /** Refused while the record, read now, has one of these values: see beforeStateError. */
-  refuseWhen?: RefuseWhenSpec;
+  /** Allowed only while the record, read now, has one of these values: see beforeStateError. */
+  onlyWhen?: OnlyWhenSpec;
 };
 
 /**
  * read = GET path (:param from the route); rows = where the list is in the
  * reply; pick = the record ({field: ":param"}); after = a numeric id pages a
- * newest-first list from id + 1 (query key); field / values / why = the state
- * that refuses the change.
+ * newest-first list from id + 1 (query key); field / allow = the only values
+ * (exact, case and type) the change may run on; anything else, a missing field
+ * included, is refused with why.
  */
-export type RefuseWhenSpec = { read: string; rows: string; pick: Record<string, string>; after?: string; field: string; values: (string | number | boolean)[]; why: string };
+export type OnlyWhenSpec = { read: string; rows: string; pick: Record<string, string>; after?: string; field: string; allow: (string | number | boolean)[]; why: string };
 
 /**
  * How to read the lines an "own lines" route rewrites (round 3 of the #1753
@@ -692,13 +693,14 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
 }
 
 /**
- * A change that is fine on most records but would send company data outside
- * on some (turning a public "anyone" guest link back on): the record is read
- * as the person at propose and again just before the write, and refused while
- * it is in that state. Not found or not readable = refused. null = fine.
+ * A change that is fine on some records but would send company data outside
+ * on others (turning a public "anyone" guest link back on): the record is read
+ * as the person at propose and again just before the write, and the change
+ * runs only while it is in an allowed state. Not found, not readable or any
+ * other state = refused. null = fine.
  */
 export async function beforeStateError(deps: { read: ChangeDeps["read"] }, route: CatalogRoute, params: Record<string, string>): Promise<string | null> {
-  const sp = route.refuseWhen;
+  const sp = route.onlyWhen;
   if (!sp) return null;
   const want = Object.entries(sp.pick).map(([k, v]) => [k, fillPath(v, params)] as const);
   const first = want[0]?.[1] ?? "";
@@ -708,7 +710,8 @@ export async function beforeStateError(deps: { read: ChangeDeps["read"] }, route
   const rows = getPath(r.body, sp.rows);
   const doc = Array.isArray(rows) ? rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) : undefined;
   if (!isPlain(doc)) return `it was not found in the list you can read, so the change cannot be checked.`;
-  return sp.values.some((v) => s(v) === s(doc[sp.field])) ? sp.why : null;
+  // An allow-list, not a block-list (review of #1772): a missing field or "ANYONE" is refused too.
+  return sp.allow.some((v) => v === doc[sp.field]) ? null : sp.why;
 }
 
 /**
