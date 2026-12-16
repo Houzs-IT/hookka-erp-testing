@@ -22,6 +22,7 @@ import { ensureUserActiveOrgColumn } from "../lib/ensure-user-active-org";
 import type { Env } from "../worker";
 import { hasPermission, requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 
 const app = new Hono<Env>();
 
@@ -504,6 +505,8 @@ app.post("/", async (c) => {
       500,
     );
   }
+  // HK-11: organisation creation journaled (edits / deletes: entity-audit-routes.ts).
+  await emitAudit(c, { resource: "organisations", resourceId: id, action: "create", after: { id, code, name } });
   return c.json({ id, code, name }, 201);
 });
 

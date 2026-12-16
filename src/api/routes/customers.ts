@@ -19,6 +19,7 @@ import { CUSTOMERS_READ, CUSTOMER_BANK_READ, READ_ONLY_KIND_ROLES } from "../lib
 import { textCapError, CUSTOMER_CAPS } from "../lib/text-caps";
 import { ensureCustomerStageColumns } from "../lib/customer-stage";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import {
   propagateCustomerName,
@@ -522,6 +523,8 @@ app.post("/", async (c) => {
         500,
       );
     }
+    // HK-11: customer creation journaled (edits / deletes: entity-audit-routes.ts).
+    await emitAudit(c, { resource: "customers", resourceId: id, action: "create", after: created });
     return c.json({ success: true, data: rowToCustomer(created, []) }, 201);
   } catch {
     return c.json({ success: false, error: "Invalid request body" }, 400);

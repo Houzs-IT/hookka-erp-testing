@@ -39,8 +39,16 @@ import { stampSessionDevice } from "../lib/user-sessions";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { issuePendingTotpToken } from "../lib/totp-pending";
 import {
+  LOGIN_FAIL_WINDOW_MS,
+  clearLoginFailures,
+  isLoginLocked,
+  loginAccountKey,
+  recordLoginFailure,
+} from "../lib/login-guard";
+import {
   SESSION_COOKIE,
   CSRF_COOKIE,
+  purgeUserSessions,
 } from "../lib/auth-middleware";
 import {
   sessionCookieHeader,
@@ -175,6 +183,18 @@ app.post("/login", async (c) => {
   const rlKey = `${email.trim().toLowerCase()}:${clientIp(c)}`;
   const rlDenied = await checkLoginRateLimit(c, rlKey);
   if (rlDenied) return rlDenied;
+  // HK-09: and per ACCOUNT, whatever the IP (lib/login-guard.ts).
+  const accountKey = await loginAccountKey(email);
+  if (await isLoginLocked(c.var.DB, accountKey)) {
+    return c.json(
+      {
+        success: false,
+        error: "Too many login attempts. Please wait 15 minutes before trying again.",
+        retryAfterSec: LOGIN_FAIL_WINDOW_MS / 1000,
+      },
+      429,
+    );
+  }
 
   // The adapter retries a transient connection-create failure once; if it
   // STILL throws here the DB is genuinely unreachable — return a friendly,
@@ -204,6 +224,7 @@ app.post("/login", async (c) => {
     // P6.3 — count failed logins. We deliberately do NOT include the email
     // in the metric blob (PII / brute-force enumeration) — just the count.
     emitCounter(c, "auth.login_fail", { resource: "unknown_email" });
+    await recordLoginFailure(c.var.DB, accountKey);
     // Sprint 2 task 5 — audit row on every failed login attempt. resourceId
     // hashed-or-truncated email so we can spot brute-force patterns without
     // dumping raw plaintext into the audit table.
@@ -229,6 +250,7 @@ app.post("/login", async (c) => {
   const ok = await verifyPassword(password, user.passwordHash);
   if (!ok) {
     emitCounter(c, "auth.login_fail", { resource: "bad_password" });
+    await recordLoginFailure(c.var.DB, accountKey);
     await emitAudit(c, {
       resource: "auth",
       resourceId: user.id,
@@ -237,6 +259,7 @@ app.post("/login", async (c) => {
     });
     return c.json({ success: false, error: "Invalid credentials" }, 401);
   }
+  await clearLoginFailures(c.var.DB, accountKey);
 
   // Phase C.6 — TOTP gate. If the user is enrolled, do NOT issue a session
   // here; the frontend must POST { userId, code } to
@@ -724,10 +747,12 @@ app.post("/change-password", async (c) => {
   // issued under the old credential is also tainted. Logging back in with
   // the new password mints a fresh session. The current request's session
   // is included — the caller will be bounced to /login on next nav.
+  //
+  // HK-14 (2026-12-16): purgeUserSessions, not a bare DELETE — it also drops
+  // the KV session cache (up to 5 min of life left) and the AI connector's
+  // MCP tokens, which a bare DELETE left working.
   try {
-    await c.var.DB.prepare("DELETE FROM user_sessions WHERE userId = ?")
-      .bind(userId)
-      .run();
+    await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, userId);
   } catch (err) {
     // Best-effort: if session revocation fails the password is still
     // changed (the bigger win). Log and continue.
@@ -1079,10 +1104,10 @@ app.post("/reset-password", async (c) => {
   // reason they're resetting is usually "I lost the old password" which
   // means it might be in someone else's hands. Any token issued under
   // the old credential is now invalid. User must log in fresh.
+  // HK-14 (2026-12-16): purgeUserSessions also drops the KV session cache and
+  // the AI connector's MCP tokens; a bare DELETE left both working.
   try {
-    await c.var.DB.prepare("DELETE FROM user_sessions WHERE userId = ?")
-      .bind(user.id)
-      .run();
+    await purgeUserSessions(c.var.DB, c.env.SESSION_CACHE, user.id);
   } catch (err) {
     console.warn(
       "[auth/reset-password] session revoke failed:",
@@ -1266,12 +1291,6 @@ app.post("/accept-invite", async (c) => {
       400,
     );
   }
-  if (password.length < 6) {
-    return c.json(
-      { success: false, error: "password must be at least 6 characters" },
-      400,
-    );
-  }
 
   const nowIso = new Date().toISOString();
   const invite = await c.var.DB.prepare(
@@ -1281,6 +1300,13 @@ app.post("/accept-invite", async (c) => {
     .first<InviteRow>();
   if (!invite || invite.acceptedAt || invite.expiresAt <= nowIso) {
     return c.json({ success: false, error: "Invalid or expired invite" }, 404);
+  }
+
+  // HK-19 (2026-12-16): the same strength rule as reset / change-password.
+  // It used to be length >= 6 here, so an invitee could pick "hookka".
+  const strength = validatePasswordStrength(password, invite.email);
+  if (!strength.ok) {
+    return c.json({ success: false, error: strength.error }, 400);
   }
 
   // Race condition: someone else (re-)created a user with this email between

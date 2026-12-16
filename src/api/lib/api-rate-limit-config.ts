@@ -14,6 +14,12 @@
 export type RateLimitConfig = {
   perMinute: number;
   perHour: number;
+  /**
+   * HK-09 (2026-12-16): refuse with 429 even while API_RATE_LIMIT_MODE is
+   * warn-only. Set only on unauthenticated, one-submit-per-person surfaces,
+   * where no real user comes near the cap.
+   */
+  alwaysEnforce?: boolean;
 };
 
 // Default ceiling — well above any realistic single-user traffic on a small
@@ -44,12 +50,12 @@ const OVERRIDES: Array<{ prefix: string; limits: RateLimitConfig; reason: string
   // Forgot-password is IP-rate-limited inside the handler. This is a higher
   // wrapper ceiling so a single user clicking "Resend" repeatedly while also
   // browsing the app doesn't trip the API-wide limit on unrelated requests.
-  { prefix: "/api/auth/forgot-password", limits: { perMinute: 5, perHour: 50 }, reason: "password reset cap" },
+  { prefix: "/api/auth/forgot-password", limits: { perMinute: 5, perHour: 50, alwaysEnforce: true }, reason: "password reset cap" },
   // Completing a reset / set-password (the admin set-password link uses the
   // same route) or accepting an invite: each is one form submit per person.
   // A tight cap stops token guessing and PBKDF2 CPU burn (#1765 review).
-  { prefix: "/api/auth/reset-password", limits: { perMinute: 5, perHour: 50 }, reason: "reset / set-password completion cap" },
-  { prefix: "/api/auth/accept-invite", limits: { perMinute: 5, perHour: 50 }, reason: "invite acceptance cap" },
+  { prefix: "/api/auth/reset-password", limits: { perMinute: 5, perHour: 50, alwaysEnforce: true }, reason: "reset / set-password completion cap" },
+  { prefix: "/api/auth/accept-invite", limits: { perMinute: 5, perHour: 50, alwaysEnforce: true }, reason: "invite acceptance cap" },
 
   // Front-end RUM batches errors + Core Web Vitals. A noisy page (lots of
   // navigation, lots of vitals) can legitimately fire several batches per
@@ -88,7 +94,7 @@ const OVERRIDES: Array<{ prefix: string; limits: RateLimitConfig; reason: string
   // human on our side of it, so the ceiling matters more here than anywhere
   // else — the token is single-use, and this caps how fast anyone can hunt
   // for one.
-  { prefix: "/api/public/survey", limits: { perMinute: 30, perHour: 300 }, reason: "public customer survey surface" },
+  { prefix: "/api/public/survey", limits: { perMinute: 30, perHour: 300, alwaysEnforce: true }, reason: "public customer survey surface" },
 ];
 
 /**

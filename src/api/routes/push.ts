@@ -24,6 +24,7 @@ import { resolveWorkerToken } from "./worker-auth";
 import {
   sendPush,
   type PushPayload,
+  isAllowedPushEndpoint,
   type SendResult,
   type VapidConfig,
 } from "../lib/web-push";
@@ -140,6 +141,13 @@ app.post("/subscribe", async (c) => {
   ) {
     return c.json(
       { success: false, error: "endpoint + keys.p256dh + keys.auth required" },
+      400,
+    );
+  }
+
+  if (!isAllowedPushEndpoint(endpoint)) {
+    return c.json(
+      { success: false, error: "endpoint must be a browser push service URL" },
       400,
     );
   }
