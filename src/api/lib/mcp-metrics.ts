@@ -357,7 +357,6 @@ const ZH_TERMS: [RegExp, string][] = [
   [/逾期采购订?单|过期采购订?单/g, " overdue purchase orders "],
   [/逾期销售订?单|逾期订单/g, " overdue sales orders "],
   [/采购订?单/g, " purchase orders "],
-  [/逾期/g, " overdue "],
   [/效率/g, " efficiency "],
 ];
 /** Chinese words that only set the time or ask the question. */
@@ -401,7 +400,7 @@ export const unitOf = (m: Metric): Unit =>
 export function questionUnits(question: string): Set<Unit> {
   const u = new Set<Unit>();
   if (/\bhow many\b|\bnumber of\b|\bno\. of\b|\bcount\b|多少个|几张|几个|几单|几位|几间|几次/i.test(question)) u.add("count");
-  if (/\brm\b|\bringgit\b|\bvalue\b|\bamount\b|金额|多少钱/i.test(question)) u.add("money");
+  if (/\brm\b|\bringgit\b|\bvalue\b|\bamount\b|金额|多少钱|的钱/i.test(question)) u.add("money");
   if (/%|\bpct\b|\bpercent(age)?\b|\bmargins?\b|\brates?\b|\bratios?\b|率/i.test(question)) u.add("percent");
   return u;
 }

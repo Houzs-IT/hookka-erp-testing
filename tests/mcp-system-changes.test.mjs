@@ -1,0 +1,68 @@
+// system_changes (the whole-system change log) and the usage-coverage script.
+// Pure units; the end-to-end permission scoping is in the golden exam (mcp/golden).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const M = await import("../src/api/lib/audit-modules.ts");
+const S = await import("../src/api/lib/mcp-system-changes.ts");
+const U = await import("../scripts/mcp-usage-coverage.mjs");
+
+test("audit modules: aliases map to their module, security events are Super Admin only", async () => {
+  assert.equal(M.auditModuleOf("sales_orders").perm, "sales-orders");
+  assert.equal(M.auditModuleOf("journals").perm, "accounting");
+  assert.equal(M.auditModuleOf("employees").perm, "workers");
+  assert.equal(M.auditModuleOf("job-cards").perm, "job-cards");
+  for (const r of ["auth", "auth-totp", "users", "user-permissions", "ai-connector", "kv-config", "bad_password"]) {
+    assert.equal(M.auditModuleOf(r).superOnly, true, r);
+    assert.equal(await M.mayReadAudit(r, "ADMIN", () => true), false, `${r}: ADMIN`);
+    assert.equal(await M.mayReadAudit(r, "READ_ONLY", () => true), false, `${r}: *:read`);
+    assert.equal(await M.mayReadAudit(r, "SUPER_ADMIN", () => false), true, `${r}: SUPER_ADMIN`);
+  }
+  assert.equal(await M.mayReadAudit("journals", "ZZTEST", (p) => p === "accounting"), true);
+  assert.equal(await M.mayReadAudit("journals", "ZZTEST", (p) => p === "sales-orders"), false);
+});
+
+test("identity and sign-in keys are removed at every level, other keys kept", () => {
+  const { value, removed } = M.stripNeverShown({ a: 1, passwordHash: "x", nested: [{ icNumber: "x", bank_account: "x", passport: "x", totpSecret: "x", pin: "x", phone: "p", pinned: true, spinCount: 2 }] });
+  assert.equal(removed, true);
+  assert.deepEqual(value, { a: 1, nested: [{ phone: "p", pinned: true, spinCount: 2 }] });
+  assert.equal(M.stripNeverShown({ status: "A", shipping: 1, topic: "t" }).removed, false);
+});
+
+test("sources read as words", () => {
+  assert.equal(S.sourceWord("ui"), "web");
+  assert.equal(S.sourceWord("scan"), "worker app");
+  assert.equal(S.sourceWord("ai-connector"), "AI connector");
+  assert.equal(S.sourceWord("cron"), "scheduled job");
+});
+
+test("feed: a row from a module the person may not read is dropped even if the route sent it", async () => {
+  const deps = {
+    get: async () => ({ ok: true, status: 200, body: { scope: {}, data: [
+      { resource: "sales-orders", action: "update", before: { companySOId: "ZZTEST-SO-9", status: "A" }, after: { companySOId: "ZZTEST-SO-9", status: "B" }, ts: "2026-12-01T00:00:00Z" },
+      { resource: "payroll", action: "update", before: { basicSalarySen: 1 }, after: { basicSalarySen: 2 }, ts: "2026-12-01T00:00:00Z" },
+    ] } }),
+    mayRead: async (r) => r === "sales-orders",
+    redactorFor: async () => (v) => ({ value: v, removed: new Set() }),
+  };
+  const o = await S.runSystemChanges(deps, { mode: "feed" });
+  const out = JSON.parse(o.text);
+  assert.equal(out.entries.length, 1);
+  assert.equal(out.entries[0].document, "ZZTEST-SO-9");
+  assert.deepEqual(out.entries[0].changes, [{ field: "status", from: "A", to: "B" }]);
+  assert.match(out.notShown, /1 more row/);
+});
+
+test("usage coverage: reads a summary, matches the catalog, sorts into three lists", () => {
+  const rows = U.usageRows(JSON.stringify({ success: true, data: { byResourceAction: [
+    { resource: "sales-orders", action: "update", n: 40 },
+    { resource: "auth", action: "login", n: 99 },
+    { resource: "zztest-nowhere", action: "update", n: 3 },
+  ] } }));
+  const r = U.coverage(rows, { min: 5 });
+  assert.ok(r.aiCan.some((e) => e.module === "sales-orders" && e.action === "update"));
+  assert.ok(!r.openUp.some((e) => e.module === "auth"), "sign-in is a hard rule, never a candidate");
+  assert.ok(r.noRoute.some((e) => e.module === "zztest-nowhere"));
+  const byModule = U.usageRows(`Fields hidden for this person: price.\n${JSON.stringify({ byModule: [{ module: "grn", actions: { create: 7 } }] })}`);
+  assert.deepEqual(byModule, [{ resource: "grn", action: "create", n: 7 }]);
+});

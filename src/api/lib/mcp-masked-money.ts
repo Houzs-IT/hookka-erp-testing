@@ -24,6 +24,9 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.i
 /** Output keys that are a count or a quantity, never money. */
 const NOT_MONEY = /(qty|quantity|quantities|units|pcs|count|sets|lines|orders|days|minutes|workers|number|id|code|date|at|name|note|status|period|from|to)$/i;
 
+/** Keys inside a money-named object that are counts ({products: 12}). */
+const COUNT_KEY = /^(products|items|skus|lines|rows|count|n|qty|quantity|customers|suppliers|orders)$/i;
+
 /** The summary's own money keys, per hidden family (summaries say Rm / Sen; costs and margins by name). */
 const OUTPUT_MONEY: Record<string, (k: string) => boolean> = {
   price: (k) => /(rm|sen)$|price|revenue|amount|subtotal|grandtotal/i.test(k),
@@ -53,7 +56,9 @@ export function maskHiddenMoney(summary: Obj, hidden: readonly string[]): { valu
     const out: Obj = {};
     let moneyHere = false;
     for (const [k, val] of Object.entries(v)) {
-      if (isMoney(k) && val !== null && val !== undefined && (typeof val === "number" || isObj(val) || Array.isArray(val) || /^-?[\d,.]+$/.test(String(val)))) {
+      // A money-named object that only holds counts (customer_overview's priceList: {products: N}) is not money.
+      const onlyCounts = isObj(val) && Object.keys(val).length > 0 && Object.entries(val).every(([kk, vv]) => COUNT_KEY.test(kk) && (typeof vv === "number" || vv === null));
+      if (isMoney(k) && !onlyCounts && val !== null && val !== undefined && (typeof val === "number" || isObj(val) || Array.isArray(val) || /^-?[\d,.]+$/.test(String(val)))) {
         out[k] = HIDDEN_MONEY;
         masked = moneyHere = true;
       } else out[k] = walk(val, depth + 1);
