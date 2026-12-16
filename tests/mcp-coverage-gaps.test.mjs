@@ -297,6 +297,44 @@ test("meeting links: staff-only links may be proposed; a public link (\"anyone\"
   assert.equal(ok.p.tier, "high");
 });
 
+test("meeting link on / off: a staff link may be changed; a public (\"anyone\") link is refused at propose and again at confirm", async () => {
+  const page = (audience) => ({ links: [{ id: 7, name: "ZZTEST link", audience, active: false }], nextCursor: null });
+  const reads = (audience) => ({ "/api/meetings/links?cursor=8": () => page(audience) });
+  const raw = (map) => async (p0, q) => {
+    const p = q ? `${p0}?${new URLSearchParams(q)}` : p0;
+    return map[p] ? { status: 200, body: map[p]() } : { status: 404, body: {} };
+  };
+  const path = "/api/meetings/links/7";
+  const pub = await attempt({ method: "PATCH", path, body: { active: true } });
+  pub.deps.read = raw(reads("anyone"));
+  const p1 = await wa.proposeChange(pub.deps, "propose_change", { method: "PATCH", path, body: { active: true } });
+  assert.equal(p1.ok, false);
+  assert.match(p1.text, /outside the company/);
+  assert.equal(pub.writes.length, 0);
+  const missing = await attempt({ method: "PATCH", path: "/api/meetings/links/9", body: { active: true } });
+  missing.deps.read = raw({ "/api/meetings/links?cursor=10": () => page("staff") });
+  const p9 = await wa.proposeChange(missing.deps, "propose_change", { method: "PATCH", path: "/api/meetings/links/9", body: { active: true } });
+  assert.equal(p9.ok, false, "a link not on the person's list is refused");
+  assert.match(p9.text, /not found in the list you can read/);
+  const staff = await attempt({ method: "PATCH", path, body: { active: true } });
+  let audience = "staff";
+  staff.deps.read = raw({ "/api/meetings/links?cursor=8": () => page(audience) });
+  staff.p = await wa.proposeChange(staff.deps, "propose_change", { method: "PATCH", path, body: { active: true } });
+  assert.equal(staff.p.ok, true, staff.p.text);
+  assert.equal(staff.writes.length, 0, "propose writes nothing");
+  audience = "anyone";
+  const late = await confirm(staff);
+  assert.equal(late.ok, false, "made public after the proposal: refused at confirm");
+  assert.match(late.text, /outside the company/);
+  assert.equal(staff.writes.length, 0);
+  const again = await attempt({ method: "PATCH", path, body: { active: true } });
+  again.deps.read = raw(reads("staff"));
+  again.p = await wa.proposeChange(again.deps, "propose_change", { method: "PATCH", path, body: { active: true } });
+  const o = await confirm(again);
+  assert.equal(o.ok, true, o.text);
+  assert.deepEqual(again.writes, [{ method: "PATCH", path, body: { active: true } }]);
+});
+
 test("outside sends and run-now are refused at propose, nothing written", async () => {
   for (const path of ["/api/delivery-orders/zz-do-1/notify-customer", "/api/consignment-notes/zz-cn-1/notify-customer", "/api/agents/run-now"]) {
     const a = await attempt({ method: "POST", path, body: {} });

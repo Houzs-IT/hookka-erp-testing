@@ -75,7 +75,17 @@ export type CatalogRoute = {
   subjectKeys?: string[];
   /** The before-reader is a list: the record is the row whose fields equal these (":param" from the path). */
   beforePick?: Record<string, string>;
+  /** Refused while the record, read now, has one of these values: see beforeStateError. */
+  refuseWhen?: RefuseWhenSpec;
 };
+
+/**
+ * read = GET path (:param from the route); rows = where the list is in the
+ * reply; pick = the record ({field: ":param"}); after = a numeric id pages a
+ * newest-first list from id + 1 (query key); field / values / why = the state
+ * that refuses the change.
+ */
+export type RefuseWhenSpec = { read: string; rows: string; pick: Record<string, string>; after?: string; field: string; values: (string | number | boolean)[]; why: string };
 
 /**
  * How to read the lines an "own lines" route rewrites (round 3 of the #1753
@@ -553,6 +563,26 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
 }
 
 /**
+ * A change that is fine on most records but would send company data outside
+ * on some (turning a public "anyone" guest link back on): the record is read
+ * as the person at propose and again just before the write, and refused while
+ * it is in that state. Not found or not readable = refused. null = fine.
+ */
+export async function beforeStateError(deps: { read: ChangeDeps["read"] }, route: CatalogRoute, params: Record<string, string>): Promise<string | null> {
+  const sp = route.refuseWhen;
+  if (!sp) return null;
+  const want = Object.entries(sp.pick).map(([k, v]) => [k, fillPath(v, params)] as const);
+  const first = want[0]?.[1] ?? "";
+  if (sp.after && !/^\d{1,12}$/.test(first)) return `"${first}" is not a valid id.`;
+  const r = await deps.read(fillPath(sp.read, params), sp.after ? { [sp.after]: String(Number(first) + 1) } : undefined);
+  if (r.status !== 200) return `${route.label ?? route.path} could not be read now (HTTP ${r.status}), so the AI cannot check it — do it in the ERP.`;
+  const rows = getPath(r.body, sp.rows);
+  const doc = Array.isArray(rows) ? rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) : undefined;
+  if (!isPlain(doc)) return `it was not found in the list you can read, so the change cannot be checked.`;
+  return sp.values.some((v) => s(v) === s(doc[sp.field])) ? sp.why : null;
+}
+
+/**
  * A whole-list PUT (PO items, a product's BOM, a supplier's materials …) may
  * edit and add lines, never drop one (review 2026-12-15, keep-lines.ts): every
  * line / entry the record has NOW must still be sent, at every level. A list
@@ -834,6 +864,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (grant) return { ok: false, status: 403, error: grant };
   const own = await ownLinesError(deps, route, hit.params, body);
   if (own) return { ok: false, status: 403, error: own };
+  const state = await beforeStateError(deps, route, hit.params);
+  if (state) return { ok: false, status: 403, error: state };
   if (hasLines) {
     const dropped = childDropError(currentDoc, body);
     if (dropped) return { ok: false, status: 403, error: dropped };
@@ -952,6 +984,8 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     // An "own lines" route: every line there NOW must still be sent (checked again, just before the write).
     const own = await ownLinesError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {}, req.body);
     if (own) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${own}` });
+    const state = await beforeStateError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {});
+    if (state) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${state}` });
     if (fence.route.value?.type === "list" && fence.route.beforePath) {
       // A list setting can only grow — checked again against what it holds NOW.
       const cur = await deps.read(req.path);

@@ -10165,23 +10165,30 @@
    "file": "src/api/routes/meetings.ts:359",
    "permissions": [],
    "bodyKeys": [
-    "company",
-    "department",
-    "email",
-    "end",
-    "name",
-    "people",
-    "phone",
-    "roomId",
-    "start",
-    "title"
+    "active"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": "person-scoped: Meetings checks organiser / attendee itself",
+   "reason": "turns a staff guest booking link on or off (a public \"anyone\" link is refused: it would open company booking to people outside)",
+   "bodyTypes": {
+    "active": "boolean"
+   },
+   "refuseWhen": {
+    "read": "/api/meetings/links",
+    "rows": "links",
+    "pick": {
+     "id": ":id"
+    },
+    "after": "cursor",
+    "field": "audience",
+    "values": [
+     "anyone"
+    ],
+    "why": "this is a public guest link (audience \"anyone\") that people outside the company can open; the AI connector does not change it — do it in Hookka."
+   },
    "reviewed": true
   },
   {
