@@ -1,7 +1,7 @@
 # API — generated reference
 
 > **GENERATED FILE — do not hand-edit.** Regenerate with `node scripts/gen-api-docs.mjs`.
-> **Last generated: 2026-12-15** from `src/api/worker.ts` + `src/api/routes/*.ts`.
+> **Last generated: 2026-12-16** from `src/api/worker.ts` + `src/api/routes/*.ts`.
 
 The backend is a single [Hono](https://hono.dev) app in `src/api/worker.ts`, served
 as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
@@ -59,7 +59,7 @@ offsets pointing past the end of their own file.
 |---|---|---|---|
 | `/api/public/meetings` | `src/api/routes/meetings.ts` | `GET /links/:code` <sub>:377</sub><br>`GET /links/:code/slots` <sub>:385</sub><br>`GET /links/:code/day` <sub>:396</sub><br>`POST /links/:code/book` <sub>:406</sub><br>`GET /bookings/:token` <sub>:423</sub><br>`POST /bookings/:token/cancel` <sub>:431</sub> | **public** (mounted before the gate) |
 | `/api/push` | `src/api/routes/push.ts` | `GET /vapid-public-key` <sub>:107</sub><br>`POST /subscribe` <sub>:120</sub><br>`POST /unsubscribe` <sub>:180</sub><br>`POST /clock-reminder` <sub>:210</sub> | **public** (mounted before the gate) |
-| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:243</sub><br>`GET /oauth/authorize` <sub>:332</sub><br>`POST /oauth/approve` <sub>:377</sub><br>`POST /oauth/token` <sub>:408</sub><br>`POST /` <sub>:2865</sub><br>`GET /` <sub>:2904</sub><br>`DELETE /` <sub>:2905</sub> | **public** (mounted before the gate) |
+| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:243</sub><br>`GET /oauth/authorize` <sub>:332</sub><br>`POST /oauth/approve` <sub>:377</sub><br>`POST /oauth/token` <sub>:408</sub><br>`POST /` <sub>:2872</sub><br>`GET /` <sub>:2911</sub><br>`DELETE /` <sub>:2912</sub> | **public** (mounted before the gate) |
 | `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:208</sub><br>`GET /oauth-protected-resource/*` <sub>:209</sub><br>`GET /oauth-authorization-server` <sub>:210</sub><br>`GET /oauth-authorization-server/*` <sub>:211</sub> | **public** (mounted before the gate) |
 | `/api/internal/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `POST /tick` <sub>:213</sub> | **public** (mounted before the gate) |
 | `/api/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `GET /unsubscribe` <sub>:266</sub><br>`POST /unsubscribe` <sub>:276</sub> | **public** (mounted before the gate) |

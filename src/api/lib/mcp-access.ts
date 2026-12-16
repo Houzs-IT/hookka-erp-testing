@@ -221,12 +221,44 @@ export type PathDecision =
   | { ok: false; reason: string };
 
 /** Normalise and check a path the model asked for. Pure; no permission lookup. */
+/**
+ * The path the in-process request will actually route to must be the path that
+ * was checked (security retest 2026-12-15: erp_get read the full user list).
+ * Hono percent-DECODES the path before routing (`/api/%75sers` -> `/api/users`)
+ * and the URL parser folds dot segments (`/x/%2e%2e/users` -> `/users`), so a
+ * path is accepted only in one canonical spelling: no `%` at all, no `..` / `.`
+ * segments or trailing dots, no `//`, backslash, `;`, whitespace, `#` or `?`, and
+ * the URL parser must give back exactly the same pathname. Anything else is
+ * refused, never "cleaned up" (Houzs ERP's MCP erp_get guard does the same).
+ */
+const CANONICAL_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+export function isCanonicalApiPath(path: string): boolean {
+  if (typeof path !== "string" || !path.startsWith("/api/") || path.length > 512) return false;
+  if (/[%\\;#?\s]/.test(path) || path.includes("//")) return false;
+  const segs = path.slice(1).split("/");
+  for (const seg of segs) {
+    if (!CANONICAL_SEGMENT.test(seg) || seg.endsWith(".")) return false;
+  }
+  try {
+    return new URL(path, "https://mcp.invalid").pathname === path;
+  } catch {
+    return false;
+  }
+}
+
+/** The same check for an inner request "path?query": the path part must be canonical; the query is left to URLSearchParams. */
+export function isCanonicalInnerTarget(pathWithQuery: string): boolean {
+  const s = String(pathWithQuery ?? "");
+  const q = s.indexOf("?");
+  return isCanonicalApiPath(q === -1 ? s : s.slice(0, q));
+}
+
 export function classifyPath(raw: string): PathDecision {
   let p = String(raw || "").trim();
   if (!p.startsWith("/")) p = "/" + p;
   if (!p.startsWith("/api/")) p = "/api" + p;
-  if (p.includes("..") || p.includes("\\") || p.includes("//") || /[\s#?]/.test(p)) {
-    return { ok: false, reason: "Invalid path. Give the path without a query string, e.g. /api/sales-orders" };
+  if (!isCanonicalApiPath(p)) {
+    return { ok: false, reason: "Invalid path. Give the plain path without a query string or encoded characters, e.g. /api/sales-orders" };
   }
   const lower = p.toLowerCase();
   for (const b of MCP_BLOCKED_PREFIXES) {
@@ -237,6 +269,8 @@ export function classifyPath(raw: string): PathDecision {
     if ((lower === pre || lower.startsWith(pre + "/")) && (!best || pre.length > best.length)) best = pre;
   }
   if (!best) return { ok: false, reason: "Unknown module. Call list_modules to see what can be read." };
+  // Exact case for the module part: routing is case-sensitive, the checks above are not.
+  if (p.slice(0, best.length) !== best) return { ok: false, reason: "Unknown module. Call list_modules to see what can be read." };
   return { ok: true, path: p, resources: MCP_PREFIX_RESOURCES[best] };
 }
 
