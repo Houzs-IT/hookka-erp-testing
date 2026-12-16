@@ -586,6 +586,13 @@ press; the `?highlight=` link stays alongside it.
 - **AI tokens** can never start, stop, list or decide a delegation.
 - **Audit:** start and stop each write an audit row. Each decision writes an audit row and a decision row, both with the owner and the approver.
 - **Approve all / Reject all** cover only the person's own changes.
+- **What the delegate sees** goes through their own access (`viewForDelegate`). The owner's before-read and request body were taken with the owner's access, so:
+  - if the delegate is blocked, or cannot read the module, they see only the title (RM amounts masked), the owner and the reason;
+  - otherwise money, cost and salary values their role may not read show as "hidden (no access)", and the free-text lines and notes are left out.
+- **Super Admin "Everyone" view** (`lib/mcp-approval-oversight.ts`) shows every person's AI changes from the last 7 days, with who decided them: the person, their stand-in, or the Super Admin who stopped one.
+  - A Super Admin can **Stop** (reject) someone else's waiting change. It is audited with both people, and the owner gets an in-app notification.
+  - A Super Admin can never approve someone else's change. The in-app Approve claims only the caller's own rows, and the delegated route needs an active delegation.
+  - The bulk buttons are hidden in this view.
 
 ## 4. OAuth (what Claude / ChatGPT need)
 

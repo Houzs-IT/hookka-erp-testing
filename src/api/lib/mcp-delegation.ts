@@ -34,6 +34,8 @@
 import { memoizeSelfApply } from "./self-apply";
 import { approvalsFor, ensureActionTables, isWaitingApproval, rejectApproval, type ApprovalRow } from "./mcp-actions";
 import { matchRoute, missingRoutePermission, type ChangePayload } from "./mcp-change";
+import { makeRedactor, REDACTION_RULES } from "./mcp-access";
+import { HIDDEN_MONEY } from "./mcp-masked-money";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -390,4 +392,57 @@ export async function decisionsForOwner(db: Db, ownerId: string, now = Date.now(
     note: str(r, "note"),
     at: str(r, "at"),
   }));
+}
+
+// ── what the delegate may SEE of the owner's change (review 2026-12-17) ─────
+// The before-read and the request body were taken with the OWNER's access.
+// A delegate sees them through their own access instead:
+//   * blocked (lacks the permission to approve) or cannot read the module:
+//     the title, the owner and the reason only — no values at all;
+//   * otherwise every money / cost / salary value their role may not read
+//     shows as "hidden (no access)" (the connector's own makeRedactor rules),
+//     and the free-text lines and notes are left out (they can carry values
+//     a key-based redactor cannot see).
+
+export const HIDDEN_VALUE = HIDDEN_MONEY;
+const REDACT_PERMS = [...new Set(REDACTION_RULES.flatMap((r) => r.unlock))];
+
+type View = Record<string, unknown> & { pairs?: unknown; requests?: unknown; lines?: unknown; notes?: unknown; calls?: unknown; module?: unknown };
+
+/** The delegate's own key test: true when their role may not read a value under this key. */
+async function hiddenKeyTest(can: (r: string, a: string) => Promise<boolean>, module: string): Promise<(key: string) => boolean> {
+  const got = new Map<string, boolean>();
+  for (const p of REDACT_PERMS) got.set(p, await can(p.split(":")[0], p.split(":")[1]));
+  const redact = makeRedactor((q) => got.get(q) === true, module ? [module] : []);
+  return (key: string) => redact({ [key]: 1 }).removed.size > 0;
+}
+
+function maskDeep(v: unknown, hidden: (k: string) => boolean, depth = 0): unknown {
+  if (depth > 40) return null;
+  if (Array.isArray(v)) return v.map((x) => maskDeep(x, hidden, depth + 1));
+  if (v && typeof v === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Obj)) out[k] = hidden(k) ? HIDDEN_VALUE : maskDeep(x, hidden, depth + 1);
+    return out;
+  }
+  return v;
+}
+
+/** "RM 1,234.50" in a title → hidden: the title was written with the owner's access. */
+const maskRm = (t: string): string => t.replace(/RM\s?-?[\d,]+(?:\.\d+)?/gi, HIDDEN_VALUE);
+
+/** A row of the owner's, shaped for the delegate's eyes (see above). */
+export async function viewForDelegate(view: View, blocked: string, can: (r: string, a: string) => Promise<boolean>): Promise<View> {
+  const module = String(view.module ?? "");
+  const canRead = !!module && (await can(module, "read"));
+  if (blocked || !canRead) {
+    return { ...view, title: maskRm(String(view.title ?? "")), summary: "", pairs: [], lines: [], notes: [], requests: [], calls: [], valuesHidden: true, blocked: blocked || `read access to ${module || "this module"}` };
+  }
+  const hidden = await hiddenKeyTest(can, module);
+  const pairs = (Array.isArray(view.pairs) ? (view.pairs as Obj[]) : []).map((p) =>
+    hidden(String(p.field ?? "").replace(/\s+/g, "")) ? { ...p, before: HIDDEN_VALUE, after: HIDDEN_VALUE } : p,
+  );
+  const requests = (Array.isArray(view.requests) ? (view.requests as Obj[]) : []).map((q) => ({ ...q, body: maskDeep(q.body, hidden) }));
+  const title = hidden("amountSen") ? maskRm(String(view.title ?? "")) : String(view.title ?? "");
+  return { ...view, title, summary: "", pairs, requests, lines: [], notes: [] };
 }

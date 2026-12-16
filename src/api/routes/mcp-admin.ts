@@ -25,7 +25,7 @@ import { hasPermission } from "../lib/rbac";
 import { approvalsFor, rejectApproval, waitingApprovalCount } from "../lib/mcp-actions";
 import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Preset, type SwitchSet } from "../lib/mcp-switch-plan";
 import { approveInApp, bulkDecide } from "../lib/mcp-write-actions";
-import { decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
+import { viewForDelegate, decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
 import type { ApprovalRow } from "../lib/mcp-actions";
 import { everyoneApprovals, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
@@ -220,7 +220,8 @@ app.get("/me/approvals", async (c) => {
   const data: Record<string, unknown>[] = rows.map((r) => approvalView(r, now));
   // Colleagues' waiting changes this person approves for while they are away (PR C): marked "for <owner>".
   const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
-  for (const d of forOthers) data.push({ ...approvalView(d.row, now), forOwner: d.owner, delegationEndsAt: d.endsAt, blocked: d.blocked });
+  // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
+  for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt });
   return c.json({ success: true, data: { approvals: data } });
 });
 
@@ -424,7 +425,7 @@ app.post("/me/delegation", async (c) => {
   return r.ok ? c.json({ success: true, data: { id: r.delegation.id, endsAt: r.delegation.endsAt } }) : c.json({ success: false, error: r.error }, r.status as 400);
 });
 
-// ── Super Admin "Everyone" view (owner 2026-12-17, lib/mcp-approval-oversight.ts) ──
+// ── "Everyone" view for a Super Admin (owner 2026-12-17, lib/mcp-approval-oversight.ts) ──
 // Every person's AI changes; a Super Admin may STOP someone else's waiting one,
 // never approve it (the in-app Approve claims only the caller's own rows).
 

@@ -32,7 +32,7 @@ function db() {
   base.decisions = decisions;
   base.prepare = (sql) => {
     const q = sql.replace(/\s+/g, " ").trim();
-    const mine = /mcp_approval_delegations|mcp_delegated_decisions|FROM mcp_pending_actions WHERE id = \?$/.test(q);
+    const mine = /mcp_approval_delegations|mcp_delegated_decisions|FROM mcp_pending_actions WHERE id = \?$|WHERE awaiting_since IS NOT NULL AND awaiting_since >= \? ORDER BY|result_note = \? WHERE id = \? AND user_id <> \?/.test(q);
     if (!mine) return prepare(sql);
     let args = [];
     const st = {
@@ -66,6 +66,13 @@ function db() {
           Object.assign(d, { stopped_at: iso, stopped_by: by });
           return { delegate_id: d.delegate_id };
         }
+        if (q.startsWith("UPDATE mcp_pending_actions SET cancelled_at = ?, payload_json = '{}', result_note = ?")) {
+          const [iso, note, id, notUser, now] = args;
+          const r = base.rows.get(id);
+          if (!r || r.user_id === notUser || !r.awaiting_since || r.used_at || r.cancelled_at || !(r.expires_at > now)) return null;
+          Object.assign(r, { cancelled_at: iso, payload_json: "{}", result_note: note });
+          return { user_id: r.user_id, summary: r.summary };
+        }
         if (q.startsWith("SELECT user_id, kind, payload_json")) {
           const r = base.rows.get(args[0]);
           return r ? { ...r } : null;
@@ -76,6 +83,14 @@ function db() {
         if (q.includes("FROM mcp_approval_delegations WHERE delegate_id = ?")) {
           const [del, iso] = args;
           return { results: [...dels.values()].filter((d) => d.delegate_id === del && live(d, iso)) };
+        }
+        if (q.startsWith("SELECT id, user_id, summary, payload_json")) {
+          const [since] = args;
+          return { results: [...base.rows.values()].filter((r) => r.awaiting_since && r.awaiting_since >= since) };
+        }
+        if (q.startsWith("SELECT action_id, delegate_id, decision, ok FROM")) {
+          const [since] = args;
+          return { results: decisions.filter((x) => x.at >= since) };
         }
         if (q.startsWith("SELECT action_id, delegate_id, decision")) {
           const [owner, since] = args;
@@ -164,7 +179,7 @@ test("routes: every delegation handler passes the AI-token flag, and /api/mcp-ad
   const src = readFileSync(new URL("../src/api/routes/mcp-admin.ts", import.meta.url), "utf8");
   const block = src.slice(src.indexOf('"Away? Let someone approve for you"'), src.indexOf("// ── Super Admin"));
   for (const path of ['"/me/delegation"', '"/me/delegation/colleagues"', '"/me/delegation/:id/stop"', '"/me/delegated/:id/:decision{approve|reject}"']) assert.ok(block.includes(path), path);
-  assert.equal((block.match(/viaAiToken\(c\)/g) ?? []).length, 5, "GET x2 refuse; start / stop / decide pass the flag to the lib");
+  assert.equal((block.match(/viaAiToken\(c\)/g) ?? []).length, 7, "GET x2 refuse; everyone / stop-others / start / stop / decide pass the flag to the lib");
   for (const [m, p] of [["POST", "/api/mcp-admin/me/delegation"], ["POST", "/api/mcp-admin/me/delegation/mcpd_1/stop"], ["POST", "/api/mcp-admin/me/delegated/mcpa_1/approve"]]) {
     const hit = ch.matchRoute(m, p);
     assert.ok(!hit || hit.route.tier === "never", `${m} ${p} must never be callable by the AI`);
@@ -399,4 +414,132 @@ test("UI: Approvals tab has the delegation panel; bulk covers only own rows; a c
   assert.match(tab, /forOwnerTag\(r\.forOwner\.name\)/);
   const hook = readFileSync(new URL("../src/pages/settings/useAiApprovals.ts", import.meta.url), "utf8");
   assert.match(hook, /\/api\/mcp-admin\/me\/delegated/);
+});
+
+// ── what the delegate SEES (review 2026-12-17) ──────────────────────────────
+
+const PO_PRICE_VIEW = {
+  id: "mcpa_x",
+  module: "purchase-orders",
+  title: "Change unit price on PO-ZZTEST-0044 · RM 1,234.50",
+  pairs: [
+    { doc: "PO-ZZTEST-0044", field: "unit price", before: "RM 10.00", after: "RM 12.00" },
+    { doc: "PO-ZZTEST-0044", field: "status", before: "DRAFT", after: "DRAFT" },
+  ],
+  requests: [{ method: "PUT", path: "/api/purchase-orders/zztest-po", body: { unitPriceSen: 1200, remark: "ZZTEST" } }],
+  lines: ["unit price: RM 10.00 → RM 12.00"],
+  notes: ["RM 1,234.50 in total"],
+  calls: ["PUT /api/purchase-orders/zztest-po"],
+};
+
+test("delegate view: without the module, or blocked, no values at all", async () => {
+  const noModule = await dl.viewForDelegate(structuredClone(PO_PRICE_VIEW), "", async () => false);
+  assert.deepEqual([noModule.pairs, noModule.requests, noModule.lines, noModule.notes], [[], [], [], []]);
+  assert.equal(noModule.valuesHidden, true);
+  assert.ok(!JSON.stringify(noModule).includes("1,234.50"));
+  assert.ok(!JSON.stringify(noModule).includes("1200"));
+  const blocked = await dl.viewForDelegate(structuredClone(PO_PRICE_VIEW), "the purchase-orders:update permission", async () => true);
+  assert.deepEqual(blocked.pairs, []);
+  assert.deepEqual(blocked.requests, []);
+  assert.match(blocked.blocked, /purchase-orders:update/);
+});
+
+test("delegate view: without price access, prices show as hidden (no access); other values stay", async () => {
+  // a purchase-orders reader without price rights: a non-price module key test (module = service-cases) shows the rule
+  const can = async (r, a) => (r === "service-cases" && a === "read") || (r === "purchase-orders" && a === "read");
+  const SC = { ...structuredClone(PO_PRICE_VIEW), module: "service-cases" };
+  const v = await dl.viewForDelegate(SC, "", can);
+  assert.equal(v.pairs[0].before, dl.HIDDEN_VALUE);
+  assert.equal(v.pairs[0].after, dl.HIDDEN_VALUE);
+  assert.equal(v.pairs[1].after, "DRAFT");
+  assert.equal(v.requests[0].body.unitPriceSen, dl.HIDDEN_VALUE);
+  assert.equal(v.requests[0].body.remark, "ZZTEST");
+  assert.deepEqual(v.lines, []);
+  assert.deepEqual(v.notes, []);
+  assert.ok(!v.title.includes("1,234.50"));
+  // with price access the values stay
+  const full = await dl.viewForDelegate({ ...structuredClone(PO_PRICE_VIEW), module: "service-cases" }, "", async () => true);
+  assert.equal(full.pairs[0].after, "RM 12.00");
+  assert.equal(full.requests[0].body.unitPriceSen, 1200);
+});
+
+test("route: delegated rows go through viewForDelegate with the delegate's own permission check", () => {
+  const src = readFileSync(new URL("../src/api/routes/mcp-admin.ts", import.meta.url), "utf8");
+  assert.match(src, /viewForDelegate\(approvalView\(d\.row, now\), d\.blocked, \(r, a\) => hasPermission\(c, r, a\)\)/);
+});
+
+// ── Super Admin "Everyone" view ─────────────────────────────────────────────
+
+const ov = await import("../src/api/lib/mcp-approval-oversight.ts");
+const SA = { userId: "zztest-sa", role: "SUPER_ADMIN", viaAiToken: false };
+
+test("everyone: Super Admin only; AI token refused; shows person, state and who decided (incl. stand-in)", async () => {
+  const d = db();
+  await delegated(d);
+  const a = waitingChange(d, OWNER, CASE_CANCEL);
+  const b = waitingChange(d, OTHER, { ...CASE_CANCEL, title: "Cancel ZZTEST-SC-2" });
+  await dl.decideAsDelegate(decideDeps(d), me(DELEGATE), a, "reject");
+  const deps = { db: d, nameOf: async (id) => `name:${id}`, now: () => NOW };
+  assert.equal((await ov.everyoneApprovals(deps, { userId: OWNER, role: "STAFF", viaAiToken: false })).status, 403);
+  assert.equal((await ov.everyoneApprovals(deps, { ...SA, viaAiToken: true })).status, 403);
+  const r = await ov.everyoneApprovals(deps, SA);
+  assert.equal(r.ok, true);
+  const byId = Object.fromEntries(r.rows.map((x) => [x.id, x]));
+  assert.equal(byId[a].state, "rejected");
+  assert.equal(byId[a].decidedBy, `name:${DELEGATE}`);
+  assert.equal(byId[a].decidedAs, "stand-in");
+  assert.equal(byId[b].state, "waiting");
+  assert.equal(byId[b].ownerName, `name:${OTHER}`);
+});
+
+test("stop: Super Admin stops someone else's waiting change — audited with both, owner notified; not their own; AI token / staff refused", async () => {
+  const d = db();
+  const id = waitingChange(d, OWNER, CASE_CANCEL);
+  const audits = [];
+  const notes = [];
+  const deps = { db: d, audit: async (e) => audits.push(e), notify: async (...x) => notes.push(x), now: () => NOW };
+  assert.equal((await ov.stopOthers(deps, { userId: OTHER, role: "STAFF", viaAiToken: false }, id)).status, 403);
+  assert.equal((await ov.stopOthers(deps, { ...SA, viaAiToken: true }, id)).status, 403);
+  assert.equal(d.rows.get(id).cancelled_at, null);
+  const ok = await ov.stopOthers(deps, SA, id);
+  assert.equal(ok.ok, true);
+  assert.ok(d.rows.get(id).cancelled_at);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].after.ownerId, OWNER);
+  assert.equal(audits[0].after.stoppedBy, SA.userId);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0][0], OWNER);
+  assert.equal((await ov.stopOthers(deps, SA, id)).status, 404, "only while waiting");
+  const own = waitingChange(d, SA.userId, CASE_CANCEL);
+  assert.equal((await ov.stopOthers(deps, SA, own)).status, 404, "own changes are rejected in Mine");
+  const r = await ov.everyoneApprovals({ db: d, nameOf: async (x) => x, now: () => NOW }, SA);
+  const row = r.rows.find((x) => x.id === id);
+  assert.equal(row.decidedAs, "super-admin");
+});
+
+test("Super Admin can never approve another person's change", async () => {
+  const d = db();
+  await actions.setActionsEnabled(d, true, "zztest-admin");
+  const id = waitingChange(d, OWNER, CASE_CANCEL, Date.now());
+  const writes = [];
+  // the in-app Approve claims only the caller's own rows
+  const o = await wa.approveInApp({ db: d, userId: SA.userId, userName: "SA", read: async () => ({ status: 200, body: {} }), write: async (_c, q) => (writes.push(q), { status: 200, body: {} }), can: async () => true, role: "SUPER_ADMIN" }, id);
+  assert.equal(o.ok, false);
+  assert.equal(o.status, 404);
+  // and the delegated route needs an active delegation
+  const o2 = await dl.decideAsDelegate({ ...decideDeps(d, { now: Date.now() }), role: "SUPER_ADMIN" }, me(SA.userId), id, "approve");
+  assert.equal(o2.status, 403);
+  assert.equal(writes.length, 0);
+  assert.equal(d.rows.get(id).used_at, null);
+});
+
+test("UI: Everyone toggle for Super Admin, banner, Stop, and no bulk buttons there", () => {
+  const tab = readFileSync(new URL("../src/pages/settings/AiConnectorApprovals.tsx", import.meta.url), "utf8");
+  assert.match(tab, /Super Admin view: every person&apos;s AI changes/);
+  assert.match(tab, /\["all", "Everyone"\]/);
+  assert.match(tab, /\{admin && \(/);
+  assert.match(tab, /!everyone && waitingCount > 1/);
+  const src = readFileSync(new URL("../src/api/routes/mcp-admin.ts", import.meta.url), "utf8");
+  assert.match(src, /"\/me\/approvals\/everyone"/);
+  assert.match(src, /"\/me\/approvals\/:id\/stop"/);
 });
