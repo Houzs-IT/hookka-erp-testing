@@ -28,6 +28,7 @@
 import { memoizeSelfApply } from "./self-apply";
 import { createAwaitingChange, kindAllowed } from "./mcp-actions";
 import {
+  callTier,
   changeRequestAllowed,
   changeSummary,
   hasObjArray,
@@ -299,14 +300,17 @@ export async function proposeUndo(
   if (st.status === "window_passed") return { ok: false, status: 410, text: "Undo window passed (7 days). Change it in the ERP." };
   if (st.status === "cannot" || !r.plan) return { ok: false, status: 409, text: `Cannot undo automatically — ${st.reason}` };
   const plan = r.plan;
-  const tier = (r.tier === "high" ? "high" : "normal") as Tier;
+  const req = { method: plan.method, path: plan.path, body: Object.fromEntries(plan.fields.map((f) => [f.label, f.before])) as Obj, extraKeys: plan.extraKeys };
+  const fence = changeRequestAllowed(req);
+  if (!fence.ok) return { ok: false, status: 400, text: `Cannot undo — ${fence.error}` };
+  // The reverse is gated by the higher of the original's tier and its OWN tier
+  // (#1778 review): putting CANCELLED back, isActive false or a money field is
+  // high even when the change it reverses was normal.
+  const tier: Tier = r.tier === "high" || callTier(fence.route, req.body).tier === "high" ? "high" : "normal";
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return { ok: false, status: 403, text: mainOff };
   const off = await moduleAllowed(deps.db, r.module, tier);
   if (off) return { ok: false, status: 403, text: off };
-  const req = { method: plan.method, path: plan.path, body: Object.fromEntries(plan.fields.map((f) => [f.label, f.before])) as Obj, extraKeys: plan.extraKeys };
-  const fence = changeRequestAllowed(req);
-  if (!fence.ok) return { ok: false, status: 400, text: `Cannot undo — ${fence.error}` };
   const lacks = await missingRoutePermission(deps, fence.route);
   if (lacks) return { ok: false, status: 403, text: `Cannot undo — the ERP requires the ${lacks} permission for this.` };
   const doc: DocWatch = {

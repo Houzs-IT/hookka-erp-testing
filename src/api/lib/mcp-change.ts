@@ -910,6 +910,22 @@ export function numberOf(body: unknown): string {
 export type ChangeOutcome = { ok: boolean; status: number; text: string };
 
 /**
+ * Which module switch a change needs NOW (#1778 review, defence in depth for
+ * every change): the highest of its stored gate tier (an undo: the original
+ * change's) and the tier of each call worked out again from the body that will
+ * actually be sent — a status like CANCELLED / VOID, isActive false or a money
+ * field is high whatever the stored tier says.
+ */
+export function switchTierOf(p: ChangePayload): Tier {
+  let t: Tier = (p.gateTier ?? p.tier) === "high" ? "high" : "normal";
+  for (const req of p.requests ?? []) {
+    const hit = matchRoute(req.method, req.path);
+    if (hit && callTier(hit.route, req.body).tier === "high") t = "high";
+  }
+  return t;
+}
+
+/**
  * confirm for kind "change": the module switches again → the record unchanged
  * since the proposal → for each request: the fence + the person's permission →
  * one armed write → read again → one audit row per document.
@@ -920,7 +936,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     const hit = matchRoute(req.method, req.path);
     if (hit && callTier(hit.route, req.body).tier === "high" && payload.tier !== "high") return { ok: false, status: 403, text: "Not done — this is a high-risk change and needs your Approve in Hookka. Propose it again." };
   }
-  const off = await moduleAllowed(deps.db, payload.module, payload.gateTier ?? payload.tier);
+  const off = await moduleAllowed(deps.db, payload.module, switchTierOf(payload));
   if (off) return { ok: false, status: 403, text: off };
 
   const revocable = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.revokes?.keys ?? []));

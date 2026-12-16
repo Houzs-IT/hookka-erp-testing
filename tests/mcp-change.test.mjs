@@ -674,3 +674,44 @@ test("undo routes: session only (AI tokens refused), own list for staff, audit o
   // the catalog never reaches the connector's own endpoints
   assert.equal(ch.matchRoute("POST", "/api/mcp-admin/me/ai-changes/mcpa_x/undo")?.route.tier ?? "never", "never");
 });
+
+test("#1778 review: undoing a normal un-cancel puts CANCELLED back = high — refused with the module's High off, at Undo AND at Approve", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  erp.st.kase.status = "CANCELLED";
+  await switchOn(db, "service-cases");
+  // the AI's change CANCELLED -> OPEN is normal-tier
+  const p = await propose(erp, db, "propose_change", { method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "OPEN" } });
+  assert.equal(p.tier, "normal", p.text);
+  assert.equal((await confirm(erp, db, p.confirmationId)).ok, true);
+  assert.equal(erp.st.kase.status, "OPEN");
+  // Undo would send {status: "CANCELLED"}: high — the module's High switch is off → refused at Undo
+  const u = await undo.proposeUndo(undoDeps(erp, db), p.confirmationId);
+  assert.equal(u.ok, false);
+  assert.equal(u.status, 403);
+  assert.match(u.text, /High-risk AI changes in "service-cases"/);
+  // High on → prepared; High switched off again before Approve → refused at Approve, nothing written
+  on(db, ch.moduleSwitchKey("service-cases", true));
+  const u2 = await undo.proposeUndo(undoDeps(erp, db), p.confirmationId);
+  assert.equal(u2.ok, true, u2.text);
+  assert.equal(JSON.parse(db.rows.get(u2.approvalId).payload_json).gateTier, "high", "stored gate = the higher of the original's tier and the reverse's own");
+  db.kv.set(ch.moduleSwitchKey("service-cases", true), JSON.stringify({ enabled: false }));
+  const n = erp.writes.length;
+  const a = await approveInApp(erp, db, u2.approvalId);
+  assert.equal(a.ok, false);
+  assert.equal(a.status, 403);
+  assert.equal(erp.writes.length, n);
+  assert.equal(erp.st.kase.status, "OPEN");
+});
+
+test("#1778 review: the switch a change needs is worked out again from the body sent (every change, not only undo)", () => {
+  const base = { name: "x", module: "customers", title: "x", docs: [] };
+  // undo of a re-enable sends isActive false: high
+  assert.equal(ch.switchTierOf({ ...base, tier: "normal", gateTier: "normal", requests: [{ method: "PUT", path: "/api/customers/c-1", body: { isActive: false } }] }), "high");
+  assert.equal(ch.switchTierOf({ ...base, module: "service-cases", tier: "normal", requests: [{ method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "CANCELLED" } }] }), "high");
+  assert.equal(ch.switchTierOf({ ...base, module: "service-cases", tier: "normal", requests: [{ method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "OPEN" } }] }), "normal");
+  assert.equal(ch.switchTierOf({ ...base, module: "service-cases", tier: "high", gateTier: "high", requests: [{ method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "OPEN" } }] }), "high");
+  const src = readFileSync("src/api/lib/mcp-change.ts", "utf8");
+  assert.match(src, /const off = await moduleAllowed\(deps\.db, payload\.module, switchTierOf\(payload\)\);/);
+  assert.match(readFileSync("src/api/lib/mcp-write-actions.ts", "utf8"), /moduleAllowed\(deps\.db, s\(cp\.module\), cp\.tier \|\| cp\.gateTier \? switchTierOf\(cp\) : "high"\)/);
+});

@@ -669,13 +669,18 @@ Undo by reversal (owner 2026-12-16, PR B; `lib/mcp-undo.ts`):
   "Undo of an earlier change".
 - `POST /api/mcp-admin/me/ai-changes/:id/undo` (session only; AI token 403): the
   person who made it or a Super Admin, within 7 days → the main switch and the
-  switches the ORIGINAL needed (`gateTier`) → the person's own permission for the
+  module switch for the HIGHER of the original's tier and the reverse's own
+  tier (`gateTier`; putting CANCELLED / VOID / isActive false / a money field
+  back is high even when the original was normal) → the person's own permission for the
   route → the record read now must still hold what the AI set (else 409 stale) →
   ONE reverse change, tier high, stored already waiting (`token_id = "in-app"`,
   so no AI token can confirm it) in the caller's Approvals; audit
   `undo-requested`. It runs only on their Approve (approveInApp → runChange:
   stale re-read, fence, permission, its own audit row) and then marks the
   original "Undone". Nothing is deleted; the original and its audit row stay.
+- every change (not only undo), at confirm and at Approve, is gated on
+  `switchTierOf`: the stored tier and the tier of each call worked out again
+  from the body actually sent — whichever is higher.
 
 ## 6. Phases
 
