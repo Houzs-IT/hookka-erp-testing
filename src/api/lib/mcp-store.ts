@@ -17,8 +17,8 @@
 // Tables self-apply (CREATE TABLE IF NOT EXISTS), snake_case, awaited before
 // the first read/write — migrations do not auto-apply on deploy.
 // ---------------------------------------------------------------------------
-import { memoizeSelfApply } from "./self-apply";
-import type { FeedbackStore } from "./mcp-wrong-answer";
+import { memoizeSelfApply, runSelfApply } from "./self-apply";
+import { PENDING_HOLD_MS, type FeedbackStore } from "./mcp-wrong-answer";
 
 type Db = D1Database;
 
@@ -118,8 +118,15 @@ export function ensureMcpTables(db: Db): Promise<void> {
        )`,
       `CREATE INDEX IF NOT EXISTS mcp_feedback_staff_idx ON mcp_feedback (staff_id, created_at)`,
       `CREATE INDEX IF NOT EXISTS mcp_feedback_key_idx ON mcp_feedback (idempotency_key)`,
+      // The 180-day purge reads only rows that still hold text: once cleared, a row
+      // leaves these partial indexes and is never scanned again.
+      `CREATE INDEX IF NOT EXISTS mcp_calls_question_idx ON mcp_calls (created_at) WHERE question_redacted IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS mcp_feedback_text_idx ON mcp_feedback (created_at) WHERE question_redacted IS NOT NULL OR mcp_value IS NOT NULL OR staff_value IS NOT NULL`,
     ];
-    for (const s of stmts) await db.prepare(s).run();
+    // runSelfApply reads the catalog first and runs only what is really missing:
+    // an ALTER on mcp_calls takes an ACCESS EXCLUSIVE lock even when the column
+    // already exists (BUG-2026-11-21), so a warm database must run no DDL at all.
+    await runSelfApply(db, "mcp", stmts);
   });
 }
 
@@ -432,15 +439,38 @@ export async function logCall(
  * Clear question_redacted on calls older than `days` (owner default 180). Only
  * the question text goes; every call row stays. Run from the proactive tick.
  */
+/** Rows cleared per table per tick; a backlog drains over the next ticks. */
+const PURGE_BATCH = 2000;
+
+/**
+ * Clear the question text older than `days` (owner default 180) in mcp_calls,
+ * and in mcp_feedback the question and both reported numbers. Only those
+ * fields go; no row is deleted. Each statement reads the partial index of rows
+ * that still hold text, so cleared rows are never rescanned. Never throws.
+ */
 export async function purgeOldQuestions(db: Db, days: number, now = Date.now()): Promise<number> {
   try {
     await ensureMcpTables(db);
     const cutoff = new Date(now - days * 86_400_000).toISOString();
-    const r = await db
-      .prepare("UPDATE mcp_calls SET question_redacted = NULL WHERE question_redacted IS NOT NULL AND created_at < ? RETURNING id")
+    const calls = await db
+      .prepare(
+        `UPDATE mcp_calls SET question_redacted = NULL WHERE id IN (
+           SELECT id FROM mcp_calls WHERE question_redacted IS NOT NULL AND created_at < ? LIMIT ${PURGE_BATCH}
+         ) RETURNING id`,
+      )
       .bind(cutoff)
       .all();
-    return (r.results ?? []).length;
+    const feedback = await db
+      .prepare(
+        `UPDATE mcp_feedback SET question_redacted = NULL, mcp_value = NULL, staff_value = NULL WHERE id IN (
+           SELECT id FROM mcp_feedback
+           WHERE (question_redacted IS NOT NULL OR mcp_value IS NOT NULL OR staff_value IS NOT NULL) AND created_at < ?
+           LIMIT ${PURGE_BATCH}
+         ) RETURNING id`,
+      )
+      .bind(cutoff)
+      .all();
+    return (calls.results ?? []).length + (feedback.results ?? []).length;
   } catch (e) {
     console.warn("[mcp] question purge failed:", e instanceof Error ? e.message : String(e));
     return 0;
@@ -452,31 +482,39 @@ export async function purgeOldQuestions(db: Db, days: number, now = Date.now()):
 /** mcp_feedback for lib/mcp-wrong-answer.ts: count, earlier filed report, insert. */
 export function d1FeedbackStore(db: Db): FeedbackStore {
   return {
-    async countRecent(staffId) {
-      await ensureMcpTables(db);
-      const r = await db
-        .prepare("SELECT COUNT(*) AS n FROM mcp_feedback WHERE staff_id = ? AND created_at > ?")
-        .bind(staffId, new Date(Date.now() - 86_400_000).toISOString())
-        .first<{ n: number | string }>();
-      return Number(r?.n ?? 0);
-    },
     async findFiled(key) {
       await ensureMcpTables(db);
       const r = await db
-        .prepare("SELECT hub_ticket_code FROM mcp_feedback WHERE idempotency_key = ? AND hub_ticket_code IS NOT NULL ORDER BY created_at DESC LIMIT 1")
+        .prepare("SELECT hub_ticket_code FROM mcp_feedback WHERE idempotency_key = ? AND status = 'filed' AND hub_ticket_code IS NOT NULL ORDER BY created_at DESC LIMIT 1")
         .bind(key)
         .first<{ hub_ticket_code: string }>();
       return r?.hub_ticket_code ? { hubTicketCode: String(r.hub_ticket_code) } : null;
     },
-    async insert(f) {
+    async insertPending(f) {
       await ensureMcpTables(db);
       await db
         .prepare(
           `INSERT INTO mcp_feedback (id, call_id, kind, metric_id, mcp_value, staff_value, staff_id, idempotency_key, hub_ticket_code, status, question_redacted, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', ?, ?)`,
         )
-        .bind(f.id, f.callId, f.kind, f.metricId, f.mcpValue, f.staffValue, f.staffId, f.idempotencyKey, f.hubTicketCode, f.status, f.questionRedacted || null, new Date().toISOString())
+        .bind(f.id, f.callId, f.kind, f.metricId, f.mcpValue, f.staffValue, f.staffId, f.idempotencyKey, f.questionRedacted || null, f.createdAt)
         .run();
+    },
+    async countAhead(f) {
+      const at = Date.parse(f.createdAt);
+      const r = await db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM mcp_feedback
+           WHERE staff_id = ?
+             AND ((status = 'filed' AND created_at > ?) OR (status = 'pending' AND created_at > ?))
+             AND (created_at < ? OR (created_at = ? AND id <= ?))`,
+        )
+        .bind(f.staffId, new Date(at - 86_400_000).toISOString(), new Date(at - PENDING_HOLD_MS).toISOString(), f.createdAt, f.createdAt, f.id)
+        .first<{ n: number | string }>();
+      return Number(r?.n ?? 0);
+    },
+    async finish(id, status, hubTicketCode) {
+      await db.prepare("UPDATE mcp_feedback SET status = ?, hub_ticket_code = ? WHERE id = ? AND status = 'pending'").bind(status, hubTicketCode, id).run();
     },
   };
 }

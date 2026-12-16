@@ -40,60 +40,82 @@ const NOTE_MAX = 1000;
 const ID_MAX = 80;
 const SAFE_ID = /^[A-Za-z0-9_.:-]{1,80}$/;
 
-const DATE = /^\d{4}-\d{1,2}-\d{1,2}$/;
 const YEAR = /^(?:19|20)\d{2}$/;
 
-/**
- * Secrets and personal numbers out: bearer tokens and API keys, JWTs, long
- * opaque strings, emails, Malaysian IC numbers, passport numbers, and phone,
- * bank and card numbers (any run of 7+ digits with spaces or dashes). Dates
- * stay. Whitespace collapsed, cut to `max` characters.
- */
-export function scrubSecrets(input: unknown, max = QUESTION_MAX): string {
-  return scrubTokens(input)
-    .replace(/\b\d{6}-\d{2}-\d{4}\b/g, "[ic]")
-    .replace(/\b[A-Za-z]\d{7,8}\b/g, "[id]")
-    .replace(/\+?\d[\d\s-]{5,}\d/g, (m) => (DATE.test(m.trim()) ? m : "[number]"))
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
+/** Cut to `max` code points, never through a surrogate pair (the hub refuses a lone surrogate). */
+export function cut(s: string, max: number): string {
+  return s.length <= max ? s : Array.from(s).slice(0, max).join("");
 }
 
 /**
- * A reported number (mcp_value / staff_value): the digits stay (they are the
- * point of the report), but tokens, emails, IC numbers and any run of 12+
- * digits (a card or bank account, never an amount) are scrubbed.
+ * Text the hub's JSON parser and Postgres accept: NFKC, no NUL or other C0
+ * control character (tab and newline stay), no DEL, no lone surrogate.
  */
-export function scrubValue(input: unknown, max = VALUE_MAX): string {
-  return scrubTokens(input)
-    .replace(/\b\d{6}-\d{2}-\d{4}\b/g, "[ic]")
-    .replace(/\d(?:[\s-]?\d){11,}/g, "[number]")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
-}
-
-function scrubTokens(input: unknown): string {
+export function cleanText(input: unknown): string {
   const s = typeof input === "string" || typeof input === "number" ? String(input) : "";
   return s
     .normalize("NFKC")
+    // eslint-disable-next-line no-control-regex -- matching control characters is the point
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
+    .replace(/\p{Cs}/gu, "");
+}
+
+/**
+ * Personal numbers and secrets out, in this order: bearer tokens and API keys,
+ * JWTs, long opaque strings, emails, Malaysian IC numbers, card numbers,
+ * Malaysian phone numbers (leading 0 or +60, spaces or dashes allowed),
+ * passport numbers (a letter and 7-8 digits) and any run of 9+ digits that is
+ * not grouped by commas (bank accounts). Amounts such as 1,234,567.89 and
+ * dates stay.
+ */
+function scrubPersonal(input: unknown): string {
+  return cleanText(input)
     .replace(/\bBearer\s+\S+/gi, "Bearer [token]")
     .replace(/\b(?:sk|pk|rk|hub|ghp|gho|ghs|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{6,}/gi, "[token]")
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]+)?/g, "[token]")
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email]")
-    .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}/g, "[token]");
+    .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}/g, "[token]")
+    .replace(/(?<![\d,.])\d{6}-?\d{2}-?\d{4}(?![\d,])/g, "[ic]")
+    .replace(/(?<![\d,.])\d{4}(?:[\s-]\d{4}){3}(?![\d,])/g, "[number]")
+    .replace(/(?<![\d,.+])(?:\+\s?60[\s-]?|60[\s-]|0)\d{1,2}[\s-]?\d{3,4}[\s-]?\d{4}(?![\d,])/g, "[phone]")
+    .replace(/\b[A-Za-z]\d{7,8}\b/g, "[id]")
+    .replace(/(?<![\d,.])\d{9,}(?![\d,])/g, "[number]");
+}
+
+/** A question or note: personal numbers and secrets scrubbed, whitespace collapsed, at most `max` code points. */
+export function scrubSecrets(input: unknown, max = QUESTION_MAX): string {
+  return cut(scrubPersonal(input).replace(/\s+/g, " ").trim(), max);
+}
+
+const VALUE_WORD = /^(?:RM|MYR|\$|%|pcs|kg|m|days?|hrs?)$/i;
+const VALUE_NUMBER = /^(?:RM|MYR|\$)?[-+]?\d[\d.,-]*%?(?:pcs|kg|m|days?|hrs?)?$/i;
+const MARKER = /^\[(?:phone|number|id|ic|email|token)\]$/;
+
+/**
+ * A reported number (mcp_value / staff_value): personal numbers scrubbed as
+ * above, then only number formatting is kept: digits with , . -, RM / MYR / $,
+ * %, and the units pcs, kg, m, days, hrs. Any other word is dropped. At most
+ * `max` code points.
+ */
+export function scrubValue(input: unknown, max = VALUE_MAX): string {
+  const kept = scrubPersonal(input)
+    .split(/\s+/)
+    .filter((w) => w && (VALUE_NUMBER.test(w) || VALUE_WORD.test(w) || MARKER.test(w)));
+  return cut(kept.join(" "), max);
 }
 
 /**
  * The question as mcp_calls keeps it: scrubbed of secrets AND of values (money,
  * counts, any number of 4+ digits except a year), so the log holds what was
- * asked, never what the answer was. At most 300 characters.
+ * asked, never what the answer was. At most 300 code points.
  */
 export function redactQuestion(input: unknown): string {
-  return scrubSecrets(input, 2000)
-    .replace(/(?:RM|MYR|USD|SGD|\$)\s?\d[\d,]*(?:\.\d+)?/gi, "[n]")
-    .replace(/\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d{4,}/g, (m) => (YEAR.test(m) ? m : "[n]"))
-    .slice(0, QUESTION_MAX);
+  return cut(
+    scrubSecrets(input, 2000)
+      .replace(/(?:RM|MYR|USD|SGD|\$)\s?\d[\d,]*(?:\.\d+)?/gi, "[n]")
+      .replace(/\d[\d,]*\.\d+|\d{1,3}(?:,\d{3})+|\d{4,}/g, (m) => (YEAR.test(m) ? m : "[n]")),
+    QUESTION_MAX,
+  );
 }
 
 /** The question-like argument of a tool call (question, query, text, term, thing, topic), redacted; "" when none. */
@@ -135,10 +157,10 @@ export function myDay(now: Date): string {
   return new Date(now.getTime() + 8 * 3600_000).toISOString().slice(0, 10);
 }
 
-/** sha256(call_id or question | person | Malaysia day): the same report twice a day is one ticket. */
-export async function idempotencyKey(callIdOrQuestion: string, personId: string, now: Date): Promise<string> {
+/** sha256(call_id or question | metric_id | person | Malaysia day): the same report twice a day is one ticket. */
+export async function idempotencyKey(callIdOrQuestion: string, metricId: string | null, personId: string, now: Date): Promise<string> {
   const what = callIdOrQuestion.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-  return sha256Hex(`${what}|${personId}|${myDay(now)}`);
+  return sha256Hex(`${what}|${(metricId ?? "").toLowerCase()}|${personId}|${myDay(now)}`);
 }
 
 /** The person filing, from the session. `reporterId` is what the hub keys "my requests" on in this system. */
@@ -154,15 +176,32 @@ export type FeedbackRow = {
   staffId: string;
   idempotencyKey: string;
   hubTicketCode: string | null;
-  status: "filed" | "hub_not_configured" | "hub_failed";
+  status: FeedbackStatus;
   questionRedacted: string;
+  /** ISO time the row was made; with id, the order the daily limit is counted in. */
+  createdAt: string;
 };
+/**
+ * pending: reserved, hub call in flight. filed: the hub made (or returned) a ticket.
+ * refused: over the daily limit. hub_not_configured: no key. hub_failed: network,
+ * 5xx or 429, worth retrying. hub_rejected: the hub's 4xx, not worth retrying.
+ * Only pending (recent) and filed count toward the limit.
+ */
+export type FeedbackStatus = "pending" | "filed" | "refused" | "hub_not_configured" | "hub_failed" | "hub_rejected";
+/** How long a pending row holds a place in the daily limit (a request that died mid-call frees it after this). */
+export const PENDING_HOLD_MS = 10 * 60_000;
 export type FeedbackStore = {
-  /** Reports this person filed (any status) in the last 24 hours. */
-  countRecent(staffId: string): Promise<number>;
   /** An earlier report with this key that reached the hub. */
   findFiled(key: string): Promise<{ hubTicketCode: string } | null>;
-  insert(row: FeedbackRow): Promise<void>;
+  /** Reserve a place: insert the row as pending BEFORE counting, so concurrent calls cannot all pass. */
+  insertPending(row: FeedbackRow): Promise<void>;
+  /**
+   * This person's filed rows of the last 24 hours plus pending rows younger than
+   * PENDING_HOLD_MS, made at or before `row` (created_at, then id): the place `row` holds.
+   */
+  countAhead(row: FeedbackRow): Promise<number>;
+  /** Set the outcome on a reserved row. */
+  finish(id: string, status: Exclude<FeedbackStatus, "pending">, hubTicketCode: string | null): Promise<void>;
 };
 export type WrongAnswerDeps = {
   reporter: Reporter;
@@ -187,7 +226,7 @@ export type WrongAnswerOutcome = {
   metricIds: string[] | null;
 };
 
-const str = (v: unknown, max: number): string => (typeof v === "string" || typeof v === "number" ? String(v).trim().slice(0, max) : "");
+const str = (v: unknown, max: number): string => (typeof v === "string" || typeof v === "number" ? cut(cleanText(v).trim(), max) : "");
 /** Header values the Workers runtime accepts: printable ASCII only. A name in another script goes in the body (reporter_name) instead. */
 const headerValue = (v: string | null | undefined): string | null => {
   const t = (v ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
@@ -240,13 +279,13 @@ export function buildHubRequest(
     .filter(Boolean)
     .join("\n");
   const body = {
-    title: `AI answer disagrees with staff: ${what} (${WRONG_ANSWER.systemName})`.slice(0, 200),
-    description: description.slice(0, 10_000),
+    title: cut(`AI answer disagrees with staff: ${what} (${WRONG_ANSWER.systemName})`, 200),
+    description: cut(description, 10_000),
     type: WRONG_ANSWER.ticketType,
     priority: WRONG_ANSWER.ticketPriority,
     module: WRONG_ANSWER.module,
     app_version: `mcp ${r.mcpVersion}`.slice(0, 60),
-    reporter_name: (reporter.name || reporter.email || reporter.reporterId).slice(0, 120),
+    reporter_name: cut(cleanText(reporter.name || reporter.email || reporter.reporterId), 120),
     ...(reporter.email ? { reporter_email: reporter.email } : {}),
     ...(reporter.department ? { reporter_department: reporter.department } : {}),
     source_kind: WRONG_ANSWER.sourceKind,
@@ -267,8 +306,8 @@ export const WRONG_ANSWER_TOOL = {
       question: { type: "string", description: "The question the person asked, in their words" },
       call_id: { type: "string", description: "The id of the tool call that gave the number, if known" },
       metric_id: { type: "string", description: "The metric or figure name, e.g. the field the number came from, if known" },
-      mcp_value: { type: "string", description: "The number the AI gave" },
-      staff_value: { type: "string", description: "The number the staff member sees in the app" },
+      mcp_value: { type: "string", description: "The number the AI gave (numbers, RM, %, units only)" },
+      staff_value: { type: "string", description: "The number the staff member sees in the app (numbers, RM, %, units only)" },
       note: { type: "string", description: "Where the staff member sees their number (page, filter, date range), optional" },
     },
     required: ["question", "mcp_value", "staff_value"],
@@ -304,25 +343,23 @@ export async function reportWrongAnswer(deps: WrongAnswerDeps, args: Record<stri
   }
 
   const me = deps.reporter;
-  const key = await idempotencyKey(callId ?? question, me.id, deps.now);
+  const key = await idempotencyKey(callId ?? question, metricId, me.id, deps.now);
+  const duplicate = (code: string): WrongAnswerOutcome => ({
+    ok: true,
+    status: 200,
+    text: `Already reported today as IT ticket ${code}. Nothing new was filed.`,
+    structured: { ticket: code, duplicate: true },
+    note: "duplicate",
+    target: `${WRONG_ANSWER_TOOL.name} ${code}`,
+    questionRedacted,
+    metricIds,
+  });
   const earlier = await deps.store.findFiled(key);
-  if (earlier) {
-    return {
-      ok: true,
-      status: 200,
-      text: `Already reported today as IT ticket ${earlier.hubTicketCode}. Nothing new was filed.`,
-      structured: { ticket: earlier.hubTicketCode, duplicate: true },
-      note: "duplicate",
-      target: `${WRONG_ANSWER_TOOL.name} ${earlier.hubTicketCode}`,
-      questionRedacted,
-      metricIds,
-    };
-  }
-  if ((await deps.store.countRecent(me.id)) >= WRONG_ANSWER.perDay) {
-    return fail(429, `You have filed ${WRONG_ANSWER.perDay} wrong-answer reports in the last 24 hours, the limit. Tell IT directly, or try again tomorrow.`, "rate limited", questionRedacted, metricIds);
-  }
+  if (earlier) return duplicate(earlier.hubTicketCode);
 
-  const row = (status: FeedbackRow["status"], hubTicketCode: string | null): FeedbackRow => ({
+  // Reserve first, count second: two calls at once each see the other's row, so
+  // the 20-a-day limit holds under concurrency.
+  const row: FeedbackRow = {
     id: deps.newId(),
     callId,
     kind: "wrong_number",
@@ -331,13 +368,19 @@ export async function reportWrongAnswer(deps: WrongAnswerDeps, args: Record<stri
     staffValue,
     staffId: me.id,
     idempotencyKey: key,
-    hubTicketCode,
-    status,
+    hubTicketCode: null,
+    status: "pending",
     questionRedacted,
-  });
+    createdAt: deps.now.toISOString(),
+  };
+  await deps.store.insertPending(row);
+  if ((await deps.store.countAhead(row)) > WRONG_ANSWER.perDay) {
+    await deps.store.finish(row.id, "refused", null);
+    return fail(429, `You have filed ${WRONG_ANSWER.perDay} wrong-answer reports in the last 24 hours, the limit. Tell IT directly, or try again tomorrow.`, "rate limited", questionRedacted, metricIds);
+  }
 
   if (!deps.hub) {
-    await deps.store.insert(row("hub_not_configured", null));
+    await deps.store.finish(row.id, "hub_not_configured", null);
     return fail(
       501,
       `Not filed: IT must set the hub key (IT_HUB_API_KEY) for ${WRONG_ANSWER.systemName} before wrong-answer reports can reach IT Support. The attempt was logged. Until then, tell IT directly: the question, the AI's number (${mcpValue}) and the number you see (${staffValue}).`,
@@ -351,27 +394,43 @@ export async function reportWrongAnswer(deps: WrongAnswerDeps, args: Record<stri
   const req = buildHubRequest(deps.hub, me, { question, callId, metricId, definition, mcpValue, staffValue, note, key, mcpVersion: deps.mcpVersion, at: deps.now.toISOString() });
   let code = "";
   let hubStatus = 0;
+  let hubError = "";
   try {
     const res = await deps.fetch(req.url, { ...req.init, signal: AbortSignal.timeout(20_000) });
     hubStatus = res.status;
-    const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
-    if (res.ok && typeof body?.code === "string") code = body.code.slice(0, 40);
+    const body = (await res.json().catch(() => null)) as { code?: unknown; error?: unknown } | null;
+    if (res.ok && typeof body?.code === "string") code = cut(cleanText(body.code), 40);
+    else if (typeof body?.error === "string") hubError = scrubSecrets(body.error, 200);
   } catch (e) {
     console.warn("[mcp] report_wrong_answer: hub unreachable:", scrubSecrets(e instanceof Error ? e.message : String(e), 200));
   }
-  if (!code) {
-    await deps.store.insert(row("hub_failed", null));
-    return fail(502, "IT Support could not be reached, so the report was not filed. Try again in a few minutes (the same report will not be filed twice).", `hub failed${hubStatus ? ` ${hubStatus}` : ""}`, questionRedacted, metricIds);
+  if (code) {
+    await deps.store.finish(row.id, "filed", code);
+    if (hubStatus === 200) return duplicate(code);
+    return {
+      ok: true,
+      status: 200,
+      text: `Filed as IT ticket ${code}. IT will check the number; the person can follow it under IT Support.`,
+      structured: { ticket: code, duplicate: false },
+      note: "filed",
+      target: `${WRONG_ANSWER_TOOL.name} ${code}`,
+      questionRedacted,
+      metricIds,
+    };
   }
-  await deps.store.insert(row("filed", code));
-  return {
-    ok: true,
-    status: 200,
-    text: `Filed as IT ticket ${code}. IT will check the number; the person can follow it under IT Support.`,
-    structured: { ticket: code, duplicate: hubStatus === 200 },
-    note: "filed",
-    target: `${WRONG_ANSWER_TOOL.name} ${code}`,
-    questionRedacted,
-    metricIds,
-  };
+  // A 4xx other than 429 is the hub refusing THIS report (bad field, bad key):
+  // retrying the same thing will not help, and it does not use up the person's quota.
+  if (hubStatus >= 400 && hubStatus < 500 && hubStatus !== 429) {
+    await deps.store.finish(row.id, "hub_rejected", null);
+    return fail(
+      422,
+      `IT Support refused the report${hubError ? `: ${hubError}` : ""}. It was not filed; tell IT directly instead of trying again.`,
+      `hub rejected ${hubStatus}`,
+      questionRedacted,
+      metricIds,
+    );
+  }
+  // Network error, 5xx, 429, or a 2xx without a ticket code: worth trying later.
+  await deps.store.finish(row.id, "hub_failed", null);
+  return fail(502, "IT Support could not be reached, so the report was not filed. Try again in a few minutes (the same report will not be filed twice).", `hub failed${hubStatus ? ` ${hubStatus}` : ""}`, questionRedacted, metricIds);
 }

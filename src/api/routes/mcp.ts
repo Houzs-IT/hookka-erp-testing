@@ -44,7 +44,7 @@ import { confirmPending, proposeChange, proposeWrite, WRITE_PERMISSIONS, type Ac
 import { explainScreen, whereIs } from "../lib/mcp-screens";
 import { annotatedSvg, pickShot, realPageLink, showMeContent, toBase64 } from "../lib/mcp-show-me";
 import { HELP_SHOTS_CAPTURED_AT } from "../lib/howto/help-shots";
-import { explainError, glossary, howTo, moduleOverview, NO_GUIDE_NOTE, onboarding, scrubQuestion } from "../lib/mcp-howto";
+import { explainError, glossary, GLOSSARY, howTo, moduleOverview, NO_GUIDE_NOTE, onboarding, scrubQuestion } from "../lib/mcp-howto";
 import { needLabel, parseQuickText, QUICK_OUTPUT_SCHEMA, readToolAllowed, STRUCTURED_TOOLS, withLinksAndRm } from "../lib/mcp-visibility";
 import {
   ACTIONS_OFF_MESSAGE,
@@ -2455,6 +2455,7 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
           now: new Date(),
           mcpVersion: SERVER_INFO.version,
           newId: () => `mcpf_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`,
+          metricDefinition,
         },
         args,
       );
@@ -2791,6 +2792,19 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
 }
 
 /** The hub address and Hookka's hub key (the same ones IT Support uses), or null while either is unset. */
+/**
+ * The definition sent as meta.metric_definition. Hookka has no metric registry
+ * on main yet (track M adds mcp/metrics.json), so the glossary is the source:
+ * a term or alias equal to the metric id (case, "_" and "." ignored), else null.
+ */
+export function metricDefinition(metricId: string): string | null {
+  const norm = (v: string) => v.trim().toLowerCase().replace(/[_.\s]+/g, " ");
+  const k = norm(metricId);
+  if (!k) return null;
+  const hit = GLOSSARY.find((g) => norm(g.term) === k || (g.aliases ?? []).some((a) => norm(a) === k));
+  return hit ? hit.definition.slice(0, 500) : null;
+}
+
 function hubConfig(c: Context<Env>): HubConfig | null {
   const base = (c.env.IT_HUB_URL ?? "").trim().replace(/\/+$/, "");
   const key = (c.env.IT_HUB_API_KEY ?? "").trim();
