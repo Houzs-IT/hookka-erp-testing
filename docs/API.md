@@ -31,7 +31,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   route module) and is exempt from the rate limiter.
 
 **Counts at generation time:** 166 mounts, 160 route files in
-`src/api/routes/`, 1219 top-level handler registrations discovered.
+`src/api/routes/`, 1222 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -59,8 +59,8 @@ offsets pointing past the end of their own file.
 |---|---|---|---|
 | `/api/public/meetings` | `src/api/routes/meetings.ts` | `GET /links/:code` <sub>:377</sub><br>`GET /links/:code/slots` <sub>:385</sub><br>`GET /links/:code/day` <sub>:396</sub><br>`POST /links/:code/book` <sub>:406</sub><br>`GET /bookings/:token` <sub>:423</sub><br>`POST /bookings/:token/cancel` <sub>:431</sub> | **public** (mounted before the gate) |
 | `/api/push` | `src/api/routes/push.ts` | `GET /vapid-public-key` <sub>:107</sub><br>`POST /subscribe` <sub>:120</sub><br>`POST /unsubscribe` <sub>:180</sub><br>`POST /clock-reminder` <sub>:210</sub> | **public** (mounted before the gate) |
-| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:247</sub><br>`GET /oauth/authorize` <sub>:336</sub><br>`POST /oauth/approve` <sub>:381</sub><br>`POST /oauth/token` <sub>:412</sub><br>`POST /` <sub>:2945</sub><br>`GET /` <sub>:2984</sub><br>`DELETE /` <sub>:2985</sub> | **public** (mounted before the gate) |
-| `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:212</sub><br>`GET /oauth-protected-resource/*` <sub>:213</sub><br>`GET /oauth-authorization-server` <sub>:214</sub><br>`GET /oauth-authorization-server/*` <sub>:215</sub> | **public** (mounted before the gate) |
+| `/api/mcp` | `src/api/routes/mcp.ts` | `POST /oauth/register` <sub>:258</sub><br>`GET /oauth/authorize` <sub>:347</sub><br>`POST /oauth/approve` <sub>:392</sub><br>`POST /oauth/token` <sub>:423</sub><br>`POST /` <sub>:2960</sub><br>`GET /` <sub>:2999</sub><br>`DELETE /` <sub>:3000</sub> | **public** (mounted before the gate) |
+| `/.well-known` | `src/api/routes/mcp.ts` | `GET /oauth-protected-resource` <sub>:223</sub><br>`GET /oauth-protected-resource/*` <sub>:224</sub><br>`GET /oauth-authorization-server` <sub>:225</sub><br>`GET /oauth-authorization-server/*` <sub>:226</sub> | **public** (mounted before the gate) |
 | `/api/internal/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `POST /tick` <sub>:214</sub> | **public** (mounted before the gate) |
 | `/api/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `GET /unsubscribe` <sub>:269</sub><br>`POST /unsubscribe` <sub>:279</sub> | **public** (mounted before the gate) |
 | `/api/customers` | `src/api/routes/customers.ts` | `GET /` <sub>:363</sub><br>`POST /` <sub>:401</sub><br>`GET /:id` <sub>:514</sub><br>`POST /_backfill-snapshot-names` <sub>:543</sub><br>`PUT /:id` <sub>:566</sub><br>`DELETE /:id` <sub>:850</sub> | gated |
@@ -222,7 +222,7 @@ offsets pointing past the end of their own file.
 | `/api/org-chart` | `src/api/routes/org-chart.ts` | `GET /` <sub>:202</sub><br>`POST /auto-wire-production` <sub>:260</sub><br>`PUT /reporting` <sub>:364</sub><br>`PUT /photo` <sub>:435</sub> | gated |
 | `/api/user-permissions` | `src/api/routes/user-permissions.ts` | `GET /catalog` <sub>:64</sub><br>`GET /` <sub>:71</sub><br>`GET /:userId` <sub>:94</sub><br>`PUT /:userId` <sub>:111</sub><br>`DELETE /:userId` <sub>:170</sub> | gated |
 | `/api/mcp-admin/proactive` | `src/api/routes/mcp-proactive.ts` | `GET /me` <sub>:307</sub><br>`PUT /me` <sub>:326</sub><br>`GET /me/preview` <sub>:339</sub><br>`POST /me/test` <sub>:350</sub> | gated |
-| `/api/mcp-admin` | `src/api/routes/mcp-admin.ts` | `GET /me` <sub>:73</sub><br>`POST /me/request` <sub>:116</sub><br>`POST /me/revoke` <sub>:153</sub><br>`GET /me/approvals/count` <sub>:202</sub><br>`GET /me/approvals` <sub>:207</sub><br>`POST /me/approvals/:id/approve` <sub>:232</sub><br>`POST /me/approvals/:id/reject` <sub>:262</sub><br>`GET /admin/overview` <sub>:271</sub><br>`POST /admin/requests/:id/:decision` <sub>:426</sub><br>`POST /admin/access` <sub>:450</sub><br>`DELETE /admin/access/:userId` <sub>:465</sub><br>`POST /admin/revoke` <sub>:476</sub><br>`POST /admin/actions` <sub>:490</sub><br>`POST /admin/write-actions` <sub>:502</sub><br>`POST /admin/module-switches` <sub>:515</sub><br>`POST /admin/leak-check` <sub>:537</sub> | gated |
+| `/api/mcp-admin` | `src/api/routes/mcp-admin.ts` | `GET /me` <sub>:74</sub><br>`POST /me/request` <sub>:119</sub><br>`POST /me/revoke` <sub>:156</sub><br>`GET /me/approvals/count` <sub>:205</sub><br>`GET /me/approvals` <sub>:210</sub><br>`POST /me/approvals/:id/approve` <sub>:266</sub><br>`POST /me/approvals/:id/reject` <sub>:273</sub><br>`GET /me/wrong-answers` <sub>:284</sub><br>`POST /me/approvals/bulk` <sub>:298</sub><br>`GET /admin/overview` <sub>:316</sub><br>`POST /admin/requests/:id/:decision` <sub>:473</sub><br>`POST /admin/access` <sub>:497</sub><br>`DELETE /admin/access/:userId` <sub>:512</sub><br>`POST /admin/revoke` <sub>:523</sub><br>`POST /admin/actions` <sub>:537</sub><br>`POST /admin/write-actions` <sub>:549</sub><br>`POST /admin/module-switches` <sub>:562</sub><br>`POST /admin/switches` <sub>:583</sub><br>`POST /admin/leak-check` <sub>:612</sub> | gated |
 
 ---
 
