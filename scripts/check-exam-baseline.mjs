@@ -7,11 +7,12 @@
 //   - baseline.json must hold an integer score between 0 and total, and total
 //     must equal the number of cases;
 //   - lowering the score, changing or deleting an existing case, changing /
-//     removing a seed.json value that exists on the base branch, adding anything
-//     under an existing principal (routes, permissions, deny), adding a
-//     principal route that shadows a shared route, or changing the grading
-//     code (GRADERS) needs the exam-baseline-lowered label. Adding new cases,
-//     new principals and new shared routes is free.
+//     removing a seed.json value that exists on the base branch, adding
+//     anything inside an existing shared route (rows, fields, variants,
+//     filters, list) or an existing principal (routes, permissions, deny),
+//     adding a principal route that shadows a shared route, or changing the
+//     grading code (GRADERS) needs the exam-baseline-lowered label. Only new
+//     cases, new principals and brand-new route paths are free.
 //
 // The workflow runs the BASE branch's copy of this script, so a PR cannot
 // relax the guard that judges it.
@@ -72,9 +73,12 @@ export function compareExam(base, head) {
   const changed = [...was].filter(([k, v]) => is.get(k) !== v).map(([k]) => k);
   const list = (xs) => `${xs.slice(0, 10).join(", ")}${xs.length > 10 ? ` and ${xs.length - 10} more` : ""}`;
   if (changed.length) needsLabel.push(`seed.json values the existing cases may depend on are changed or removed: ${list(changed)}`);
-  const oldPrincipals = Object.keys(base.seed?.principals ?? {});
-  const added = [...is.keys()].filter((k) => !was.has(k) && oldPrincipals.some((p) => k.startsWith(`principals/${p}/`)));
-  if (added.length) needsLabel.push(`an existing principal gets new routes, permissions or denials: ${list(added)}`);
+  // Anything added inside an existing shared route (rows, fields, variants, filters, the list flag) or an existing principal (routes, permissions, deny) changes what existing cases see.
+  const touched = (kind) => Object.keys(base.seed?.[kind] ?? {}).filter((k) => JSON.stringify(base.seed[kind][k]) !== JSON.stringify(head.seed?.[kind]?.[k]));
+  const routesTouched = touched("routes");
+  if (routesTouched.length) needsLabel.push(`an existing seed route is changed or extended: ${list(routesTouched)}`);
+  const principalsTouched = touched("principals");
+  if (principalsTouched.length) needsLabel.push(`an existing principal is changed or extended (routes, permissions, deny): ${list(principalsTouched)}`);
   const shared = new Set([...Object.keys(base.seed?.routes ?? {}), ...Object.keys(head.seed?.routes ?? {})]);
   const oldShadows = new Set(Object.entries(base.seed?.principals ?? {}).flatMap(([p, w]) => Object.keys(w?.routes ?? {}).map((r) => `${p} ${r}`)));
   const shadows = Object.entries(head.seed?.principals ?? {}).flatMap(([p, w]) => Object.keys(w?.routes ?? {}).filter((r) => shared.has(r) && !oldShadows.has(`${p} ${r}`)).map((r) => `${p} ${r}`));

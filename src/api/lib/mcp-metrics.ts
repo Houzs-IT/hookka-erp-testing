@@ -297,7 +297,8 @@ const STOP = new Set([
   "figure", "figures", "show", "give", "tell", "with", "at", "it", "so", "far", "there", "currently", "right", "please", "can", "you",
   "now", "this", "that", "for", "to", "from", "what's", "get", "see", "current", "latest",
 ]);
-const stem = (w: string) => (!/^[a-z]{4,}$/.test(w) ? w : w.endsWith("ies") ? `${w.slice(0, -3)}y` : /[^s]s$/.test(w) ? w.slice(0, -1) : w);
+const ERP_PLURAL: Record<string, string> = { sos: "so", dos: "do", pos: "po", grns: "grn", boms: "bom" };
+const stem = (w: string) => ERP_PLURAL[w] ?? (!/^[a-z]{4,}$/.test(w) ? w : w.endsWith("ies") ? `${w.slice(0, -3)}y` : /[^s]s$/.test(w) ? w.slice(0, -1) : w);
 /** Latin words (digits kept, "%" split off), lower-cased and stemmed. */
 const tokens = (s: string): string[] =>
   (s.replace(/['’]s\b/g, "").match(/[A-Za-z][A-Za-z0-9&%]*|\d+%?|%/g) ?? []).flatMap((t) => {
@@ -312,7 +313,7 @@ const MONTHS = ["january", "february", "march", "april", "may", "june", "july", 
 const FILLER = new Set([
   ...MONTHS, ...MONTHS.map((m) => m.slice(0, 3)), "sept", "q1", "q2", "q3", "q4", "h1", "h2", "ytd", "mtd", "qtd", "fy",
   "month", "year", "week", "quarter", "today", "yesterday", "daily", "monthly", "yearly", "annual", "last", "next", "previous", "so",
-  "total", "our", "company", "overall", "p&l", "pnl", "figure", "value", "amount", "rm", "ringgit", "percent", "percentage",
+  "total", "our", "company", "overall", "p&l", "pnl", "figure", "amount", "rm", "ringgit", "percent", "percentage",
   "what", "were", "will", "be", "than", "vs", "versus", "compared", "change", "trend", "since", "until", "till", "far",
 ].map(stem));
 /** KPI words beyond the registry's own (a question made only of these and registry words is a company KPI question). */
@@ -326,13 +327,18 @@ const KPI_EXTRA = new Set([
 /** ERP words that look like names but are vocabulary. */
 const ERP_WORDS = new Set(["so", "sos", "do", "dos", "po", "pos", "grn", "ar", "ap", "gp", "bom", "mrp", "hr", "ot", "kpi", "ytd", "mtd", "qtd"]);
 
+/** Product words: a question naming a product is a detail question (erp_get), even where a metric id mentions the product. */
+const PRODUCT_WORDS = new Set(["sofa", "bedframe", "bed", "mattress", "accessory", "fabric", "foam", "wood", "divan", "headboard", "pillow"].map(stem));
+/** KPIs Hookka does not register: a KPI question naming one of these is answered "not defined". */
+const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b/i;
+
 let vocabMemo: Set<string> | null = null;
 /** Every word a company-KPI question may use: the registry's words, KPI words, time / scope words, ERP words. */
 const vocab = (): Set<string> =>
   (vocabMemo ??= new Set([
     ...METRICS.flatMap((m) => terms(`${m.label} ${m.id.replace(/[._]/g, " ")} ${(m.aliases ?? []).join(" ")}`)),
     ...KPI_EXTRA, ...FILLER, ...ERP_WORDS,
-  ]));
+  ].filter((w) => !PRODUCT_WORDS.has(w))));
 
 const DOC_NO = /\b[A-Z]{2,5}-?\d{3,}[\w/-]*/i;
 /** Chinese KPI phrases, as the registry's English words (longest first). */
@@ -368,24 +374,22 @@ export function questionScope(question: string): "kpi" | "detail" {
 
 const GENERIC = new Set(["%", "rm", "pct"]);
 
-/** Registered metrics a KPI question names, best first (at most 3). Strict: every meaningful word of the question (time / scope words aside) must be the metric's own, and the question must say the metric's whole label (or one of its aliases exactly). No match beats a wrong match. null = nothing to match on. */
+/** Registered metrics a KPI question names, best first (at most 3). Token overlap: every meaningful word of the question (time / scope words aside) must be one of the metric's own words, and the question must contain one of its aliases or all of its label's words; the most words matched wins. No match beats a wrong match. null = nothing to match on. */
 export function matchMetrics(question: string): Metric[] | null {
   const zh = ZH_TERMS.reduce((t, [re, en]) => t.replace(re, en), question);
   const anyMetric = vocabMetricOnly();
   const q = [...new Set(terms(zh).filter((w) => !FILLER.has(w) && !(/^\d+$/.test(w) && !anyMetric.has(w))))];
   if (!q.length) return null;
-  const set = (t: string) => new Set(terms(t).filter((w) => !GENERIC.has(w)));
-  const aliasSet = (t: string) => new Set(terms(t).filter((w) => !FILLER.has(w)));
-  const same = (a: Set<string>) => a.size === q.length && q.every((w) => a.has(w));
+  const qs = new Set(q);
+  const set = (t: string) => terms(t).filter((w) => !GENERIC.has(w) && !FILLER.has(w));
   return METRICS.map((m) => {
-    const own = new Set([...set(`${m.label} ${m.id.replace(/[._]/g, " ")}`), ...(m.aliases ?? []).flatMap((a) => [...aliasSet(a)]), ...(/%|pct/.test(m.label + m.id) ? ["%"] : [])]);
-    const label = [...set(m.label)].filter((w) => !FILLER.has(w));
-    const alias = (m.aliases ?? []).some((a) => same(aliasSet(a)));
-    const whole = label.length > 0 && label.every((w) => q.includes(w));
-    return { m, ok: q.every((w) => own.has(w)) && (alias || whole), alias, size: label.length };
+    const own = new Set([...set(`${m.label} ${m.id.replace(/[._]/g, " ")}`), ...(m.aliases ?? []).flatMap((a) => terms(a)), ...(/%|pct/.test(m.label + m.id) ? ["%"] : [])]);
+    const anchors = [set(m.label), ...(m.aliases ?? []).map((a) => terms(a).filter((w) => !FILLER.has(w)))].filter((a) => a.length && a.every((w) => qs.has(w)));
+    const best = Math.max(0, ...anchors.map((a) => a.length));
+    return { m, ok: q.every((w) => own.has(w)) && best > 0, best, size: own.size };
   })
     .filter((x) => x.ok)
-    .sort((a, b) => Number(b.alias) - Number(a.alias) || b.size - a.size)
+    .sort((a, b) => b.best - a.best || a.size - b.size)
     .slice(0, 3)
     .map((x) => x.m);
 }
@@ -416,7 +420,7 @@ export const METRIC_DEFINITION_TOOL = {
 const full = (m: Metric) => ({ ...m, tools: toolsFor(m.id) });
 
 const DETAIL_NEXT =
-  "No registered company metric is asked for here: this is about one document, customer, person, supplier, worker or department, or a count or detail. Do NOT answer \"not defined\": answer it from the ERP's own data with list_endpoints -> erp_get (search / fetch for one document) and say how you computed it.";
+  "No registered company metric answers this (it is about one document, customer, product, person, supplier, worker or department, or a count or detail, or no metric matched). Do NOT answer \"not defined\": answer it from the ERP's own data with list_endpoints -> erp_get (search / fetch for one document) and say how you computed it.";
 
 /** metric_definition's answer, the log note (no-guide = a company KPI with no registered metric) and the logged target. */
 export function metricDefinitionAnswer(args: Record<string, unknown>): { body: Obj; note: string; target: string } {
@@ -433,6 +437,7 @@ export function metricDefinitionAnswer(args: Record<string, unknown>): { body: O
     if (scope === "detail") return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
     const hits = matchMetrics(question) ?? [];
     if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, scope, metrics: hits.map(full) }, note: "", target: `metric?${scrubQuestion(question)}` };
+    if (!NOT_REGISTERED.test(question)) return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
     return {
       body: {
         system: SYSTEM_NAME,

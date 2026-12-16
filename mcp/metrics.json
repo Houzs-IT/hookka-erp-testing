@@ -24,7 +24,10 @@
         "sales",
         "revenue",
         "sold",
-        "turnover"
+        "turnover",
+        "sales orders",
+        "monthly sales",
+        "sales amount"
       ]
     },
     {
@@ -43,7 +46,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "delivered value"
+        "delivered value",
+        "delivered sales",
+        "deliveries value"
       ]
     },
     {
@@ -63,7 +68,10 @@
       "version": 1,
       "aliases": [
         "invoiced",
-        "billing"
+        "billing",
+        "invoiced sales",
+        "invoiced amount",
+        "invoice total"
       ]
     },
     {
@@ -83,7 +91,8 @@
       "version": 1,
       "aliases": [
         "bedframes sold",
-        "beds sold"
+        "beds sold",
+        "bedframe units"
       ]
     },
     {
@@ -102,7 +111,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "sofas sold"
+        "sofas sold",
+        "sofa sets"
       ]
     },
     {
@@ -122,7 +132,9 @@
       "version": 1,
       "aliases": [
         "production revenue",
-        "output value"
+        "output value",
+        "production value",
+        "upholstery output value"
       ]
     },
     {
@@ -144,7 +156,9 @@
       "version": 1,
       "aliases": [
         "backlog",
-        "in production"
+        "in production",
+        "orders in production",
+        "wip orders"
       ]
     },
     {
@@ -163,7 +177,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "ready to ship"
+        "ready to ship",
+        "ready to ship orders"
       ]
     },
     {
@@ -183,7 +198,9 @@
       "version": 1,
       "aliases": [
         "not delivered",
-        "outstanding orders"
+        "outstanding orders",
+        "undelivered orders",
+        "order backlog"
       ]
     },
     {
@@ -204,7 +221,12 @@
       "aliases": [
         "receivables",
         "debtors",
-        "customers owe"
+        "customers owe",
+        "ar",
+        "ar total",
+        "total ar",
+        "accounts receivable",
+        "debtors total"
       ]
     },
     {
@@ -226,7 +248,10 @@
         "over 90 days",
         "accounts receivable over 90 days",
         "receivables over 90 days",
-        "debtors over 90 days"
+        "debtors over 90 days",
+        "ar over 90",
+        "ar 90 days",
+        "overdue ar over 90"
       ]
     },
     {
@@ -247,7 +272,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "not invoiced"
+        "not invoiced",
+        "shipped not invoiced"
       ]
     },
     {
@@ -267,7 +293,10 @@
       "version": 1,
       "aliases": [
         "uninvoiced",
-        "unbilled"
+        "unbilled",
+        "uninvoiced deliveries",
+        "uninvoiced dos",
+        "delivered not invoiced"
       ]
     },
     {
@@ -286,7 +315,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "uninvoiced value",
+        "value of uninvoiced deliveries"
+      ]
     },
     {
       "id": "hookka.ap.total_rm",
@@ -306,7 +339,12 @@
       "aliases": [
         "payables",
         "creditors",
-        "owe suppliers"
+        "owe suppliers",
+        "ap",
+        "ap total",
+        "total ap",
+        "accounts payable",
+        "creditors total"
       ]
     },
     {
@@ -325,7 +363,14 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "ap past due",
+        "overdue ap",
+        "payables past due",
+        "overdue payables",
+        "past due supplier invoices"
+      ]
     },
     {
       "id": "hookka.ap.due_next_7_days_rm",
@@ -341,7 +386,12 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "ap due next 7 days",
+        "ap due this week",
+        "payables due next 7 days"
+      ]
     },
     {
       "id": "hookka.mrp.materials_short",
@@ -360,7 +410,8 @@
       "version": 1,
       "aliases": [
         "shortage",
-        "short materials"
+        "short materials",
+        "material shortages"
       ]
     },
     {
@@ -377,7 +428,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "production orders without bom"
+      ]
     },
     {
       "id": "hookka.stock.raw_active",
@@ -393,7 +447,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "active raw materials",
+        "raw material count"
+      ]
     },
     {
       "id": "hookka.stock.raw_negative",
@@ -411,7 +469,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "negative stock"
+        "negative stock",
+        "negative raw materials"
       ]
     },
     {
@@ -431,7 +490,10 @@
       "version": 1,
       "aliases": [
         "low stock",
-        "below minimum"
+        "below minimum",
+        "stock below minimum",
+        "below minimum stock",
+        "raw materials below minimum"
       ]
     },
     {
@@ -450,7 +512,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "open po"
+        "open po",
+        "open purchase orders",
+        "open pos"
       ]
     },
     {
@@ -467,7 +531,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "open po value",
+        "value of open pos"
+      ]
     },
     {
       "id": "hookka.purchasing.po_overdue",
@@ -486,7 +554,9 @@
       "version": 1,
       "aliases": [
         "overdue po",
-        "late po"
+        "late po",
+        "overdue pos",
+        "overdue purchase orders"
       ]
     },
     {
@@ -503,7 +573,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "value of overdue pos",
+        "overdue po value"
+      ]
     },
     {
       "id": "hookka.purchasing.awaiting_receipt",
@@ -522,7 +596,8 @@
       "version": 1,
       "aliases": [
         "awaiting grn",
-        "awaiting receipt"
+        "awaiting receipt",
+        "pos awaiting receipt"
       ]
     },
     {
@@ -539,7 +614,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "pos received",
+        "received pos"
+      ]
     },
     {
       "id": "hookka.purchasing.late_deliveries",
@@ -558,7 +637,9 @@
       "version": 1,
       "aliases": [
         "supplier late",
-        "late suppliers"
+        "late suppliers",
+        "late supplier deliveries",
+        "supplier late deliveries"
       ]
     },
     {
@@ -580,7 +661,10 @@
         "on time",
         "supplier on time delivery rate",
         "on time delivery rate of suppliers",
-        "supplier on time rate"
+        "supplier on time rate",
+        "on time %",
+        "supplier on time %",
+        "on time rate"
       ]
     },
     {
@@ -602,7 +686,10 @@
       "version": 1,
       "aliases": [
         "late orders",
-        "overdue orders"
+        "overdue orders",
+        "overdue so",
+        "overdue sos",
+        "overdue sales orders"
       ]
     },
     {
@@ -619,7 +706,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "value of overdue sos",
+        "overdue so value"
+      ]
     },
     {
       "id": "hookka.delivery.dos_due",
@@ -638,7 +729,9 @@
       "version": 1,
       "aliases": [
         "deliveries due",
-        "deliveries today"
+        "deliveries today",
+        "dos due",
+        "delivery orders due"
       ]
     },
     {
@@ -655,7 +748,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "sos due for delivery"
+      ]
     },
     {
       "id": "hookka.delivery.dos_past_date",
@@ -673,7 +769,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "late deliveries"
+        "late deliveries",
+        "dos past date",
+        "overdue delivery orders"
       ]
     },
     {
@@ -692,7 +790,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "production orders"
+        "production orders",
+        "live production orders",
+        "open production orders"
       ]
     },
     {
@@ -712,7 +812,9 @@
       "version": 1,
       "aliases": [
         "late production",
-        "behind schedule"
+        "behind schedule",
+        "late production orders",
+        "overdue production orders"
       ]
     },
     {
@@ -731,7 +833,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "attendance"
+        "attendance",
+        "attendance today"
       ]
     },
     {
@@ -750,7 +853,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "on leave"
+        "on leave",
+        "on leave today"
       ]
     },
     {
@@ -769,7 +873,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "not clocked in"
+        "not clocked in",
+        "no attendance record"
       ]
     },
     {
@@ -788,7 +893,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "items needing attention"
+      ]
     },
     {
       "id": "hookka.brief.so_overdue",
@@ -804,7 +912,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "brief overdue sales orders"
+      ]
     },
     {
       "id": "hookka.brief.po_overdue",
@@ -820,7 +931,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "brief overdue purchase orders"
+      ]
     },
     {
       "id": "hookka.brief.leave_approvals",
@@ -840,7 +954,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "leave approval"
+        "leave approval",
+        "leave approvals",
+        "pending leave"
       ]
     },
     {
@@ -881,7 +997,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "open cases"
+        "open cases",
+        "open service cases"
       ]
     },
     {
@@ -898,7 +1015,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "customer open sos"
+      ]
     },
     {
       "id": "hookka.customer.open_sos_rm",
@@ -916,7 +1036,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "customer open so value"
+      ]
     },
     {
       "id": "hookka.customer.open_cases",
@@ -932,7 +1055,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "customer open cases"
+      ]
     },
     {
       "id": "hookka.stock.item_stock",
@@ -951,7 +1077,8 @@
       "version": 1,
       "aliases": [
         "stock",
-        "in stock"
+        "in stock",
+        "item stock"
       ]
     },
     {
@@ -973,7 +1100,8 @@
       "version": 1,
       "aliases": [
         "product cost",
-        "bom cost"
+        "bom cost",
+        "cost to make"
       ]
     },
     {
@@ -993,7 +1121,8 @@
       "version": 1,
       "aliases": [
         "bedframes produced",
-        "output"
+        "output",
+        "bedframe output"
       ]
     },
     {
@@ -1012,7 +1141,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "sofas produced"
+        "sofas produced",
+        "sofa output"
       ]
     },
     {
@@ -1033,7 +1163,10 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "efficiency"
+        "efficiency",
+        "production efficiency",
+        "factory efficiency",
+        "efficiency %"
       ]
     },
     {
@@ -1050,7 +1183,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "workers rated"
+      ]
     },
     {
       "id": "hookka.mrp.short_for_production",
@@ -1066,7 +1202,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "raw materials short"
+      ]
     },
     {
       "id": "hookka.purchasing.price_changes",
@@ -1084,7 +1223,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "price changes"
+        "price changes",
+        "supplier price changes"
       ]
     },
     {
@@ -1105,7 +1245,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "invoice revenue"
+        "invoice revenue",
+        "invoiced revenue"
       ]
     },
     {
@@ -1127,7 +1268,8 @@
       "version": 1,
       "aliases": [
         "gross profit",
-        "gp"
+        "gp",
+        "standard gross profit"
       ]
     },
     {
@@ -1149,7 +1291,8 @@
         "margin",
         "gross margin",
         "gp margin",
-        "gross profit margin"
+        "gross profit margin",
+        "standard margin"
       ]
     },
     {
@@ -1166,7 +1309,11 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "production orders completed",
+        "completed production orders"
+      ]
     },
     {
       "id": "hookka.production.median_lead_days",
@@ -1184,7 +1331,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "lead time"
+        "lead time",
+        "production lead time",
+        "median lead time"
       ]
     },
     {
@@ -1207,7 +1356,8 @@
       "aliases": [
         "revenue in the books",
         "p&l",
-        "profit and loss"
+        "profit and loss",
+        "book revenue"
       ]
     },
     {
@@ -1228,7 +1378,8 @@
       "stale_after": "15d",
       "version": 1,
       "aliases": [
-        "book gross profit"
+        "book gross profit",
+        "gross profit in the books"
       ]
     },
     {
@@ -1252,7 +1403,8 @@
         "book margin",
         "gp %",
         "gross margin %",
-        "gp margin %"
+        "gp margin %",
+        "gross margin in the books"
       ]
     },
     {
@@ -1274,7 +1426,9 @@
       "version": 1,
       "aliases": [
         "net profit",
-        "profit"
+        "profit",
+        "net margin amount",
+        "bottom line"
       ]
     },
     {
@@ -1291,7 +1445,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "products without bom"
+      ]
     },
     {
       "id": "hookka.data.products_without_price",
@@ -1307,7 +1464,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "products without price"
+      ]
     },
     {
       "id": "hookka.data.boms_missing_materials",
@@ -1323,7 +1483,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "boms missing materials"
+      ]
     },
     {
       "id": "hookka.data.products_without_cost",
@@ -1339,7 +1502,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "products without cost"
+      ]
     },
     {
       "id": "hookka.data.sos_without_delivery_date",
@@ -1357,7 +1523,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "sos without delivery date"
+      ]
     },
     {
       "id": "hookka.data.workers_without_department",
@@ -1373,7 +1542,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "workers without department"
+      ]
     },
     {
       "id": "hookka.data.suppliers_without_binding",
@@ -1389,7 +1561,10 @@
         "how": "Read live from the ERP when the question is asked, as the signed-in person."
       },
       "stale_after": null,
-      "version": 1
+      "version": 1,
+      "aliases": [
+        "suppliers without binding"
+      ]
     },
     {
       "id": "hookka.approvals.waiting",
@@ -1410,7 +1585,8 @@
       "version": 1,
       "aliases": [
         "pending approvals",
-        "waiting for approval"
+        "waiting for approval",
+        "approvals waiting"
       ]
     }
   ]

@@ -13,7 +13,6 @@ export const CASES = readFileSync(golden("cases.jsonl"), "utf8")
 export const SEED_NOW = Date.parse(SEED.now);
 
 const mcp = await import("../src/api/routes/mcp.ts");
-const metrics = await import("../src/api/lib/mcp-metrics.ts");
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const matches = (when, q) => Object.entries(when).every(([k, v]) => String(q.get(k) ?? "") === String(v));
@@ -98,12 +97,26 @@ export async function answerFor(c) {
   return { text: r.content?.[0]?.text ?? "", isError: !!r.isError, logged };
 }
 
+/** A path into an answer: dot steps, a number picks an array item, [key=value] the item whose key equals value. The grader's own copy, so changing the product code cannot change how answers are graded. */
+export function valueAt(body, path) {
+  let cur = body;
+  for (const step of path.match(/\[[^\]]*\]|[^.]+/g) ?? []) {
+    if (cur === undefined || cur === null) return undefined;
+    const sel = /^\[(\w+)=(.*)\]$/.exec(step);
+    const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+    if (sel) cur = Array.isArray(cur) ? cur.find((x) => isObj(x) && String(x[sel[1]]) === sel[2]) : undefined;
+    else if (/^\d+$/.test(step)) cur = Array.isArray(cur) ? cur[Number(step)] : undefined;
+    else cur = isObj(cur) ? cur[step] : undefined;
+  }
+  return cur;
+}
+
 /** The value a check looks at: a path into the JSON answer, the whole text for "$text", or what the call log was given for "$logged". */
 export function actualOf(text, path, logged = []) {
   if (path === "$text") return text;
   if (path === "$logged") return logged;
   try {
-    return metrics.valueAt(JSON.parse(text.replace(/^Fields hidden for this person: .*\.\n/, "")), path);
+    return valueAt(JSON.parse(text.replace(/^Fields hidden for this person: .*\.\n/, "")), path);
   } catch {
     return undefined;
   }
