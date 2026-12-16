@@ -30,7 +30,7 @@ import type { Context } from "hono";
 import type { Env } from "../worker";
 import { hasPermission } from "../lib/rbac";
 import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware";
-import { classifyPath, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
+import { classifyPath, isCanonicalInnerTarget, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { maskLoginLinksDeep } from "../lib/mail-outbox-mask";
 import { CATALOG, moduleSwitches } from "../lib/mcp-change";
 import { ACTIONS_PER_DAY, confirmedSince, myDayStartIso } from "../lib/mcp-actions";
@@ -1232,6 +1232,12 @@ function permLookup(c: Context<Env>): Promise<(perm: string) => boolean> {
 
 async function innerGet(c: Context<Env>, token: string, pathWithQuery: string): Promise<Response> {
   if (!appRef) throw new Error("MCP app not initialised");
+  // Every connector read (erp_get, get_document, get_file, export, quick answers)
+  // comes through here: refuse a path that could route somewhere other than
+  // what the caller checked (lib/mcp-access.ts isCanonicalApiPath).
+  if (!isCanonicalInnerTarget(pathWithQuery)) {
+    return new Response(JSON.stringify({ success: false, error: "Invalid path" }), { status: 400, headers: { "content-type": "application/json" } });
+  }
   let ctx: unknown;
   try {
     ctx = c.executionCtx;
@@ -1509,6 +1515,7 @@ async function proposeAction(c: Context<Env>, id: McpIdentity, token: string, ki
  * ACTION_ALLOWLIST and actionBodyAllowed.
  */
 async function innerAction(c: Context<Env>, id: McpIdentity, token: string, actionId: string, route: { method: string; path: string; body: unknown }): Promise<{ status: number; body: unknown }> {
+  if (!isCanonicalInnerTarget(route.path)) return { status: 400, body: { success: false, error: "Invalid path" } };
   if (!appRef) throw new Error("MCP app not initialised");
   let ctx: unknown;
   try {
