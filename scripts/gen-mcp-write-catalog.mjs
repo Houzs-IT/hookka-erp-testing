@@ -503,7 +503,10 @@ const catalog = {
 // Bank details are never sent through the AI connector on any route (owner 2026-12-17): kept out of every
 // route's bodyKeys. Same pattern as isBankKey in src/api/lib/mcp-change.ts (an amount, *Sen, is not a bank detail).
 const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
-for (const e of entries) e.bodyKeys = e.bodyKeys.filter((k) => !(BANK_KEY.test(k) && !/Sen$/.test(k)));
+// Except WHICH company account a payment / cash-flow line belongs to (COMPANY_ACCOUNT_KEYS in mcp-change.ts),
+// checked against the company's registered accounts at propose and execute.
+const COMPANY_ACCOUNT_KEYS = { "POST /api/payments": "bankAccount", "POST /api/accounting/other-party-payments": "bankAccount", "POST /api/cash-flow": "bankAccountId" };
+for (const e of entries) e.bodyKeys = e.bodyKeys.filter((k) => !(BANK_KEY.test(k) && !/Sen$/.test(k)) || COMPANY_ACCOUNT_KEYS[`${e.method} ${e.path}`] === k);
 const json = JSON.stringify(catalog, null, 1) + "\n";
 
 if (process.argv.includes("--csv")) {

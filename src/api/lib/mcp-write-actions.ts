@@ -48,7 +48,7 @@ import {
   rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
+import { buildGenericChange, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload, companyAccountError } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
@@ -652,6 +652,8 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
     if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
     const fence = changeRequestAllowed(r);
     if (!fence.ok) return fail(fence.error, 400);
+    const acct = await companyAccountError(cd.read, r);
+    if (acct) return fail(acct, 400);
     // The call's own tier: money, a cancel / void / reverse, a list of lines → high.
     if (callTier(hit.route, r.body).tier === "high") p.tier = "high";
     const lacks = await missingRoutePermission(cd, hit.route);

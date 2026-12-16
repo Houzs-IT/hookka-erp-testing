@@ -147,12 +147,53 @@ test("bank details are refused on EVERY route, at propose and at execute (worker
       const p = await wa.proposeChange(deps, "propose_change", { method, path, body });
       assert.equal(p.ok, false, `propose ${method} ${path} ${JSON.stringify(body)}`);
     }
-    const o = await ch.runChange({ ...deps, audit: async () => {} }, `c-${method}-${path}`, { name: "x", module: "x", tier: "high", requests: [{ method, path, body: { bankAccount: "ZZTEST-9999" } }], docs: [], title: "" });
+    const o = await ch.runChange({ ...deps, audit: async () => {} }, `c-${method}-${path}`, { name: "x", module: ch.matchRoute(method, path).route.module, tier: "high", requests: [{ method, path, body: { bankAccount: "ZZTEST-9999" } }], docs: [], title: "" });
     assert.equal(o.ok, false, `execute ${method} ${path}`);
+    assert.match(o.text, /bank details/, o.text);
   }
   assert.equal(writes.length, 0);
   // No catalogued route offers a bank key; an amount (bankChargeSen) is not a bank detail.
-  for (const r of ch.CATALOG) assert.ok(!r.bodyKeys.some(ch.isBankKey), `${r.method} ${r.path}`);
+  for (const r of ch.CATALOG) assert.ok(!r.bodyKeys.some((k) => ch.isBankKey(k) && ch.COMPANY_ACCOUNT_KEYS[`${r.method} ${r.path}`]?.key !== k), `${r.method} ${r.path}`);
   assert.equal(ch.isBankKey("bankChargeSen"), false);
   assert.equal(ch.hasBankKey({ name: "x", notes: "bank holiday", banking: undefined }), true, "a key named banking* is treated as bank");
+});
+
+test("payments / cash-flow may pick one of the company's OWN registered accounts; anything else is refused at propose and execute", async () => {
+  const current = {
+    "/api/accounting/coa": [
+      { code: "ZZTEST-310-001", name: "ZZTEST Bank", specialAccountType: "SBK" },
+      { code: "ZZTEST-320-001", name: "ZZTEST Petty Cash", specialAccountType: "SCH" },
+      { code: "ZZTEST-500-001", name: "ZZTEST Expense", specialAccountType: null },
+    ],
+  };
+  const { deps, writes } = await harness(current);
+  // GET /api/cash-flow answers { bankAccounts } at the top level.
+  deps.read = async (path) =>
+    path === "/api/cash-flow" ? { status: 200, body: { bankAccounts: [{ id: "zz-ba-1", name: "ZZTEST Current" }] } } : path in current ? { status: 200, body: { success: true, data: current[path] } } : { status: 404, body: { success: false } };
+  for (const [k, spec] of Object.entries(ch.COMPANY_ACCOUNT_KEYS)) {
+    const [method, path] = k.split(" ");
+    assert.ok(ch.matchRoute(method, path).route.bodyKeys.includes(spec.key), `${k} keeps ${spec.key}`);
+  }
+  const pay = (bankAccount) => ({ method: "POST", path: "/api/accounting/other-party-payments", body: { partyId: "zz-op-1", date: "2026-12-17", reference: "ZZTEST", bankAccount } });
+  const rec = (bankAccount) => ({ method: "POST", path: "/api/payments", body: { customerId: "zz-c-1", amount: 1, date: "2026-12-17", method: "BANK_TRANSFER", bankAccount } });
+  const cf = (bankAccountId) => ({ method: "POST", path: "/api/cash-flow", body: { bankAccountId, date: "2026-12-17", amountSen: 100, type: "DEPOSIT" } });
+  // Registered: the fence lets the key through and the registered check passes.
+  for (const r of [pay("ZZTEST-310-001"), rec("ZZTEST-320-001"), cf("zz-ba-1")]) {
+    assert.equal(ch.changeRequestAllowed(r).ok, true, JSON.stringify(r.body));
+    assert.equal(await ch.companyAccountError(deps.read, r), null, JSON.stringify(r.body));
+  }
+  // Unregistered, not a bank / cash account, or a raw account number / free text: refused.
+  for (const r of [pay("ZZTEST-999"), pay("ZZTEST-500-001"), rec("1234567890123"), rec("Maybank 5140 1234 5678"), cf("zz-ba-404"), cf({ id: "zz-ba-1" })]) {
+    assert.notEqual(await ch.companyAccountError(deps.read, r), null, JSON.stringify(r.body));
+    const p = await wa.proposeChange(deps, "propose_change", r);
+    assert.equal(p.ok, false, `propose ${JSON.stringify(r.body)}`);
+    assert.match(p.text, /registered|account number/, p.text);
+    const o = await ch.runChange({ ...deps, audit: async () => {} }, `c-acct-${Math.random()}`, { name: "x", module: ch.matchRoute(r.method, r.path).route.module, tier: "high", requests: [r], docs: [], title: "" });
+    assert.equal(o.ok, false, `execute ${JSON.stringify(r.body)}`);
+    assert.match(o.text, /registered|account number/, o.text);
+  }
+  // Only that one key on those routes: any other bank key with it is still refused, and other routes keep the block.
+  assert.equal(ch.changeRequestAllowed({ ...pay("ZZTEST-310-001"), body: { ...pay("ZZTEST-310-001").body, bankName: "ZZTEST" } }).ok, false);
+  assert.equal(ch.changeRequestAllowed({ method: "PUT", path: "/api/accounting/other-parties/zz-op-1", body: { bankAccount: "ZZTEST-310-001" } }).ok, false);
+  assert.equal(writes.length, 0);
 });

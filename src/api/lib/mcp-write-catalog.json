@@ -1536,6 +1536,7 @@
    ],
    "bodyKeys": [
     "allocations",
+    "bankAccount",
     "date",
     "partyId",
     "reference"
@@ -3387,6 +3388,7 @@
    "bodyKeys": [
     "action",
     "amountSen",
+    "bankAccountId",
     "date",
     "description",
     "journalEntryId",
@@ -10396,6 +10398,7 @@
    "bodyKeys": [
     "allocations",
     "amount",
+    "bankAccount",
     "customerId",
     "date",
     "method",
