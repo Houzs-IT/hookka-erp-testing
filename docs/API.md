@@ -31,7 +31,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   route module) and is exempt from the rate limiter.
 
 **Counts at generation time:** 166 mounts, 160 route files in
-`src/api/routes/`, 1222 top-level handler registrations discovered.
+`src/api/routes/`, 1224 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -222,7 +222,7 @@ offsets pointing past the end of their own file.
 | `/api/org-chart` | `src/api/routes/org-chart.ts` | `GET /` <sub>:202</sub><br>`POST /auto-wire-production` <sub>:260</sub><br>`PUT /reporting` <sub>:364</sub><br>`PUT /photo` <sub>:435</sub> | gated |
 | `/api/user-permissions` | `src/api/routes/user-permissions.ts` | `GET /catalog` <sub>:64</sub><br>`GET /` <sub>:71</sub><br>`GET /:userId` <sub>:94</sub><br>`PUT /:userId` <sub>:111</sub><br>`DELETE /:userId` <sub>:170</sub> | gated |
 | `/api/mcp-admin/proactive` | `src/api/routes/mcp-proactive.ts` | `GET /me` <sub>:307</sub><br>`PUT /me` <sub>:326</sub><br>`GET /me/preview` <sub>:339</sub><br>`POST /me/test` <sub>:350</sub> | gated |
-| `/api/mcp-admin` | `src/api/routes/mcp-admin.ts` | `GET /me` <sub>:74</sub><br>`POST /me/request` <sub>:119</sub><br>`POST /me/revoke` <sub>:156</sub><br>`GET /me/approvals/count` <sub>:205</sub><br>`GET /me/approvals` <sub>:210</sub><br>`POST /me/approvals/:id/approve` <sub>:266</sub><br>`POST /me/approvals/:id/reject` <sub>:273</sub><br>`GET /me/wrong-answers` <sub>:284</sub><br>`POST /me/approvals/bulk` <sub>:298</sub><br>`GET /admin/overview` <sub>:316</sub><br>`POST /admin/requests/:id/:decision` <sub>:473</sub><br>`POST /admin/access` <sub>:497</sub><br>`DELETE /admin/access/:userId` <sub>:512</sub><br>`POST /admin/revoke` <sub>:523</sub><br>`POST /admin/actions` <sub>:537</sub><br>`POST /admin/write-actions` <sub>:549</sub><br>`POST /admin/module-switches` <sub>:562</sub><br>`POST /admin/switches` <sub>:583</sub><br>`POST /admin/leak-check` <sub>:612</sub> | gated |
+| `/api/mcp-admin` | `src/api/routes/mcp-admin.ts` | `GET /me` <sub>:75</sub><br>`POST /me/request` <sub>:120</sub><br>`POST /me/revoke` <sub>:157</sub><br>`GET /me/approvals/count` <sub>:206</sub><br>`GET /me/approvals` <sub>:211</sub><br>`POST /me/approvals/:id/approve` <sub>:271</sub><br>`POST /me/approvals/:id/reject` <sub>:278</sub><br>`GET /me/wrong-answers` <sub>:289</sub><br>`GET /me/ai-changes` <sub>:301</sub><br>`POST /me/ai-changes/:id/undo` <sub>:316</sub><br>`POST /me/approvals/bulk` <sub>:333</sub><br>`GET /admin/overview` <sub>:351</sub><br>`POST /admin/requests/:id/:decision` <sub>:508</sub><br>`POST /admin/access` <sub>:532</sub><br>`DELETE /admin/access/:userId` <sub>:547</sub><br>`POST /admin/revoke` <sub>:558</sub><br>`POST /admin/actions` <sub>:572</sub><br>`POST /admin/write-actions` <sub>:584</sub><br>`POST /admin/module-switches` <sub>:597</sub><br>`POST /admin/switches` <sub>:618</sub><br>`POST /admin/leak-check` <sub>:647</sub> | gated |
 
 ---
 
