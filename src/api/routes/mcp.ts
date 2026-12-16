@@ -143,6 +143,7 @@ import {
   hasMcpAccess,
   issueTokens,
   logCall,
+  d1FeedbackStore,
   pkceS256,
   refreshTokens,
   registerClient,
@@ -150,6 +151,8 @@ import {
   validRedirectUri,
   type McpIdentity,
 } from "../lib/mcp-store";
+import { clientVersionOf, errorClassOf, questionOf, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig } from "../lib/mcp-wrong-answer";
+import { loadReporter } from "./it-support";
 
 const app = new Hono<Env>();
 
@@ -481,6 +484,7 @@ FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the 
 ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. APPROVALS: pending_approvals lists what waits for the person's decision (time adjustments, POs, leave, worker penalties, service-case requests, payment vouchers); approve / reject {kind, id} prepare the decision (approve_time_adjustment {id, approved_minutes?} / reject_time_adjustment {id, reason} for time adjustments), propose_public_holiday_add {date} adds a public holiday. HIGH-RISK changes (cancel, void, reverse, reopen, deactivate, any price / amount / rate / salary / bank field, a list of lines, users / access, mass changes) are not done by confirm_action: after the person's yes they wait for the person's own Approve in Hookka (Settings → AI Connector); you cannot approve them. NOTHING IS EVER DELETED through the connector (no delete, remove, trash, hide, merge, dedupe or clear, no dropping a line from a list, at any setting): tell the person to do that in the ERP. A list of lines must be sent whole (every line kept). Never add a query string to a path. Who may do what (users, permissions), passwords and PINs are never changed, and the connector never sends a file it built. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
+WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT ticket (no confirmation needed, nothing in the ERP changes); tell them the ticket number it returns. If it says IT must set the hub key, tell them exactly that.
 SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the URL bar (the path after the domain, e.g. /procurement/grn) and the visible button / tab / heading labels, then call explain_screen {path, visible_text: [labels]} — the path if you can read it, the labels either way. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly, and if canDo is false tell the person they need to ask their supervisor or admin for the permission. Guides are in English; answer in the person's language.`;
 
 const PART_PARAM = { type: "integer", minimum: 1, description: "Which part of a file over 10 MB (1..N, default 1); the reply says how many parts there are" };
@@ -586,6 +590,7 @@ const HOWTO_TOOLS = [
 const HELP_TOOLS = new Set(HOWTO_TOOLS.map((t) => t.name));
 
 const TOOLS = [
+  WRONG_ANSWER_TOOL,
   {
     name: "sales_summary",
     title: "Sales summary (quick answer)",
@@ -2427,6 +2432,8 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
   const cacheKey = CACHEABLE_TOOLS.has(name) ? AnswerCache.key(id.userId, id.role, name, args) : "";
   const cached = cacheKey ? answerCache.get(cacheKey) : null;
   let quick: Step | null = null;
+  let question: string | null = null;
+  let metricIds: string[] | null = null;
   try {
     // Round 4c P1: a tool hidden from this person's tools/list answers "no
     // access" when called directly (same gate the list uses). Action tools keep
@@ -2436,6 +2443,27 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       status = 403;
       note = "no permission";
       target = name;
+    } else if (name === WRONG_ANSWER_TOOL.name) {
+      // Phase 2: one hub ticket with Hookka's own hub key (as routes/it-support.ts); nothing in the ERP but mcp_feedback.
+      const who = await loadReporter(c, id.userId);
+      const o = await reportWrongAnswer(
+        {
+          reporter: { id: id.userId, reporterId: id.userId, name: who.name, email: who.email, company: "Hookka", department: who.department || null },
+          hub: hubConfig(c),
+          store: d1FeedbackStore(c.var.DB),
+          fetch: (input, init) => fetch(input, init),
+          now: new Date(),
+          mcpVersion: SERVER_INFO.version,
+          newId: () => `mcpf_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`,
+        },
+        args,
+      );
+      status = o.status;
+      note = o.note;
+      target = o.target;
+      question = o.questionRedacted;
+      metricIds = o.metricIds;
+      result = o.ok && o.structured ? text(JSON.stringify({ message: o.text, ...o.structured })) : text(o.text, !o.ok);
     } else if (cached) {
       result = cached.result;
       target = cached.target;
@@ -2747,13 +2775,26 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
   }
   if (cacheKey && !cached && !result.isError && status === 200) answerCache.set(cacheKey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(c));
-  const done = logCall(c.var.DB, { tokenId: id.tokenId, userId: id.userId, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 });
+  const done = logCall(c.var.DB, {
+    tokenId: id.tokenId, userId: id.userId, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0,
+    questionRedacted: question ?? (questionOf(args) || null),
+    metricIds,
+    errorClass: errorClassOf(status, !result.isError, note),
+    clientVersion: clientVersionOf(c.req.header("User-Agent")),
+  });
   try {
     c.executionCtx.waitUntil(done);
   } catch {
     await done;
   }
   return result;
+}
+
+/** The hub address and Hookka's hub key (the same ones IT Support uses), or null while either is unset. */
+function hubConfig(c: Context<Env>): HubConfig | null {
+  const base = (c.env.IT_HUB_URL ?? "").trim().replace(/\/+$/, "");
+  const key = (c.env.IT_HUB_API_KEY ?? "").trim();
+  return base && key ? { base, key } : null;
 }
 
 /**
@@ -2835,7 +2876,7 @@ async function handleRpc(c: Context<Env>, id: McpIdentity, token: string, m: Rpc
         console.warn("[mcp] rate count failed:", e instanceof Error ? e.message : String(e));
       }
       if (over) {
-        const done = logCall(c.var.DB, { tokenId: id.tokenId, userId: id.userId, clientId: id.clientId, tool: name, target: "rate-limited", status: RATE_LIMIT_STATUS, ok: false, note: "rate limit", ms: 0 });
+        const done = logCall(c.var.DB, { tokenId: id.tokenId, userId: id.userId, clientId: id.clientId, tool: name, target: "rate-limited", status: RATE_LIMIT_STATUS, ok: false, note: "rate limit", ms: 0, errorClass: "rate_limited", clientVersion: clientVersionOf(c.req.header("User-Agent")) });
         try {
           c.executionCtx.waitUntil(done);
         } catch {

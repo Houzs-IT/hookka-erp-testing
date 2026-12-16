@@ -33,7 +33,7 @@ import { emitAudit } from "../lib/audit";
 import { enqueueEmail } from "../lib/email-outbox";
 import { constantTimeEqual } from "./delivery-agent";
 import { readManyAsPerson, runToolAs } from "./mcp";
-import { ensureMcpTables, hasMcpAccess, issueTokens, revokeToken, type McpIdentity } from "../lib/mcp-store";
+import { ensureMcpTables, hasMcpAccess, issueTokens, purgeOldQuestions, revokeToken, type McpIdentity } from "../lib/mcp-store";
 import { PROACTIVE_CLIENT_ID } from "../lib/mcp-limits";
 import { parseQuickText } from "../lib/mcp-visibility";
 import { BRIEF_SO_TOP } from "../lib/mcp-quick";
@@ -67,6 +67,7 @@ import {
   usersWithKey,
   type Subscriber,
 } from "../lib/mcp-proactive-store";
+import { QUESTION_RETENTION_DAYS } from "../lib/mcp-wrong-answer";
 
 type Obj = Record<string, unknown>;
 
@@ -247,7 +248,9 @@ internal.post("/tick", async (c) => {
     }
     counts.peopleDone += 1;
   }
-  return c.json({ ok: true, subscribers: subs.length, ...counts, ms: Date.now() - t0 });
+  // Phase 2: the call log keeps the redacted question text QUESTION_RETENTION_DAYS (180) days; the row itself stays.
+  const questionsCleared = await purgeOldQuestions(db(c), QUESTION_RETENTION_DAYS);
+  return c.json({ ok: true, subscribers: subs.length, ...counts, questionsCleared, ms: Date.now() - t0 });
 });
 
 // ── /api/mcp-proactive (the unsubscribe link, no session) ───────────────────

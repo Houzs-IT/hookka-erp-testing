@@ -90,7 +90,7 @@ async function relay(c: Context<Env>, call: Promise<Response>): Promise<Response
 
 type Reporter = { name: string; email: string; department: string };
 
-async function loadReporter(c: Context<Env>, userId: string): Promise<Reporter> {
+export async function loadReporter(c: Context<Env>, userId: string): Promise<Reporter> {
   type Row = { email?: string | null; displayName?: string | null; display_name?: string | null; department?: string | null };
   let row: Row | null = null;
   try {
