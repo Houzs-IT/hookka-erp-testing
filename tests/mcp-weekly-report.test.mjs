@@ -181,6 +181,20 @@ test("runWeeklyReport: no measured exam (exam failed) = nothing stored for the w
   assert.equal(later.id, "2026-12-14");
 });
 
+test("weekOf / runWeeklyReport week: a missed week can be filled; only a real Monday of a finished week", async () => {
+  // MON_9AM is Monday 2026-12-21 09:00 MYT, so the last finished week starts 2026-12-14
+  assert.deepEqual(wr.weekOf("2026-12-07", MON_9AM), { id: "2026-12-07", from: "2026-12-06T16:00:00.000Z", to: "2026-12-13T16:00:00.000Z", fromDay: "2026-12-07", toDay: "2026-12-13" });
+  assert.equal(wr.weekOf("2026-12-14", MON_9AM)?.id, "2026-12-14");
+  for (const bad of ["2026-12-21", "2026-12-28", "2026-12-08", "2026-02-30", "2026-12-7", "x", 20261207, null]) assert.equal(wr.weekOf(bad, MON_9AM), null, String(bad));
+  const db = fakeDb([{ created_at: "2026-12-08T02:00:00.000Z", user_id: "zz1", tool: "sales_summary", status: 200, client_id: "c1" }], []);
+  const bad = await wr.runWeeklyReport(db, { week: "2026-12-21", exam: { score: 96, total: 96 } }, MON_9AM);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /Monday/);
+  const r = await wr.runWeeklyReport(db, { week: "2026-12-07", exam: { score: 96, total: 96 } }, MON_9AM);
+  assert.deepEqual(r, { ok: true, id: "2026-12-07", created: true, questions: 1, wrong: 0 });
+  assert.match(db.reports.get("2026-12-07").text_staff, /2026-12-07 至 2026-12-13/);
+});
+
 test("wiring: cron endpoint is CRON_SECRET-gated and sends nothing; workflow runs Monday 09:00 MYT; staff route never for AI tokens", () => {
   const worker = readFileSync(new URL("../src/api/worker.ts", import.meta.url), "utf8");
   const block = worker.slice(worker.indexOf('app.post("/api/internal/mcp-weekly-report"'), worker.indexOf("// Weekly OCR rule-distill cron entry."));
@@ -192,6 +206,10 @@ test("wiring: cron endpoint is CRON_SECRET-gated and sends nothing; workflow run
   const wf = readFileSync(new URL("../.github/workflows/mcp-weekly-report.yml", import.meta.url), "utf8");
   assert.match(wf, /cron: '0 1 \* \* 1'/);
   assert.match(wf, /mcp-exam\.test\.mjs/);
+  // optional `week` for a missed week, passed through env (never ${{ }} inside the script)
+  assert.match(wf, /workflow_dispatch:\n    inputs:\n      week:/);
+  assert.match(wf, /WEEK: \$\{\{ inputs\.week \}\}/);
+  assert.ok(!/run: \|[^]*\$\{\{ inputs\./.test(wf.replace(/^\s*WEEK: \$\{\{ inputs\.week \}\}$/m, "")), "inputs only via env");
   // the secret never goes on curl's argv (visible in the process list): header read from stdin
   assert.ok(!/--header "x-cron-secret|-H "x-cron-secret/.test(wf), "x-cron-secret not in argv");
   assert.match(wf, /printf 'x-cron-secret: %s\\n' "\$CRON_SECRET" \| curl[^\n]*\n?[^]*?--header @-/);

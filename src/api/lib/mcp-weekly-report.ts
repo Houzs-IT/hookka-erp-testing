@@ -81,6 +81,20 @@ export function lastWeek(now: number): { id: string; from: string; to: string; f
   return { id: prevMon, from: new Date(`${prevMon}T00:00:00+08:00`).toISOString(), to: new Date(`${thisMon}T00:00:00+08:00`).toISOString(), fromDay: prevMon, toDay: prevSun };
 }
 
+export const BAD_WEEK = "week must be a YYYY-MM-DD Monday of a finished week (Malaysia time): nothing stored.";
+
+/** The Monday–Sunday week starting on `monday` (YYYY-MM-DD), Malaysia time; null unless it is a real Monday of a week already over at `now`. */
+export function weekOf(monday: unknown, now: number): { id: string; from: string; to: string; fromDay: string; toDay: string } | null {
+  if (typeof monday !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(monday)) return null;
+  const ms = Date.parse(`${monday}T00:00:00Z`);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== monday) return null; // e.g. 2026-02-30
+  if (new Date(ms).getUTCDay() !== 1) return null;
+  if (monday > lastWeek(now).id) return null; // this week or a future one: not over yet
+  const nextMon = new Date(ms + 7 * DAY).toISOString().slice(0, 10);
+  const sunday = new Date(ms + 6 * DAY).toISOString().slice(0, 10);
+  return { id: monday, from: new Date(`${monday}T00:00:00+08:00`).toISOString(), to: new Date(`${nextMon}T00:00:00+08:00`).toISOString(), fromDay: monday, toDay: sunday };
+}
+
 // ── input from the workflow (repo facts the Worker cannot see) ─────────────
 
 export type Fix = { number: number; title: string };
@@ -224,12 +238,18 @@ export function composeReport(week: { fromDay: string; toDay: string }, s: Weekl
 
 export type StoredReport = { id: string; periodFrom: string; periodTo: string; createdAt: string; textAdmin: string; textStaff: string };
 
-/** The cron: build last week's report and store it. A second run for the same week keeps the first. */
+/**
+ * The cron: build last week's report and store it, or the week starting on
+ * `body.week` (a Monday) to fill a missed one. A second run for the same week
+ * keeps the first.
+ */
 export async function runWeeklyReport(db: Db, body: unknown, now = Date.now()): Promise<{ ok: true; id: string; created: boolean; questions: number; wrong: number } | { ok: false; error: string }> {
+  const asked = body && typeof body === "object" ? (body as Record<string, unknown>).week : undefined;
+  const w = asked === undefined || asked === null || asked === "" ? lastWeek(now) : weekOf(asked, now);
+  if (!w) return { ok: false, error: BAD_WEEK };
   const input = readInput(body);
   if (!input) return { ok: false, error: EXAM_MISSING };
   await ensureWeeklyReportTable(db);
-  const w = lastWeek(now);
   const stats = await gatherStats(db, w.from, w.to);
   const text = composeReport(w, stats, input);
   const r = await db
