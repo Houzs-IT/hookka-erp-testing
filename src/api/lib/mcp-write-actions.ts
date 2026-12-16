@@ -48,8 +48,9 @@ import {
   rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeSummary, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
+import { buildGenericChange, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
+import { recordAiChange } from "./mcp-undo";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -514,6 +515,8 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
       cp,
     );
     await finishPendingAction(deps.db, cid, o.status, o.text);
+    // Activity › AI changes, with what Undo would put back (lib/mcp-undo.ts).
+    if (o.ok) await recordAiChange(deps, cid, cp);
     return { ok: o.ok, text: o.text, status: o.status, target };
   }
   const p = obj(act.payload);
@@ -563,13 +566,15 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   const act = await claimApproval(deps.db, id, deps.userId, deps.now?.());
   if (!act) return fail("This change is no longer waiting: it was already approved or rejected, or it expired (60 minutes). Ask the AI to prepare it again.", 404);
   const cp = obj(act.payload) as unknown as ChangePayload;
-  const off = await moduleAllowed(deps.db, s(cp.module), (cp.tier ?? "high") as ChangePayload["tier"]);
+  // An undo needs the switches the original change needed (gateTier); anything else its own tier.
+  const off = await moduleAllowed(deps.db, s(cp.module), cp.tier || cp.gateTier ? switchTierOf(cp) : "high");
   if (off) {
     await finishPendingAction(deps.db, id, 403, off);
     return fail(off, 403);
   }
   const o = await runChange({ db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) }, id, cp);
   await finishPendingAction(deps.db, id, o.status, o.text);
+  if (o.ok) await recordAiChange(deps, id, cp);
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
 }
 

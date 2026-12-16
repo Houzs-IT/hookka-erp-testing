@@ -535,3 +535,183 @@ test("bulk approvals route: refuses AI tokens, Super Admin not needed, per-row r
   assert.match(route, /uid\(c\)/);
   assert.ok(!/requireSuperAdmin/.test(route));
 });
+
+// ── Undo by reversal (owner 2026-12-16, PR B; lib/mcp-undo.ts) ───────────────
+const undo = await import("../src/api/lib/mcp-undo.ts");
+const NOW = Date.parse("2026-12-13T02:00:00Z");
+const undoDeps = (erp, db, { userId = "u1", role = "STAFF", now = NOW } = {}) => {
+  const d = erp.deps(db);
+  return { db, read: d.read, can: d.can, role, userId, now: () => now };
+};
+async function aiMovedDate(erp, db) {
+  await switchOn(db, "sales-orders");
+  const p = await propose(erp, db, "propose_change", { method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-30" } });
+  assert.ok(p.confirmationId, p.text);
+  const c = await confirm(erp, db, p.confirmationId);
+  assert.equal(c.ok, true, c.text);
+  return p.confirmationId;
+}
+
+test("undo: a change that ran is recorded with what Undo puts back; Undo waits for Approve, then puts it back as a NEW audited change", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const cid = await aiMovedDate(erp, db);
+  let list = await undo.listAiChanges(db, { userId: "u1", superAdmin: false }, "u1", NOW);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].status, "open");
+  assert.equal(list[0].canUndo, true);
+  assert.match(list[0].putBack, /customerDeliveryDate: 2026-12-20/);
+  const writesBefore = erp.writes.length;
+  const u = await undo.proposeUndo(undoDeps(erp, db), cid);
+  assert.equal(u.ok, true, u.text);
+  assert.equal(erp.writes.length, writesBefore, "nothing runs until Approve");
+  assert.equal(erp.st.so.customerDeliveryDate, "2026-12-30");
+  // it waits in the person's Approvals, as a high-risk change
+  const waiting = await actions.approvalsFor(db, "u1", NOW);
+  assert.ok(waiting.some((r) => r.id === u.approvalId && actions.isWaitingApproval(r, NOW)));
+  assert.equal(JSON.parse(db.rows.get(u.approvalId).payload_json).tier, "high");
+  assert.equal(db.rows.get(u.approvalId).token_id, actions.IN_APP_TOKEN, "no AI token can confirm it");
+  list = await undo.listAiChanges(db, { userId: "u1", superAdmin: false }, "u1", NOW);
+  assert.equal(list[0].status, "undo_waiting");
+  assert.equal(list[0].canUndo, false);
+  assert.equal((await undo.proposeUndo(undoDeps(erp, db), cid)).status, 409, "not twice");
+  // the person's Approve: runs the reverse, audited; the original stays
+  const a = await approveInApp(erp, db, u.approvalId);
+  assert.equal(a.ok, true, a.text);
+  assert.equal(erp.st.so.customerDeliveryDate, "2026-12-20");
+  assert.deepEqual(erp.writes.at(-1), { actionId: u.approvalId, method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-20" } });
+  assert.ok(!erp.writes.some((w) => w.method === "DELETE"), "never a delete");
+  assert.equal(erp.audits.length, 2, "the original and the reverse each have their audit row");
+  assert.equal(erp.audits[1].after.confirmationId, u.approvalId);
+  list = await undo.listAiChanges(db, { userId: "u1", superAdmin: false }, "u1", NOW);
+  assert.equal(list.length, 2);
+  assert.deepEqual(list.map((r) => r.status).sort(), ["is_undo", "undone"]);
+  assert.equal(list.find((r) => r.id === cid).status, "undone");
+});
+
+test("undo: refused when the record changed after the AI's change (stale), and again at Approve", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const cid = await aiMovedDate(erp, db);
+  erp.st.so.customerDeliveryDate = "2027-01-05";
+  const u = await undo.proposeUndo(undoDeps(erp, db), cid);
+  assert.equal(u.ok, false);
+  assert.equal(u.status, 409);
+  assert.match(u.text, /changed after the AI's change/);
+  // changed between Undo and Approve: runChange's own stale re-read refuses it
+  erp.st.so.customerDeliveryDate = "2026-12-30";
+  const u2 = await undo.proposeUndo(undoDeps(erp, db), cid);
+  assert.equal(u2.ok, true, u2.text);
+  erp.st.so.customerDeliveryDate = "2027-02-01";
+  const n = erp.writes.length;
+  const a = await approveInApp(erp, db, u2.approvalId);
+  assert.equal(a.ok, false);
+  assert.equal(a.status, 409);
+  assert.equal(erp.writes.length, n);
+});
+
+test("undo: 7-day window; only the person who made it or a Super Admin", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const cid = await aiMovedDate(erp, db);
+  const late = await undo.proposeUndo(undoDeps(erp, db, { now: NOW + 8 * 86_400_000 }), cid);
+  assert.equal(late.status, 410);
+  assert.match(late.text, /Undo window passed/);
+  const lateList = await undo.listAiChanges(db, { userId: "u1", superAdmin: false }, "u1", NOW + 8 * 86_400_000);
+  assert.equal(lateList[0].status, "window_passed");
+  // another staff member: as if it did not exist
+  assert.equal((await undo.proposeUndo(undoDeps(erp, db, { userId: "u2" }), cid)).status, 404);
+  const theirs = await undo.listAiChanges(db, { userId: "u2", superAdmin: false }, "u2", NOW);
+  assert.equal(theirs.length, 0);
+  // a Super Admin may; it waits in the Super Admin's own Approvals
+  const all = await undo.listAiChanges(db, { userId: "sa", superAdmin: true }, null, NOW);
+  assert.equal(all[0].canUndo, true);
+  const sa = await undo.proposeUndo(undoDeps(erp, db, { userId: "sa", role: "SUPER_ADMIN" }), cid);
+  assert.equal(sa.ok, true, sa.text);
+  assert.equal(db.rows.get(sa.approvalId).user_id, "sa");
+});
+
+test("undo: what cannot be put back says so (a create, a list of lines, several steps) — never a delete", () => {
+  const base = { name: "propose_change", module: "sales-orders", tier: "normal", title: "x" };
+  const doc = { resource: "sales-orders", id: "so-1", number: "SO-1", readPath: "/api/sales-orders/so-1", fields: [{ label: "customerDeliveryDate", get: "customerDeliveryDate", intended: "2026-12-30", before: "2026-12-20" }] };
+  const req = { method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-30" } };
+  assert.ok("plan" in undo.undoPlanFor({ ...base, requests: [req], docs: [doc] }));
+  const create = undo.undoPlanFor({ ...base, requests: [{ method: "POST", path: "/api/sales-orders", body: {} }], docs: [{ ...doc, createdBy: { request: 0, idAt: "id", numberAt: "id", readPath: "" } }] });
+  assert.match(create.reason, /created a record — nothing is deleted/);
+  assert.match(undo.undoPlanFor({ ...base, requests: [req, req], docs: [doc] }).reason, /several steps/);
+  const lines = { ...doc, fields: [{ label: "items", get: "items", intended: [{ id: "a" }], before: [{ id: "a" }, { id: "b" }] }] };
+  assert.match(undo.undoPlanFor({ ...base, requests: [{ ...req, body: { items: [{ id: "a" }] } }], docs: [lines] }).reason, /lines or a list/);
+  assert.match(undo.undoPlanFor({ ...base, undoOf: "mcpa_x", requests: [req], docs: [doc] }).reason, /already an undo|This is an undo/);
+  const unknown = { ...doc, fields: [{ ...doc.fields[0], before: undefined }] };
+  assert.match(undo.undoPlanFor({ ...base, requests: [req], docs: [unknown] }).reason, /not known/);
+});
+
+test("undo: an undo needs the switches the original needed; main switch off = refused", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const cid = await aiMovedDate(erp, db);
+  db.kv.set(ch.moduleSwitchKey("sales-orders", false), JSON.stringify({ enabled: false }));
+  assert.equal((await undo.proposeUndo(undoDeps(erp, db), cid)).status, 403);
+  db.kv.set(ch.moduleSwitchKey("sales-orders", false), JSON.stringify({ enabled: true }));
+  // normal-tier original: the module's high-risk switch is NOT needed to undo it
+  const u = await undo.proposeUndo(undoDeps(erp, db), cid);
+  assert.equal(u.ok, true, u.text);
+  await actions.setActionsEnabled(db, false, "admin");
+  const a = await approveInApp(erp, db, u.approvalId);
+  assert.equal(a.ok, false);
+  assert.equal(a.status, 403);
+});
+
+test("undo routes: session only (AI tokens refused), own list for staff, audit on request", () => {
+  const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
+  const list = admin.slice(admin.indexOf('app.get("/me/ai-changes"'), admin.indexOf('app.post("/me/ai-changes/:id/undo"'));
+  assert.match(list, /if \(viaAiToken\(c\)\) return c\.json\(\{ success: false[^}]*\}, 403\)/);
+  assert.match(list, /const who = all \? c\.req\.query\("userId"\) \|\| null : uid\(c\);/);
+  const route = admin.slice(admin.indexOf('app.post("/me/ai-changes/:id/undo"'), admin.indexOf("/**", admin.indexOf('app.post("/me/ai-changes/:id/undo"')));
+  assert.match(route, /if \(viaAiToken\(c\)\) return c\.json\(\{ success: false[^}]*\}, 403\)/);
+  assert.match(route, /proposeUndo\(\{ db: c\.var\.DB, read: sessionRead\(c\), can: \(r, a\) => hasPermission\(c, r, a\), role: role\(c\), userId: uid\(c\) \}, id\)/);
+  assert.match(route, /action: "undo-requested"/);
+  // the catalog never reaches the connector's own endpoints
+  assert.equal(ch.matchRoute("POST", "/api/mcp-admin/me/ai-changes/mcpa_x/undo")?.route.tier ?? "never", "never");
+});
+
+test("#1778 review: undoing a normal un-cancel puts CANCELLED back = high — refused with the module's High off, at Undo AND at Approve", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  erp.st.kase.status = "CANCELLED";
+  await switchOn(db, "service-cases");
+  // the AI's change CANCELLED -> OPEN is normal-tier
+  const p = await propose(erp, db, "propose_change", { method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "OPEN" } });
+  assert.equal(p.tier, "normal", p.text);
+  assert.equal((await confirm(erp, db, p.confirmationId)).ok, true);
+  assert.equal(erp.st.kase.status, "OPEN");
+  // Undo would send {status: "CANCELLED"}: high — the module's High switch is off → refused at Undo
+  const u = await undo.proposeUndo(undoDeps(erp, db), p.confirmationId);
+  assert.equal(u.ok, false);
+  assert.equal(u.status, 403);
+  assert.match(u.text, /High-risk AI changes in "service-cases"/);
+  // High on → prepared; High switched off again before Approve → refused at Approve, nothing written
+  on(db, ch.moduleSwitchKey("service-cases", true));
+  const u2 = await undo.proposeUndo(undoDeps(erp, db), p.confirmationId);
+  assert.equal(u2.ok, true, u2.text);
+  assert.equal(JSON.parse(db.rows.get(u2.approvalId).payload_json).gateTier, "high", "stored gate = the higher of the original's tier and the reverse's own");
+  db.kv.set(ch.moduleSwitchKey("service-cases", true), JSON.stringify({ enabled: false }));
+  const n = erp.writes.length;
+  const a = await approveInApp(erp, db, u2.approvalId);
+  assert.equal(a.ok, false);
+  assert.equal(a.status, 403);
+  assert.equal(erp.writes.length, n);
+  assert.equal(erp.st.kase.status, "OPEN");
+});
+
+test("#1778 review: the switch a change needs is worked out again from the body sent (every change, not only undo)", () => {
+  const base = { name: "x", module: "customers", title: "x", docs: [] };
+  // undo of a re-enable sends isActive false: high
+  assert.equal(ch.switchTierOf({ ...base, tier: "normal", gateTier: "normal", requests: [{ method: "PUT", path: "/api/customers/c-1", body: { isActive: false } }] }), "high");
+  assert.equal(ch.switchTierOf({ ...base, module: "service-cases", tier: "normal", requests: [{ method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "CANCELLED" } }] }), "high");
+  assert.equal(ch.switchTierOf({ ...base, module: "service-cases", tier: "normal", requests: [{ method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "OPEN" } }] }), "normal");
+  assert.equal(ch.switchTierOf({ ...base, module: "service-cases", tier: "high", gateTier: "high", requests: [{ method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "OPEN" } }] }), "high");
+  const src = readFileSync("src/api/lib/mcp-change.ts", "utf8");
+  assert.match(src, /const off = await moduleAllowed\(deps\.db, payload\.module, switchTierOf\(payload\)\);/);
+  assert.match(readFileSync("src/api/lib/mcp-write-actions.ts", "utf8"), /moduleAllowed\(deps\.db, s\(cp\.module\), cp\.tier \|\| cp\.gateTier \? switchTierOf\(cp\) : "high"\)/);
+});

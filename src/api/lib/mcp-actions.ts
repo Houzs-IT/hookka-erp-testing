@@ -234,6 +234,28 @@ export async function createPendingAction(
   return { id, expiresAt };
 }
 
+/**
+ * A change prepared IN Hookka (an Undo, owner 2026-12-16 PR B) rather than by an
+ * AI app: stored already waiting for the person's own Approve (60 minutes), so
+ * it shows in Approvals and runs only through approveInApp. No AI token.
+ */
+export async function createAwaitingChange(db: Db, a: { userId: string; payload: unknown; summary: string }, now = Date.now()): Promise<{ id: string; expiresAt: string }> {
+  await ensureActionTables(db);
+  const id = newId();
+  const iso = new Date(now).toISOString();
+  const expiresAt = new Date(now + APPROVAL_TTL_MS).toISOString();
+  await db
+    .prepare(
+      `INSERT INTO mcp_pending_actions (id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, awaiting_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(id, IN_APP_TOKEN, a.userId, "change", JSON.stringify(a.payload), a.summary.slice(0, 2000), iso, expiresAt, iso)
+    .run();
+  return { id, expiresAt };
+}
+/** token_id of a change prepared in Hookka itself: no AI token can ever confirm it (confirm_action matches the token). */
+export const IN_APP_TOKEN = "in-app";
+
 /** Actions this person already confirmed since `sinceIso` (the daily cap). */
 export async function confirmedSince(db: Db, userId: string, sinceIso: string): Promise<number> {
   await ensureActionTables(db);

@@ -654,6 +654,34 @@ PR A of A–F):
 - The approval link in confirm_action's answer is built from `APP_URL` (else the
   request origin); `waitingApprovalCount` is one `SELECT COUNT(*)`.
 
+Undo by reversal (owner 2026-12-16, PR B; `lib/mcp-undo.ts`):
+- every AI change that ran (confirm_action or the in-app Approve) gets a row in
+  `mcp_ai_changes` (self-applied): who, when, title, tier and — when it can be
+  put back — its plan: the route and each field's value before (the stored
+  before-read) and after (read back right after the change).
+- put back automatically only: ONE PUT / PATCH of ONE existing record with a
+  read-back, plain top-level fields with a known before value. A create, several
+  steps, lines / lists, access changes, a field the route may not clear, or no
+  read-back → "Can't undo automatically" with the reason (do it in the ERP).
+- Activity › AI changes lists the last 30 days (`GET /api/mcp-admin/me/ai-changes`:
+  own rows; Super Admin everyone's or `?userId=`), each with Undo or its state:
+  "Undo window passed" (7 days), "Undo waiting for your Approve", "Undone",
+  "Undo of an earlier change".
+- `POST /api/mcp-admin/me/ai-changes/:id/undo` (session only; AI token 403): the
+  person who made it or a Super Admin, within 7 days → the main switch and the
+  module switch for the HIGHER of the original's tier and the reverse's own
+  tier (`gateTier`; putting CANCELLED / VOID / isActive false / a money field
+  back is high even when the original was normal) → the person's own permission for the
+  route → the record read now must still hold what the AI set (else 409 stale) →
+  ONE reverse change, tier high, stored already waiting (`token_id = "in-app"`,
+  so no AI token can confirm it) in the caller's Approvals; audit
+  `undo-requested`. It runs only on their Approve (approveInApp → runChange:
+  stale re-read, fence, permission, its own audit row) and then marks the
+  original "Undone". Nothing is deleted; the original and its audit row stay.
+- every change (not only undo), at confirm and at Approve, is gated on
+  `switchTierOf`: the stored tier and the tier of each call worked out again
+  from the body actually sent — whichever is higher.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

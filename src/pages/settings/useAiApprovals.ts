@@ -50,6 +50,12 @@ export function useAiApprovals() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on open; state is set after the await
     void load();
   }, [load]);
+  // An Undo prepared on Activity › AI changes lands here too (PR B).
+  useEffect(() => {
+    const on = () => void load();
+    window.addEventListener(AI_APPROVALS_CHANGED, on);
+    return () => window.removeEventListener(AI_APPROVALS_CHANGED, on);
+  }, [load]);
 
   const after = useCallback(async () => {
     setBusy(null);

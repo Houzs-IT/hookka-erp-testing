@@ -311,7 +311,7 @@ export function show(field: string, v: unknown, full = false): string {
   return full || t.length <= 200 ? t : `${t.slice(0, 197)}...`;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || (s(a) === s(b) && typeof a !== "object" && typeof b !== "object");
+export const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null) || (s(a) === s(b) && typeof a !== "object" && typeof b !== "object");
 
 // ── the payload a proposal stores ───────────────────────────────────────────
 
@@ -348,6 +348,13 @@ export type ChangePayload = {
   notes?: string[];
   /** The body came from the AI (approve / reject by path): only the route's own keys, never widened. */
   aiBody?: boolean;
+  /**
+   * Undo (owner 2026-12-16, PR B): the reverse of AI change `undoOf`. Always
+   * tier "high" (waits for the in-app Approve); `gateTier` = the module switch
+   * the ORIGINAL change needed, so an undo needs the same switches it did.
+   */
+  undoOf?: string;
+  gateTier?: Tier;
 };
 
 /** Keys never accepted from the AI on any route: identity / tenant / actor fields the session decides. */
@@ -756,7 +763,7 @@ export async function missingRoutePermission(deps: Pick<ChangeDeps, "can" | "rol
 }
 
 /** Read a document's fields NOW, as the person. */
-async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: true; values: unknown[] } | { ok: false; status: number; error: string }> {
+export async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: true; values: unknown[] } | { ok: false; status: number; error: string }> {
   if (!d.readPath || !d.id) return { ok: true, values: d.fields.map(() => undefined) };
   const [rp, qs] = d.readPath.split("?");
   const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
@@ -903,6 +910,22 @@ export function numberOf(body: unknown): string {
 export type ChangeOutcome = { ok: boolean; status: number; text: string };
 
 /**
+ * Which module switch a change needs NOW (#1778 review, defence in depth for
+ * every change): the highest of its stored gate tier (an undo: the original
+ * change's) and the tier of each call worked out again from the body that will
+ * actually be sent — a status like CANCELLED / VOID, isActive false or a money
+ * field is high whatever the stored tier says.
+ */
+export function switchTierOf(p: ChangePayload): Tier {
+  let t: Tier = (p.gateTier ?? p.tier) === "high" ? "high" : "normal";
+  for (const req of p.requests ?? []) {
+    const hit = matchRoute(req.method, req.path);
+    if (hit && callTier(hit.route, req.body).tier === "high") t = "high";
+  }
+  return t;
+}
+
+/**
  * confirm for kind "change": the module switches again → the record unchanged
  * since the proposal → for each request: the fence + the person's permission →
  * one armed write → read again → one audit row per document.
@@ -913,7 +936,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     const hit = matchRoute(req.method, req.path);
     if (hit && callTier(hit.route, req.body).tier === "high" && payload.tier !== "high") return { ok: false, status: 403, text: "Not done — this is a high-risk change and needs your Approve in Hookka. Propose it again." };
   }
-  const off = await moduleAllowed(deps.db, payload.module, payload.tier);
+  const off = await moduleAllowed(deps.db, payload.module, switchTierOf(payload));
   if (off) return { ok: false, status: 403, text: off };
 
   const revocable = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.revokes?.keys ?? []));
