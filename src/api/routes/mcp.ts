@@ -120,6 +120,8 @@ import {
   type ReportPeriod,
 } from "../lib/mcp-round4";
 import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
+import { auditModuleOf, mayReadAudit } from "../lib/audit-modules";
+import { runSystemChanges, SYSTEM_CHANGES_TOOL } from "../lib/mcp-system-changes";
 import { booksCheckMonth, METRIC_DEFINITION_TOOL, METRIC_RULE, metricById, metricDefinitionAnswer, staleChecks, TOOL_METRICS, withGapOwners, withMetricsResult } from "../lib/mcp-metrics";
 import { decodeDataUrl, dedupeRefs, documentDigest, FILE_SOURCES, fileList, findFile, type FileRef, parseFileRefId, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
 import { renderPurchaseOrderPdf, renderServerPdf, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
@@ -490,6 +492,7 @@ Only when no quick answer fits: list_modules → list_endpoints → erp_get. Wit
 Money in the ERP is integer sen (RM × 100) unless a field says RM. Dates are Malaysia time.
 A document's chain (sales order → production orders → job cards → delivery orders → invoices → payments, or back from any of them; or a purchase order → GRNs → purchase invoices): document_flow {number_or_id}.
 Who created or changed a document, when, and what changed (before -> after): change_history {number} (sales, production, delivery and purchase orders, GRNs, invoices, purchase invoices; an employee number gives their record / salary, attendance and payslip changes).
+Every change anywhere in the ERP (who changed what, when; what the system is used for): system_changes {mode: "summary", days: 7|30|90} for counts by module and action, top people, sources and a daily trend; system_changes {mode: "feed", module, action, person, document, from, to} for the changes themselves. Only the modules the person may read.
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
 When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
 FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
@@ -891,6 +894,7 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
+  SYSTEM_CHANGES_TOOL,
   {
     name: "propose_meeting",
     title: "Propose a meeting (needs the person's yes)",
@@ -1287,6 +1291,8 @@ type FixedRead = { path: string; resources: string[] };
 const MAIL_THREADS_READ: FixedRead = { path: "/api/mail-center/threads", resources: ["mail-center"] };
 /** change_history only: a document's journal, gated on that document's own resource (the route checks it again). */
 const AUDIT_EVENTS_PATH = "/api/audit-events";
+/** system_changes only: the whole-system change log, scoped to the person by the route (and again per row by lib/mcp-system-changes.ts). */
+const AUDIT_FEED_PATH = "/api/audit-events/feed";
 
 /** Read one endpoint as the person: gated, then redacted. Shared by erp_get and the quick answers. */
 async function readValue(c: Context<Env>, token: string, rawPath: string, query: Record<string, unknown> | undefined, fixed?: FixedRead): Promise<ReadValue> {
@@ -2741,6 +2747,30 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
         },
         String(args.number ?? args.number_or_id ?? "").trim(),
         args.limit,
+      );
+      result = text(o.text, o.isError);
+      status = o.status;
+      note = o.note;
+      target = o.target;
+    } else if (name === "system_changes") {
+      const role = String((c as unknown as { get: (k: string) => unknown }).get("userRole") ?? "");
+      const o = await runSystemChanges(
+        {
+          get: async (q) => {
+            const res = await innerGet(c, token, `${AUDIT_FEED_PATH}?${new URLSearchParams(q).toString()}`);
+            let body: unknown = null;
+            try {
+              body = await res.json();
+            } catch {
+              return { ok: false, status: 502, body: null, message: `The ERP sent a reply that could not be read (HTTP ${res.status}).` };
+            }
+            const err = body && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : "";
+            return res.ok ? { ok: true, status: res.status, body } : { ok: false, status: res.status, body, message: err ? `The ERP answered: ${err}` : "" };
+          },
+          mayRead: (resource) => mayReadAudit(resource, role, (perm) => canAny(c, [perm])),
+          redactorFor: async (resource) => makeRedactor(await permLookup(c), [auditModuleOf(resource).perm]),
+        },
+        args,
       );
       result = text(o.text, o.isError);
       status = o.status;

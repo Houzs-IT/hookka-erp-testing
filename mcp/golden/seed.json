@@ -89,6 +89,24 @@
     "dashboard:read"
    ]
   },
+  "super": {
+   "userId": "zztest-super",
+   "role": "SUPER_ADMIN",
+   "label": "ZZTEST Super Admin",
+   "deny": []
+  },
+  "sales": {
+   "userId": "zztest-sales",
+   "role": "ZZTEST_SALES",
+   "label": "ZZTEST sales clerk (customers and sales orders; no price, cost or finance permission)",
+   "deny": [],
+   "permissions": [
+    "customers:read",
+    "customer-products:read",
+    "sales-orders:read",
+    "service-cases:read"
+   ]
+  },
   "no_access": {
    "userId": "zztest-none",
    "role": "ZZTEST_NO_ACCESS",
@@ -844,6 +862,266 @@
     {
      "supplierId": "zz-s-1",
      "materialCode": "ZZTEST-RM-1"
+    }
+   ]
+  },
+  "/api/customers": {
+   "list": true,
+   "filters": {
+    "search": [
+     "code",
+     "name"
+    ]
+   },
+   "rows": [
+    {
+     "id": "zz-c-1",
+     "code": "ZZTEST-C-1",
+     "name": "ZZTEST Customer A",
+     "state": "Selangor"
+    }
+   ]
+  },
+  "/api/customers/zz-c-1": {
+   "body": {
+    "success": true,
+    "data": {
+     "id": "zz-c-1",
+     "code": "ZZTEST-C-1",
+     "name": "ZZTEST Customer A",
+     "state": "Selangor",
+     "paymentTerms": "30 days"
+    }
+   }
+  },
+  "/api/customer-products": {
+   "list": true,
+   "rows": [
+    {
+     "id": "zz-cp-1",
+     "customerId": "zz-c-1",
+     "productCode": "ZZTEST-P-1",
+     "priceSen": 50000
+    },
+    {
+     "id": "zz-cp-2",
+     "customerId": "zz-c-1",
+     "productCode": "ZZTEST-P-2",
+     "priceSen": 70000
+    },
+    {
+     "id": "zz-cp-3",
+     "customerId": "zz-c-1",
+     "productCode": "ZZTEST-P-3",
+     "priceSen": 90000
+    }
+   ]
+  },
+  "/api/audit-events/feed": {
+   "variants": [
+    {
+     "when": {
+      "mode": "feed"
+     },
+     "body": {
+      "success": true,
+      "mode": "feed",
+      "page": 1,
+      "limit": 100,
+      "hasMore": false,
+      "scope": {
+       "from": "2026-12-12T16:00:00.000Z",
+       "to": "2026-12-20T16:00:00.000Z",
+       "modulesShown": 5,
+       "changesNotShown": 0
+      },
+      "data": [
+       {
+        "id": "aud-zz-1",
+        "actorUserId": "zztest-u1",
+        "actorUserName": "ZZTEST Clerk",
+        "actorRole": "ZZTEST_SALES",
+        "resource": "sales-orders",
+        "resourceId": "zz-so-1",
+        "action": "update",
+        "before": {
+         "companySOId": "ZZTEST-SO-1",
+         "status": "CONFIRMED",
+         "totalSen": 123400
+        },
+        "after": {
+         "companySOId": "ZZTEST-SO-1",
+         "status": "IN_PRODUCTION",
+         "totalSen": 150000
+        },
+        "source": "ai-connector",
+        "ts": "2026-12-19T03:00:00Z"
+       },
+       {
+        "id": "aud-zz-2",
+        "actorUserId": "zztest-u2",
+        "actorUserName": "ZZTEST HR",
+        "actorRole": "ZZTEST_HR",
+        "resource": "payroll",
+        "resourceId": "zz-pay-1",
+        "action": "update",
+        "before": {
+         "empNo": "ZZTEST-E1",
+         "basicSalarySen": 300000
+        },
+        "after": {
+         "empNo": "ZZTEST-E1",
+         "basicSalarySen": 320000
+        },
+        "source": "ui",
+        "ts": "2026-12-18T09:30:00Z"
+       },
+       {
+        "id": "aud-zz-3",
+        "actorUserId": "zztest-u2",
+        "actorUserName": "ZZTEST HR",
+        "actorRole": "ZZTEST_HR",
+        "resource": "workers",
+        "resourceId": "zz-w-1",
+        "action": "update",
+        "before": {
+         "empNo": "ZZ01",
+         "icNumber": "ZZTEST-IC-0001",
+         "bankAccount": "ZZTEST-BANK-0001",
+         "phone": "ZZTEST-PHONE-1",
+         "basicSalarySen": 310000
+        },
+        "after": {
+         "empNo": "ZZ01",
+         "icNumber": "ZZTEST-IC-0002",
+         "bankAccount": "ZZTEST-BANK-0002",
+         "phone": "ZZTEST-PHONE-2",
+         "basicSalarySen": 330000
+        },
+        "source": "ui",
+        "ts": "2026-12-18T08:00:00Z"
+       },
+       {
+        "id": "aud-zz-4",
+        "actorUserId": "zztest-u3",
+        "actorUserName": "ZZTEST Admin",
+        "actorRole": "ADMIN",
+        "resource": "users",
+        "resourceId": "zz-u-9",
+        "action": "update",
+        "before": {
+         "email": "zztest-9@example.invalid",
+         "passwordHash": "ZZTEST-HASH-1"
+        },
+        "after": {
+         "email": "zztest-9@example.invalid",
+         "passwordHash": "ZZTEST-HASH-2"
+        },
+        "source": "admin",
+        "ts": "2026-12-17T02:00:00Z"
+       },
+       {
+        "id": "aud-zz-5",
+        "actorUserId": "zztest-u4",
+        "actorUserName": "ZZTEST Worker 1",
+        "actorRole": "WORKER",
+        "resource": "job-cards",
+        "resourceId": "zz-jc-1",
+        "action": "update",
+        "before": {
+         "jobCardNo": "ZZTEST-JC-1",
+         "status": "WAITING"
+        },
+        "after": {
+         "jobCardNo": "ZZTEST-JC-1",
+         "status": "COMPLETED"
+        },
+        "source": "scan",
+        "ts": "2026-12-16T01:00:00Z"
+       }
+      ]
+     }
+    },
+    {
+     "body": {
+      "success": true,
+      "mode": "summary",
+      "scope": {
+       "from": "2026-12-13T02:00:00.000Z",
+       "to": "2026-12-20T02:01:00.000Z",
+       "modulesShown": 6,
+       "changesNotShown": 0
+      },
+      "data": {
+       "byResourceAction": [
+        {
+         "resource": "auth",
+         "action": "login",
+         "n": 9
+        },
+        {
+         "resource": "sales-orders",
+         "action": "update",
+         "n": 5
+        },
+        {
+         "resource": "delivery-orders",
+         "action": "create",
+         "n": 3
+        },
+        {
+         "resource": "payroll",
+         "action": "update",
+         "n": 2
+        },
+        {
+         "resource": "sales-orders",
+         "action": "create",
+         "n": 1
+        },
+        {
+         "resource": "workers",
+         "action": "update",
+         "n": 1
+        }
+       ],
+       "topPeople": [
+        {
+         "actorUserId": "zztest-u1",
+         "actorUserName": "ZZTEST Clerk",
+         "n": 6
+        }
+       ],
+       "bySource": [
+        {
+         "source": "ui",
+         "n": 12
+        },
+        {
+         "source": "ai-connector",
+         "n": 4
+        },
+        {
+         "source": "scan",
+         "n": 3
+        },
+        {
+         "source": "cron",
+         "n": 2
+        }
+       ],
+       "daily": [
+        {
+         "day": "2026-12-18",
+         "n": 10
+        },
+        {
+         "day": "2026-12-19",
+         "n": 11
+        }
+       ]
+      }
+     }
     }
    ]
   }

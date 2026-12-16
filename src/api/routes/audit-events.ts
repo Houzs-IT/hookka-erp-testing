@@ -19,7 +19,8 @@
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
 import type { Env } from "../worker";
-import { requirePermission } from "../lib/rbac";
+import { hasPermission, requirePermission } from "../lib/rbac";
+import { mayReadAudit } from "../lib/audit-modules";
 import { getOrgId } from "../lib/tenant";
 
 const app = new Hono<Env>();
@@ -108,6 +109,129 @@ app.get("/", async (c) => {
   }));
 
   return c.json({ success: true, data, total: data.length });
+});
+
+// ---------------------------------------------------------------------------
+// GET /api/audit-events/feed — the whole-system change log, scoped to the
+// caller (the AI connector's system_changes reads it as the person).
+//
+//   mode=summary&days=7|30|90
+//     counts by resource x action, the top people, changes by source and a
+//     daily trend (Malaysia days) over the window.
+//   mode=feed&from=YYYY-MM-DD&to=YYYY-MM-DD[&resource][&action][&person]
+//            [&document][&limit<=500][&page]
+//     the rows themselves, newest first, with their before / after.
+//
+// Scope: only the resources the caller may read (lib/audit-modules.ts: each
+// audit resource maps to its module's read right; sign-in, account,
+// permission and settings events are Super Admin only). The org filter is the
+// same as GET /. Field redaction (price / cost / salary) and identity keys are
+// the reader's job (the connector redacts per row); this route never widens
+// what a person could open.
+// ---------------------------------------------------------------------------
+type FeedRow = AuditRow;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A Malaysia calendar day's start as a UTC ISO time. */
+const mytStart = (day: string) => new Date(Date.parse(`${day}T00:00:00+08:00`)).toISOString();
+
+app.get("/feed", async (c) => {
+  const orgId = getOrgId(c);
+  const role = String((c as unknown as { get: (k: string) => unknown }).get("userRole") ?? "");
+  const mode = c.req.query("mode") === "feed" ? "feed" : "summary";
+  const now = Date.now();
+  let fromIso: string;
+  let toIso: string;
+  if (mode === "summary") {
+    const days = [7, 30, 90].includes(Number(c.req.query("days"))) ? Number(c.req.query("days")) : 7;
+    fromIso = new Date(now - days * 86_400_000).toISOString();
+    toIso = new Date(now + 60_000).toISOString();
+  } else {
+    const from = String(c.req.query("from") ?? "");
+    const to = String(c.req.query("to") ?? "");
+    fromIso = DAY.test(from) ? mytStart(from) : new Date(now - 7 * 86_400_000).toISOString();
+    toIso = DAY.test(to) ? new Date(Date.parse(mytStart(to)) + 86_400_000).toISOString() : new Date(now + 60_000).toISOString();
+    if (Date.parse(toIso) <= Date.parse(fromIso) || Date.parse(toIso) - Date.parse(fromIso) > 400 * 86_400_000) {
+      return c.json({ success: false, error: "from must be before to, at most 400 days apart (YYYY-MM-DD, Malaysia days)" }, 400);
+    }
+  }
+  const base = "(orgId = ? OR orgId IS NULL) AND ts::timestamptz >= ?::timestamptz AND ts::timestamptz < ?::timestamptz";
+  const baseArgs = [orgId, fromIso, toIso];
+
+  // Which resources changed in the window, and which of them the caller may read.
+  const present = await c.var.DB.prepare(`SELECT resource, COUNT(*) AS n FROM audit_events WHERE ${base} GROUP BY resource`)
+    .bind(...baseArgs)
+    .all<{ resource: string; n: number }>();
+  const allowed: string[] = [];
+  let hiddenChanges = 0;
+  for (const r of present.results ?? []) {
+    if (await mayReadAudit(r.resource, role, (perm) => hasPermission(c, perm, "read"))) allowed.push(r.resource);
+    else hiddenChanges += Number(r.n) || 0;
+  }
+  const scope = { from: fromIso, to: toIso, modulesShown: allowed.length, changesNotShown: hiddenChanges };
+  if (!allowed.length) return c.json({ success: true, mode, scope, data: mode === "feed" ? [] : { byResourceAction: [], topPeople: [], bySource: [], daily: [] } });
+  const inList = `resource IN (${allowed.map(() => "?").join(", ")})`;
+
+  if (mode === "summary") {
+    const where = `${base} AND ${inList}`;
+    const args = [...baseArgs, ...allowed];
+    const [byRA, people, sources, daily] = await Promise.all([
+      c.var.DB.prepare(`SELECT resource, action, COUNT(*) AS n FROM audit_events WHERE ${where} GROUP BY resource, action ORDER BY n DESC LIMIT 500`).bind(...args).all(),
+      c.var.DB.prepare(`SELECT actorUserId, actorUserName, COUNT(*) AS n FROM audit_events WHERE ${where} GROUP BY actorUserId, actorUserName ORDER BY n DESC LIMIT 10`).bind(...args).all(),
+      c.var.DB.prepare(`SELECT source, COUNT(*) AS n FROM audit_events WHERE ${where} GROUP BY source ORDER BY n DESC LIMIT 20`).bind(...args).all(),
+      c.var.DB.prepare(`SELECT to_char(ts::timestamptz + INTERVAL '8 hours', 'YYYY-MM-DD') AS day, COUNT(*) AS n FROM audit_events WHERE ${where} GROUP BY 1 ORDER BY 1`).bind(...args).all(),
+    ]);
+    return c.json({ success: true, mode, scope, data: { byResourceAction: byRA.results ?? [], topPeople: people.results ?? [], bySource: sources.results ?? [], daily: daily.results ?? [] } });
+  }
+
+  let where = `${base} AND ${inList}`;
+  const args: unknown[] = [...baseArgs, ...allowed];
+  const resource = String(c.req.query("resource") ?? "").trim();
+  const action = String(c.req.query("action") ?? "").trim();
+  const person = String(c.req.query("person") ?? "").trim().slice(0, 80);
+  const document = String(c.req.query("document") ?? "").trim().slice(0, 80);
+  if (resource) {
+    where += " AND resource = ?";
+    args.push(resource);
+  }
+  if (action) {
+    where += " AND action = ?";
+    args.push(action);
+  }
+  if (person) {
+    where += " AND (actorUserId = ? OR LOWER(actorUserName) LIKE ?)";
+    args.push(person, `%${person.toLowerCase().replace(/[%_]/g, "")}%`);
+  }
+  if (document) {
+    // The row id, or the document number inside the stored before / after.
+    where += " AND (resourceId = ? OR afterJson LIKE ? OR beforeJson LIKE ?)";
+    const like = `%"${document.replace(/[%_"\\]/g, "")}"%`;
+    args.push(document, like, like);
+  }
+  const limitN = Number.parseInt(c.req.query("limit") ?? "100", 10);
+  const limit = Math.min(500, Math.max(1, Number.isFinite(limitN) ? limitN : 100));
+  const pageN = Number.parseInt(c.req.query("page") ?? "1", 10);
+  const page = Math.min(1000, Math.max(1, Number.isFinite(pageN) ? pageN : 1));
+  const res = await c.var.DB.prepare(
+    `SELECT id, actorUserId, actorUserName, actorRole, resource, resourceId, action, beforeJson, afterJson, source, ipAddress, userAgent, ts
+       FROM audit_events WHERE ${where} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`,
+  )
+    .bind(...args, limit + 1, (page - 1) * limit)
+    .all<FeedRow>();
+  const rows = res.results ?? [];
+  const data = rows.slice(0, limit).map((r) => ({
+    id: r.id,
+    actorUserId: r.actorUserId,
+    actorUserName: r.actorUserName,
+    actorRole: r.actorRole,
+    resource: r.resource,
+    resourceId: r.resourceId,
+    action: r.action,
+    before: r.beforeJson ? safeParse(r.beforeJson) : null,
+    after: r.afterJson ? safeParse(r.afterJson) : null,
+    source: r.source,
+    ts: r.ts,
+  }));
+  return c.json({ success: true, mode, scope, page, limit, hasMore: rows.length > limit, data });
 });
 
 // Tolerate corrupted before/after blobs — return null instead of
