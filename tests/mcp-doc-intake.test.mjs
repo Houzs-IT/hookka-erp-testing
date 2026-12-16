@@ -154,7 +154,7 @@ test("file checks: allowlisted types whose content matches, 5 MB cap, nothing ex
   assert.match(at.attachmentFileError("image/jpeg", big.toString("base64"), "big.jpg"), /at most 5 MB/);
   assert.equal(at.safeFileName("../../etc/passwd", "application/pdf"), "passwd.pdf");
   // Active PDF content is refused, also with #xx-encoded names; a plain PDF passes.
-  for (const bad of ["/OpenAction 3 0 R", "/AA << /O 4 0 R >>", "/Names << /JavaScript 5 0 R >>", "/S /JS (app.alert(1))", "/S /Launch /F (cmd.exe)", "/J#61vaScript 6 0 R", "/Names << /EmbeddedFiles 7 0 R >>"]) {
+  for (const bad of ["/OpenAction 3 0 R", "/AA << /O 4 0 R >>", "/Names << /JavaScript 5 0 R >>", "/S /JS (app.alert(1))", "/S /Launch /F (cmd.exe)", "/J#61vaScript 6 0 R", "/Names << /EmbeddedFiles 7 0 R >>", "/S /GoToR /F (ZZTEST.pdf)"]) {
     assert.match(at.attachmentFileError("application/pdf", pdfOf(bad), "x.pdf"), /active content/, bad);
   }
   assert.equal(at.attachmentFileError("application/pdf", pdfOf("/Title (ZZTEST JSON AAA invoice) /JSONish 1"), "x.pdf"), null, "only the exact names");

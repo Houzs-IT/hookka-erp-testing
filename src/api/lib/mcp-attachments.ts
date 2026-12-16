@@ -211,7 +211,7 @@ function webpProblem(b: Uint8Array): string | null {
  * Names are compared after #xx decoding (/J#61vaScript = /JavaScript). Objects packed in
  * compressed object streams are not inflated here; the ERP's own viewer does not run PDF scripts.
  */
-const PDF_ACTIVE = /\/(JavaScript|JS|OpenAction|AA|Launch|EmbeddedFile|EmbeddedFiles|RichMedia|SubmitForm|ImportData|GoToE|XFA)(?![A-Za-z0-9])/;
+const PDF_ACTIVE = /\/(JavaScript|JS|OpenAction|AA|Launch|EmbeddedFile|EmbeddedFiles|RichMedia|SubmitForm|ImportData|GoToE|GoToR|XFA)(?![A-Za-z0-9])/;
 function pdfProblem(b: Uint8Array): string | null {
   let text = "";
   for (let i = 0; i < b.length; i += 0x8000) text += String.fromCharCode(...b.subarray(i, i + 0x8000));
