@@ -6,41 +6,19 @@
 // Polls the count once a minute (paused while the tab is hidden), and again
 // when the approvals list on the page decides one (AI_APPROVALS_CHANGED).
 // ---------------------------------------------------------------------------
-import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
-import { useInterval } from "@/lib/scheduler";
-import { AI_APPROVALS_CHANGED, AI_APPROVALS_HREF, aiApprovalsLabel } from "@/lib/ai-approvals";
+import { AI_APPROVALS_HREF, AI_APPROVALS_MOBILE_HREF, aiApprovalsLabel, isPhoneViewport } from "@/lib/ai-approvals";
+import { useAiApprovalsCount } from "@/lib/use-ai-approvals-count";
 
 export function AiApprovalsBadge() {
-  const [waiting, setWaiting] = useState(0);
-
-  const refresh = useCallback(async () => {
-    try {
-      const r = await fetch("/api/mcp-admin/me/approvals/count", { credentials: "include" });
-      if (!r.ok) return;
-      const j = (await r.json().catch(() => null)) as { data?: { waiting?: number } } | null;
-      setWaiting(Number(j?.data?.waiting) || 0);
-    } catch {
-      // A badge is a nudge: a failed poll keeps the last known number.
-    }
-  }, []);
-
-  useInterval(() => void refresh(), 60_000, { runImmediately: true });
-
-  useEffect(() => {
-    const on = () => void refresh();
-    window.addEventListener(AI_APPROVALS_CHANGED, on);
-    return () => window.removeEventListener(AI_APPROVALS_CHANGED, on);
-  }, [refresh]);
-
+  const waiting = useAiApprovalsCount();
   if (waiting <= 0) return null;
   const label = aiApprovalsLabel(waiting);
   return (
     <Link
-      to={AI_APPROVALS_HREF}
-      // Already on the page: the router does not scroll to a hash by itself.
-      onClick={() => requestAnimationFrame(() => document.getElementById("ai-approvals")?.scrollIntoView({ block: "start" }))}
+      // Opens the Approvals tab (the page follows the hash), or the phone screen on a phone.
+      to={isPhoneViewport() ? AI_APPROVALS_MOBILE_HREF : AI_APPROVALS_HREF}
       title={label}
       aria-label={label}
       className="flex items-center gap-1.5 rounded-md border border-[#EADFC2] bg-[#FBF3DD] px-2.5 py-1.5 text-xs font-semibold text-[#7A5410] hover:bg-[#F6EACB] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]"

@@ -1,28 +1,40 @@
 // ---------------------------------------------------------------------------
-// AiConnectorModules.tsx — AI Connector round 5 (owner 2026-12-13): which ERP
-// modules the AI may change, one switch per module, plus one more for that
-// module's high-risk changes (cancel, void, money, salary, access, mass).
-// Deletes are never possible, whatever is switched on.
-// All default OFF. Super Admin only (rendered from AiConnector.tsx).
+// AiConnectorModules.tsx — the AI permissions tab of Settings › AI Connector
+// (Super Admin only; owner 2026-12-16 redesign, Main.dc.html).
 //
-// Layout (owner 2026-12-16, "the switches are confusing"): this list sits
-// directly under the main switch. One row per module: name, "N normal · M
-// high-risk changes", a Normal switch and a High-risk switch that stays
-// disabled until Normal is on. The older named actions (meetings, email, Mail
-// Center replies, PO / case notes, PO approve) follow in a small "Built-in
-// actions" group with the same switches. UI only — what each switch does is
-// unchanged.
+//   One-tap setup   Read-only / Everyday / Full access (Full needs a confirm);
+//                   the current one is marked, or "Custom".
+//   Main switch     unchanged; the module section dims while it is off.
+//   Per module      Off / Normal / + High-risk — the module's existing pair of
+//                   switches (High implies Normal). Per group: All off / All
+//                   Normal / All + High-risk. Search kept.
+//   Named actions   folded in as rows: Mail Center replies, Meetings & email
+//                   (default ON), Notes & tags; "Approve purchase orders"
+//                   follows Purchase orders + High-risk.
+//
+// Every change is ONE call to POST /api/mcp-admin/admin/switches (one
+// transaction, one audit entry per switch that changed). Same gates as before.
 // ---------------------------------------------------------------------------
-import { useMemo, useState, type ReactNode } from "react";
-import { moduleCounts, niceModule } from "@/lib/ai-approvals";
+import { useMemo, useState } from "react";
+import { PRESETS } from "@/lib/ai-approvals";
 
-export type ChangeModule = { module: string; normal: number; high: number };
-export type ModuleSwitchMap = Record<string, { on: boolean; high: boolean }>;
+export type Level = "off" | "normal" | "high";
+export type PlanRow = { module: string; label: string; group: string; normal: number; high: number; hasHigh: boolean; level: Level; help: string };
+export type Plan = { rows: PlanRow[]; preset: "read" | "everyday" | "full" | "custom"; main: boolean };
+export type SwitchSet = { module: string; normal: boolean; high: boolean };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
-const CARD = "rounded-xl border border-[#E6E1D6] bg-white";
+const CARD = "rounded-xl border border-[#E2DDD8] bg-white shadow-sm";
+const MINI = `h-[30px] whitespace-nowrap rounded-[7px] border border-[#E2DDD8] bg-white px-2.5 text-xs font-semibold text-[#4D4224] hover:bg-[#FAF8F3] disabled:opacity-50 ${FOCUS}`;
+const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
+const KICK = "text-[11px] font-bold uppercase tracking-[.08em] text-[#6B5C32]";
 
-export function Toggle({ on, label, disabled, onClick, danger = false }: { on: boolean; label: string; disabled: boolean; onClick: () => void; danger?: boolean }) {
+const toSet = (module: string, level: Level, hasHigh: boolean): SwitchSet => {
+  const lv = level === "high" && !hasHigh ? "normal" : level;
+  return { module, normal: lv !== "off", high: lv === "high" };
+};
+
+export function Toggle({ on, label, disabled, onClick }: { on: boolean; label: string; disabled: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -31,137 +43,206 @@ export function Toggle({ on, label, disabled, onClick, danger = false }: { on: b
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS} ${on ? (danger ? "bg-[#9A3B2E]" : "bg-[#6B5C32]") : "bg-[#D9D4C7]"}`}
+      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40 ${FOCUS} ${on ? "bg-[#6B5C32]" : "bg-[#D9D4C7]"}`}
     >
       <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
     </button>
   );
 }
 
-export const HIGH_RISK_LINE =
-  "High-risk = cancel, void, money, salary, users and access, and mass changes. Each one also needs the person's own Approve in Hookka (top of this page) before anything changes.";
-
-function SwitchCell({ title, on, children }: { title: string; on: boolean; children: ReactNode }) {
+function Seg({ label, sel, high, onClick, disabled }: { label: string; sel: boolean; high?: boolean; onClick: () => void; disabled: boolean }) {
+  const cls = sel ? (high ? "bg-[#9A3B2E] text-white" : "bg-white text-[#1F1D1B] shadow-[0_1px_2px_rgba(17,24,39,.1),0_0_0_1px_rgba(17,24,39,.06)]") : "bg-transparent text-[#5A5550]";
   return (
-    <label className="flex w-[148px] items-center justify-end gap-2 text-[13px] font-semibold">
-      <span className="text-right">
-        {title} <span className={on ? "text-[#1F1D1A]" : "font-normal text-[#6B6B66]"}>{on ? "on" : "off"}</span>
-      </span>
-      {children}
-    </label>
+    <button type="button" aria-pressed={sel} disabled={disabled} onClick={onClick} className={`h-8 whitespace-nowrap rounded-[7px] px-3 text-[13px] font-semibold disabled:opacity-50 ${FOCUS} ${cls}`}>
+      {label}
+    </button>
   );
 }
 
-export function AiConnectorModules({
-  modules,
-  switches,
-  mainOn,
+export function AiConnectorPermissions({
+  plan,
   busy,
-  onSet,
+  onApply,
+  onPreset,
+  onMain,
 }: {
-  modules: ChangeModule[];
-  switches: ModuleSwitchMap;
-  mainOn: boolean;
+  plan: Plan;
   busy: boolean;
-  onSet: (module: string, high: boolean, enabled: boolean) => void;
+  /** One call, one transaction: the rows to set. */
+  onApply: (list: SwitchSet[], what: string) => void;
+  onPreset: (preset: "read" | "everyday" | "full") => void;
+  onMain: (on: boolean) => void;
 }) {
   const [q, setQ] = useState("");
   const [onlyOn, setOnlyOn] = useState(false);
-  const rows = useMemo(() => {
+  const [confirmFull, setConfirmFull] = useState(false);
+  const groups = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return modules.filter((m) => (!t || m.module.includes(t) || niceModule(m.module).toLowerCase().includes(t)) && (!onlyOn || switches[m.module]?.on || switches[m.module]?.high));
-  }, [modules, switches, q, onlyOn]);
-  const onCount = modules.filter((m) => switches[m.module]?.on).length;
-  const highCount = modules.filter((m) => switches[m.module]?.high).length;
-  return (
-    <section className={`${CARD} space-y-3 p-5`} aria-labelledby="ai-modules">
-      <div className="space-y-1">
-        <h2 id="ai-modules" className="text-base font-bold">AI changes by module</h2>
-        <p className="text-[13px] text-[#55534E]">
-          Normal lets a person ask the AI for any change they could make in that module themselves, with exactly their own permissions. They see each field before and after and confirm it in chat; it is logged under their name, via the AI connector.
-        </p>
-        <p className="rounded-lg bg-[#FBF1EF] px-3 py-2 text-[13px] text-[#7A2E24]">{HIGH_RISK_LINE}</p>
-        <p className="text-[13px] text-[#55534E]">
-          Nothing is ever deleted or removed through the AI, whatever is switched on. Sign-in, passwords, file uploads and the connector&apos;s own settings can never be changed. All off until you turn them on.
-        </p>
-        <p className="text-[13px] font-semibold">
-          {onCount} of {modules.length} modules on · {highCount} with high-risk on
-          {mainOn ? "" : " · the main switch is off, so none of these work yet"}
-        </p>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a module" aria-label="Find a module" className={`h-9 min-w-0 flex-1 basis-[220px] rounded-lg border border-[#D9D4C7] px-3 text-sm ${FOCUS}`} />
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={onlyOn} onChange={(e) => setOnlyOn(e.target.checked)} />
-          Only modules that are on
-        </label>
-      </div>
-      <div className="max-h-[520px] overflow-y-auto">
-        {rows.map((m) => {
-          const s = switches[m.module] ?? { on: false, high: false };
-          const name = niceModule(m.module);
-          return (
-            <div key={m.module} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] py-2.5">
-              <div className="min-w-0 flex-1 basis-[200px]">
-                <div className="text-sm font-semibold">{name}</div>
-                <div className="text-[12px] text-[#6B6B66]">{moduleCounts(m)}</div>
-              </div>
-              <div className="flex items-center gap-4">
-                <SwitchCell title="Normal" on={s.on}>
-                  <Toggle on={s.on} label={`${name}: normal changes`} disabled={busy} onClick={() => onSet(m.module, false, !s.on)} />
-                </SwitchCell>
-                {m.high > 0 ? (
-                  <SwitchCell title="High-risk" on={s.high}>
-                    <Toggle on={s.high} label={`${name}: high-risk changes${s.on ? "" : " (turn Normal on first)"}`} disabled={busy || !s.on} danger onClick={() => onSet(m.module, true, !s.high)} />
-                  </SwitchCell>
-                ) : (
-                  <span className="w-[148px] text-right text-[12px] text-[#6B6B66]">No high-risk changes</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-        {rows.length === 0 && <p className="py-3 text-sm text-[#6B6B66]">No module matches.</p>}
-      </div>
-    </section>
-  );
-}
+    const by = new Map<string, PlanRow[]>();
+    for (const r of plan.rows) {
+      if (t && !r.label.toLowerCase().includes(t) && !r.module.includes(t)) continue;
+      if (onlyOn && r.level === "off") continue;
+      by.set(r.group, [...(by.get(r.group) ?? []), r]);
+    }
+    return [...by.entries()];
+  }, [plan.rows, q, onlyOn]);
+  const nOn = plan.rows.filter((r) => r.level !== "off").length;
+  const highCapable = plan.rows.filter((r) => r.hasHigh).length;
+  const setGroup = (rows: PlanRow[], level: Level, name: string) => onApply(rows.map((r) => toSet(r.module, level, r.hasHigh)), `${name}: all ${level === "off" ? "off" : level === "normal" ? "Normal" : "+ High-risk"}`);
 
-export type BuiltInRow = {
-  key: string;
-  label: string;
-  help: string;
-  /** null = no switch of its own: on whenever the main switch is on. */
-  on: boolean | null;
-};
-
-/** The older named actions, kept as they are, under the module list. */
-export function AiConnectorBuiltIn({ rows, mainOn, busy, onSet }: { rows: BuiltInRow[]; mainOn: boolean; busy: boolean; onSet: (key: string, enabled: boolean) => void }) {
   return (
-    <section className={`${CARD} space-y-2 p-5`} aria-labelledby="ai-builtin">
-      <div className="space-y-1">
-        <h2 id="ai-builtin" className="text-base font-bold">Built-in actions</h2>
-        <p className="text-[13px] text-[#55534E]">
-          Named actions from before the module switches; they work as they always have. The person sees each one first and confirms it; the ERP&apos;s own permission and checks decide, and it is logged here and in the ERP&apos;s audit trail.
-        </p>
-      </div>
-      {rows.map((r) => (
-        <div key={r.key} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] pt-2.5">
-          <div className="min-w-0 flex-1 basis-[320px]">
-            <div className="text-sm font-semibold">{r.label}</div>
-            <div className="text-[13px] text-[#55534E]">{r.help}</div>
-          </div>
-          {r.on === null ? (
-            <span className="w-[148px] text-right text-[13px] font-semibold">
-              {mainOn ? "On" : "Off"} <span className="block text-[12px] font-normal text-[#6B6B66]">follows the main switch</span>
-            </span>
-          ) : (
-            <SwitchCell title="" on={r.on}>
-              <Toggle on={r.on} label={r.label} disabled={busy} onClick={() => onSet(r.key, !r.on)} />
-            </SwitchCell>
-          )}
+    <div className="flex flex-col gap-5">
+      <section className={`${CARD} flex flex-col gap-3 p-5`} aria-labelledby="ai-presets">
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h2 id="ai-presets" className={KICK}>
+            One-tap setup
+          </h2>
+          <span className="text-[13px] text-[#5A5550]">Pick a level for every module at once. You can still fine-tune below.</span>
         </div>
-      ))}
-    </section>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
+          {PRESETS.map((p) => {
+            const sel = plan.preset === p.key;
+            const tone = p.key === "full" ? "#9A3B2E" : p.key === "everyday" ? "#6B5C32" : "#5A5550";
+            return (
+              <button
+                key={p.key}
+                type="button"
+                aria-pressed={sel}
+                disabled={busy}
+                onClick={() => (p.key === "full" ? setConfirmFull(true) : onPreset(p.key))}
+                className={`flex flex-col gap-1 rounded-[10px] border-2 px-4 py-3.5 text-left disabled:opacity-60 ${FOCUS}`}
+                style={{ borderColor: sel ? tone : "#E2DDD8", background: sel ? (p.key === "full" ? "#FBF1EF" : p.key === "everyday" ? "rgba(107,92,50,.06)" : "#F7F5F0") : "#fff" }}
+              >
+                <span className="flex items-center gap-2 text-[15px] font-bold" style={{ color: tone }}>
+                  {p.name}
+                  {sel && (
+                    <span className="rounded-full px-2 py-px text-[11px] text-white" style={{ background: tone }}>
+                      Current
+                    </span>
+                  )}
+                </span>
+                <span className="text-[13px] text-[#5A5550]">{p.help}</span>
+              </button>
+            );
+          })}
+        </div>
+        {plan.preset === "custom" && (
+          <div className="text-[13px] text-[#5A5550]">
+            Current: <b className="text-[#1F1D1B]">Custom</b> — set module by module below.
+          </div>
+        )}
+        <p className="text-xs text-[#5A5550]">Everyday and Full access also turn the main switch on. Read-only leaves the main switch as it is.</p>
+        {confirmFull && (
+          <div role="alertdialog" aria-label="Confirm full access" className="flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border border-[#E9C8C1] bg-[#FBF1EF] px-4 py-3.5">
+            <div className="min-w-0 flex-1 basis-[320px] text-[#7A2E24]">
+              <b>Turn on high-risk for all {highCapable} modules?</b> AI may then ask to cancel, void, change prices or record payments. Every one still needs the person to press Approve.
+            </div>
+            <div className="flex gap-2">
+              <button type="button" className={`${BTN} border border-[#D9D4C7] bg-white`} onClick={() => setConfirmFull(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={`${BTN} bg-[#9A3B2E] text-white`}
+                onClick={() => {
+                  setConfirmFull(false);
+                  onPreset("full");
+                }}
+              >
+                Yes, turn on all
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className={CARD} aria-labelledby="ai-main">
+        <div className="flex flex-wrap items-center gap-5 p-5">
+          <div className="min-w-0 flex-1 basis-[380px]">
+            <div className={KICK}>Main switch</div>
+            <h2 id="ai-main" className="mt-0.5 text-[17px] font-bold">
+              Allow AI to make changes
+            </h2>
+            <p className="mt-0.5 text-[13px] text-[#5A5550]">
+              {plan.main ? "On. The AI may change data only in the modules allowed below." : "Off. The AI can only read. Module settings are kept but do nothing."} Each change is shown to the person first and done only after they confirm; up to 30 a day per person.
+            </p>
+          </div>
+          <label className="flex items-center gap-3 text-sm font-semibold">
+            <span>{plan.main ? "On" : "Off"}</span>
+            <Toggle on={plan.main} label="Allow AI to make changes (main switch)" disabled={busy} onClick={() => onMain(!plan.main)} />
+          </label>
+        </div>
+        <div className={`flex flex-col gap-3.5 border-t border-[#EFEBE2] p-5 transition-opacity ${plan.main ? "" : "opacity-45"}`} data-dimmed={!plan.main}>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex-1 basis-[320px]">
+              <div className={KICK}>Per module</div>
+              <h2 className="mt-0.5 text-[17px] font-bold">What the AI may change</h2>
+              <p className="text-[13px] font-semibold">
+                {nOn} of {plan.rows.length} modules can change
+              </p>
+            </div>
+            <label className="flex flex-[0_1_240px] flex-col gap-0.5 text-xs text-[#5A5550]">
+              Find a module
+              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Invoices" className={`h-9 rounded-lg border border-[#D9D4C7] px-3 text-sm text-[#1F1D1B] ${FOCUS}`} />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={onlyOn} onChange={(e) => setOnlyOn(e.target.checked)} />
+              Only modules that are on
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-[#5A5550]">
+            <span>
+              <b className="text-[#1F1D1B]">Off</b> read only
+            </span>
+            <span>
+              <b className="text-[#4D4224]">Normal</b> changes after a yes in chat
+            </span>
+            <span>
+              <b className="text-[#9A3B2E]">+ High-risk</b> cancel, void, price, pay, approve, salary, access, bulk — also needs the person&apos;s own Approve
+            </span>
+          </div>
+          <p className="text-xs text-[#5A5550]">Nothing is ever deleted or removed through the AI, whatever is switched on. Sign-in, passwords, file uploads and the connector&apos;s own settings can never be changed.</p>
+          {groups.map(([name, rows]) => {
+            const hasHigh = rows.some((r) => r.hasHigh);
+            return (
+              <div key={name}>
+                <div className="flex flex-wrap items-center gap-2 border-b border-[#EFEBE2] pb-1.5 pt-2.5">
+                  <span className="flex-1 text-[11px] font-bold uppercase tracking-[.08em] text-[#5A5550]">{name}</span>
+                  <button type="button" className={MINI} disabled={busy} onClick={() => setGroup(rows, "off", name)}>
+                    All off
+                  </button>
+                  <button type="button" className={MINI} disabled={busy} onClick={() => setGroup(rows, "normal", name)}>
+                    All Normal
+                  </button>
+                  {hasHigh && (
+                    <button type="button" className={`${MINI} text-[#9A3B2E]`} disabled={busy} onClick={() => setGroup(rows, "high", name)}>
+                      All + High-risk
+                    </button>
+                  )}
+                </div>
+                {rows.map((m) => (
+                  <div key={m.module} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[#F3F0EA] py-2.5">
+                    <div className="min-w-0 flex-1 basis-[260px]">
+                      <div className="font-semibold">{m.label}</div>
+                      <div className="text-xs text-[#5A5550]">{m.help}</div>
+                    </div>
+                    <div role="group" aria-label={`${m.label} access`} className="inline-flex gap-[3px] rounded-[10px] border border-[#E5E1D6] bg-[#EFEBE2] p-[3px]">
+                      <Seg label="Off" sel={m.level === "off"} disabled={busy} onClick={() => onApply([toSet(m.module, "off", m.hasHigh)], `${m.label}: Off`)} />
+                      <Seg label="Normal" sel={m.level === "normal"} disabled={busy} onClick={() => onApply([toSet(m.module, "normal", m.hasHigh)], `${m.label}: Normal`)} />
+                      {m.hasHigh ? (
+                        <Seg label="+ High-risk" high sel={m.level === "high"} disabled={busy} onClick={() => onApply([toSet(m.module, "high", m.hasHigh)], `${m.label}: + High-risk`)} />
+                      ) : (
+                        <span className="inline-flex h-8 items-center px-2.5 text-xs text-[#8A8580]">no high-risk</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {groups.length === 0 && <p className="py-3 text-sm text-[#6B6B66]">No module matches.</p>}
+        </div>
+      </section>
+    </div>
   );
 }

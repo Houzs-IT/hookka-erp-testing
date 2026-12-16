@@ -1,170 +1,254 @@
 // ---------------------------------------------------------------------------
-// AiConnectorApprovals.tsx — owner 2026-12-15: a HIGH-RISK change an AI app
-// prepared (and the person said yes to in chat) is not done until the person
-// presses Approve here, in their own Hookka session. Every staff member sees
-// only their own. Rendered from AiConnector.tsx.
+// AiConnectorApprovals.tsx — the Approvals tab of Settings › AI Connector
+// (owner 2026-12-15 / redesign 2026-12-16, Main.dc.html). A change an AI app
+// prepared and the person said yes to in chat is not done until the person
+// presses Approve here, in their own Hookka session. Every signed-in person
+// sees only their own (anchor #ai-approvals: the link confirm_action gives the
+// AI and the top-bar badge open this tab).
 //
-// Owner 2026-12-16: always shown, for every signed-in person, at the top of
-// the page (anchor #ai-approvals — the link confirm_action gives the AI and the
-// top-bar badge point here), with an empty state that says what it is for.
+// Per row: HIGH-RISK / NORMAL tag, meta, title, before -> after from the stored
+// before-read, a collapsed "Exactly what runs", Reject and Approve. "Approve
+// all (n)" / "Reject all" appear when more than one waits, each behind an
+// inline confirm that says how many and how many are high-risk; the server
+// decides them one by one (claim, stale re-read, run, audit) and the outcome of
+// each row is shown. Filter: Waiting (default) / Done / Rejected / Expired.
 // ---------------------------------------------------------------------------
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
-import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
-
-type Approval = {
-  id: string;
-  state: "waiting" | "approved" | "failed" | "rejected" | "expired";
-  title: string;
-  lines: string[];
-  notes: string[];
-  calls: string[];
-  /** Exactly what runs: method, path and the full body, never shortened. */
-  requests?: { method: string; path: string; body: unknown }[];
-  waitingSince: string;
-  expiresAt: string;
-  result: string;
-};
+import { APPROVAL_FILTERS, approveAllText, inFilter, niceModule, rejectAllText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
+import { useAiApprovals, type Approval } from "./useAiApprovals";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
-const STATE: Record<Approval["state"], { label: string; cls: string }> = {
-  waiting: { label: "Waiting for you", cls: "bg-[#FAEFCB] text-[#9C6F1E]" },
-  approved: { label: "Approved — done", cls: "bg-[#E7F3EC] text-[#1E6B3F]" },
-  failed: { label: "Approved — the ERP refused it", cls: "bg-[#FDECEA] text-[#B42318]" },
-  rejected: { label: "Rejected", cls: "bg-[#F3F4F6] text-[#55534E]" },
-  expired: { label: "Expired", cls: "bg-[#F3F4F6] text-[#55534E]" },
+const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
+const SECONDARY = `${BTN} border border-[#D9D4C7] bg-white text-[#1F1D1A] hover:bg-[#FAF8F3]`;
+const PRIMARY = `${BTN} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
+const DANGER = `${BTN} bg-[#9A3B2E] text-white hover:bg-[#82301F]`;
+
+const DONE: Record<Approval["state"], { text: string; cls: string }> = {
+  waiting: { text: "", cls: "" },
+  approved: { text: "✓ Approved — done", cls: "text-[#15803D]" },
+  failed: { text: "Approved — the ERP refused it", cls: "text-[#B42318]" },
+  rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
+  expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
 };
 
-function when(iso: string): string {
+function ago(iso: string): string {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return "";
-  return new Date(t).toLocaleString("en-MY", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 }
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, { credentials: "include", headers: { "Content-Type": "application/json" }, ...init });
-  const j = (await r.json().catch(() => null)) as { success?: boolean; data?: T; error?: string } | null;
-  if (!r.ok || !j || j.success === false) throw new Error(j?.error || `HTTP ${r.status}`);
-  return j.data as T;
+export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void }) {
+  const high = r.tier === "high";
+  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? timeLeft(r.expiresAt) : ""].filter(Boolean).join(" · ");
+  return (
+    <div className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"}`}>
+      <div className="flex min-w-0 flex-1 basis-[420px] flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
+          <span className="text-xs text-[#5A5550]">{meta}</span>
+        </div>
+        <div className="text-[15px] font-semibold">{r.title}</div>
+        {(r.pairs ?? []).map((p, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="text-[#5A5550]">
+              {p.doc} · {p.field}
+            </span>
+            <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
+            <span aria-hidden="true" className="text-[#8A8580]">
+              →
+            </span>
+            <span className="sr-only">changes to</span>
+            <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
+          </div>
+        ))}
+        {!(r.pairs ?? []).length &&
+          r.lines.map((l, i) => (
+            <p key={i} className="text-[13px] text-[#3D3B36]">
+              {l}
+            </p>
+          ))}
+        {r.notes.map((n, i) => (
+          <p key={i} className="text-[13px] text-[#55534E]">
+            {n}
+          </p>
+        ))}
+        {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
+          <details className="text-xs text-[#6B5C32]">
+            <summary className={`cursor-pointer ${FOCUS}`}>Exactly what runs</summary>
+            {r.requests!.map((q, i) => (
+              <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
+                {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
+              </pre>
+            ))}
+          </details>
+        )}
+        {r.result && <p className="text-[13px] text-[#55534E]">{r.result}</p>}
+      </div>
+      {r.state === "waiting" ? (
+        <div className="flex shrink-0 gap-2">
+          <button type="button" disabled={busy} className={SECONDARY} onClick={() => onDecide(r.id, "reject")}>
+            Reject
+          </button>
+          <button type="button" disabled={busy} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
+            Approve
+          </button>
+        </div>
+      ) : (
+        <span className={`text-[13px] font-semibold ${DONE[r.state].cls}`}>{DONE[r.state].text}</span>
+      )}
+    </div>
+  );
 }
 
-export function AiConnectorApprovals() {
+export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => void }) {
   const { toast } = useToast();
-  const [rows, setRows] = useState<Approval[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const { rows, waiting, busy, bulk, clearBulk, decide, decideAll } = useAiApprovals();
+  const [filter, setFilter] = useState<ApprovalFilter>("waiting");
+  const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const ref = useRef<HTMLElement>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const d = await call<{ approvals: Approval[] }>("/api/mcp-admin/me/approvals");
-      setRows(d.approvals);
-    } catch {
-      setRows([]);
-    }
-  }, []);
+  const waitingCount = waiting.length;
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on open; state is set after the await
-    void load();
-  }, [load]);
-  // Opened from the link (#ai-approvals): bring the list into view once it is
-  // filled, since the page above it loads at the same time and shifts it.
+    onCount?.(waitingCount);
+  }, [onCount, waitingCount]);
   const loaded = rows !== null;
   useEffect(() => {
     if (loaded && window.location.hash === "#ai-approvals") ref.current?.scrollIntoView({ block: "start" });
   }, [loaded]);
 
-  const decide = async (id: string, what: "approve" | "reject") => {
-    setBusy(id);
-    try {
-      const d = await call<{ message: string }>(`/api/mcp-admin/me/approvals/${encodeURIComponent(id)}/${what}`, { method: "POST", body: "{}" });
-      toast.success(d.message.split("\n")[0]);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-      await load();
-      window.dispatchEvent(new Event(AI_APPROVALS_CHANGED));
-    }
+  const one = (id: string, what: "approve" | "reject") => {
+    clearBulk();
+    decide(id, what).then(
+      (m) => toast.success(m),
+      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    );
+  };
+  const all = (what: "approve" | "reject") => {
+    setConfirm(null);
+    decideAll(
+      waiting.map((r) => r.id),
+      what,
+    ).then(
+      (res) => {
+        const ok = res.filter((x) => x.ok).length;
+        if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
+        else toast.error(`${ok} of ${res.length} done — see each row below`);
+      },
+      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    );
   };
 
-  const waiting = (rows ?? []).filter((r) => r.state === "waiting");
+  const highCount = waiting.filter((r) => r.tier === "high").length;
+  const shown = (rows ?? []).filter((r) => inFilter(r.state, filter));
+  const titleOf = new Map((rows ?? []).map((r) => [r.id, r.title]));
   return (
-    <section ref={ref} id="ai-approvals" aria-labelledby="ai-approvals-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-4">
-        <h2 id="ai-approvals-title" className="text-base font-bold">
-          AI changes waiting for your approval{rows ? ` (${waiting.length})` : ""}
-        </h2>
-        <span className="text-[13px] text-[#55534E]">High-risk changes you said yes to in Claude or ChatGPT. Nothing is changed until you press Approve here.</span>
-      </div>
-      {!rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
-      {rows?.length === 0 && (
-        <div className="space-y-1 px-5 py-4 text-sm text-[#55534E]">
-          <p className="font-semibold text-[#1F1D1A]">Nothing waiting for you.</p>
-          <p>
-            When you ask Claude or ChatGPT for a high-risk change in Hookka (cancel, void, money, salary, users and access, or a mass change) and say yes in the chat, it is not done yet: it appears here, and only your own Approve on this page makes the change. Reject drops it; after 60 minutes it expires. The AI gives you a direct link to this list.
-          </p>
+    <section ref={ref} id="ai-approvals" aria-labelledby="ai-approvals-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[#E2DDD8] bg-white shadow-sm">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-3.5">
+        <div className="min-w-0 flex-1 basis-[360px]">
+          <h2 id="ai-approvals-title" className="text-base font-bold">
+            AI changes waiting for your approval{rows ? ` (${waitingCount})` : ""}
+          </h2>
+          <span className="text-[13px] text-[#5A5550]">Changes you said yes to in Claude or ChatGPT. Nothing changes until you approve. Expires after 60 min.</span>
         </div>
-      )}
-      {(rows ?? []).map((r) => (
-        <div key={r.id} className="space-y-2 border-t border-[#EFEBE2] px-5 py-3.5 first:border-t-0">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1 basis-[420px] space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${STATE[r.state].cls}`}>{STATE[r.state].label}</span>
-                <span className="text-xs text-[#6B6B66]">
-                  {when(r.waitingSince)}
-                  {r.state === "waiting" ? ` · until ${when(r.expiresAt)}` : ""}
-                </span>
-              </div>
-              <div className="text-[15px] font-semibold">{r.title}</div>
-              {r.lines.length > 0 && (
-                <ul className="list-disc pl-5 text-[13px] text-[#3D3B36]">
-                  {r.lines.map((l, i) => (
-                    <li key={i}>{l}</li>
-                  ))}
-                </ul>
-              )}
-              {r.notes.map((n, i) => (
-                <p key={i} className="text-[13px] text-[#55534E]">
-                  {n}
-                </p>
-              ))}
-              {r.calls.length > 0 && <p className="font-mono text-xs text-[#6B6B66]">{r.calls.join(" · ")}</p>}
-              {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
-                <details className="text-xs">
-                  <summary className={`cursor-pointer text-[#6B5C32] ${FOCUS}`}>Exactly what runs (full request)</summary>
-                  {r.requests!.map((q, i) => (
-                    <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
-                      {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
-                    </pre>
-                  ))}
-                </details>
-              )}
-              {r.result && <p className="text-[13px] text-[#55534E]">{r.result}</p>}
-            </div>
-            {r.state === "waiting" && (
-              <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void decide(r.id, "reject")}
-                  className={`h-9 rounded-lg border border-[#D9D4C7] bg-white px-4 text-sm font-semibold text-[#3D3B36] disabled:opacity-50 ${FOCUS}`}
-                >
-                  Reject
-                </button>
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void decide(r.id, "approve")}
-                  className={`h-9 rounded-lg bg-[#9A3B2E] px-4 text-sm font-semibold text-white disabled:opacity-50 ${FOCUS}`}
-                >
-                  {busy === r.id ? "Working…" : "Approve"}
-                </button>
-              </div>
-            )}
+        {waitingCount > 1 && filter === "waiting" && (
+          <div className="flex gap-2">
+            <button type="button" className={SECONDARY} disabled={busy !== null} onClick={() => setConfirm("reject")}>
+              Reject all
+            </button>
+            <button type="button" className={PRIMARY} disabled={busy !== null} onClick={() => setConfirm("approve")}>
+              Approve all ({waitingCount})
+            </button>
+          </div>
+        )}
+      </div>
+
+      {confirm === "approve" && (
+        <div role="alertdialog" aria-label="Confirm approve all" className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E9C8C1] bg-[#FBF1EF] px-4 py-3.5">
+          <div className="min-w-0 flex-1 basis-[320px] text-[#7A2E24]">{approveAllText(waitingCount, highCount)}</div>
+          <div className="flex gap-2">
+            <button type="button" className={SECONDARY} onClick={() => setConfirm(null)}>
+              Cancel
+            </button>
+            <button type="button" className={DANGER} onClick={() => all("approve")}>
+              Yes, approve all
+            </button>
           </div>
         </div>
-      ))}
+      )}
+      {confirm === "reject" && (
+        <div role="alertdialog" aria-label="Confirm reject all" className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E2DDD8] bg-[#F7F5F0] px-4 py-3.5">
+          <div className="min-w-0 flex-1 basis-[320px]">{rejectAllText(waitingCount, highCount)}</div>
+          <div className="flex gap-2">
+            <button type="button" className={SECONDARY} onClick={() => setConfirm(null)}>
+              Cancel
+            </button>
+            <button type="button" className={PRIMARY} onClick={() => all("reject")}>
+              Yes, reject all
+            </button>
+          </div>
+        </div>
+      )}
+
+      {bulk && (
+        <div role="status" className="mx-5 mt-3.5 rounded-lg border border-[#E2DDD8] bg-[#FAF8F3] px-4 py-3 text-[13px]">
+          <div className="mb-1 flex items-center justify-between gap-3 font-semibold">
+            <span>
+              {bulk.filter((b) => b.ok).length} of {bulk.length} done
+            </span>
+            <button type="button" className={`text-xs text-[#6B5C32] underline ${FOCUS}`} onClick={clearBulk}>
+              Hide
+            </button>
+          </div>
+          <ul className="space-y-0.5">
+            {bulk.map((b) => (
+              <li key={b.id} className={b.ok ? "text-[#15803D]" : "text-[#B42318]"}>
+                {b.ok ? "✓" : "✗"} {titleOf.get(b.id) ?? b.id} — {b.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5 px-5 pt-3.5">
+        {APPROVAL_FILTERS.map((f) => {
+          const n = (rows ?? []).filter((r) => inFilter(r.state, f.key)).length;
+          return (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={filter === f.key}
+              onClick={() => setFilter(f.key)}
+              className={`h-8 rounded-full border px-3 text-[13px] font-semibold ${FOCUS} ${filter === f.key ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#4D4224] hover:bg-[#FAF8F3]"}`}
+            >
+              {f.label} ({n})
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-3.5">
+        {!rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
+        {rows && shown.length === 0 && filter === "waiting" && (
+          <div className="flex items-start gap-3 border-t border-[#EFEBE2] px-5 py-5 text-sm">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="mt-0.5 shrink-0">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M8 12l3 3 5-6" />
+            </svg>
+            <div>
+              <b>All done — nothing waiting for you.</b>{" "}
+              <span className="text-[#5A5550]">
+                When you ask Claude or ChatGPT for a high-risk change (cancel, void, money, salary, users and access, or a mass change) and say yes in the chat, it shows up here and in the top bar. Only your own Approve here makes the change.
+              </span>
+            </div>
+          </div>
+        )}
+        {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
+        {shown.map((r) => (
+          <ApprovalRow key={r.id} r={r} busy={busy !== null} onDecide={one} />
+        ))}
+      </div>
     </section>
   );
 }

@@ -14,17 +14,18 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requireSuperAdmin } from "../lib/rbac";
-import { emitAudit } from "../lib/audit";
+import { buildAuditStatement, emitAudit } from "../lib/audit";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { ensureNotificationsUserColumn } from "./it-support";
-import { appLabel, ensureMcpTables, hasMcpAccess, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
+import { appLabel, ensureMcpTables, hasMcpAccess, listWrongAnswers, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
 import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
 import { hasPermission } from "../lib/rbac";
 import { approvalsFor, rejectApproval, waitingApprovalCount } from "../lib/mcp-actions";
-import { approveInApp } from "../lib/mcp-write-actions";
+import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Preset, type SwitchSet } from "../lib/mcp-switch-plan";
+import { approveInApp, bulkDecide } from "../lib/mcp-write-actions";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
-import { changeLines, type ChangePayload } from "../lib/mcp-change";
+import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
 import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
 import { LEAK_CHECK_CLIENT_ID, latencyByTool, RATE_PER_DAY, RATE_PER_MINUTE } from "../lib/mcp-limits";
@@ -104,6 +105,8 @@ app.get("/me", async (c) => {
       writeActions: await writeActionSwitches(db),
       changeModules: catalogModules().map((m) => ({ ...m })),
       moduleSwitches: await moduleSwitches(db),
+      // The header chip for staff (owner 2026-12-16): the modules switched on that this person may change.
+      myChangeModules: await modulesYouCanChange({ can: (r, a) => hasPermission(c, r, a), role: role(c) }, await moduleSwitches(db)),
       limits: LIMITS,
       connectorUrl: `${new URL(c.req.url).origin}/api/mcp`,
       connections: (toks.results ?? []).map(tokenRow),
@@ -217,6 +220,10 @@ app.get("/me/approvals", async (c) => {
       title: typeof p.title === "string" ? p.title : r.summary.split("\n")[0],
       // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
       lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
+      // Before -> after from the before-read stored with the proposal (redesign 2026-12-16).
+      pairs: state === "waiting" && Array.isArray(p.docs) ? changePairs(p as ChangePayload) : [],
+      tier: p.tier === "high" ? "high" : "normal",
+      module: typeof p.module === "string" ? p.module : "",
       notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
       calls: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
       requests: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
@@ -229,13 +236,12 @@ app.get("/me/approvals", async (c) => {
   return c.json({ success: true, data: { approvals: data } });
 });
 
-app.post("/me/approvals/:id/approve", async (c) => {
-  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can approve this, in Hookka itself." }, 403);
+/** The person's own Approve in Hookka, for one row: claim, the same stale re-read, run and audit (approveInApp). */
+async function approveOne(c: Context<Env>, id: string) {
   const db = c.var.DB;
-  const id = c.req.param("id");
   const me = uid(c);
   const who = await db.prepare("SELECT displayName, email FROM users WHERE id = ?").bind(me).first<Record<string, unknown>>().catch(() => null);
-  const o = await approveInApp(
+  return approveInApp(
     {
       db,
       userId: me,
@@ -255,6 +261,11 @@ app.post("/me/approvals/:id/approve", async (c) => {
     },
     id,
   );
+}
+
+app.post("/me/approvals/:id/approve", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can approve this, in Hookka itself." }, 403);
+  const o = await approveOne(c, c.req.param("id"));
   if (o.status >= 500) console.error("[mcp-admin] in-app approval failed:", o.text.slice(0, 300));
   return o.ok ? c.json({ success: true, data: { message: o.text } }) : c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
 });
@@ -264,6 +275,40 @@ app.post("/me/approvals/:id/reject", async (c) => {
   const ok = await rejectApproval(c.var.DB, c.req.param("id"), uid(c));
   if (!ok) return c.json({ success: false, error: "This change is no longer waiting." }, 404);
   return c.json({ success: true, data: { message: "Rejected. Nothing was changed." } });
+});
+
+/**
+ * Activity › Wrong answers (redesign 2026-12-16): report_wrong_answer rows.
+ * Staff see only their own; a Super Admin sees everyone's. Never an AI token.
+ */
+app.get("/me/wrong-answers", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  const all = role(c) === "SUPER_ADMIN";
+  const rows = await listWrongAnswers(c.var.DB, all ? null : uid(c));
+  return c.json({ success: true, data: { everyone: all, rows } });
+});
+
+/**
+ * "Approve all" / "Reject all" (owner 2026-12-16). Server-side, the caller's
+ * own waiting rows only (approvalsFor reads user_id = the caller; any other id
+ * is refused). Each row is still claimed, re-read, run and audited one by one,
+ * exactly like a single Approve; one row failing does not stop the rest. Never
+ * from an AI token. Returns the outcome per row.
+ */
+app.post("/me/approvals/bulk", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can approve this, in Hookka itself." }, 403);
+  const body = (await c.req.json().catch(() => ({}))) as { action?: unknown; ids?: unknown };
+  if (body.action !== "approve" && body.action !== "reject") return c.json({ success: false, error: "action must be approve or reject" }, 400);
+  if (!Array.isArray(body.ids) || body.ids.length === 0 || body.ids.length > 50 || !body.ids.every((x) => typeof x === "string")) {
+    return c.json({ success: false, error: "ids must be a list of 1 to 50 approval ids" }, 400);
+  }
+  const results = await bulkDecide({ db: c.var.DB, userId: uid(c), userName: uid(c), read: async () => ({ status: 500, body: null }), write: async () => ({ status: 500, body: null }), can: async () => false }, body.action, body.ids as string[], async (id) => {
+    // The real single-row Approve, with this session's reads, writes, permission check and audit.
+    const o = await approveOne(c, id);
+    if (o.status >= 500) console.error("[mcp-admin] in-app bulk approval failed:", o.text.slice(0, 300));
+    return o;
+  });
+  return c.json({ success: true, data: { results, done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length } });
 });
 
 // ── Super Admin ─────────────────────────────────────────────────────────────
@@ -363,6 +408,8 @@ app.get("/admin/overview", async (c) => {
       writeActions: await writeActionSwitches(db),
       changeModules: catalogModules().map((m) => ({ ...m })),
       moduleSwitches: await moduleSwitches(db),
+      // AI permissions tab (redesign 2026-12-16): every row, its level, and which preset matches.
+      plan: await readPlan(db),
       limits: LIMITS,
       latency: {
         last24h: latencyByTool(timingRows.filter((r) => r.at >= dayAgo)),
@@ -525,6 +572,34 @@ app.post("/admin/module-switches", async (c) => {
   await setModuleSwitch(c.var.DB, mod.module, high, body.enabled, uid(c));
   await emitAudit(c, { resource: "ai-connector", resourceId: `module${high ? "-high" : ""}:${mod.module}`, action: "update", after: { [`${mod.module}${high ? " (high-risk)" : ""}`]: body.enabled } });
   return c.json({ success: true, data: { moduleSwitches: await moduleSwitches(c.var.DB) } });
+});
+
+/**
+ * AI permissions tab (redesign 2026-12-16): set many switches in ONE call and
+ * ONE transaction — a preset (read / everyday / full) or a list of
+ * {module, normal, high}. Everyday and Full access also turn the main switch
+ * on; Read-only leaves it as it is. One audit entry per switch that changed.
+ */
+app.post("/admin/switches", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  const body = (await c.req.json().catch(() => ({}))) as { preset?: unknown; switches?: unknown };
+  let list: SwitchSet[];
+  let main: boolean | undefined;
+  if (body.preset !== undefined) {
+    if (body.preset !== "read" && body.preset !== "everyday" && body.preset !== "full") return c.json({ success: false, error: "preset must be read, everyday or full" }, 400);
+    list = presetSwitches(body.preset as Preset);
+    main = body.preset === "read" ? undefined : true;
+  } else {
+    const v = validateSwitchList(body.switches);
+    if (!v.ok) return c.json({ success: false, error: v.error }, 400);
+    list = v.list;
+  }
+  // One audit row per changed switch, in the same transaction as the switches.
+  const changes = await applySwitchList(c.var.DB, list, uid(c), main, (ch) =>
+    buildAuditStatement(c, { resource: "ai-connector", resourceId: `switch:${ch.key}`, action: "update", before: { [ch.label]: ch.from }, after: { [ch.label]: ch.to } }),
+  );
+  return c.json({ success: true, data: { changed: changes.length, plan: await readPlan(c.var.DB) } });
 });
 
 // ── leak check (Super Admin) ────────────────────────────────────────────────

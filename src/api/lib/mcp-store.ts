@@ -512,3 +512,51 @@ export function d1FeedbackStore(db: Db): FeedbackStore {
     },
   };
 }
+
+export type WrongAnswerRow = {
+  id: string;
+  at: string;
+  staffId: string;
+  name: string;
+  kind: string;
+  metricId: string;
+  question: string;
+  mcpValue: string;
+  staffValue: string;
+  status: string;
+  ticket: string;
+};
+
+/**
+ * Activity › Wrong answers (redesign 2026-12-16): the report_wrong_answer rows.
+ * staffId = one person's own (staff); null = everyone's (Super Admin only —
+ * the route decides). Newest first, at most 100. Texts are already redacted.
+ */
+export async function listWrongAnswers(db: Db, staffId: string | null, limit = 100): Promise<WrongAnswerRow[]> {
+  await ensureMcpTables(db);
+  const where = staffId === null ? "" : "WHERE f.staff_id = ?";
+  const stmt = db.prepare(
+    `SELECT f.id, f.created_at, f.staff_id, f.kind, f.metric_id, f.question_redacted, f.mcp_value, f.staff_value, f.status, f.hub_ticket_code, u.displayName AS display_name, u.email
+       FROM mcp_feedback f LEFT JOIN users u ON u.id = f.staff_id
+       ${where}
+      ORDER BY f.created_at DESC LIMIT ${Math.max(1, Math.min(200, Math.floor(limit)))}`,
+  );
+  const res = await (staffId === null ? stmt : stmt.bind(staffId)).all<Record<string, unknown>>();
+  const t = (r: Record<string, unknown>, ...k: string[]) => {
+    for (const key of k) if (r[key] !== undefined && r[key] !== null && r[key] !== "") return String(r[key]);
+    return "";
+  };
+  return (res.results ?? []).map((r) => ({
+    id: t(r, "id"),
+    at: t(r, "created_at", "createdAt"),
+    staffId: t(r, "staff_id", "staffId"),
+    name: t(r, "display_name", "displayName", "displayname", "email"),
+    kind: t(r, "kind"),
+    metricId: t(r, "metric_id", "metricId"),
+    question: t(r, "question_redacted", "questionRedacted"),
+    mcpValue: t(r, "mcp_value", "mcpValue"),
+    staffValue: t(r, "staff_value", "staffValue"),
+    status: t(r, "status"),
+    ticket: t(r, "hub_ticket_code", "hubTicketCode"),
+  }));
+}

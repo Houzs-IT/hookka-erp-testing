@@ -20,6 +20,7 @@ import { useResponsiveLayout } from "../lib/responsive-layout";
 import { useNavDrawer } from "../lib/nav-drawer";
 import { MOBILE_HEADER_ROW } from "../lib/header-geometry";
 import { MenuButton } from "./MenuButton";
+import { AiApprovalsMobileBadge } from "./AiApprovalsMobileBadge";
 
 type Props = {
   title: string;
@@ -127,6 +128,8 @@ export function MobileHeader({ title, onBack: onBackProp, trailing, menu = false
         >
           {title}
         </div>
+        {/* AI changes waiting for this person's Approve (hidden at 0; owner 2026-12-16). */}
+        <AiApprovalsMobileBadge />
         {trailing ? (
           <div
             style={

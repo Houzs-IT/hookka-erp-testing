@@ -7,6 +7,21 @@ export function fakeDb() {
   const db = {
     rows,
     kv,
+    batches: 0,
+    /** All-or-nothing like the real adapter's batch (one transaction): kv is restored if a statement throws. */
+    async batch(stmts) {
+      db.batches += 1;
+      const snapshot = new Map(kv);
+      try {
+        const out = [];
+        for (const st of stmts) out.push(await st.run());
+        return out;
+      } catch (e) {
+        kv.clear();
+        for (const [k, v] of snapshot) kv.set(k, v);
+        throw e;
+      }
+    },
     prepare(sql) {
       const q = sql.replace(/\s+/g, " ").trim();
       let args = [];
@@ -83,6 +98,10 @@ export function fakeDb() {
             if (!r || r.user_id !== user || !r.awaiting_since || r.used_at || r.cancelled_at) return null;
             Object.assign(r, { cancelled_at: now, payload_json: "{}" });
             return { id };
+          }
+          if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions") && q.includes("awaiting_since IS NOT NULL")) {
+            const [user, now] = args;
+            return { n: [...rows.values()].filter((r) => r.user_id === user && r.awaiting_since && !r.used_at && !r.cancelled_at && r.expires_at > now).length };
           }
           if (q.startsWith("SELECT COUNT(*) AS n FROM mcp_pending_actions")) {
             const [user, since] = args;

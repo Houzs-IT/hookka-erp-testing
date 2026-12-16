@@ -480,3 +480,58 @@ test("high: confirm_action's answer gives the direct Approve link and the plain 
   assert.ok(!t.includes("undefined"));
   assert.ok(wa.awaitingApprovalText("X", "https://erp.example/").includes("https://erp.example/settings/ai-connector#ai-approvals"));
 });
+
+// ── Approve all / Reject all (owner 2026-12-16 redesign) ─────────────────────
+test("bulk approve: own waiting rows only, each claimed + re-read + audited one by one, a stale row is refused", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "service-cases", "service-cases!");
+  const a = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+  await confirm(erp, db, a.confirmationId);
+  const b = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+  await confirm(erp, db, b.confirmationId);
+  // someone else's waiting change
+  const theirs = await wa.proposeChange({ ...erp.deps(db), userId: "u2" }, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+  await wa.confirmPending({ ...erp.deps(db), userId: "u2" }, theirs.confirmationId);
+  const { tokenId: _t, ...d } = erp.deps(db);
+  const res = await wa.bulkDecide(d, "approve", [a.confirmationId, b.confirmationId, theirs.confirmationId, "mcpa_000000000000000000000000"]);
+  const by = Object.fromEntries(res.map((r) => [r.id, r]));
+  assert.equal(by[a.confirmationId].ok, true, by[a.confirmationId].message);
+  // the first one cancelled the case, so the second one's before-read no longer matches: refused, not overwritten
+  assert.equal(by[b.confirmationId].ok, false);
+  assert.equal(by[b.confirmationId].status, 409);
+  assert.equal(by[theirs.confirmationId].status, 404, "never someone else's row");
+  assert.equal(by["mcpa_000000000000000000000000"].status, 404);
+  assert.equal(erp.audits.filter((x) => x.after?.via === "ai-connector").length, 1, "one audit per row that ran");
+  // u2's change is still waiting for u2
+  assert.equal(await actions.waitingApprovalCount(db, "u2", d.now()), 1);
+});
+
+test("bulk reject: own rows only, nothing written", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "service-cases", "service-cases!");
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const p = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+    await confirm(erp, db, p.confirmationId);
+    ids.push(p.confirmationId);
+  }
+  const { tokenId: _t, ...d } = erp.deps(db);
+  const res = await wa.bulkDecide({ ...d, userId: "u2" }, "reject", ids);
+  assert.ok(res.every((r) => r.status === 404), "another person cannot reject them");
+  const mine = await wa.bulkDecide(d, "reject", ids);
+  assert.ok(mine.every((r) => r.ok));
+  assert.equal(erp.writes.length, 0);
+  assert.equal(await actions.waitingApprovalCount(db, "u1", d.now()), 0);
+});
+
+test("bulk approvals route: refuses AI tokens, Super Admin not needed, per-row results", () => {
+  const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
+  const route = admin.slice(admin.indexOf('app.post("/me/approvals/bulk"'), admin.indexOf("// ── Super Admin"));
+  assert.match(route, /if \(viaAiToken\(c\)\) return c\.json\(\{ success: false[^}]*\}, 403\)/);
+  assert.match(route, /bulkDecide\(/);
+  assert.match(route, /approveOne\(c, id\)/, "each row runs the single Approve path (same audit)");
+  assert.match(route, /uid\(c\)/);
+  assert.ok(!/requireSuperAdmin/.test(route));
+});

@@ -286,7 +286,7 @@ record, never the message or note text).
 | `propose_mail_reply {thread_id, body, from_mailbox?}` | `POST /api/mail-center/threads/:id/reply` with `{text, afterMessageId, fromAddress?}` — `force` is never sent, so the reply guard refuses if a colleague replied after the proposal | `mail-center:create` + the thread must be in the person's mailbox scope | `mcp_action_mail_reply` | route's own `emitAudit` (mail-center reply) |
 | `propose_note {target_type: purchase_order, number_or_id, note}` | `PUT /api/purchase-orders/:id` with `{notes, expectedUpdatedAt}` — one `[Note <date> <name> (via AI Connector): …]` line appended to the notes read at confirm time (the PO page's own annotation style) | `purchase-orders:update` | `mcp_action_note` | route's own `emitAudit` (PO update, before/after) |
 | `propose_note {target_type: service_case, number_or_id, note}` | `PUT /api/service-cases/:id` with `{actionLog}` — one "Action taken" entry appended to the log read at confirm time (the case page's own body) | `service-cases:update` | `mcp_action_note` | the route writes none, so the connector writes one `audit_events` row (`emitAudit`, source `api`) |
-| `propose_po_approval {number_or_id}` | `PUT /api/purchase-orders/:id` with `{status: "CONFIRMED", expectedUpdatedAt}` = the PO page's "Mark Confirmed"; only offered for a `SUBMITTED` PO; carries the stamp the person saw, so a PO changed since is refused (409) | `purchase-orders:update` + `purchase-orders:approve` | `mcp_action_po_approval` | route's own `emitAudit` |
+| `propose_po_approval {number_or_id}` | `PUT /api/purchase-orders/:id` with `{status: "CONFIRMED", expectedUpdatedAt}` = the PO page's "Mark Confirmed"; only offered for a `SUBMITTED` PO; carries the stamp the person saw, so a PO changed since is refused (409) | `purchase-orders:update` + `purchase-orders:approve` | Purchase Orders + High-risk (since #1776; no own switch) | route's own `emitAudit` |
 
 - **Switches:** Settings › AI Connector › "AI write actions", one per row above, default OFF
   (`kv_config['mcp_action_<name>']`), Super Admin only (`POST /api/mcp-admin/admin/write-actions`),
@@ -602,14 +602,57 @@ only — what each switch does is unchanged):
 - top bar: "N AI changes waiting for your approval" badge (hidden at 0), linking
   there; it polls `GET /api/mcp-admin/me/approvals/count` once a minute (own
   session only, never an AI token). The AI Connector menu link is always shown.
-- Super Admin, in this order: **Allow AI to make changes (main switch)** — off =
-  nothing below works, on = each module still needs its own switch; then **AI
-  changes by module** (search, "only on" filter; per row the name, "N normal · M
-  high-risk changes", a Normal switch and a High-risk switch disabled until
-  Normal is on, plus one line on what high-risk means); then **Built-in actions**
-  (meetings and email follow the main switch; Mail Center replies, PO / case
-  notes and PO approve keep their own switches); then stats, access requests,
-  people and the rest.
+- (Superseded by the redesign below: main switch, AI changes by module and
+  Built-in actions are now the AI permissions tab.)
+
+Redesign 2026-12-16 (owner approved Claude Design `Main.dc.html` / `Phone.dc.html`;
+PR A of A–F):
+- header chips: "AI changes on" / "Read-only" and "N of M modules can change"
+  (staff: "You can change: …" from `/me` `myChangeModules` — modules switched on
+  where the person's own permission passes at least one route).
+- tabs (hash-linked): **Approvals** `#ai-approvals` (count bubble) · **AI
+  permissions** `#ai-permissions` (Super Admin only) · **Connect** `#ai-connect`
+  · **Activity** `#ai-activity`. On a phone `#ai-approvals` and the top-bar badge
+  open `/m/ai-approvals` instead; the phone header shows a shield with the count.
+- Approvals: per row tag (HIGH-RISK / NORMAL), module · age · time left, title,
+  before → after (`/me/approvals` `pairs`, from the stored before-read), a
+  collapsed "Exactly what runs", Reject / Approve. Filter Waiting (default) /
+  Done / Rejected / Expired. **Approve all (n)** / **Reject all** only on Waiting
+  with more than one row, each behind an inline confirm that says how many and how
+  many are high-risk: `POST /api/mcp-admin/me/approvals/bulk {action, ids ≤ 50}`
+  (AI token → 403; only the caller's own waiting rows, others → per-row 404; each
+  row runs the single Approve path — claim, stale re-read (409), run, audit — one
+  after another; the result of every row is returned and shown).
+- AI permissions: presets Read-only (all Off) / Everyday (all Normal) / Full
+  access (High where the module has high-risk; asks first), with "Current" or
+  "Custom"; Everyday and Full also switch the main switch on, Read-only leaves it.
+  Main switch as before; the list dims while it is off. Per module Off / Normal /
+  + High-risk (= the existing pair; High implies Normal); per group All off / All
+  Normal / All + High-risk; search and "Only modules that are on". The built-in
+  actions are rows of the list: PO approve (`po_approval`) has no switch of its
+  own any more — `writeActionSwitch` derives it from Purchase Orders normal +
+  High-risk (the old `mcp_action_po_approval` row is ignored; the legacy
+  `/admin/write-actions` po_approval sets those two module switches), so the
+  AI can never approve POs while Purchasing shows Off; "Notes & tags" = `mcp_action_note`; group
+  "Email & meetings" = Mail Center replies (`mcp_action_mail_reply`) and
+  **Meetings & email** (`mcp_action_meetings_email`, NEW, **default ON**:
+  `propose_meeting` / `propose_email` need it and the main switch). One call:
+  `POST /api/mcp-admin/admin/switches` (Super Admin; `{preset}` or `{switches:
+  [{module, normal, high}]}` ≤ 500) → `lib/mcp-switch-plan.ts applySwitchList`
+  writes only what changes in ONE `db.batch` (one transaction), with one audit
+  row per changed switch (`ai-connector`, `switch:<key>`) in the same batch.
+  `/admin/overview` returns `plan` (rows, preset, main). The old single-switch
+  endpoints stay.
+- Connect: URL + Copy, how to connect, my connected apps, request access, morning
+  brief; Super Admin: Access requests (approve / reject / turn on), Connected
+  people (Disconnect) and Allowed to connect (Remove).
+- Activity: **AI changes** (what the AI looked up and did; own rows, Super Admin
+  everyone's with a Person filter), **Wrong answers** (`GET
+  /api/mcp-admin/me/wrong-answers`: own; Super Admin everyone's; AI token 403),
+  **Usage & checks** (Super Admin: stats cards, speed, leak check, questions with
+  no guide).
+- The approval link in confirm_action's answer is built from `APP_URL` (else the
+  request origin); `waitingApprovalCount` is one `SELECT COUNT(*)`.
 
 ## 6. Phases
 

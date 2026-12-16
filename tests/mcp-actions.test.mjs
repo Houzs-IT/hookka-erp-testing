@@ -358,7 +358,7 @@ test("wiring: proposals and confirmations are fenced, logged, and the tools say 
   // daily cap, the action's own switch (peeked), single-use claim, body fence, THEN the write
   const lib = read("src/api/lib/mcp-write-actions.ts");
   const ca = lib.slice(lib.indexOf("export async function confirmPending("));
-  const sw = ca.indexOf('const mainOff = await kindAllowed(deps.db, "meeting");');
+  const sw = ca.indexOf('const mainOff = await kindAllowed(deps.db, "change");');
   const cap = ca.indexOf(">= ACTIONS_PER_DAY");
   const own = ca.indexOf("const off = await kindAllowed(deps.db, peek);");
   const claim = ca.indexOf("const act = await consumePendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());");

@@ -33,7 +33,7 @@ import { readCookie, SESSION_COOKIE, CSRF_COOKIE } from "../lib/auth-middleware"
 import { classifyPath, isCanonicalInnerTarget, makeRedactor, moduleCatalog, MCP_PREFIX_RESOURCES, userAdminBeforeRead, pickSafeFields } from "../lib/mcp-access";
 import { maskLoginLinksDeep } from "../lib/mail-outbox-mask";
 import { CATALOG, moduleSwitches } from "../lib/mcp-change";
-import { ACTIONS_PER_DAY, confirmedSince, myDayStartIso } from "../lib/mcp-actions";
+import { ACTIONS_PER_DAY, confirmedSince, kindAllowed, meetingsEmailEnabled, myDayStartIso } from "../lib/mcp-actions";
 import { summariseCustomer, summariseServiceCases } from "../lib/mcp-round5-read";
 import { WRAPPERS, WRAPPER_MODULE } from "../lib/mcp-change-wrappers";
 import { pendingApprovals } from "../lib/mcp-approvals";
@@ -47,7 +47,6 @@ import { HELP_SHOTS_CAPTURED_AT } from "../lib/howto/help-shots";
 import { explainError, glossary, GLOSSARY, howTo, moduleOverview, NO_GUIDE_NOTE, onboarding, scrubQuestion } from "../lib/mcp-howto";
 import { needLabel, parseQuickText, QUICK_OUTPUT_SCHEMA, readToolAllowed, STRUCTURED_TOOLS, withLinksAndRm } from "../lib/mcp-visibility";
 import {
-  ACTIONS_OFF_MESSAGE,
   actionsEnabled,
   buildEmailProposal,
   buildMeetingProposal,
@@ -178,6 +177,18 @@ export const MAX_RESULT_CHARS = 100_000;
 const SERVER_INFO = { name: "hookka-erp", title: "Hookka ERP", version: "1.0.0" };
 
 const originOf = (c: Context<Env>): string => new URL(c.req.url).origin;
+/** The app's public address (env APP_URL), else the request origin — for links a person opens (#1775 review). */
+export function appOriginOf(c: Context<Env>): string {
+  const raw = String((c.env as { APP_URL?: unknown } | undefined)?.APP_URL ?? "").trim();
+  if (raw) {
+    try {
+      return new URL(raw).origin;
+    } catch {
+      /* a broken APP_URL falls back to the request origin */
+    }
+  }
+  return originOf(c);
+}
 
 const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -1474,7 +1485,9 @@ async function documentFlow(c: Context<Env>, token: string, raw: string): Promis
 async function proposeAction(c: Context<Env>, id: McpIdentity, token: string, kind: ActionKind, args: Record<string, unknown>): Promise<Step> {
   let target = `propose:${kind}`;
   const fail = (message: string, status: number): Step => ({ result: text(message, true), status, target, note: "" });
-  if (!(await actionsEnabled(c.var.DB))) return fail(ACTIONS_OFF_MESSAGE, 403);
+  // The main switch and (owner 2026-12-16) the default-on "Meetings & email" switch.
+  const off = await kindAllowed(c.var.DB, kind);
+  if (off) return fail(off, 403);
   let p: ReturnType<typeof buildMeetingProposal> | ReturnType<typeof buildEmailProposal>;
   if (kind === "meeting") {
     const bootRes = await innerGet(c, token, "/api/meetings/bootstrap");
@@ -1561,6 +1574,7 @@ function actionDeps(c: Context<Env>, id: McpIdentity, token: string): ActionDeps
     userId: id.userId,
     userName: id.name,
     origin: originOf(c),
+    appOrigin: appOriginOf(c),
     read: async (path, query) => {
       // Mail Center reads for propose_mail_reply; the catalogued settings keys (kv-config is not readable through erp_get).
       // User management before-reads (#1764 follow-up): ONE user's safe fields / ONE user's permissions — never the rest of /api/users.
@@ -1656,7 +1670,7 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
     if (!p) memo.set(k, (p = hasPermission(c, r, a)));
     return p;
   };
-  const [main, switches, modules] = await Promise.all([actionsEnabled(c.var.DB), writeActionSwitches(c.var.DB), moduleSwitches(c.var.DB)]);
+  const [main, switches, modules, meetOn] = await Promise.all([actionsEnabled(c.var.DB), writeActionSwitches(c.var.DB), moduleSwitches(c.var.DB), meetingsEmailEnabled(c.var.DB)]);
   const anyModule = Object.values(modules).some((m) => m.on);
   const writeOk = async (tool: string): Promise<boolean> => {
     const w = WRITE_TOOL_KIND[tool];
@@ -1672,8 +1686,8 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
     if (WRITE_TOOL_KIND[name]) return writeOk(name);
     if (name === "propose_change") return main && anyModule;
     if (WRAPPERS[name]) return main && (WRAPPER_MODULE[name] ? !!modules[WRAPPER_MODULE[name]]?.on : anyModule);
-    if (name === "propose_meeting") return main;
-    if (name === "propose_email") return main && (await ask("mail-center", "create"));
+    if (name === "propose_meeting") return main && meetOn;
+    if (name === "propose_email") return main && meetOn && (await ask("mail-center", "create"));
     if (name === "confirm_action" || name === "cancel_action") return main;
     return readToolAllowed(name, (r) => ask(r, "read"));
   };
@@ -2540,7 +2554,8 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
       for (const m of moduleCatalog()) if (await canAny(c, m.resources)) mods.push(m.prefix);
       const actions = await actionsEnabled(c.var.DB);
       const sw = actions ? await writeActionSwitches(c.var.DB) : null;
-      const on = sw ? ["meetings", "email", ...(sw.mail_reply ? ["Mail Center replies"] : []), ...(sw.note ? ["notes on POs / service cases"] : []), ...(sw.po_approval ? ["PO approval"] : [])] : [];
+      const meetOn = actions && (await meetingsEmailEnabled(c.var.DB));
+      const on = sw ? [...(meetOn ? ["meetings", "email"] : []), ...(sw.mail_reply ? ["Mail Center replies"] : []), ...(sw.note ? ["notes on POs / service cases"] : []), ...(sw.po_approval ? ["PO approval"] : [])] : [];
       const used = await countRecentCalls(c.var.DB, id.userId);
       const modSw = actions ? await moduleSwitches(c.var.DB) : {};
       const changeModules = Object.entries(modSw).filter(([, v]) => v.on).map(([m, v]) => (v.high ? `${m} (incl. high-risk)` : m));

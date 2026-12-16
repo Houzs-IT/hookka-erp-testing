@@ -1,39 +1,47 @@
 // Settings › AI Connector (docs/plans/mcp-connector.md; owner approved the design
-// 2026-11-25; switch layout reworked 2026-12-16: approvals on top for everyone,
-// then for Super Admin the main switch, the per-module switches right under
-// it, and the older named actions as "Built-in actions"). Everyone: whether they may connect, how to connect Claude /
-// ChatGPT, their connected apps and what the AI looked up for them, Request
-// access, Disconnect. Super Admin: approvals, who is connected, every question,
-// give / remove access. Backed by /api/mcp-admin.
+// 2026-11-25; redesigned 2026-12-16 from Claude Design Main.dc.html). Backed by
+// /api/mcp-admin. Header with two status chips, then four tabs:
+//   Approvals       every signed-in person: their own AI changes waiting for
+//                   Approve (#ai-approvals; the top-bar badge and the link the
+//                   AI gives open this tab), filter, Approve all / Reject all.
+//   AI permissions  Super Admin only: presets, main switch, Off / Normal /
+//                   + High-risk per module and per group (AiConnectorModules).
+//   Connect         how to connect, the URL + Copy, my connected apps, request
+//                   access, my morning brief; Super Admin: access requests,
+//                   connected people (Disconnect) and who may connect.
+//   Activity        AI changes (what the AI looked up and did: own rows for
+//                   staff, everyone's for Super Admin), Wrong answers (own /
+//                   everyone's) and Usage & checks (Super Admin: stats, speed,
+//                   leak check, questions with no guide).
+// No capability of the earlier page was dropped; each moved into a tab.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
+import { AI_APPROVALS_MOBILE_HREF, isPhoneViewport, niceModule } from "@/lib/ai-approvals";
 import { AiBriefSettings } from "./AiBriefSettings";
-import { AiConnectorBuiltIn, AiConnectorModules, Toggle, type BuiltInRow, type ChangeModule, type ModuleSwitchMap } from "./AiConnectorModules";
+import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnectorModules";
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
 type Limits = { perMinute: number; perDay: number };
 type Latency = { tool: string; calls: number; p50: number; p95: number; max: number; cached: number };
-type WriteActions = { mail_reply?: boolean; note?: boolean; po_approval?: boolean };
-/** Built-in actions with no switch of their own: they work whenever the main switch is on. */
-const MAIN_ONLY_ROWS: { key: string; label: string; help: string }[] = [
-  { key: "meeting", label: "Book meetings", help: "Books a meeting for the person, as that person. They see it first and confirm it." },
-  { key: "email", label: "Send emails", help: "Sends an email from the person's own mailbox. They see it first and confirm it." },
-];
-const WRITE_ACTION_ROWS: { key: keyof WriteActions; label: string; help: string }[] = [
-  { key: "mail_reply", label: "Reply to Mail Center threads", help: "Drafts a reply in an existing thread from the person's own mailbox; not sent if a colleague replies first. Needs Mail Center send permission." },
-  { key: "note", label: "Add notes to purchase orders and service cases", help: "Adds one dated note with the person's name (PO notes, case “Action taken”). Needs edit permission on that document." },
-  { key: "po_approval", label: "Approve purchase orders", help: "Marks a sent PO Confirmed, like “Mark Confirmed” on the PO page. Needs the PO approve permission." },
-];
-type Me = { allowed: boolean; isSuperAdmin: boolean; actionsEnabled?: boolean; writeActions?: WriteActions; limits?: Limits; connectorUrl: string; connections: Conn[]; calls: Call[]; pendingRequestAt: string | null };
+type Me = {
+  allowed: boolean;
+  isSuperAdmin: boolean;
+  actionsEnabled?: boolean;
+  myChangeModules?: string[];
+  limits?: Limits;
+  connectorUrl: string;
+  connections: Conn[];
+  calls: Call[];
+  pendingRequestAt: string | null;
+};
 type Overview = {
   connectorUrl: string;
   actionsEnabled?: boolean;
-  writeActions?: WriteActions;
-  changeModules?: ChangeModule[];
-  moduleSwitches?: ModuleSwitchMap;
+  plan?: Plan;
   limits?: Limits;
   latency?: { last24h: Latency[]; previous7d: Latency[] };
   stats: { allowed: number; connectedPeople: number; connectedApps: Record<string, number>; callsToday: number; refusedToday: number };
@@ -43,6 +51,10 @@ type Overview = {
   calls: Call[];
   noGuide?: { tool: string; question: string; count: number; lastAt: string }[];
 };
+type WrongAnswer = { id: string; at: string; staffId: string; name: string; kind: string; metricId: string; question: string; mcpValue: string; staffValue: string; status: string; ticket: string };
+type Tab = "approvals" | "perms" | "connect" | "activity";
+const TAB_HASH: Record<Tab, string> = { approvals: "#ai-approvals", perms: "#ai-permissions", connect: "#ai-connect", activity: "#ai-activity" };
+const tabFromHash = (h: string): Tab => (Object.entries(TAB_HASH).find(([, v]) => v === h)?.[0] as Tab | undefined) ?? "approvals";
 type UserOpt = { id: string; name: string };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
@@ -377,6 +389,7 @@ function LeakCheck({ people }: { people: { userId: string; name: string; role: s
 
 export default function AiConnectorPage() {
   const { toast } = useToast();
+  const navigate = useNavigate();
   const [me, setMe] = useState<Me | null>(null);
   const [ov, setOv] = useState<Overview | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -386,6 +399,26 @@ export default function AiConnectorPage() {
   const [users, setUsers] = useState<UserOpt[]>([]);
   const [grantId, setGrantId] = useState("");
   const [copied, setCopied] = useState(false);
+  const [tab, setTabState] = useState<Tab>(() => tabFromHash(window.location.hash));
+  const [sub, setSub] = useState<"changes" | "wrong" | "usage">("changes");
+  const [waitingCount, setWaitingCount] = useState(0);
+  const [wrong, setWrong] = useState<WrongAnswer[] | null>(null);
+
+  // The approval link opens the phone screen on a phone, this tab elsewhere.
+  useEffect(() => {
+    if (window.location.hash === "#ai-approvals" && isPhoneViewport()) navigate(AI_APPROVALS_MOBILE_HREF, { replace: true });
+  }, [navigate]);
+  // The top-bar badge (and any #ai-… link) switches tab while the page is open:
+  // every router navigation has a new key, even to the same hash.
+  const location = useLocation();
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the URL the router just navigated to
+    if (location.hash) setTabState(tabFromHash(location.hash));
+  }, [location.key, location.hash]);
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${TAB_HASH[t]}`);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -417,6 +450,13 @@ export default function AiConnectorPage() {
       })
       .catch(() => setUsers([]));
   }, [me?.isSuperAdmin]);
+  useEffect(() => {
+    if (tab !== "activity" || sub !== "wrong" || wrong) return;
+    void api<{ rows: WrongAnswer[] }>("/api/mcp-admin/me/wrong-answers").then(
+      (d) => setWrong(d.rows),
+      () => setWrong([]),
+    );
+  }, [tab, sub, wrong]);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
@@ -430,6 +470,8 @@ export default function AiConnectorPage() {
       setBusy(false);
     }
   };
+  const applySwitches = (body: { switches?: SwitchSet[]; preset?: string }, what: string) =>
+    act(() => api("/api/mcp-admin/admin/switches", { method: "POST", body: JSON.stringify(body) }), what);
 
   const url = ov?.connectorUrl ?? me?.connectorUrl ?? "";
   const appsLine = useMemo(() => Object.entries(ov?.stats.connectedApps ?? {}).map(([k, v]) => `${v} ${k}`).join(" · "), [ov]);
@@ -437,312 +479,380 @@ export default function AiConnectorPage() {
   if (err) return <div className="p-6 text-sm text-[#B42318]">Could not load AI Connector: {err}</div>;
   if (!me) return <div className="p-6 text-sm text-[#6B6B66]">Loading…</div>;
 
+  const admin = me.isSuperAdmin;
+  const mainOn = !!(ov?.plan?.main ?? me.actionsEnabled);
+  const plan = ov?.plan;
+  const modulesChip = admin
+    ? plan
+      ? `${plan.rows.filter((r) => r.level !== "off").length} of ${plan.rows.length} modules can change`
+      : ""
+    : (me.myChangeModules ?? []).length
+      ? `You can change: ${(me.myChangeModules ?? []).map(niceModule).join(", ")}`
+      : "You can change: nothing yet";
+  const tabs: [Tab, string][] = ([["approvals", "Approvals"], ["perms", "AI permissions"], ["connect", "Connect"], ["activity", "Activity"]] as [Tab, string][]).filter(([k]) => admin || k !== "perms");
+  const shownTab: Tab = !admin && tab === "perms" ? "approvals" : tab;
+  const subs: ["changes" | "wrong" | "usage", string][] = ([["changes", "AI changes"], ["wrong", "Wrong answers"], ["usage", "Usage & checks"]] as ["changes" | "wrong" | "usage", string][]).filter(([k]) => admin || k !== "usage");
+  const shownSub = !admin && sub === "usage" ? "changes" : sub;
+
   return (
     <div className="mx-auto max-w-[1216px] space-y-5 p-4 sm:p-6">
-      <PageHeader
-        title={me.isSuperAdmin ? "AI Connector" : "My AI connections"}
-        subtitle="Ask Claude or ChatGPT about Hookka ERP in your own words. Each person sees only what their ERP permissions allow."
-      />
-
-      <AiConnectorApprovals />
-
-      <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`}>
-        <div className="min-w-0 flex-1 basis-[420px] space-y-2">
-          <div className="text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Connector URL — paste this into Claude or ChatGPT</div>
-          <div className="flex flex-wrap items-center gap-2">
-            <code className="break-all rounded-lg border border-[#E6E1D6] bg-[#F6F4EF] px-3 py-2 font-mono text-[15px]">{url}</code>
-            <button
-              type="button"
-              className={SECONDARY}
-              onClick={() => {
-                void navigator.clipboard?.writeText(url).then(() => setCopied(true), () => setCopied(false));
-              }}
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-          </div>
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-1 basis-[360px]">
+          <PageHeader title="AI Connector" subtitle="Claude works with each person's own Hookka access. Nothing changes without a yes." />
         </div>
-        <div className="flex flex-wrap gap-2 text-xs font-bold">
-          <span className="rounded-full bg-[#E7F3EC] px-3 py-1.5 text-[#1E6B3F]">{me.actionsEnabled ? "READS + CONFIRMED ACTIONS" : "READ-ONLY"}</span>
-          <span className="rounded-full bg-[#E8F0F8] px-3 py-1.5 text-[#1F4E6B]">OWN PERMISSIONS</span>
-          <span className="rounded-full bg-[#F3EEDF] px-3 py-1.5 text-[#6B5A2E]">EVERY QUESTION LOGGED</span>
+        <div className="flex flex-wrap gap-2" aria-label="Status">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${mainOn ? "bg-[#16A34A]/10 text-[#15803D]" : "bg-[#F7F5F0] text-[#5A5550]"}`}>
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${mainOn ? "bg-[#15803D]" : "bg-[#5A5550]"}`} />
+            {mainOn ? "AI changes on" : "Read-only"}
+          </span>
+          {modulesChip && <span className="rounded-full bg-[#6B5C32]/10 px-2.5 py-1 text-xs font-semibold text-[#6B5C32]">{modulesChip}</span>}
         </div>
-      </section>
+      </div>
 
-      {me.isSuperAdmin && ov && (
-        <>
-          <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`} aria-labelledby="ai-main">
-            <div className="min-w-0 flex-1 basis-[420px] space-y-1">
-              <h2 id="ai-main" className="text-base font-bold">Allow AI to make changes (main switch)</h2>
-              <p className="text-[13px] text-[#55534E]">
-                When this is off, nothing below works: the AI can only read. When it is on, each module (and each built-in action) below still needs its own switch. The person always sees each change first and confirms it; up to 30 a day per person, as that person, logged below.
-              </p>
-            </div>
-            <label className="flex items-center gap-3 text-sm font-semibold">
-              <span>{ov.actionsEnabled ? "On" : "Off"}</span>
-              <Toggle
-                on={!!ov.actionsEnabled}
-                label="Allow AI to make changes (main switch)"
-                disabled={busy}
-                onClick={() => act(() => api("/api/mcp-admin/admin/actions", { method: "POST", body: JSON.stringify({ enabled: !ov.actionsEnabled }) }), ov.actionsEnabled ? "AI changes switched off" : "AI changes switched on")}
-              />
-            </label>
-          </section>
-
-          <AiConnectorModules
-            modules={ov.changeModules ?? []}
-            switches={ov.moduleSwitches ?? {}}
-            mainOn={!!ov.actionsEnabled}
-            busy={busy}
-            onSet={(module, high, enabled) =>
-              act(
-                () => api("/api/mcp-admin/admin/module-switches", { method: "POST", body: JSON.stringify({ module, high, enabled }) }),
-                `${module}${high ? " high-risk" : ""}: ${enabled ? "on" : "off"}`,
-              )
-            }
-          />
-
-          <AiConnectorBuiltIn
-            rows={[
-              ...MAIN_ONLY_ROWS.map((r): BuiltInRow => ({ ...r, on: null })),
-              ...WRITE_ACTION_ROWS.map((r): BuiltInRow => ({ ...r, on: !!ov.writeActions?.[r.key] })),
-            ]}
-            mainOn={!!ov.actionsEnabled}
-            busy={busy}
-            onSet={(key, enabled) => {
-              const label = WRITE_ACTION_ROWS.find((r) => r.key === key)?.label ?? key;
-              void act(() => api("/api/mcp-admin/admin/write-actions", { method: "POST", body: JSON.stringify({ action: key, enabled }) }), `${label}: ${enabled ? "on" : "off"}`);
-            }}
-          />
-
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[
-              ["Allowed to connect", ov.stats.allowed, "people approved (you always may)"],
-              ["Connected now", ov.stats.connectedPeople, appsLine || "no apps yet"],
-              ["Questions today", ov.stats.callsToday, ov.limits ? `limit ${ov.limits.perMinute} a minute, ${ov.limits.perDay} a day per person` : "ERP look-ups made"],
-              ["Refused (no permission)", ov.stats.refusedToday, "today"],
-            ].map(([l, v, s]) => (
-              <div key={String(l)} className={`${CARD} space-y-1 p-4`}>
-                <div className="text-xs text-[#6B6B66]">{l}</div>
-                <div className={`text-2xl font-bold ${l === "Refused (no permission)" && Number(v) > 0 ? "text-[#B42318]" : ""}`}>{v}</div>
-                <div className="text-xs text-[#6B6B66]">{s}</div>
-              </div>
-            ))}
-          </div>
-
-          <section id="approve" className="overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-4">
-              <h2 className="text-base font-bold">Access requests waiting for your approval ({ov.requests.length})</h2>
-              <span className="text-[13px] text-[#55534E]">Staff press “Request access” on this page; you get a bell notification.</span>
-            </div>
-            {ov.requests.length === 0 && <p className="px-5 py-4 text-sm text-[#6B6B66]">No requests waiting.</p>}
-            {ov.requests.map((r) => (
-              <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] px-5 py-3.5 first:border-t-0">
-                <div className="min-w-0">
-                  <div className="text-[15px] font-semibold">
-                    {r.name} <span className="font-normal text-[#6B6B66]">· {r.role}</span>
-                  </div>
-                  <div className="text-[13px] text-[#55534E]">
-                    Asked {when(r.at)}
-                    {r.reason ? ` · “${r.reason}”` : ""}
-                  </div>
-                  <div className="text-xs text-[#6B6B66]">Will see the same as their ERP login.</div>
-                </div>
-                <div className="flex gap-2">
-                  <button type="button" disabled={busy} className={PRIMARY} onClick={() => act(() => api(`/api/mcp-admin/admin/requests/${r.id}/approve`, { method: "POST", body: "{}" }), `${r.name} approved`)}>
-                    Approve
-                  </button>
-                  <button type="button" disabled={busy} className={SECONDARY} onClick={() => act(() => api(`/api/mcp-admin/admin/requests/${r.id}/reject`, { method: "POST", body: "{}" }), `${r.name} rejected`)}>
-                    Reject
-                  </button>
-                </div>
-              </div>
-            ))}
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#EFEBE2] px-5 py-3 text-[13px] text-[#55534E]">
-              <label htmlFor="grant" className="font-semibold text-[#1F1D1A]">Turn on for someone without a request:</label>
-              <select id="grant" value={grantId} onChange={(e) => setGrantId(e.target.value)} className={`h-9 max-w-full rounded-lg border border-[#D9D4C7] bg-white px-2 text-sm ${FOCUS}`}>
-                <option value="">Choose a person…</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
-                ))}
-              </select>
-              <button type="button" disabled={busy || !grantId} className={PRIMARY} onClick={() => act(() => api("/api/mcp-admin/admin/access", { method: "POST", body: JSON.stringify({ userId: grantId }) }), "Turned on")}>
-                Turn on
-              </button>
-            </div>
-          </section>
-
-          <section className={`${CARD} overflow-hidden`}>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] px-5 py-4">
-              <h2 className="text-base font-bold">Connected people</h2>
-              <span className="text-[13px] text-[#6B6B66]">Disconnect signs that app out at once. Remove access to stop a person for good.</span>
-            </div>
-            {ov.connections.length === 0 ? (
-              <p className="px-5 py-4 text-sm text-[#6B6B66]">Nobody is connected yet.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-[#FAF8F3]">
-                      <th className={TH}>Person</th>
-                      <th className={TH}>Role</th>
-                      <th className={TH}>App</th>
-                      <th className={TH}>Connected</th>
-                      <th className={TH}>Last used</th>
-                      <th className={`${TH} text-right`}>Questions (7 days)</th>
-                      <th className={TH}><span className="sr-only">Action</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ov.connections.map((c) => (
-                      <tr key={c.tokenId} className="border-t border-[#EFEBE2]">
-                        <td className={`${TD} font-semibold`}>{c.name || c.userId}</td>
-                        <td className={`${TD} text-[#55534E]`}>{c.role}</td>
-                        <td className={TD}><span className="rounded-md bg-[#F3EEDF] px-2 py-0.5 text-xs font-semibold text-[#4A3E1F]">{c.app}</span></td>
-                        <td className={`${TD} text-[#55534E]`}>{when(c.connectedAt)}</td>
-                        <td className={`${TD} text-[#55534E]`}>{when(c.lastUsedAt)}</td>
-                        <td className={`${TD} text-right tabular-nums`}>{c.callsWeek ?? 0}</td>
-                        <td className={`${TD} text-right`}>
-                          <button type="button" disabled={busy} className={DANGER} onClick={() => act(() => api("/api/mcp-admin/admin/revoke", { method: "POST", body: JSON.stringify({ tokenId: c.tokenId }) }), "Disconnected")}>
-                            Disconnect
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+      <div role="tablist" aria-label="AI Connector sections" className="flex gap-6 overflow-x-auto border-b border-[#E2DDD8]">
+        {tabs.map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            id={`ai-tab-${k}`}
+            aria-selected={shownTab === k}
+            aria-controls={`ai-panel-${k}`}
+            onClick={() => setTab(k)}
+            className={`flex h-11 items-center gap-1.5 whitespace-nowrap px-1 text-sm font-semibold ${FOCUS} ${shownTab === k ? "text-[#1F1D1B] shadow-[inset_0_-3px_0_#6B5C32]" : "text-[#5A5550]"}`}
+          >
+            {label}
+            {k === "approvals" && waitingCount > 0 && (
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#D97706] px-1.5 text-[11px] font-bold text-white" aria-label={`${waitingCount} waiting`}>
+                {waitingCount}
+              </span>
             )}
-            {ov.allowed.length > 0 && (
-              <div className="border-t border-[#EFEBE2] px-5 py-3">
-                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Allowed to connect</div>
-                <div className="flex flex-wrap gap-2">
-                  {ov.allowed.map((a) => (
-                    <span key={a.userId} className="inline-flex items-center gap-2 rounded-full border border-[#E6E1D6] bg-[#FAF8F3] py-1 pl-3 pr-1 text-sm">
-                      {a.name}
-                      <button
-                        type="button"
-                        aria-label={`Remove access for ${a.name}`}
-                        disabled={busy}
-                        className={`rounded-full px-2 py-0.5 text-xs font-semibold text-[#B42318] hover:bg-[#FDECEA] ${FOCUS}`}
-                        onClick={() => act(() => api(`/api/mcp-admin/admin/access/${encodeURIComponent(a.userId)}`, { method: "DELETE" }), `Access removed for ${a.name}`)}
-                      >
-                        Remove
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
+          </button>
+        ))}
+      </div>
 
-          {ov.latency && <LatencyCard latency={ov.latency} />}
+      {/* Approvals stays mounted so the tab's count bubble is always right. */}
+      <div role="tabpanel" id="ai-panel-approvals" aria-labelledby="ai-tab-approvals" hidden={shownTab !== "approvals"}>
+        <AiConnectorApprovals onCount={setWaitingCount} />
+      </div>
 
-          <LeakCheck people={ov.allowed} />
-
-          <section className={`${CARD} overflow-hidden`}>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] px-5 py-4">
-              <h2 className="text-base font-bold">Recent questions</h2>
-              <label className="flex items-center gap-2 text-[13px] text-[#55534E]">
-                Person
-                <select value={who} onChange={(e) => setWho(e.target.value)} className={`h-9 rounded-lg border border-[#D9D4C7] bg-white px-2 text-sm ${FOCUS}`}>
-                  <option value="">Everyone</option>
-                  {[...new Map(ov.connections.map((c) => [c.userId, c.name])).entries()].map(([id, name]) => (
-                    <option key={id} value={id}>{name || id}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <CallsTable calls={ov.calls} showWho />
-          </section>
-
-          <section className={`${CARD} overflow-hidden`} aria-labelledby="noguide">
-            <div className="border-b border-[#EFEBE2] px-5 py-4">
-              <h2 id="noguide" className="text-base font-bold">Questions with no guide yet</h2>
-              <p className="mt-1 text-[13px] text-[#6B6B66]">Help questions (how to, errors, terms) the connector could not answer in the last 30 days — what to write next. Names, emails and numbers are removed.</p>
-            </div>
-            {(ov.noGuide ?? []).length === 0 ? (
-              <p className="px-5 py-4 text-sm text-[#6B6B66]">Every help question found a guide.</p>
-            ) : (
-              <ul className="divide-y divide-[#EFEBE2]">
-                {(ov.noGuide ?? []).map((g) => (
-                  <li key={`${g.tool}:${g.question}`} className="flex flex-wrap items-baseline justify-between gap-3 px-5 py-3 text-sm">
-                    <span className="min-w-0 break-words">{g.question}</span>
-                    <span className="shrink-0 text-[12px] text-[#6B6B66]">{g.tool} · {g.count}× · {g.lastAt.slice(0, 10)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
-      )}
-
-      {!me.isSuperAdmin && !me.allowed && (
-        <section className="rounded-xl border border-[#EADFC2] bg-[#FBF7EC] p-5">
-          <h2 className="text-base font-bold">AI Connector is not turned on for your account</h2>
-          {me.pendingRequestAt ? (
-            <p className="mt-1 text-sm text-[#4A3E1F]">Request sent {when(me.pendingRequestAt)} — waiting for approval. You will get a notification.</p>
+      {shownTab === "perms" && admin && (
+        <div role="tabpanel" id="ai-panel-perms" aria-labelledby="ai-tab-perms">
+          {plan ? (
+            <AiConnectorPermissions
+              plan={plan}
+              busy={busy}
+              onApply={(switches, what) => applySwitches({ switches }, what)}
+              onPreset={(preset) => applySwitches({ preset }, preset === "read" ? "Read-only set" : preset === "everyday" ? "Everyday set" : "Full access set")}
+              onMain={(on) => act(() => api("/api/mcp-admin/admin/actions", { method: "POST", body: JSON.stringify({ enabled: on }) }), on ? "AI changes switched on" : "AI changes switched off")}
+            />
           ) : (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <label htmlFor="why" className="sr-only">Why do you need it?</label>
-              <input
-                id="why"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="What will you ask? (optional)"
-                className={`h-10 min-w-0 flex-1 basis-[260px] rounded-lg border border-[#D9D4C7] bg-white px-3 text-sm ${FOCUS}`}
-              />
-              <button type="button" disabled={busy} className={PRIMARY} onClick={() => act(() => api("/api/mcp-admin/me/request", { method: "POST", body: JSON.stringify({ reason }) }), "Request sent")}>
-                Request access
-              </button>
-            </div>
+            <p className="text-sm text-[#6B6B66]">Loading…</p>
           )}
-        </section>
+        </div>
       )}
 
-      {(me.allowed || me.isSuperAdmin) && (
-        <section className={`${CARD} overflow-hidden`}>
-          <div className="border-b border-[#EFEBE2] px-5 py-4">
-            <h2 className="text-base font-bold">My connected apps</h2>
-          </div>
-          {me.connections.length === 0 ? (
-            <p className="px-5 py-4 text-sm text-[#6B6B66]">No app connected yet — follow “How to connect” below.</p>
-          ) : (
-            me.connections.map((c) => (
-              <div key={c.tokenId} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] px-5 py-4 first:border-t-0">
-                <div>
-                  <div className="text-[15px] font-semibold">{c.app}</div>
-                  <div className="text-[13px] text-[#6B6B66]">Connected {when(c.connectedAt)} · last used {when(c.lastUsedAt)}</div>
-                </div>
-                <button type="button" disabled={busy} className={DANGER} onClick={() => act(() => api("/api/mcp-admin/me/revoke", { method: "POST", body: JSON.stringify({ tokenId: c.tokenId }) }), "Disconnected")}>
-                  Disconnect
+      {shownTab === "connect" && (
+        <div role="tabpanel" id="ai-panel-connect" aria-labelledby="ai-tab-connect" className="space-y-5">
+          <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`}>
+            <div className="min-w-0 flex-1 basis-[420px] space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Connector URL — paste this into Claude or ChatGPT</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="break-all rounded-lg border border-[#E6E1D6] bg-[#F6F4EF] px-3 py-2 font-mono text-[15px]">{url}</code>
+                <button
+                  type="button"
+                  className={SECONDARY}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(url).then(() => setCopied(true), () => setCopied(false));
+                  }}
+                >
+                  {copied ? "Copied" : "Copy"}
                 </button>
               </div>
-            ))
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs font-bold">
+              <span className="rounded-full bg-[#E7F3EC] px-3 py-1.5 text-[#1E6B3F]">{me.actionsEnabled ? "READS + CONFIRMED ACTIONS" : "READ-ONLY"}</span>
+              <span className="rounded-full bg-[#E8F0F8] px-3 py-1.5 text-[#1F4E6B]">OWN PERMISSIONS</span>
+              <span className="rounded-full bg-[#F3EEDF] px-3 py-1.5 text-[#6B5A2E]">EVERY QUESTION LOGGED</span>
+            </div>
+          </section>
+
+          {!admin && !me.allowed && (
+            <section className="rounded-xl border border-[#EADFC2] bg-[#FBF7EC] p-5">
+              <h2 className="text-base font-bold">AI Connector is not turned on for your account</h2>
+              {me.pendingRequestAt ? (
+                <p className="mt-1 text-sm text-[#4A3E1F]">Request sent {when(me.pendingRequestAt)} — waiting for approval. You will get a notification.</p>
+              ) : (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <label htmlFor="why" className="sr-only">Why do you need it?</label>
+                  <input
+                    id="why"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="What will you ask? (optional)"
+                    className={`h-10 min-w-0 flex-1 basis-[260px] rounded-lg border border-[#D9D4C7] bg-white px-3 text-sm ${FOCUS}`}
+                  />
+                  <button type="button" disabled={busy} className={PRIMARY} onClick={() => act(() => api("/api/mcp-admin/me/request", { method: "POST", body: JSON.stringify({ reason }) }), "Request sent")}>
+                    Request access
+                  </button>
+                </div>
+              )}
+            </section>
           )}
-        </section>
+
+          {(me.allowed || admin) && <HowTo url={url} />}
+
+          {(me.allowed || admin) && (
+            <section className={`${CARD} overflow-hidden`}>
+              <div className="border-b border-[#EFEBE2] px-5 py-4">
+                <h2 className="text-base font-bold">My connected apps</h2>
+              </div>
+              {me.connections.length === 0 ? (
+                <p className="px-5 py-4 text-sm text-[#6B6B66]">No app connected yet — follow “How to connect” above.</p>
+              ) : (
+                me.connections.map((c) => (
+                  <div key={c.tokenId} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] px-5 py-4 first:border-t-0">
+                    <div>
+                      <div className="text-[15px] font-semibold">{c.app}</div>
+                      <div className="text-[13px] text-[#6B6B66]">Connected {when(c.connectedAt)} · last used {when(c.lastUsedAt)}</div>
+                    </div>
+                    <button type="button" disabled={busy} className={DANGER} onClick={() => act(() => api("/api/mcp-admin/me/revoke", { method: "POST", body: JSON.stringify({ tokenId: c.tokenId }) }), "Disconnected")}>
+                      Disconnect
+                    </button>
+                  </div>
+                ))
+              )}
+            </section>
+          )}
+
+          {(me.allowed || admin) && <AiBriefSettings />}
+
+          {admin && ov && (
+            <section id="approve" className="overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-4">
+                <h2 className="text-base font-bold">Access requests ({ov.requests.length})</h2>
+                <span className="text-[13px] text-[#55534E]">Staff asking to connect Claude or ChatGPT to Hookka; you get a bell notification.</span>
+              </div>
+              {ov.requests.length === 0 && <p className="px-5 py-4 text-sm text-[#6B6B66]">No requests waiting.</p>}
+              {ov.requests.map((r) => (
+                <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] px-5 py-3.5 first:border-t-0">
+                  <div className="min-w-0">
+                    <div className="text-[15px] font-semibold">
+                      {r.name} <span className="font-normal text-[#6B6B66]">· {r.role}</span>
+                    </div>
+                    <div className="text-[13px] text-[#55534E]">
+                      Asked {when(r.at)}
+                      {r.reason ? ` · “${r.reason}”` : ""}
+                    </div>
+                    <div className="text-xs text-[#6B6B66]">Will see the same as their ERP login.</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busy} className={PRIMARY} onClick={() => act(() => api(`/api/mcp-admin/admin/requests/${r.id}/approve`, { method: "POST", body: "{}" }), `${r.name} approved`)}>
+                      Approve
+                    </button>
+                    <button type="button" disabled={busy} className={SECONDARY} onClick={() => act(() => api(`/api/mcp-admin/admin/requests/${r.id}/reject`, { method: "POST", body: "{}" }), `${r.name} rejected`)}>
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#EFEBE2] px-5 py-3 text-[13px] text-[#55534E]">
+                <label htmlFor="grant" className="font-semibold text-[#1F1D1A]">Turn on for someone without a request:</label>
+                <select id="grant" value={grantId} onChange={(e) => setGrantId(e.target.value)} className={`h-9 max-w-full rounded-lg border border-[#D9D4C7] bg-white px-2 text-sm ${FOCUS}`}>
+                  <option value="">Choose a person…</option>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name}</option>
+                  ))}
+                </select>
+                <button type="button" disabled={busy || !grantId} className={PRIMARY} onClick={() => act(() => api("/api/mcp-admin/admin/access", { method: "POST", body: JSON.stringify({ userId: grantId }) }), "Turned on")}>
+                  Turn on
+                </button>
+              </div>
+            </section>
+          )}
+
+          {admin && ov && (
+            <section className={`${CARD} overflow-hidden`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] px-5 py-4">
+                <h2 className="text-base font-bold">Connected people</h2>
+                <span className="text-[13px] text-[#6B6B66]">Disconnect signs that app out at once. Remove access to stop a person for good.</span>
+              </div>
+              {ov.connections.length === 0 ? (
+                <p className="px-5 py-4 text-sm text-[#6B6B66]">Nobody is connected yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-[#FAF8F3]">
+                        <th className={TH}>Person</th>
+                        <th className={TH}>Role</th>
+                        <th className={TH}>App</th>
+                        <th className={TH}>Connected</th>
+                        <th className={TH}>Last used</th>
+                        <th className={`${TH} text-right`}>Questions (7 days)</th>
+                        <th className={TH}><span className="sr-only">Action</span></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ov.connections.map((c) => (
+                        <tr key={c.tokenId} className="border-t border-[#EFEBE2]">
+                          <td className={`${TD} font-semibold`}>{c.name || c.userId}</td>
+                          <td className={`${TD} text-[#55534E]`}>{c.role}</td>
+                          <td className={TD}><span className="rounded-md bg-[#F3EEDF] px-2 py-0.5 text-xs font-semibold text-[#4A3E1F]">{c.app}</span></td>
+                          <td className={`${TD} text-[#55534E]`}>{when(c.connectedAt)}</td>
+                          <td className={`${TD} text-[#55534E]`}>{when(c.lastUsedAt)}</td>
+                          <td className={`${TD} text-right tabular-nums`}>{c.callsWeek ?? 0}</td>
+                          <td className={`${TD} text-right`}>
+                            <button type="button" disabled={busy} className={DANGER} onClick={() => act(() => api("/api/mcp-admin/admin/revoke", { method: "POST", body: JSON.stringify({ tokenId: c.tokenId }) }), "Disconnected")}>
+                              Disconnect
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {ov.allowed.length > 0 && (
+                <div className="border-t border-[#EFEBE2] px-5 py-3">
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Allowed to connect</div>
+                  <div className="flex flex-wrap gap-2">
+                    {ov.allowed.map((a) => (
+                      <span key={a.userId} className="inline-flex items-center gap-2 rounded-full border border-[#E6E1D6] bg-[#FAF8F3] py-1 pl-3 pr-1 text-sm">
+                        {a.name}
+                        <button
+                          type="button"
+                          aria-label={`Remove access for ${a.name}`}
+                          disabled={busy}
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold text-[#B42318] hover:bg-[#FDECEA] ${FOCUS}`}
+                          onClick={() => act(() => api(`/api/mcp-admin/admin/access/${encodeURIComponent(a.userId)}`, { method: "DELETE" }), `Access removed for ${a.name}`)}
+                        >
+                          Remove
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       )}
 
-      {(me.allowed || me.isSuperAdmin) && <HowTo url={url} />}
-
-      {(me.allowed || me.isSuperAdmin) && <AiBriefSettings />}
-
-      {!me.isSuperAdmin && me.allowed && (
-        <section className={`${CARD} overflow-hidden`}>
-          <div className="border-b border-[#EFEBE2] px-5 py-4">
-            <h2 className="text-base font-bold">What the AI looked up for me</h2>
+      {shownTab === "activity" && (
+        <div role="tabpanel" id="ai-panel-activity" aria-labelledby="ai-tab-activity" className="flex flex-col gap-5">
+          <div role="group" aria-label="Activity view" className="inline-flex gap-[3px] self-start rounded-[10px] border border-[#E5E1D6] bg-[#EFEBE2] p-[3px]">
+            {subs.map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={shownSub === k}
+                onClick={() => setSub(k)}
+                className={`h-8 whitespace-nowrap rounded-[7px] px-3 text-[13px] font-semibold ${FOCUS} ${shownSub === k ? "bg-white text-[#1F1D1B] shadow-[0_1px_2px_rgba(17,24,39,.1),0_0_0_1px_rgba(17,24,39,.06)]" : "text-[#5A5550]"}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-          <CallsTable calls={me.calls} showWho={false} />
-        </section>
+
+          {shownSub === "changes" && (
+            <section className={`${CARD} overflow-hidden`}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] px-5 py-4">
+                <h2 className="text-base font-bold">{admin ? "What the AI did for everyone" : "What the AI did for you"}</h2>
+                {admin && ov && (
+                  <label className="flex items-center gap-2 text-[13px] text-[#55534E]">
+                    Person
+                    <select value={who} onChange={(e) => setWho(e.target.value)} className={`h-9 rounded-lg border border-[#D9D4C7] bg-white px-2 text-sm ${FOCUS}`}>
+                      <option value="">Everyone</option>
+                      {[...new Map(ov.connections.map((c) => [c.userId, c.name])).entries()].map(([id, name]) => (
+                        <option key={id} value={id}>{name || id}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+              <CallsTable calls={admin && ov ? ov.calls : me.calls} showWho={admin} />
+            </section>
+          )}
+
+          {shownSub === "wrong" && (
+            <section className={`${CARD} overflow-hidden`}>
+              <div className="flex flex-wrap items-baseline gap-3 px-5 py-4">
+                <h2 className="flex-1 text-base font-bold">Wrong answers reported</h2>
+                <span className="text-[13px] text-[#5A5550]">Tell Claude &quot;that&apos;s wrong&quot; and it opens an IT Support ticket.{admin ? " Everyone's reports." : " Your own reports."}</span>
+              </div>
+              {!wrong && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
+              {wrong && wrong.length === 0 && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">No wrong answers reported.</p>}
+              {(wrong ?? []).map((w) => (
+                <div key={w.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-[#EFEBE2] px-5 py-3">
+                  <div className="min-w-0 flex-1 basis-[360px]">
+                    <div className="font-semibold">{w.question ? `“${w.question}”` : w.metricId || w.kind}</div>
+                    <div className="text-xs text-[#5A5550]">
+                      {[admin ? w.name || w.staffId : "", clock(w.at), w.metricId, w.mcpValue ? `AI said: ${w.mcpValue}` : "", w.staffValue ? `should be: ${w.staffValue}` : ""].filter(Boolean).join(" · ")}
+                    </div>
+                  </div>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${w.status === "filed" ? "bg-[#D97706]/10 text-[#92400E]" : "bg-[#F7F5F0] text-[#5A5550]"}`}>{wrongStatus(w)}</span>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {shownSub === "usage" && admin && ov && (
+            <>
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[
+                  ["Allowed to connect", ov.stats.allowed, "people approved (you always may)"],
+                  ["Connected now", ov.stats.connectedPeople, appsLine || "no apps yet"],
+                  ["Questions today", ov.stats.callsToday, ov.limits ? `limit ${ov.limits.perMinute} a minute, ${ov.limits.perDay} a day per person` : "ERP look-ups made"],
+                  ["Refused (no permission)", ov.stats.refusedToday, "today"],
+                ].map(([l, v, s]) => (
+                  <div key={String(l)} className={`${CARD} space-y-1 p-4`}>
+                    <div className="text-xs text-[#6B6B66]">{l}</div>
+                    <div className={`text-2xl font-bold ${l === "Refused (no permission)" && Number(v) > 0 ? "text-[#B42318]" : ""}`}>{v}</div>
+                    <div className="text-xs text-[#6B6B66]">{s}</div>
+                  </div>
+                ))}
+              </div>
+              {ov.latency && <LatencyCard latency={ov.latency} />}
+              <LeakCheck people={ov.allowed} />
+              <section className={`${CARD} overflow-hidden`} aria-labelledby="noguide">
+                <div className="border-b border-[#EFEBE2] px-5 py-4">
+                  <h2 id="noguide" className="text-base font-bold">Questions with no guide yet</h2>
+                  <p className="mt-1 text-[13px] text-[#6B6B66]">Help questions (how to, errors, terms) the connector could not answer in the last 30 days — what to write next. Names, emails and numbers are removed.</p>
+                </div>
+                {(ov.noGuide ?? []).length === 0 ? (
+                  <p className="px-5 py-4 text-sm text-[#6B6B66]">Every help question found a guide.</p>
+                ) : (
+                  <ul className="divide-y divide-[#EFEBE2]">
+                    {(ov.noGuide ?? []).map((g) => (
+                      <li key={`${g.tool}:${g.question}`} className="flex flex-wrap items-baseline justify-between gap-3 px-5 py-3 text-sm">
+                        <span className="min-w-0 break-words">{g.question}</span>
+                        <span className="shrink-0 text-[12px] text-[#6B6B66]">{g.tool} · {g.count}× · {g.lastAt.slice(0, 10)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            </>
+          )}
+        </div>
       )}
 
       <p className="text-xs text-[#6B6B66]">
         {me.actionsEnabled
-          ? "The AI reads with your permissions. It can book a meeting, send an email — and, where your admin turned them on, reply to a Mail Center thread, add a note to a PO or service case, or approve a PO — only after you confirm each one, and only where your ERP permissions allow; it cannot touch payments, stock, prices or payroll, or delete anything."
+          ? "The AI reads with your permissions. It makes a change only after you confirm it, only where your admin switched that module on and your ERP permissions allow; high-risk changes also wait for your Approve here. Nothing is ever deleted through the AI."
           : "The AI can only read — it cannot create, change or delete anything."}{" "}
         Your admin can see what it looked up and did; the chat itself stays in Claude / ChatGPT.
         {me.limits ? ` Limits: ${me.limits.perMinute} questions a minute and ${me.limits.perDay} a day per person.` : ""}
       </p>
     </div>
   );
+}
+
+function wrongStatus(w: WrongAnswer): string {
+  if (w.status === "filed") return w.ticket ? `IT ticket ${w.ticket}` : "IT ticket · open";
+  if (w.status === "pending") return "Sending…";
+  if (w.status === "refused") return "Daily limit reached";
+  if (w.status === "hub_not_configured") return "Not sent — IT link not set up";
+  return "Not sent";
 }
