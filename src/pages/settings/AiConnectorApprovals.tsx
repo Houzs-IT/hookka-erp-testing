@@ -15,12 +15,26 @@
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
-import { APPROVAL_FILTERS, approveAllText, inFilter, niceModule, rejectAllText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
+import {
+  APPROVAL_FILTERS,
+  approveAllText,
+  inFilter,
+  niceModule,
+  rejectAllText,
+  timeLeft,
+  type ApprovalFilter,
+} from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "./useAiApprovals";
 import { AiDelegationPanel } from "./AiDelegationPanel";
 import { forOwnerTag } from "@/lib/ai-delegation";
+import {
+  everyoneStatus,
+  useEveryoneApprovals,
+  type EveryoneRow,
+} from "./useEveryoneApprovals";
 
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
+const FOCUS =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
 const SECONDARY = `${BTN} border border-[#D9D4C7] bg-white text-[#1F1D1A] hover:bg-[#FAF8F3]`;
 const PRIMARY = `${BTN} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
@@ -38,32 +52,67 @@ function ago(iso: string): string {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return "";
   const m = Math.round((Date.now() - t) / 60000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+  return m < 1
+    ? "just now"
+    : m < 60
+      ? `${m} min ago`
+      : `${Math.round(m / 60)} h ago`;
 }
 
-export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void }) {
+export function ApprovalRow({
+  r,
+  busy,
+  onDecide,
+}: {
+  r: Approval;
+  busy: boolean;
+  onDecide: (id: string, what: "approve" | "reject") => void;
+}) {
   const high = r.tier === "high";
-  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? timeLeft(r.expiresAt) : ""].filter(Boolean).join(" · ");
+  const meta = [
+    r.module ? niceModule(r.module) : "",
+    ago(r.waitingSince),
+    r.state === "waiting" ? timeLeft(r.expiresAt) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <div className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"}`}>
+    <div
+      className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"}`}
+    >
       <div className="flex min-w-0 flex-1 basis-[420px] flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
-          {r.forOwner && <span className="rounded-full bg-[#2563EB]/10 px-2.5 py-px text-xs font-bold text-[#1E40AF]">{forOwnerTag(r.forOwner.name)}</span>}
+          <span
+            className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}
+          >
+            {high ? "HIGH-RISK" : "NORMAL"}
+          </span>
+          {r.forOwner && (
+            <span className="rounded-full bg-[#2563EB]/10 px-2.5 py-px text-xs font-bold text-[#1E40AF]">
+              {forOwnerTag(r.forOwner.name)}
+            </span>
+          )}
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
         {(r.pairs ?? []).map((p, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
+          <div
+            key={i}
+            className="flex flex-wrap items-center gap-2 text-[13px]"
+          >
             <span className="text-[#5A5550]">
               {p.doc} · {p.field}
             </span>
-            <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
+            <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">
+              {p.before}
+            </span>
             <span aria-hidden="true" className="text-[#8A8580]">
               →
             </span>
             <span className="sr-only">changes to</span>
-            <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
+            <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">
+              {p.after}
+            </span>
           </div>
         ))}
         {!(r.pairs ?? []).length &&
@@ -79,38 +128,136 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
         ))}
         {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
           <details className="text-xs text-[#6B5C32]">
-            <summary className={`cursor-pointer ${FOCUS}`}>Exactly what runs</summary>
+            <summary className={`cursor-pointer ${FOCUS}`}>
+              Exactly what runs
+            </summary>
             {r.requests!.map((q, i) => (
-              <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
+              <pre
+                key={i}
+                className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]"
+              >
                 {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
               </pre>
             ))}
           </details>
         )}
         {r.result && <p className="text-[13px] text-[#55534E]">{r.result}</p>}
-        {r.state === "waiting" && r.blocked && <p className="text-[13px] text-[#B42318]">You can't approve this: Hookka requires {r.blocked}, which you don't hold. It waits for {r.forOwner?.name ?? "the person"}.</p>}
+        {r.state === "waiting" && r.blocked && (
+          <p className="text-[13px] text-[#B42318]">
+            You can't approve this: Hookka requires {r.blocked}, which you don't
+            hold. It waits for {r.forOwner?.name ?? "the person"}.
+          </p>
+        )}
       </div>
       {r.state === "waiting" ? (
         <div className="flex shrink-0 gap-2">
-          <button type="button" disabled={busy} className={SECONDARY} onClick={() => onDecide(r.id, "reject")}>
+          <button
+            type="button"
+            disabled={busy}
+            className={SECONDARY}
+            onClick={() => onDecide(r.id, "reject")}
+          >
             Reject
           </button>
-          <button type="button" disabled={busy || !!r.blocked} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
+          <button
+            type="button"
+            disabled={busy || !!r.blocked}
+            className={PRIMARY}
+            onClick={() => onDecide(r.id, "approve")}
+          >
             Approve
           </button>
         </div>
       ) : (
-        <span className={`text-[13px] font-semibold ${DONE[r.state].cls}`}>{DONE[r.state].text}</span>
+        <span className={`text-[13px] font-semibold ${DONE[r.state].cls}`}>
+          {DONE[r.state].text}
+        </span>
       )}
     </div>
   );
 }
 
-export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => void }) {
+/** One row of the Super Admin "Everyone" view: person, tag, title, before → after, status, and Stop while it waits. */
+function EveryoneRowView({
+  r,
+  busy,
+  onStop,
+}: {
+  r: EveryoneRow;
+  busy: boolean;
+  onStop: (id: string) => void;
+}) {
+  const high = r.tier === "high";
+  const st = everyoneStatus(r);
+  const meta = [
+    r.module ? niceModule(r.module) : "",
+    ago(r.waitingSince),
+    r.state === "waiting" ? timeLeft(r.expiresAt) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-[#EFEBE2] px-5 py-3">
+      <div className="w-[120px] shrink-0 font-semibold">{r.ownerName}</div>
+      <div className="flex min-w-0 flex-1 basis-[320px] flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}
+          >
+            {high ? "HIGH-RISK" : "NORMAL"}
+          </span>
+          <span className="text-xs text-[#5A5550]">{meta}</span>
+        </div>
+        <div className="font-semibold">{r.title}</div>
+        {r.pairs.map((p, i) => (
+          <div key={i} className="text-xs text-[#5A5550]">
+            {p.doc} · {p.field}:{" "}
+            <span className="line-through">{p.before}</span> →{" "}
+            <span className="font-semibold text-[#4D4224]">{p.after}</span>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <span className={`text-[13px] font-semibold ${st.cls}`}>{st.text}</span>
+        {r.state === "waiting" && (
+          <button
+            type="button"
+            disabled={busy}
+            className={SECONDARY}
+            onClick={() => onStop(r.id)}
+          >
+            Stop
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AiConnectorApprovals({
+  onCount,
+  admin = false,
+}: {
+  onCount?: (n: number) => void;
+  admin?: boolean;
+}) {
   const { toast } = useToast();
   // "Approve all" / "Reject all" and their counts cover only the person's own changes, never a colleague's (PR C).
-  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll } = useAiApprovals();
+  const {
+    rows,
+    waiting: allWaiting,
+    ownWaiting: waiting,
+    busy,
+    bulk,
+    clearBulk,
+    decide,
+    decideAll,
+  } = useAiApprovals();
   const [filter, setFilter] = useState<ApprovalFilter>("waiting");
+  // Super Admin only (owner 2026-12-17): Mine | Everyone. The server refuses anyone else.
+  const [who, setWho] = useState<"mine" | "all">("mine");
+  const everyone = admin && who === "all";
+  const ev = useEveryoneApprovals(everyone);
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const ref = useRef<HTMLElement>(null);
 
@@ -121,7 +268,8 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
   }, [onCount, tabCount]);
   const loaded = rows !== null;
   useEffect(() => {
-    if (loaded && window.location.hash === "#ai-approvals") ref.current?.scrollIntoView({ block: "start" });
+    if (loaded && window.location.hash === "#ai-approvals")
+      ref.current?.scrollIntoView({ block: "start" });
   }, [loaded]);
 
   const one = (id: string, what: "approve" | "reject") => {
@@ -139,7 +287,10 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
     ).then(
       (res) => {
         const ok = res.filter((x) => x.ok).length;
-        if (ok === res.length) toast.success(what === "approve" ? `${ok} approved` : `${ok} rejected`);
+        if (ok === res.length)
+          toast.success(
+            what === "approve" ? `${ok} approved` : `${ok} rejected`,
+          );
         else toast.error(`${ok} of ${res.length} done — see each row below`);
       },
       (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
@@ -150,20 +301,39 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
   const shown = (rows ?? []).filter((r) => inFilter(r.state, filter));
   const titleOf = new Map((rows ?? []).map((r) => [r.id, r.title]));
   return (
-    <section ref={ref} id="ai-approvals" aria-labelledby="ai-approvals-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[#E2DDD8] bg-white shadow-sm">
+    <section
+      ref={ref}
+      id="ai-approvals"
+      aria-labelledby="ai-approvals-title"
+      className="scroll-mt-20 overflow-hidden rounded-xl border border-[#E2DDD8] bg-white shadow-sm"
+    >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-3.5">
         <div className="min-w-0 flex-1 basis-[360px]">
           <h2 id="ai-approvals-title" className="text-base font-bold">
-            AI changes waiting for your approval{rows ? ` (${waitingCount})` : ""}
+            AI changes waiting for your approval
+            {rows ? ` (${waitingCount})` : ""}
           </h2>
-          <span className="text-[13px] text-[#5A5550]">Changes you said yes to in Claude or ChatGPT. Nothing changes until you approve. Expires after 60 min.</span>
+          <span className="text-[13px] text-[#5A5550]">
+            Changes you said yes to in Claude or ChatGPT. Nothing changes until
+            you approve. Expires after 60 min.
+          </span>
         </div>
-        {waitingCount > 1 && filter === "waiting" && (
+        {!everyone && waitingCount > 1 && filter === "waiting" && (
           <div className="flex gap-2">
-            <button type="button" className={SECONDARY} disabled={busy !== null} onClick={() => setConfirm("reject")}>
+            <button
+              type="button"
+              className={SECONDARY}
+              disabled={busy !== null}
+              onClick={() => setConfirm("reject")}
+            >
               Reject all
             </button>
-            <button type="button" className={PRIMARY} disabled={busy !== null} onClick={() => setConfirm("approve")}>
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={busy !== null}
+              onClick={() => setConfirm("approve")}
+            >
               Approve all ({waitingCount})
             </button>
           </div>
@@ -171,26 +341,54 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
       </div>
 
       {confirm === "approve" && (
-        <div role="alertdialog" aria-label="Confirm approve all" className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E9C8C1] bg-[#FBF1EF] px-4 py-3.5">
-          <div className="min-w-0 flex-1 basis-[320px] text-[#7A2E24]">{approveAllText(waitingCount, highCount)}</div>
+        <div
+          role="alertdialog"
+          aria-label="Confirm approve all"
+          className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E9C8C1] bg-[#FBF1EF] px-4 py-3.5"
+        >
+          <div className="min-w-0 flex-1 basis-[320px] text-[#7A2E24]">
+            {approveAllText(waitingCount, highCount)}
+          </div>
           <div className="flex gap-2">
-            <button type="button" className={SECONDARY} onClick={() => setConfirm(null)}>
+            <button
+              type="button"
+              className={SECONDARY}
+              onClick={() => setConfirm(null)}
+            >
               Cancel
             </button>
-            <button type="button" className={DANGER} onClick={() => all("approve")}>
+            <button
+              type="button"
+              className={DANGER}
+              onClick={() => all("approve")}
+            >
               Yes, approve all
             </button>
           </div>
         </div>
       )}
       {confirm === "reject" && (
-        <div role="alertdialog" aria-label="Confirm reject all" className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E2DDD8] bg-[#F7F5F0] px-4 py-3.5">
-          <div className="min-w-0 flex-1 basis-[320px]">{rejectAllText(waitingCount, highCount)}</div>
+        <div
+          role="alertdialog"
+          aria-label="Confirm reject all"
+          className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E2DDD8] bg-[#F7F5F0] px-4 py-3.5"
+        >
+          <div className="min-w-0 flex-1 basis-[320px]">
+            {rejectAllText(waitingCount, highCount)}
+          </div>
           <div className="flex gap-2">
-            <button type="button" className={SECONDARY} onClick={() => setConfirm(null)}>
+            <button
+              type="button"
+              className={SECONDARY}
+              onClick={() => setConfirm(null)}
+            >
               Cancel
             </button>
-            <button type="button" className={PRIMARY} onClick={() => all("reject")}>
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => all("reject")}
+            >
               Yes, reject all
             </button>
           </div>
@@ -198,18 +396,28 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
       )}
 
       {bulk && (
-        <div role="status" className="mx-5 mt-3.5 rounded-lg border border-[#E2DDD8] bg-[#FAF8F3] px-4 py-3 text-[13px]">
+        <div
+          role="status"
+          className="mx-5 mt-3.5 rounded-lg border border-[#E2DDD8] bg-[#FAF8F3] px-4 py-3 text-[13px]"
+        >
           <div className="mb-1 flex items-center justify-between gap-3 font-semibold">
             <span>
               {bulk.filter((b) => b.ok).length} of {bulk.length} done
             </span>
-            <button type="button" className={`text-xs text-[#6B5C32] underline ${FOCUS}`} onClick={clearBulk}>
+            <button
+              type="button"
+              className={`text-xs text-[#6B5C32] underline ${FOCUS}`}
+              onClick={clearBulk}
+            >
               Hide
             </button>
           </div>
           <ul className="space-y-0.5">
             {bulk.map((b) => (
-              <li key={b.id} className={b.ok ? "text-[#15803D]" : "text-[#B42318]"}>
+              <li
+                key={b.id}
+                className={b.ok ? "text-[#15803D]" : "text-[#B42318]"}
+              >
                 {b.ok ? "✓" : "✗"} {titleOf.get(b.id) ?? b.id} — {b.message}
               </li>
             ))}
@@ -219,44 +427,131 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
 
       <AiDelegationPanel />
 
-      <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5 px-5 pt-3.5">
-        {APPROVAL_FILTERS.map((f) => {
-          const n = (rows ?? []).filter((r) => inFilter(r.state, f.key)).length;
-          return (
-            <button
-              key={f.key}
-              type="button"
-              aria-pressed={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={`h-8 rounded-full border px-3 text-[13px] font-semibold ${FOCUS} ${filter === f.key ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#4D4224] hover:bg-[#FAF8F3]"}`}
-            >
-              {f.label} ({n})
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="mt-3.5">
-        {!rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
-        {rows && shown.length === 0 && filter === "waiting" && (
-          <div className="flex items-start gap-3 border-t border-[#EFEBE2] px-5 py-5 text-sm">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="mt-0.5 shrink-0">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M8 12l3 3 5-6" />
-            </svg>
-            <div>
-              <b>All done — nothing waiting for you.</b>{" "}
-              <span className="text-[#5A5550]">
-                When you ask Claude or ChatGPT for a high-risk change (cancel, void, money, salary, users and access, or a mass change) and say yes in the chat, it shows up here and in the top bar. Only your own Approve here makes the change.
-              </span>
-            </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 pt-3.5">
+        <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5">
+          {APPROVAL_FILTERS.map((f) => {
+            const n = ((everyone ? ev.rows : rows) ?? []).filter((r) =>
+              inFilter(r.state, f.key),
+            ).length;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                aria-pressed={filter === f.key}
+                onClick={() => setFilter(f.key)}
+                className={`h-8 rounded-full border px-3 text-[13px] font-semibold ${FOCUS} ${filter === f.key ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#4D4224] hover:bg-[#FAF8F3]"}`}
+              >
+                {f.label} ({n})
+              </button>
+            );
+          })}
+        </div>
+        {admin && (
+          <div
+            role="group"
+            aria-label="Whose"
+            className="inline-flex gap-0.5 rounded-lg border border-[#E5E1D6] bg-[#EFEBE2] p-0.5"
+          >
+            {(
+              [
+                ["mine", "Mine"],
+                ["all", "Everyone"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={who === k}
+                onClick={() => {
+                  setWho(k);
+                  setConfirm(null);
+                }}
+                className={`h-7 rounded-md px-3 text-[13px] font-semibold ${FOCUS} ${who === k ? "bg-white text-[#1F1D1A] shadow-sm" : "text-[#5A5550]"}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         )}
-        {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
-        {shown.map((r) => (
-          <ApprovalRow key={r.id} r={r} busy={busy !== null} onDecide={one} />
-        ))}
       </div>
+
+      {everyone && (
+        <div className="mt-3.5">
+          <div className="mx-5 mb-3 rounded-lg bg-[#F7F5F0] px-3 py-2.5 text-[13px]">
+            Super Admin view: every person&apos;s AI changes. You can{" "}
+            <b>stop</b> a waiting one; only the person (or their stand-in) can
+            approve it.
+          </div>
+          {!ev.rows && (
+            <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>
+          )}
+          {ev.rows &&
+            ev.rows.filter((r) => inFilter(r.state, filter)).length === 0 && (
+              <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">
+                Nothing here in the last 7 days.
+              </p>
+            )}
+          {(ev.rows ?? [])
+            .filter((r) => inFilter(r.state, filter))
+            .map((r) => (
+              <EveryoneRowView
+                key={r.id}
+                r={r}
+                busy={ev.busy !== null}
+                onStop={(id) =>
+                  void ev.stop(id).then(
+                    (m) => toast.success(m),
+                    (e: unknown) =>
+                      toast.error(e instanceof Error ? e.message : String(e)),
+                  )
+                }
+              />
+            ))}
+        </div>
+      )}
+
+      {!everyone && (
+        <div className="mt-3.5">
+          {!rows && (
+            <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>
+          )}
+          {rows && shown.length === 0 && filter === "waiting" && (
+            <div className="flex items-start gap-3 border-t border-[#EFEBE2] px-5 py-5 text-sm">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#16A34A"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+                className="mt-0.5 shrink-0"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M8 12l3 3 5-6" />
+              </svg>
+              <div>
+                <b>All done — nothing waiting for you.</b>{" "}
+                <span className="text-[#5A5550]">
+                  When you ask Claude or ChatGPT for a high-risk change (cancel,
+                  void, money, salary, users and access, or a mass change) and
+                  say yes in the chat, it shows up here and in the top bar. Only
+                  your own Approve here makes the change.
+                </span>
+              </div>
+            </div>
+          )}
+          {rows && shown.length === 0 && filter !== "waiting" && (
+            <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">
+              Nothing here in the last 7 days.
+            </p>
+          )}
+          {shown.map((r) => (
+            <ApprovalRow key={r.id} r={r} busy={busy !== null} onDecide={one} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

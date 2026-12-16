@@ -535,7 +535,7 @@ export default function AiConnectorPage() {
 
       {/* Approvals stays mounted so the tab's count bubble is always right. */}
       <div role="tabpanel" id="ai-panel-approvals" aria-labelledby="ai-tab-approvals" hidden={shownTab !== "approvals"}>
-        <AiConnectorApprovals onCount={setWaitingCount} />
+        <AiConnectorApprovals onCount={setWaitingCount} admin={admin} />
       </div>
 
       {shownTab === "perms" && admin && (

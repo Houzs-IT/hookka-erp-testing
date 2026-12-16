@@ -27,6 +27,7 @@ import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Pre
 import { approveInApp, bulkDecide } from "../lib/mcp-write-actions";
 import { decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
 import type { ApprovalRow } from "../lib/mcp-actions";
+import { everyoneApprovals, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
@@ -421,6 +422,39 @@ app.post("/me/delegation", async (c) => {
     body,
   );
   return r.ok ? c.json({ success: true, data: { id: r.delegation.id, endsAt: r.delegation.endsAt } }) : c.json({ success: false, error: r.error }, r.status as 400);
+});
+
+// ── Super Admin "Everyone" view (owner 2026-12-17, lib/mcp-approval-oversight.ts) ──
+// Every person's AI changes; a Super Admin may STOP someone else's waiting one,
+// never approve it (the in-app Approve claims only the caller's own rows).
+
+app.get("/me/approvals/everyone", async (c) => {
+  const r = await everyoneApprovals({ db: c.var.DB, nameOf: (id) => userName(c, id) }, { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) });
+  return r.ok ? c.json({ success: true, data: { approvals: r.rows } }) : c.json({ success: false, error: r.error }, r.status as 403);
+});
+
+app.post("/me/approvals/:id/stop", async (c) => {
+  const db = c.var.DB;
+  const r = await stopOthers(
+    {
+      db,
+      audit: auditFn(c),
+      notify: async (ownerId, title, message) => {
+        await ensureNotificationsUserColumn(db);
+        const u = await db.prepare("SELECT orgId FROM users WHERE id = ?").bind(ownerId).first<Record<string, unknown>>().catch(() => null);
+        await db
+          .prepare(
+            `INSERT INTO notifications (id, type, title, message, severity, is_read, link, created_at, org_id, user_id)
+             VALUES (?, 'SYSTEM', ?, ?, 'WARNING', 0, '/settings/ai-connector#ai-approvals', ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+          )
+          .bind(`aistop-${c.req.param("id")}`, title, message, new Date().toISOString(), (u && s(u, "org_id", "orgId", "orgid")) || DEFAULT_ORG_ID, ownerId)
+          .run();
+      },
+    },
+    { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) },
+    c.req.param("id"),
+  );
+  return r.ok ? c.json({ success: true, data: { message: "Stopped. Nothing was changed; the person was told." } }) : c.json({ success: false, error: r.error }, r.status as 400);
 });
 
 app.post("/me/delegation/:id/stop", async (c) => {
