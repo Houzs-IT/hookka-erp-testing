@@ -469,7 +469,8 @@ export async function rejectApproval(db: Db, id: string, userId: string, now = D
 export async function finishPendingAction(db: Db, id: string, status: number, note: string): Promise<void> {
   try {
     await db
-      .prepare("UPDATE mcp_pending_actions SET result_status = ?, result_note = ?, payload_json = '{}' WHERE id = ?")
+      // Only once (review 2026-12-17): a late original bulk run cannot overwrite an interrupted / re-proposed close.
+      .prepare("UPDATE mcp_pending_actions SET result_status = ?, result_note = ?, payload_json = '{}' WHERE id = ? AND result_status IS NULL")
       .bind(status, note.slice(0, 300), id)
       .run();
   } catch (e) {

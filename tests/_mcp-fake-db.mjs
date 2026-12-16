@@ -74,6 +74,7 @@ export function fakeDb() {
           }
           if (q.startsWith("UPDATE mcp_pending_actions SET result_status")) {
             const r = rows.get(args[2]);
+            if (r && q.includes("AND result_status IS NULL") && r.result_status !== undefined && r.result_status !== null) return {};
             if (r) Object.assign(r, { result_status: args[0], result_note: args[1], payload_json: "{}" });
             return {};
           }

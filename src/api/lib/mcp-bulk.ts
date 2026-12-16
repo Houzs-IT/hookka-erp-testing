@@ -26,7 +26,8 @@
 //   limit    a bulk counts as bulkWeight(rows) actions against the daily cap.
 // ---------------------------------------------------------------------------
 import { memoizeSelfApply } from "./self-apply";
-import { buildGenericChange, callTier, changeLines, matchRoute, moduleAllowed, readBefore, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload, type Tier } from "./mcp-change";
+import { buildGenericChange, changeLines, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload } from "./mcp-change";
+import { checkProposal } from "./mcp-propose-checks";
 import { createAwaitingChange, finishPendingAction } from "./mcp-actions";
 
 type Db = D1Database;
@@ -125,21 +126,7 @@ export function bulkRow(p: ChangePayload, i: number): ChangePayload {
   return { name: p.name, module: r.module, tier: r.tier, requests: [p.requests[i]], docs: [p.docs[i]], title: r.title, aiBody: true };
 }
 
-/**
- * The proposal-time checks for a bulk payload (instead of one module check):
- * each row's module switch for its own tier. The tier of a row's call is
- * taken again from the route now (a stored row can never carry a lower one).
- */
-export function bulkGateRows(p: ChangePayload): { module: string; tier: Tier }[] {
-  const out = new Map<string, { module: string; tier: Tier }>();
-  (p.bulkRows ?? []).forEach((r, i) => {
-    const hit = matchRoute(p.requests[i].method, p.requests[i].path);
-    const tier: Tier = r.tier === "high" || (hit && callTier(hit.route, p.requests[i].body).tier === "high") ? "high" : "normal";
-    const k = `${r.module}|${tier}`;
-    if (!out.has(k)) out.set(k, { module: r.module, tier });
-  });
-  return [...out.values()];
-}
+export { bulkGateRows } from "./mcp-propose-checks";
 
 /**
  * Approve: every row on its own through runChange (switches for its tier, stale
@@ -302,12 +289,9 @@ export async function reproposeRemaining(
   // Built and checked as the person now, before anything is closed.
   const built = await buildBulkChange(deps, { title, changes: changes(prog.notRun) });
   if (!built.ok) return { ok: false, status: built.status, text: `Cannot propose them again: ${built.error}` };
-  for (const g of bulkGateRows(built.payload)) {
-    const off = await moduleAllowed(deps.db, g.module, g.tier);
-    if (off) return { ok: false, status: 403, text: off };
-  }
-  const unreadable = await readBefore(deps, built.payload);
-  if (unreadable) return { ok: false, status: 403, text: `Cannot propose them again — ${unreadable}` };
+  // The same pre-checks as propose_bulk_change: main switch, never, fence, company account, permission, switches, before-read.
+  const pre = await checkProposal(deps, built.payload, BULK_TOOL);
+  if (!pre.ok) return { ok: false, status: pre.status, text: `Cannot propose them again: ${pre.text}` };
   // Claim each not-run row (the old batch can then never run it), then close the old one.
   const iso = new Date(now).toISOString();
   const claimed: number[] = [];
@@ -340,7 +324,7 @@ export async function reproposeRemaining(
 async function rebuild(deps: ChangeDeps, changes: Obj[], title: string): Promise<ChangePayload | null> {
   const b = await buildBulkChange(deps, { title, changes });
   if (!b.ok) return null;
-  return (await readBefore(deps, b.payload)) ? null : b.payload;
+  return (await checkProposal(deps, b.payload, BULK_TOOL)).ok ? b.payload : null;
 }
 
 /** What the AI shows for a bulk proposal: the first rows, and where the full list is. */

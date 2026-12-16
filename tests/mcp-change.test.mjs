@@ -958,6 +958,44 @@ test("#1782 review 3: an interrupted bulk — only its NOT-RUN rows are proposed
   assert.match(preview, /they are never run again/);
 });
 
+test("#1782 delta: re-propose runs the same pre-checks as propose (main switch, permission); a late finish never overwrites the close", async () => {
+  const setup = async (perms) => {
+    const db = fakeDb();
+    const erp = fakeErp(perms ? { perms } : undefined);
+    const p = await bulkWaiting(erp, db);
+    const stored = claimBulk(db, p.confirmationId);
+    db.failBulkFinishAt = 1;
+    await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+    db.failBulkFinishAt = 0;
+    return { db, erp, id: p.confirmationId };
+  };
+  const later = (erp, db) => bulkRunDeps(erp, db, Date.parse("2026-12-13T02:10:00Z"));
+  // main switch off: refused, nothing closed
+  const a = await setup();
+  await actions.setActionsEnabled(a.db, false, "admin");
+  const r1 = await bulk.reproposeRemaining(later(a.erp, a.db), a.id);
+  assert.equal(r1.ok, false);
+  assert.equal(r1.status, 403);
+  assert.equal(a.db.rows.get(a.id).result_status ?? null, null, "still interrupted, not closed");
+  // the person lost the route's permission since: refused like propose_change
+  const b = await setup();
+  const { tokenId: _t, ...d } = bulkRunDeps(b.erp, b.db, Date.parse("2026-12-13T02:10:00Z"));
+  const r2 = await bulk.reproposeRemaining({ ...d, can: async () => false }, b.id);
+  assert.equal(r2.ok, false);
+  assert.equal(r2.status, 403);
+  assert.match(r2.text, /Not available to your role/);
+  // closed once: a late finish of the original run cannot overwrite it
+  const c = await setup();
+  const ok = await bulk.reproposeRemaining(later(c.erp, c.db), c.id);
+  assert.equal(ok.ok, true, ok.text);
+  await actions.finishPendingAction(c.db, c.id, 200, "late original run");
+  assert.equal(c.db.rows.get(c.id).result_status, bulk.BULK_CLOSED_STATUS);
+  assert.match(readFileSync("src/api/lib/mcp-actions.ts", "utf8"), /payload_json = '\{\}' WHERE id = \? AND result_status IS NULL/);
+  // one shared function for both
+  assert.match(readFileSync("src/api/lib/mcp-write-actions.ts", "utf8"), /const pre = await checkProposal\(cd, p, tool\);/);
+  assert.match(readFileSync("src/api/lib/mcp-bulk.ts", "utf8"), /const pre = await checkProposal\(deps, built\.payload, BULK_TOOL\);/);
+});
+
 test("bulk: the tool is offered like propose_change, and the AI is told it waits for Approve", () => {
   const mcp = readFileSync("src/api/routes/mcp.ts", "utf8");
   assert.match(mcp, /name: "propose_bulk_change"/);

@@ -49,10 +49,11 @@ import {
   rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeLines, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload, companyAccountError } from "./mcp-change";
+import { buildGenericChange, changeLines, changeSummary, switchTierOf, moduleAllowed, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
-import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkGateRows, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
+import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
+import { bulkGateRows, checkProposal } from "./mcp-propose-checks";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -659,37 +660,9 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   // a body that came from the AI (approve / reject by path) never widens it (review 2026-12-15).
   if (tool !== "propose_change" && !p.aiBody) for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(obj(r.body))])];
   target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${shownPath(r.path)}`).join(", ").slice(0, 160)}`;
-  // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
-  const { matchRoute, missingRoutePermission, callTier, changeRequestAllowed } = await import("./mcp-change");
-  for (const r of p.requests) {
-    // An attachment (propose_attachment only): its own fence and route; always high.
-    if (r.upload && tool !== "propose_attachment") return fail("Only propose_attachment attaches files.", 403);
-    if (r.upload) {
-      const fence = changeRequestAllowed(r);
-      if (!fence.ok) return fail(fence.error, 400);
-      p.tier = "high";
-      const lacks = await missingRoutePermission(cd, fence.route);
-      if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
-      continue;
-    }
-    const hit = matchRoute(r.method, r.path);
-    if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
-    const fence = changeRequestAllowed(r);
-    if (!fence.ok) return fail(fence.error, 400);
-    const acct = await companyAccountError(cd.read, r);
-    if (acct) return fail(acct, 400);
-    // The call's own tier: money, a cancel / void / reverse, a list of lines → high.
-    if (callTier(hit.route, r.body).tier === "high") p.tier = "high";
-    const lacks = await missingRoutePermission(cd, hit.route);
-    if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
-  }
-  // A bulk change: each row's module switch for its own tier (the whole is high: in-app Approve).
-  for (const g of p.bulkRows ? bulkGateRows(p) : [{ module: p.module, tier: p.tier }]) {
-    const off = await moduleAllowed(deps.db, g.module, g.tier);
-    if (off) return fail(off, 403);
-  }
-  const unreadable = await readBefore(cd, p);
-  if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
+  // Every pre-check, shared with the in-app re-propose of an interrupted bulk (lib/mcp-propose-checks.ts).
+  const pre = await checkProposal(cd, p, tool);
+  if (!pre.ok) return fail(pre.text, pre.status);
   const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary, weight: p.bulkRows ? bulkWeight(p.bulkRows.length) : 1 }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };
