@@ -1296,6 +1296,10 @@
    "tier": "never",
    "reason": "sends the notice to the customer by email / WhatsApp, outside the company: new outside sends stay out of the AI connector (owner rule 2026-12-16)"
   },
+  "POST /api/delivery-orders/:id/resend-notice": {
+   "tier": "never",
+   "reason": "sends the notice to the customer by email / WhatsApp, outside the company (a forced re-send of the delivery / invoice email): new outside sends stay out of the AI connector (owner rule 2026-12-16)"
+  },
   "POST /api/delivery-returns/:id/cancel": {
    "body": {
     "expectedStatus": "string"

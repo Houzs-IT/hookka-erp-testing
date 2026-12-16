@@ -228,6 +228,7 @@ test("tiers: money, payroll, company details and outside sends are high; the exc
     ["POST", "/api/supplier-payments/:paymentNo/restate", /read-back/],
     ["POST", "/api/production-orders/bulk-patch", /outside the connector's checks/],
     ["POST", "/api/delivery-orders/:id/notify-customer", /outside the company/],
+    ["POST", "/api/delivery-orders/:id/resend-notice", /outside the company/],
     ["POST", "/api/consignment-notes/:id/notify-customer", /outside the company/],
     ["POST", "/api/agents/run-now", /outside AI service/],
     ["PUT", "/api/credit-notes/:id/edit", /no id or code/],
@@ -346,7 +347,7 @@ test("meeting link on / off: a staff link may be changed; a public (\"anyone\") 
 });
 
 test("outside sends, run-now and the credit-note edit are refused at propose, nothing written", async () => {
-  for (const [method, path] of [["POST", "/api/delivery-orders/zz-do-1/notify-customer"], ["POST", "/api/consignment-notes/zz-cn-1/notify-customer"], ["POST", "/api/agents/run-now"], ["PUT", "/api/credit-notes/zz-cn-1/edit"]]) {
+  for (const [method, path] of [["POST", "/api/delivery-orders/zz-do-1/notify-customer"], ["POST", "/api/delivery-orders/zz-do-1/resend-notice"], ["POST", "/api/consignment-notes/zz-cn-1/notify-customer"], ["POST", "/api/agents/run-now"], ["PUT", "/api/credit-notes/zz-cn-1/edit"]]) {
     const a = await attempt({ method, path, body: {} });
     assert.equal(a.p.ok, false, path);
     assert.equal(a.writes.length, 0, path);

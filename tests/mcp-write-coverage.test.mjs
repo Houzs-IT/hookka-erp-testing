@@ -523,10 +523,12 @@ test("review 5: approve / reject {path, body} takes only the decision; never wid
 
 test("review 6: no file the AI built and no free recipient: send-quote is never, pdfBase64 is refused anywhere", () => {
   assert.equal(ch.matchRoute("POST", "/api/customer-crm/send-quote").route.tier, "never");
+  // resend-notice re-sends a customer email, so it is never now (mcp-gaps split): refused before the body is looked at.
+  assert.equal(ch.matchRoute("POST", "/api/delivery-orders/do-1/resend-notice").route.tier, "never");
   for (const p of ["/api/delivery-orders/do-1/resend-notice"]) {
     const r = ch.changeRequestAllowed({ method: "POST", path: p, body: { pdfBase64: "JVBERi0=" } });
     assert.equal(r.ok, false, p);
-    assert.match(r.error, /file the AI built/);
+    assert.match(r.error, /file the AI built|can never call/);
   }
 });
 
