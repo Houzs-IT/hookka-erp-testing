@@ -35,6 +35,7 @@ import {
   alertRulesForDisplay,
   alertText,
   mytDay,
+  orgOf,
   parseSwitchInput,
   pickToSend,
   routeAlerts,
@@ -208,7 +209,8 @@ export async function myAlertsAnswer(c: Context<Env>, origin: string): Promise<R
   if (!enabled.size) return { alerts: [], note: "Alerts are switched off for the company (a Super Admin turns them on in Settings › AI Connector › AI permissions › Alerts)." };
   const people = await loadPeople(db(c));
   const person = people.get(me) ?? { userId: me, role: role(c), orgId: null, name: "", active: true };
-  const { items, problems } = await loadAlertItems(db(c), enabled, day, now.getTime(), people);
+  // Narrowed in SQL to the person's own org; then to what they are responsible for.
+  const { items, problems } = await loadAlertItems(db(c), enabled, day, now.getTime(), people, orgOf(person));
   const mine = items.filter((i) => i.to.includes(me));
   const can = await permsAs(c, person);
   const shown = mine.map((i) => scopeAlert(i, person, can)).filter((a): a is ScopedAlert => !!a).sort((a, b) => b.days - a.days);

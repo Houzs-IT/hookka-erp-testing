@@ -22,12 +22,15 @@ const PEOPLE = new Map(
     person("zz-buyer", "PROCUREMENT"),
     person("zz-qa", "QA"),
     person("zz-gone", "SALES", false),
+    { ...person("zz-other-fin", "FINANCE"), orgId: "zztest-org-b" },
+    { ...person("zz-other-sales", "SALES"), orgId: "zztest-org-b" },
   ].map((p) => [p.userId, p]),
 );
 
 const item = (over) => ({
   type: "so_overdue",
   id: "zz-so-1",
+  orgId: "hookka",
   ref: "ZZTEST-SO-1",
   status: "CONFIRMED",
   customerId: "zz-cust-a",
@@ -123,6 +126,30 @@ test("scope: money goes through the redactor — shown to a reader of a money mo
   assert.equal(rmAcc.amountSen, 99900);
   // The scoped alert never carries the other recipients.
   assert.deepEqual(inv.to, []);
+});
+
+test("tenancy: two orgs — an item reaches only people of its own org, even when named or by role", () => {
+  const items = [
+    item({ type: "ar_unpaid", id: "zz-inv-a", to: ["zz-fin", "zz-other-fin"] }),
+    item({ type: "ar_unpaid", id: "zz-inv-b", orgId: "zztest-org-b", customerOwnerId: "zz-other-sales", to: ["zz-other-sales", "zz-other-fin", "zz-fin"] }),
+  ];
+  const c = A.routeAlerts(items, { enabled: ALL_ON, optOuts: new Map(), people: PEOPLE });
+  assert.deepEqual(c.map((x) => `${x.userId}:${x.item.id}`).sort(), ["zz-fin:zz-inv-a", "zz-other-fin:zz-inv-b", "zz-other-sales:zz-inv-b"]);
+  // scopeAlert is a second wall: another org's item is never shown, whatever the permissions.
+  const all = (p) => p.endsWith(":read") || p === "accounting:read";
+  assert.equal(A.scopeAlert(items[1], PEOPLE.get("zz-fin"), all), null);
+  assert.equal(A.scopeAlert(items[0], PEOPLE.get("zz-other-fin"), all), null);
+  assert.ok(A.scopeAlert(items[1], PEOPLE.get("zz-other-fin"), all));
+  // No org on the account = the default org.
+  assert.ok(A.scopeAlert(items[0], { userId: "zz-fin", role: "FINANCE", orgId: null }, all));
+});
+
+test("tenancy: the loaders read org_id, narrow my_alerts by org in SQL, and the role fallback stays in the item's org", () => {
+  const store = src("src/api/lib/mcp-alerts-store.ts");
+  for (const t of ["sales_orders", "purchase_orders", "raw_materials", "invoices"]) assert.match(store, new RegExp(`SELECT id, org_id,[\\s\\S]{0,200}FROM ${t}[\\s\\S]{0,400}\\$\\{orgSql\\(org\\)\\}`), t);
+  assert.match(store, /SELECT id, org_id, created_by, customer_id FROM service_cases/);
+  assert.equal((store.match(/idsWithRole\(people, (PURCHASER|FINANCE)_ROLES, o\)/g) ?? []).length, 3);
+  assert.match(src("src/api/routes/mcp-alerts.ts"), /loadAlertItems\(db\(c\), enabled, day, now\.getTime\(\), people, orgOf\(person\)\)/);
 });
 
 // ── dedupe + cap ────────────────────────────────────────────────────────────

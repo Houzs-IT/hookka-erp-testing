@@ -40,6 +40,8 @@ import {
   type AlertType,
   type Recipient,
   type ScopedAlert,
+  DEFAULT_ORG,
+  orgOf,
 } from "./mcp-alerts";
 
 type Db = D1Database;
@@ -169,8 +171,13 @@ export async function loadPeople(db: Db): Promise<Map<string, Recipient>> {
   return out;
 }
 
-const idsWithRole = (people: ReadonlyMap<string, Recipient>, roles: readonly string[]): string[] =>
-  [...people.values()].filter((p) => p.active && roles.includes(p.role)).map((p) => p.userId);
+/** Active people with one of these roles IN THIS ORG (the role fallback never crosses tenants). */
+const idsWithRole = (people: ReadonlyMap<string, Recipient>, roles: readonly string[], org: string): string[] =>
+  [...people.values()].filter((p) => p.active && roles.includes(p.role) && orgOf(p) === org).map((p) => p.userId);
+const rowOrg = (r: Row): string => s(r, "orgId", "org_id", "orgid") || DEFAULT_ORG;
+/** "AND org_id = ?" when the caller narrows to one org (my_alerts), else nothing. */
+const orgSql = (org: string | null) => (org ? " AND org_id = ?" : "");
+const orgBind = (org: string | null) => (org ? [org] : []);
 
 // ── loaders (read-only) ─────────────────────────────────────────────────────
 
@@ -198,17 +205,17 @@ async function customerOwners(db: Db, customerIds: string[]): Promise<Map<string
   return out;
 }
 
-export async function loadSoOverdue(db: Db, today: string): Promise<AlertItem[]> {
+export async function loadSoOverdue(db: Db, today: string, org: string | null = null): Promise<AlertItem[]> {
   const r = await db
     .prepare(
-      `SELECT id, company_so_id, company_so, customer_id, customer_name, status, hookka_expected_dd, total_sen
+      `SELECT id, org_id, company_so_id, company_so, customer_id, customer_name, status, hookka_expected_dd, total_sen
          FROM sales_orders
         WHERE hookka_expected_dd IS NOT NULL AND hookka_expected_dd <> '' AND hookka_expected_dd < ?
-          AND (status IS NULL OR status NOT IN ('DELIVERED','INVOICED','CLOSED','CANCELLED','DRAFT'))
+          AND (status IS NULL OR status NOT IN ('DELIVERED','INVOICED','CLOSED','CANCELLED','DRAFT'))${orgSql(org)}
         ORDER BY hookka_expected_dd ASC
         LIMIT ${ALERTS_CONFIG.maxItemsPerType}`,
     )
-    .bind(today)
+    .bind(today, ...orgBind(org))
     .all<Row>();
   const rows = r.results ?? [];
   const owners = await customerOwners(db, rows.map((x) => s(x, "customerId", "customer_id")));
@@ -220,6 +227,7 @@ export async function loadSoOverdue(db: Db, today: string): Promise<AlertItem[]>
     return {
       type: "so_overdue" as const,
       id,
+      orgId: rowOrg(x),
       ref: s(x, "companySOId", "company_so_id", "companySO", "company_so") || id,
       status: s(x, "status") || "OPEN",
       customerId: cust,
@@ -234,17 +242,17 @@ export async function loadSoOverdue(db: Db, today: string): Promise<AlertItem[]>
   });
 }
 
-export async function loadPoLate(db: Db, today: string, people: ReadonlyMap<string, Recipient>): Promise<AlertItem[]> {
+export async function loadPoLate(db: Db, today: string, people: ReadonlyMap<string, Recipient>, org: string | null = null): Promise<AlertItem[]> {
   const r = await db
     .prepare(
-      `SELECT id, po_no, supplier_name, status, expected_date, total_sen
+      `SELECT id, org_id, po_no, supplier_name, status, expected_date, total_sen
          FROM purchase_orders
         WHERE expected_date IS NOT NULL AND expected_date <> '' AND expected_date < ?
-          AND status IN ('SUBMITTED','CONFIRMED','PARTIAL_RECEIVED')
+          AND status IN ('SUBMITTED','CONFIRMED','PARTIAL_RECEIVED')${orgSql(org)}
         ORDER BY expected_date ASC
         LIMIT ${ALERTS_CONFIG.maxItemsPerType}`,
     )
-    .bind(today)
+    .bind(today, ...orgBind(org))
     .all<Row>();
   const rows = r.results ?? [];
   // The purchaser = whoever raised the PO (its create in the audit trail).
@@ -262,15 +270,17 @@ export async function loadPoLate(db: Db, today: string, people: ReadonlyMap<stri
     const actor = s(a, "actorUserId", "actor_user_id");
     if (actor) creators.set(s(a, "resourceId", "resource_id"), actor);
   }
-  const purchasers = idsWithRole(people, PURCHASER_ROLES);
   return rows.map((x) => {
     const id = s(x, "id");
+    const o = rowOrg(x);
     const due = s(x, "expectedDate", "expected_date").slice(0, 10);
     const creator = creators.get(id);
-    const to = creator && people.get(creator)?.active ? [creator] : purchasers;
+    const cp = creator ? people.get(creator) : undefined;
+    const to = cp && cp.active && orgOf(cp) === o ? [cp.userId] : idsWithRole(people, PURCHASER_ROLES, o);
     return {
       type: "po_late" as const,
       id,
+      orgId: o,
       ref: s(x, "poNo", "po_no") || id,
       status: s(x, "status"),
       customerId: "",
@@ -285,26 +295,28 @@ export async function loadPoLate(db: Db, today: string, people: ReadonlyMap<stri
   });
 }
 
-export async function loadStockLow(db: Db, people: ReadonlyMap<string, Recipient>): Promise<AlertItem[]> {
+export async function loadStockLow(db: Db, people: ReadonlyMap<string, Recipient>, org: string | null = null): Promise<AlertItem[]> {
   const r = await db
     .prepare(
-      `SELECT id, item_code, description, balance_qty, min_stock, base_uom
+      `SELECT id, org_id, item_code, description, balance_qty, min_stock, base_uom
          FROM raw_materials
         WHERE COALESCE(min_stock, 0) > 0 AND COALESCE(balance_qty, 0) < min_stock
-          AND (status IS NULL OR status = 'ACTIVE')
+          AND (status IS NULL OR status = 'ACTIVE')${orgSql(org)}
         ORDER BY item_code ASC
         LIMIT ${ALERTS_CONFIG.maxItemsPerType}`,
     )
+    .bind(...orgBind(org))
     .all<Row>();
-  const purchasers = idsWithRole(people, PURCHASER_ROLES);
   return (r.results ?? []).map((x) => {
     const id = s(x, "id");
+    const o = rowOrg(x);
     const bal = num(x, "balanceQty", "balance_qty");
     const min = num(x, "minStock", "min_stock");
     const uom = s(x, "baseUom", "base_uom");
     return {
       type: "stock_low" as const,
       id,
+      orgId: o,
       ref: s(x, "itemCode", "item_code") || id,
       status: "BELOW_MIN",
       customerId: "",
@@ -314,35 +326,36 @@ export async function loadStockLow(db: Db, people: ReadonlyMap<string, Recipient
       amountSen: null,
       detail: `on hand ${bal}${uom ? ` ${uom}` : ""}, minimum ${min}`,
       link: `/inventory?search=${encodeURIComponent(s(x, "itemCode", "item_code"))}`,
-      to: purchasers,
+      to: idsWithRole(people, PURCHASER_ROLES, o),
     };
   });
 }
 
-export async function loadArUnpaid(db: Db, today: string, people: ReadonlyMap<string, Recipient>): Promise<AlertItem[]> {
+export async function loadArUnpaid(db: Db, today: string, people: ReadonlyMap<string, Recipient>, org: string | null = null): Promise<AlertItem[]> {
   const cutoff = addDaysIso(today, -ALERTS_CONFIG.arUnpaidDays);
   const r = await db
     .prepare(
-      `SELECT id, invoice_no, customer_id, customer_name, status, invoice_date, total_sen, paid_amount
+      `SELECT id, org_id, invoice_no, customer_id, customer_name, status, invoice_date, total_sen, paid_amount
          FROM invoices
         WHERE status IN ('SENT','OVERDUE','PARTIAL_PAID')
-          AND invoice_date IS NOT NULL AND invoice_date <> '' AND invoice_date <= ?
+          AND invoice_date IS NOT NULL AND invoice_date <> '' AND invoice_date <= ?${orgSql(org)}
         ORDER BY invoice_date ASC
         LIMIT ${ALERTS_CONFIG.maxItemsPerType}`,
     )
-    .bind(cutoff)
+    .bind(cutoff, ...orgBind(org))
     .all<Row>();
   const rows = (r.results ?? []).filter((x) => num(x, "totalSen", "total_sen") - num(x, "paidAmount", "paid_amount") > 0);
   const owners = await customerOwners(db, rows.map((x) => s(x, "customerId", "customer_id")));
-  const finance = idsWithRole(people, FINANCE_ROLES);
   return rows.map((x) => {
     const id = s(x, "id");
+    const o = rowOrg(x);
     const cust = s(x, "customerId", "customer_id");
     const owner = owners.get(cust) ?? "";
     const date = s(x, "invoiceDate", "invoice_date").slice(0, 10);
     return {
       type: "ar_unpaid" as const,
       id,
+      orgId: o,
       ref: s(x, "invoiceNo", "invoice_no") || id,
       status: s(x, "status"),
       customerId: cust,
@@ -352,26 +365,27 @@ export async function loadArUnpaid(db: Db, today: string, people: ReadonlyMap<st
       amountSen: num(x, "totalSen", "total_sen") - num(x, "paidAmount", "paid_amount"),
       detail: `invoiced ${date}`,
       link: `/invoices/${encodeURIComponent(id)}`,
-      to: [...new Set([...(owner ? [owner] : []), ...finance])],
+      to: [...new Set([...(owner ? [owner] : []), ...idsWithRole(people, FINANCE_ROLES, o)])],
     };
   });
 }
 
-export async function loadServiceOverdue(db: Db, nowMs: number): Promise<AlertItem[]> {
+export async function loadServiceOverdue(db: Db, nowMs: number, org: string | null = null): Promise<AlertItem[]> {
   const sla = (await loadServiceSla(db, nowMs)).filter((r) => r.overdue > 0).slice(0, ALERTS_CONFIG.maxItemsPerType);
   if (!sla.length) return [];
   const extra = await inChunks(sla.map((r) => r.id), async (chunk, ph) =>
-    (await db.prepare(`SELECT id, created_by, customer_id FROM service_cases WHERE id IN (${ph})`).bind(...chunk).all<Row>()).results ?? [],
+    (await db.prepare(`SELECT id, org_id, created_by, customer_id FROM service_cases WHERE id IN (${ph})`).bind(...chunk).all<Row>()).results ?? [],
   );
   const byId = new Map(extra.map((x) => [s(x, "id"), x]));
   const owners = await customerOwners(db, extra.map((x) => s(x, "customerId", "customer_id")));
-  return sla.map((c) => {
+  const out = sla.map((c) => {
     const x = byId.get(c.id) ?? {};
     const caseOwner = s(x, "createdBy", "created_by");
     const cust = s(x, "customerId", "customer_id");
     return {
       type: "svc_overdue" as const,
       id: c.id,
+      orgId: rowOrg(x),
       ref: c.caseNo || c.id,
       // The stage is the status here: moving to the next stage is a change worth a new alert.
       status: c.stage,
@@ -385,6 +399,7 @@ export async function loadServiceOverdue(db: Db, nowMs: number): Promise<AlertIt
       to: caseOwner ? [caseOwner] : [],
     };
   });
+  return org ? out.filter((i) => i.orgId === org) : out;
 }
 
 /** Every item of the switched-on types. A loader that fails is reported, not fatal. */
@@ -394,6 +409,7 @@ export async function loadAlertItems(
   today: string,
   nowMs: number,
   people: ReadonlyMap<string, Recipient>,
+  org: string | null = null,
 ): Promise<{ items: AlertItem[]; problems: string[] }> {
   const items: AlertItem[] = [];
   const problems: string[] = [];
@@ -405,11 +421,11 @@ export async function loadAlertItems(
       problems.push(`${t}: ${(e instanceof Error ? e.message : String(e)).slice(0, 120)}`);
     }
   };
-  await run("so_overdue", () => loadSoOverdue(db, today));
-  await run("po_late", () => loadPoLate(db, today, people));
-  await run("stock_low", () => loadStockLow(db, people));
-  await run("ar_unpaid", () => loadArUnpaid(db, today, people));
-  await run("svc_overdue", () => loadServiceOverdue(db, nowMs));
+  await run("so_overdue", () => loadSoOverdue(db, today, org));
+  await run("po_late", () => loadPoLate(db, today, people, org));
+  await run("stock_low", () => loadStockLow(db, people, org));
+  await run("ar_unpaid", () => loadArUnpaid(db, today, people, org));
+  await run("svc_overdue", () => loadServiceOverdue(db, nowMs, org));
   return { items, problems };
 }
 

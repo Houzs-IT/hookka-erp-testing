@@ -7654,7 +7654,7 @@
    "method": "POST",
    "path": "/api/internal/mcp-alerts/run",
    "module": "internal",
-   "file": "src/api/routes/mcp-alerts.ts:141",
+   "file": "src/api/routes/mcp-alerts.ts:142",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9450,7 +9450,7 @@
    "method": "PUT",
    "path": "/api/mcp-admin/alerts/admin",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-alerts.ts:179",
+   "file": "src/api/routes/mcp-alerts.ts:180",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9466,7 +9466,7 @@
    "method": "PUT",
    "path": "/api/mcp-admin/alerts/me",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-alerts.ts:169",
+   "file": "src/api/routes/mcp-alerts.ts:170",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,

@@ -80,6 +80,8 @@ export type AlertItem = {
   type: AlertType;
   /** The row id. */
   id: string;
+  /** The tenant the row belongs to (org_id). A person is only ever shown items of their own org. */
+  orgId: string;
   /** Document number / item code, as people know it. */
   ref: string;
   /** Status part of the dedupe fingerprint: the same item alerts again only when this changes. */
@@ -119,6 +121,7 @@ export function routeAlerts(
       if (!userId) continue;
       const p = opts.people.get(userId);
       if (!p || !p.active) continue;
+      if (orgOf(p) !== item.orgId) continue;
       if (opts.optOuts.get(userId)?.has(item.type)) continue;
       const k = `${userId}|${item.type}|${item.id}`;
       if (seen.has(k)) continue;
@@ -129,6 +132,10 @@ export function routeAlerts(
   return out;
 }
 
+/** The org a person belongs to (no org on the account = the default org, as everywhere in the ERP). */
+export const orgOf = (p: Pick<Recipient, "orgId">): string => p.orgId || DEFAULT_ORG;
+export const DEFAULT_ORG = "hookka";
+
 /** A shown alert: what this person may see of the item. */
 export type ScopedAlert = AlertItem & { amountHidden: boolean };
 
@@ -137,8 +144,10 @@ export type ScopedAlert = AlertItem & { amountHidden: boolean };
  * `can("resource:action")` answers for THIS person (their role or their own
  * permission list — the caller looks it up as them).
  */
-export function scopeAlert(item: AlertItem, person: Pick<Recipient, "userId" | "role">, can: (perm: string) => boolean): ScopedAlert | null {
+export function scopeAlert(item: AlertItem, person: Pick<Recipient, "userId" | "role" | "orgId">, can: (perm: string) => boolean): ScopedAlert | null {
   const def = alertTypeDef(item.type);
+  // Multi-tenancy: an item of another org is never shown, whatever the role.
+  if (item.orgId !== orgOf(person)) return null;
   if (!can(`${def.resource}:read`)) return null;
   // Owner 2026-08-04 (lib/customer-scope.ts): a customer assigned to another
   // salesperson is hidden from a customer-scoped role.
