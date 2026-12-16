@@ -20,7 +20,7 @@ import { PRESETS } from "@/lib/ai-approvals";
 
 export type Level = "off" | "normal" | "high";
 export type PlanRow = { module: string; label: string; group: string; normal: number; high: number; hasHigh: boolean; level: Level; help: string };
-export type Plan = { rows: PlanRow[]; preset: "read" | "everyday" | "full" | "custom"; main: boolean; poApprovalMatches: boolean };
+export type Plan = { rows: PlanRow[]; preset: "read" | "everyday" | "full" | "custom"; main: boolean };
 export type SwitchSet = { module: string; normal: boolean; high: boolean };
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
@@ -202,7 +202,6 @@ export function AiConnectorPermissions({
             </span>
           </div>
           <p className="text-xs text-[#5A5550]">Nothing is ever deleted or removed through the AI, whatever is switched on. Sign-in, passwords, file uploads and the connector&apos;s own settings can never be changed.</p>
-          {!plan.poApprovalMatches && <p className="rounded-lg bg-[#FBF3DD] px-3 py-2 text-xs text-[#7A5410]">&quot;Approve purchase orders&quot; is set differently from Purchase orders + High-risk. It will follow Purchase orders the next time you set that row.</p>}
           {groups.map(([name, rows]) => {
             const hasHigh = rows.some((r) => r.hasHigh);
             return (

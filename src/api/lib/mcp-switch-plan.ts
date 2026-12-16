@@ -8,15 +8,15 @@
 //       "@mail-reply"     Mail Center replies  → write-action mail_reply
 //       "@notes"          Notes & tags         → write-action note
 //       "@meetings-email" Meetings & email     → MEETINGS_EMAIL_KEY (default ON)
-//     and "Approve purchase orders" (write-action po_approval) is no row of its
-//     own: it is on exactly when Purchase orders is at + High-risk.
+//     and "Approve purchase orders" (po_approval) is no row and no switch of
+//     its own: mcp-actions.ts derives it from Purchase orders + High-risk.
 //
 // Presets: Read-only (all Off), Everyday (all Normal), Full access (High where
 // a module has high-risk changes, Normal elsewhere). No tier or permission
 // semantics change here: these are the same switches, written together.
 // ---------------------------------------------------------------------------
 import { catalogModules, moduleSwitchKey, moduleSwitches } from "./mcp-change";
-import { ACTIONS_SWITCH_KEY, MEETINGS_EMAIL_KEY, actionsEnabled, meetingsEmailEnabled, writeActionSwitches, writeSwitchKey, type WriteAction } from "./mcp-actions";
+import { ACTIONS_SWITCH_KEY, MEETINGS_EMAIL_KEY, actionsEnabled, meetingsEmailEnabled, writeActionSwitches, writeSwitchKey } from "./mcp-actions";
 
 type Db = D1Database;
 
@@ -78,7 +78,7 @@ export function currentPreset(rows: { hasHigh: boolean; level: Level }[]): Prese
 }
 
 /** The rows as they stand now, grouped and labelled, in page order. */
-export async function readPlan(db: Db): Promise<{ rows: PlanRow[]; preset: Preset | "custom"; main: boolean; poApprovalMatches: boolean }> {
+export async function readPlan(db: Db): Promise<{ rows: PlanRow[]; preset: Preset | "custom"; main: boolean }> {
   const [mods, wa, meet, main] = await Promise.all([moduleSwitches(db), writeActionSwitches(db), meetingsEmailEnabled(db), actionsEnabled(db)]);
   const pseudoOn: Record<string, boolean> = { "@mail-reply": wa.mail_reply, "@notes": wa.note, "@meetings-email": meet };
   const order = new Map<string, number>(MODULE_GROUPS.map(([g], i) => [g, i]));
@@ -98,8 +98,7 @@ export async function readPlan(db: Db): Promise<{ rows: PlanRow[]; preset: Prese
       };
     })
     .sort((a, b) => (order.get(a.group) ?? 99) - (order.get(b.group) ?? 99) || a.label.localeCompare(b.label));
-  const po = mods[PO_MODULE] ?? { on: false, high: false };
-  return { rows, preset: currentPreset(rows), main, poApprovalMatches: wa.po_approval === (po.on && po.high) };
+  return { rows, preset: currentPreset(rows), main };
 }
 
 export type SwitchChange = { key: string; label: string; from: boolean; to: boolean };
@@ -126,10 +125,12 @@ export function validateSwitchList(list: unknown): { ok: true; list: SwitchSet[]
 
 /**
  * Write a list of switches (and optionally the main switch) in ONE transaction
- * (db.batch). Only what actually changes is written; the caller audits each
- * returned change. Purchase orders' High also sets "Approve purchase orders".
+ * (db.batch). Only what actually changes is written. `auditFor` builds one
+ * audit statement per change that goes into the SAME batch (switches and their
+ * audit rows land together or not at all). "Approve purchase orders" needs no
+ * write: it follows Purchase orders + High-risk (mcp-actions.ts).
  */
-export async function applySwitchList(db: Db, list: SwitchSet[], by: string, main?: boolean): Promise<SwitchChange[]> {
+export async function applySwitchList(db: Db, list: SwitchSet[], by: string, main?: boolean, auditFor?: (ch: SwitchChange) => Promise<D1PreparedStatement | null>): Promise<SwitchChange[]> {
   const [mods, wa, meet, mainNow] = await Promise.all([moduleSwitches(db), writeActionSwitches(db), meetingsEmailEnabled(db), actionsEnabled(db)]);
   const changes: SwitchChange[] = [];
   const want = (key: string, label: string, from: boolean, to: boolean) => {
@@ -145,7 +146,6 @@ export async function applySwitchList(db: Db, list: SwitchSet[], by: string, mai
     const cur = mods[r.module] ?? { on: false, high: false };
     want(moduleSwitchKey(r.module, false), niceModuleName(r.module), cur.on, r.normal);
     want(moduleSwitchKey(r.module, true), `${niceModuleName(r.module)} (high-risk)`, cur.high, r.high);
-    if (r.module === PO_MODULE) want(writeSwitchKey("po_approval" as WriteAction), "Approve purchase orders", wa.po_approval, r.normal && r.high);
   }
   if (typeof main === "boolean") want(ACTIONS_SWITCH_KEY, "Allow AI to make changes (main switch)", mainNow, main);
   if (!changes.length) return changes;
@@ -158,6 +158,10 @@ export async function applySwitchList(db: Db, list: SwitchSet[], by: string, mai
       )
       .bind(ch.key, JSON.stringify({ enabled: ch.to, by, at }), at),
   );
+  if (auditFor) for (const ch of changes) {
+    const a = await auditFor(ch);
+    if (a) stmts.push(a);
+  }
   await db.batch(stmts);
   return changes;
 }

@@ -286,7 +286,7 @@ record, never the message or note text).
 | `propose_mail_reply {thread_id, body, from_mailbox?}` | `POST /api/mail-center/threads/:id/reply` with `{text, afterMessageId, fromAddress?}` — `force` is never sent, so the reply guard refuses if a colleague replied after the proposal | `mail-center:create` + the thread must be in the person's mailbox scope | `mcp_action_mail_reply` | route's own `emitAudit` (mail-center reply) |
 | `propose_note {target_type: purchase_order, number_or_id, note}` | `PUT /api/purchase-orders/:id` with `{notes, expectedUpdatedAt}` — one `[Note <date> <name> (via AI Connector): …]` line appended to the notes read at confirm time (the PO page's own annotation style) | `purchase-orders:update` | `mcp_action_note` | route's own `emitAudit` (PO update, before/after) |
 | `propose_note {target_type: service_case, number_or_id, note}` | `PUT /api/service-cases/:id` with `{actionLog}` — one "Action taken" entry appended to the log read at confirm time (the case page's own body) | `service-cases:update` | `mcp_action_note` | the route writes none, so the connector writes one `audit_events` row (`emitAudit`, source `api`) |
-| `propose_po_approval {number_or_id}` | `PUT /api/purchase-orders/:id` with `{status: "CONFIRMED", expectedUpdatedAt}` = the PO page's "Mark Confirmed"; only offered for a `SUBMITTED` PO; carries the stamp the person saw, so a PO changed since is refused (409) | `purchase-orders:update` + `purchase-orders:approve` | `mcp_action_po_approval` | route's own `emitAudit` |
+| `propose_po_approval {number_or_id}` | `PUT /api/purchase-orders/:id` with `{status: "CONFIRMED", expectedUpdatedAt}` = the PO page's "Mark Confirmed"; only offered for a `SUBMITTED` PO; carries the stamp the person saw, so a PO changed since is refused (409) | `purchase-orders:update` + `purchase-orders:approve` | Purchase Orders + High-risk (since #1776; no own switch) | route's own `emitAudit` |
 
 - **Switches:** Settings › AI Connector › "AI write actions", one per row above, default OFF
   (`kv_config['mcp_action_<name>']`), Super Admin only (`POST /api/mcp-admin/admin/write-actions`),
@@ -629,15 +629,18 @@ PR A of A–F):
   Main switch as before; the list dims while it is off. Per module Off / Normal /
   + High-risk (= the existing pair; High implies Normal); per group All off / All
   Normal / All + High-risk; search and "Only modules that are on". The built-in
-  actions are rows of the list: PO approve (`po_approval`) is on exactly when
-  Purchase Orders is + High-risk; "Notes & tags" = `mcp_action_note`; group
+  actions are rows of the list: PO approve (`po_approval`) has no switch of its
+  own any more — `writeActionSwitch` derives it from Purchase Orders normal +
+  High-risk (the old `mcp_action_po_approval` row is ignored; the legacy
+  `/admin/write-actions` po_approval sets those two module switches), so the
+  AI can never approve POs while Purchasing shows Off; "Notes & tags" = `mcp_action_note`; group
   "Email & meetings" = Mail Center replies (`mcp_action_mail_reply`) and
   **Meetings & email** (`mcp_action_meetings_email`, NEW, **default ON**:
   `propose_meeting` / `propose_email` need it and the main switch). One call:
   `POST /api/mcp-admin/admin/switches` (Super Admin; `{preset}` or `{switches:
   [{module, normal, high}]}` ≤ 500) → `lib/mcp-switch-plan.ts applySwitchList`
-  writes only what changes in ONE `db.batch` (one transaction) and the route
-  writes one audit row per changed switch (`ai-connector`, `switch:<key>`).
+  writes only what changes in ONE `db.batch` (one transaction), with one audit
+  row per changed switch (`ai-connector`, `switch:<key>`) in the same batch.
   `/admin/overview` returns `plan` (rows, preset, main). The old single-switch
   endpoints stay.
 - Connect: URL + Copy, how to connect, my connected apps, request access, morning

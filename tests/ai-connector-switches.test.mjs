@@ -57,7 +57,7 @@ test("switch list: known rows only, High only where there is high-risk, High imp
   assert.deepEqual(v, { ok: true, list: [{ module: "sales-orders", normal: true, high: true }] });
 });
 
-test("apply: ONE batch (transaction), only real changes; PO High also sets Approve purchase orders; named rows map to their switches", async () => {
+test("apply: ONE batch (transaction), only real changes; PO approve follows Purchase Orders + High-risk; named rows map to their switches", async () => {
   const db = fakeDb();
   const changes = await plan.applySwitchList(
     db,
@@ -76,7 +76,6 @@ test("apply: ONE batch (transaction), only real changes; PO High also sets Appro
     actions.ACTIONS_SWITCH_KEY,
     actions.writeSwitchKey("mail_reply"),
     actions.writeSwitchKey("note"),
-    actions.writeSwitchKey("po_approval"),
     ch.moduleSwitchKey("purchase-orders", false),
     ch.moduleSwitchKey("purchase-orders", true),
   ].sort(), "Meetings & email is already on (default) so it is not rewritten");
@@ -91,7 +90,16 @@ test("apply: ONE batch (transaction), only real changes; PO High also sets Appro
   assert.equal(await actions.writeActionSwitch(db, "po_approval"), false);
   const p = await plan.readPlan(db);
   assert.equal(p.rows.find((r) => r.module === "purchase-orders").level, "normal");
-  assert.equal(p.poApprovalMatches, true);
+  assert.ok(!("poApprovalMatches" in p), "no separate PO approve switch to keep in line");
+});
+
+test("apply: the audit rows go into the SAME batch as the switches", async () => {
+  const db = fakeDb();
+  const audited = [];
+  const changes = await plan.applySwitchList(db, [{ module: "customers", normal: true, high: false }], "admin", undefined, async (ch) => ({ run: async () => audited.push(ch.key) }));
+  assert.equal(changes.length, 1);
+  assert.equal(db.batches, 1);
+  assert.deepEqual(audited, [ch.moduleSwitchKey("customers", false)]);
 });
 
 test("apply is all-or-nothing: a failing statement leaves every switch as it was", async () => {
@@ -146,7 +154,7 @@ test("bulk switches route: Super Admin only, preset or list, one audit per chang
   assert.match(route, /presetSwitches\(body\.preset as Preset\)/);
   assert.match(route, /main = body\.preset === "read" \? undefined : true;/, "Everyday / Full turn the main switch on; Read-only leaves it");
   assert.match(route, /validateSwitchList\(body\.switches\)/);
-  assert.match(route, /for \(const ch of changes\) \{\s*await emitAudit\(c, \{ resource: "ai-connector"/);
+  assert.match(route, /applySwitchList\(c\.var\.DB, list, uid\(c\), main, \(ch\) =>\s*buildAuditStatement\(c, \{ resource: "ai-connector", resourceId: `switch:\$\{ch\.key\}`/);
   // the AI can never reach the connector's own settings
   assert.equal(ch.matchRoute("POST", "/api/mcp-admin/admin/switches")?.route.tier ?? "never", "never");
 });

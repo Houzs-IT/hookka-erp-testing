@@ -377,3 +377,42 @@ test("4b wiring: admin switches are Super Admin only; the brief gives thread ids
   const brief = quick.buildDailyBrief({ today: "2026-11-27", origin: "https://erp", userId: "u1", orders: null, poStats: null, mailThreads: { data: [{ id: "th-1", subject: "Hi", lastDirection: "inbound", unread: true }] }, serviceApprovals: null, pendingLeaves: null, noAccess: [] });
   assert.equal(brief.sections.mailWaitingForYou.top[0].threadId, "th-1");
 });
+
+test("#1776 review: PO approve follows Purchase Orders + High-risk only — an old po_approval row never turns it on", async () => {
+  actions._resetActionStoreForTests();
+  const db = fakeDb();
+  const erp = fakeErp();
+  const d = erp.deps(db);
+  await actions.setActionsEnabled(db, true, "owner");
+  const on = (k, v) => db.kv.set(k, JSON.stringify({ enabled: v, by: "test", at: "2026-12-17" }));
+  // the retired own switch is ON, Purchasing is OFF → refused at propose
+  on(actions.writeSwitchKey("po_approval"), true);
+  let p = await wa.proposeWrite(d, "po_approval", { number_or_id: "po-1" });
+  assert.equal(p.ok, false);
+  assert.equal(p.status, 403);
+  // Purchasing on but without high-risk → still refused
+  on("mcp_module_purchase-orders", true);
+  p = await wa.proposeWrite(d, "po_approval", { number_or_id: "po-1" });
+  assert.equal(p.ok, false);
+  // Purchasing + High-risk → allowed; switched back off before the yes → refused at confirm, nothing written
+  on("mcp_module_high_purchase-orders", true);
+  p = await wa.proposeWrite(d, "po_approval", { number_or_id: "po-1" });
+  assert.equal(p.ok, true, p.text);
+  on("mcp_module_purchase-orders", false);
+  const c = await wa.confirmPending(d, p.confirmationId);
+  assert.equal(c.ok, false);
+  assert.equal(c.status, 403);
+  assert.equal(erp.writes.length, 0);
+  // the legacy endpoint path sets the module switches, not a row of its own
+  await actions.setWriteActionSwitch(db, "po_approval", true, "owner");
+  assert.equal(JSON.parse(db.kv.get("mcp_module_purchase-orders")).enabled, true);
+  assert.equal(JSON.parse(db.kv.get("mcp_module_high_purchase-orders")).enabled, true);
+  await actions.setWriteActionSwitch(db, "po_approval", false, "owner");
+  assert.equal(JSON.parse(db.kv.get("mcp_module_high_purchase-orders")).enabled, false);
+  assert.equal(await actions.writeActionSwitch(db, "po_approval"), false);
+});
+
+test("#1776 review: the PO approve keys are the module switch keys", async () => {
+  const ch = await import("../src/api/lib/mcp-change.ts");
+  assert.deepEqual([...actions.PO_APPROVAL_SWITCH_KEYS], [ch.moduleSwitchKey("purchase-orders", false), ch.moduleSwitchKey("purchase-orders", true)]);
+});

@@ -168,12 +168,28 @@ export function setMeetingsEmailEnabled(db: Db, enabled: boolean, by: string): P
   return setSwitch(db, MEETINGS_EMAIL_KEY, enabled, by);
 }
 
+/**
+ * "Approve purchase orders" has no switch of its own any more (#1776 review,
+ * 2026-12-17): it is on exactly when the Purchase Orders module is on WITH its
+ * high-risk switch — the same keys as mcp-change.ts moduleSwitchKey — so the
+ * AI permissions tab can never show Purchasing off while the AI can approve
+ * POs. The old kv row mcp_action_po_approval is ignored.
+ */
+export const PO_APPROVAL_SWITCH_KEYS = ["mcp_module_purchase-orders", "mcp_module_high_purchase-orders"] as const;
+
 /** One write action's own switch (off unless explicitly on). Does NOT include the main switch. */
-export function writeActionSwitch(db: Db, a: WriteAction): Promise<boolean> {
+export async function writeActionSwitch(db: Db, a: WriteAction): Promise<boolean> {
+  if (a === "po_approval") return (await switchOn(db, PO_APPROVAL_SWITCH_KEYS[0])) && (await switchOn(db, PO_APPROVAL_SWITCH_KEYS[1]));
   return switchOn(db, writeSwitchKey(a));
 }
 
-export function setWriteActionSwitch(db: Db, a: WriteAction, enabled: boolean, by: string): Promise<void> {
+/** po_approval: on = Purchase Orders normal + high on; off = its high switch off (normal changes stay as they are). */
+export async function setWriteActionSwitch(db: Db, a: WriteAction, enabled: boolean, by: string): Promise<void> {
+  if (a === "po_approval") {
+    if (enabled) await setSwitch(db, PO_APPROVAL_SWITCH_KEYS[0], true, by);
+    await setSwitch(db, PO_APPROVAL_SWITCH_KEYS[1], enabled, by);
+    return;
+  }
   return setSwitch(db, writeSwitchKey(a), enabled, by);
 }
 

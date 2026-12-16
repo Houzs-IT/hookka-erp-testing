@@ -14,7 +14,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requireSuperAdmin } from "../lib/rbac";
-import { emitAudit } from "../lib/audit";
+import { buildAuditStatement, emitAudit } from "../lib/audit";
 import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { ensureNotificationsUserColumn } from "./it-support";
 import { appLabel, ensureMcpTables, hasMcpAccess, listWrongAnswers, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
@@ -595,10 +595,10 @@ app.post("/admin/switches", async (c) => {
     if (!v.ok) return c.json({ success: false, error: v.error }, 400);
     list = v.list;
   }
-  const changes = await applySwitchList(c.var.DB, list, uid(c), main);
-  for (const ch of changes) {
-    await emitAudit(c, { resource: "ai-connector", resourceId: `switch:${ch.key}`, action: "update", before: { [ch.label]: ch.from }, after: { [ch.label]: ch.to } });
-  }
+  // One audit row per changed switch, in the same transaction as the switches.
+  const changes = await applySwitchList(c.var.DB, list, uid(c), main, (ch) =>
+    buildAuditStatement(c, { resource: "ai-connector", resourceId: `switch:${ch.key}`, action: "update", before: { [ch.label]: ch.from }, after: { [ch.label]: ch.to } }),
+  );
   return c.json({ success: true, data: { changed: changes.length, plan: await readPlan(c.var.DB) } });
 });
 
