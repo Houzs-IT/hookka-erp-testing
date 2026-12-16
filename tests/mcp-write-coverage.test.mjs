@@ -159,6 +159,8 @@ const EXCLUSION_REASONS = [
   /^replaces the master template list from the body/,
   /^replaces the whole room and its closure dates/,
   /^re-sends each patch as its own request outside the connector's checks/,
+  /^sends the notice to the customer by email \/ WhatsApp, outside the company/,
+  /^runs an agent now, and that is not only suggestions/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -520,7 +522,7 @@ test("review 5: approve / reject {path, body} takes only the decision; never wid
 
 test("review 6: no file the AI built and no free recipient: send-quote is never, pdfBase64 is refused anywhere", () => {
   assert.equal(ch.matchRoute("POST", "/api/customer-crm/send-quote").route.tier, "never");
-  for (const p of ["/api/delivery-orders/do-1/resend-notice", "/api/consignment-notes/cn-1/notify-customer"]) {
+  for (const p of ["/api/delivery-orders/do-1/resend-notice"]) {
     const r = ch.changeRequestAllowed({ method: "POST", path: p, body: { pdfBase64: "JVBERi0=" } });
     assert.equal(r.ok, false, p);
     assert.match(r.error, /file the AI built/);
@@ -696,7 +698,8 @@ test("re-review reopen: every feature except delete — high (or normal) with th
   const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
   const by = (m, p) => json.routes.find((r) => r.method === m && r.path === p);
   for (const [m, p] of high) assert.equal(by(m, p)?.tier, "high", `${m} ${p}`);
-  for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["POST", "/api/agents/run-now"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
+  for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
+  assert.equal(by("POST", "/api/agents/run-now")?.tier, "never", "run-now emails, calls an outside AI and deletes proposals: never (review of #1772)");
   for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/production-folders/:id/remove-jcs"], ["POST", "/api/org-chart/auto-wire-production"]]) {
     assert.equal(by(m, p)?.tier, "never", `${m} ${p}`);
   }

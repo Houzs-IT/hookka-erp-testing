@@ -208,7 +208,6 @@ test("tiers: money, payroll, company details and outside sends are high; the exc
     ["POST", "/api/accounting/official-receipts/:id/restate"],
     ["POST", "/api/organisations"],
     ["PATCH", "/api/organisations/:id"],
-    ["POST", "/api/delivery-orders/:id/notify-customer"],
     ["POST", "/api/meetings/links"],
     ["POST", "/api/announcements"],
     ["POST", "/api/worker-penalties/:id/revoke"],
@@ -228,6 +227,9 @@ test("tiers: money, payroll, company details and outside sends are high; the exc
     ["POST", "/api/accounting/cash-position/tick", /deletes rows/],
     ["POST", "/api/supplier-payments/:paymentNo/restate", /read-back/],
     ["POST", "/api/production-orders/bulk-patch", /outside the connector's checks/],
+    ["POST", "/api/delivery-orders/:id/notify-customer", /outside the company/],
+    ["POST", "/api/consignment-notes/:id/notify-customer", /outside the company/],
+    ["POST", "/api/agents/run-now", /outside AI service/],
   ]) {
     assert.equal(by(m, p).tier, "never", `${m} ${p}`);
     assert.match(by(m, p).reason, re, `${m} ${p}`);
@@ -256,6 +258,51 @@ test("official receipt restate: every line there now must still be sent", async 
   const keep = await attempt({ method: "POST", path: "/api/accounting/official-receipts/zz-or-1/restate", body: { date: "2026-12-16", lines: [{ accountCode: "4000-00", amountSen: 1000 }, { accountCode: "4100-00", amountSen: 600 }] } }, reads);
   assert.equal(keep.p.ok, true, keep.p.text);
   assert.equal(keep.p.tier, "high");
+});
+
+test("payment restate: allocations must be sent, and every invoice allocated now must still be there", async () => {
+  const pay = { id: "zz-pay-1", amountSen: 100000, allocations: [{ invoiceId: "zz-inv-1", amount: 60000 }, { invoiceId: "zz-inv-2", amount: 40000 }] };
+  const reads = { "/api/payments": [pay], "/api/payments/zz-pay-1": pay };
+  const path = "/api/payments/zz-pay-1/restate";
+  const none = await attempt({ method: "POST", path, body: { amountSen: 100000 } }, reads);
+  assert.equal(none.p.ok, false, "no allocations = every invoice allocation removed");
+  assert.match(none.p.text, /allocations/);
+  assert.equal(none.writes.length, 0);
+  const drop = await attempt({ method: "POST", path, body: { amountSen: 100000, allocations: [{ invoiceId: "zz-inv-1", amount: 100000 }] } }, reads);
+  assert.equal(drop.p.ok, false);
+  assert.match(drop.p.text, /drop zz-inv-2/);
+  const zero = await attempt({ method: "POST", path, body: { amountSen: 60000, allocations: [{ invoiceId: "zz-inv-1", amount: 60000 }, { invoiceId: "zz-inv-2", amount: 0 }] } }, reads);
+  assert.equal(zero.p.ok, false, "an allocation sent with 0 is skipped by the route = dropped");
+  const other = await attempt({ method: "POST", path: "/api/payments/zz-pay-x/restate", body: { allocations: [] } }, reads);
+  assert.equal(other.p.ok, false, "a receipt not on the person's own list (another company's) is refused");
+  const body = { amountSen: 110000, allocations: [{ invoiceId: "zz-inv-1", amount: 70000 }, { invoiceId: "zz-inv-2", amount: 40000 }] };
+  const keep = await attempt({ method: "POST", path, body }, reads);
+  assert.equal(keep.p.ok, true, keep.p.text);
+  assert.equal(keep.p.tier, "high");
+  assert.equal(keep.writes.length, 0, "propose writes nothing");
+  const o = await confirm(keep);
+  assert.equal(o.ok, true, o.text);
+  assert.deepEqual(keep.writes, [{ method: "POST", path, body }]);
+});
+
+test("meeting links: staff-only links may be proposed; a public link (\"anyone\" or no audience) is refused", async () => {
+  const base = { name: "ZZTEST link", rooms: [1], length: 30, from: 9, to: 17 };
+  for (const body of [{ ...base, audience: "anyone" }, base]) {
+    const a = await attempt({ method: "POST", path: "/api/meetings/links", body });
+    assert.equal(a.p.ok, false, JSON.stringify(body));
+    assert.equal(a.writes.length, 0);
+  }
+  const ok = await attempt({ method: "POST", path: "/api/meetings/links", body: { ...base, audience: "staff" } });
+  assert.equal(ok.p.ok, true, ok.p.text);
+  assert.equal(ok.p.tier, "high");
+});
+
+test("outside sends and run-now are refused at propose, nothing written", async () => {
+  for (const path of ["/api/delivery-orders/zz-do-1/notify-customer", "/api/consignment-notes/zz-cn-1/notify-customer", "/api/agents/run-now"]) {
+    const a = await attempt({ method: "POST", path, body: {} });
+    assert.equal(a.p.ok, false, path);
+    assert.equal(a.writes.length, 0, path);
+  }
 });
 
 // ── reads ───────────────────────────────────────────────────────────────────

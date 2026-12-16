@@ -37,7 +37,7 @@ function spacedKeyError(at: string, sent: unknown[], keys: string[]): string | n
 }
 
 const ID_KEYS = ["id", "lineId", "itemId", "key"];
-const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name"];
+const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name", "invoiceId"];
 
 const hasArray = (v: unknown, depth = 0): boolean => depth < 12 && (Array.isArray(v) || (isPlain(v) && Object.values(v).some((x) => hasArray(x, depth + 1))));
 
