@@ -42,6 +42,29 @@
     }
    }
   },
+  "noprice": {
+   "userId": "zztest-noprice",
+   "role": "ZZTEST_NOPRICE",
+   "label": "ZZTEST supervisor (reads every operations module; no price, cost or finance permission)",
+   "deny": [],
+   "permissions": [
+    "dashboard:read",
+    "products:read",
+    "production-orders:read",
+    "inventory:read",
+    "mrp:read",
+    "grn:read",
+    "workers:read",
+    "attendance:read",
+    "leaves:read",
+    "service-cases:read",
+    "suppliers:read",
+    "sales-orders:read",
+    "purchase-orders:read",
+    "delivery-orders:read",
+    "mail-center:read"
+   ]
+  },
   "store": {
    "userId": "zztest-store",
    "role": "ZZTEST_STORE",
@@ -721,6 +744,37 @@
      "closedAt": "2026-12-01"
     }
    ]
+  },
+  "/api/working-hour-entries/production-revenue": {
+   "body": {
+    "success": true,
+    "data": {
+     "totalSen": 1234500,
+     "SOFA": 800000,
+     "BEDFRAME": 434500,
+     "ACCESSORY": 0,
+     "rows": [
+      {
+       "date": "2026-12-18",
+       "productCode": "ZZTEST-P-5",
+       "productName": "ZZTEST sofa",
+       "totalPriceSen": 800000,
+       "qty": 2
+      },
+      {
+       "date": "2026-12-19",
+       "productCode": "ZZTEST-P-6",
+       "productName": "ZZTEST bedframe",
+       "totalPriceSen": 434500,
+       "qty": 3
+      }
+     ],
+     "byDeptCategory": {
+      "UPH|SOFA": 800000,
+      "UPH|BEDFRAME": 434500
+     }
+    }
+   }
   },
   "/api/products/setup-incomplete": {
    "list": true,

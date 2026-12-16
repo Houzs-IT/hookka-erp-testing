@@ -122,3 +122,26 @@ test("report_wrong_answer exists, and its metric definition comes from the regis
   assert.match(mcp.INSTRUCTIONS, /report_wrong_answer/);
   assert.equal(mcp.metricDefinition("hookka.sales.orders_rm"), M.metricById("hookka.sales.orders_rm").definition_text);
 });
+
+test("masked money: a hidden money family prints hidden (no access), never 0, a partial total or the amount", async () => {
+  const { maskHiddenMoney, HIDDEN_MONEY } = await import("../src/api/lib/mcp-masked-money.ts");
+  const body = {
+    totalRm: 0, byCategoryRm: { sofa: 8000 }, rows: [{ code: "ZZTEST-RM-3", qty: 2, rm: 0, balance: 4 }], unitsSold: { sofaSets: 5 },
+    previous: { totalRm: 0, changePct: 12 }, line: "Owed RM 1,234.50 by ZZTEST-RM-3", marginPct: 40, note: "Money in RM.",
+  };
+  const none = maskHiddenMoney(body, []);
+  assert.equal(none.masked, false);
+  assert.deepEqual(none.value, body);
+  const { value, masked } = maskHiddenMoney(body, ["price"]);
+  assert.equal(masked, true);
+  assert.equal(value.totalRm, HIDDEN_MONEY);
+  assert.equal(value.byCategoryRm, HIDDEN_MONEY, "a bucket the redactor did not know is hidden too");
+  assert.deepEqual(value.rows, [{ code: "ZZTEST-RM-3", qty: 2, rm: HIDDEN_MONEY, balance: 4 }], "codes and quantities stay");
+  assert.deepEqual(value.unitsSold, { sofaSets: 5 });
+  assert.deepEqual(value.previous, { totalRm: HIDDEN_MONEY, changePct: HIDDEN_MONEY });
+  assert.equal(value.line, `Owed RM ${HIDDEN_MONEY} by ZZTEST-RM-3`);
+  assert.equal(value.marginPct, 40, "price hidden alone leaves cost figures to the cost rule");
+  assert.equal(value.note, "Money in RM.");
+  assert.match(String(value.moneyNote), /left out of every total/);
+  assert.equal(maskHiddenMoney(body, ["cost"]).value.marginPct, HIDDEN_MONEY);
+});
