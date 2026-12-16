@@ -27,6 +27,7 @@
 //
 // Pure where it can be; I/O through ChangeDeps (tests/mcp-change.test.mjs).
 // ---------------------------------------------------------------------------
+import { type UploadSpec, uploadRequestError, uploadRoute } from "./mcp-attachments";
 import catalog from "./mcp-write-catalog.json" with { type: "json" };
 import { hasArray, linesDropError } from "./keep-lines";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
@@ -324,6 +325,8 @@ export type ChangeRequest = {
   extraKeys?: string[];
   /** Keys the ERP screen sets from who is signed in (a leave's approvedBy = the person's name). Server-built by a named tool, never from the AI. */
   serverKeys?: string[];
+  /** A file for one of the four attachment routes (lib/mcp-attachments.ts). Server-built by propose_attachment, never from the AI. */
+  upload?: UploadSpec;
 };
 /** watch = not changed by the call, only checked again before it runs (a decision's status). */
 export type DocField = { label: string; get: string; intended: unknown; before: unknown; watch?: boolean };
@@ -595,6 +598,12 @@ export function loginIdentifierError(r: { method: string; path: string; module: 
 
 /** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
+  // An attachment: only the four upload shapes of lib/mcp-attachments.ts, the file checked again. The raw routes stay never.
+  if (req.upload) {
+    const e = uploadRequestError(req.method, req.path, req.upload);
+    const r = e ? null : uploadRoute(req.method, req.path, req.upload);
+    return r ? { ok: true, route: r } : { ok: false, error: `The AI connector cannot attach this: ${e ?? "not an attachment route"}.` };
+  }
   const hit = matchRoute(req.method, req.path);
   if (!hit) return { ok: false, error: `${req.method} ${shownPath(req.path)} is not a write route of this ERP.` };
   const r = hit.route;
@@ -733,7 +742,7 @@ export type ChangeDeps = {
   /** A GET as the person (module gate, redaction, the route's own scope). */
   read: (path: string, query?: Obj) => Promise<Reply>;
   /** One armed in-process write as the person. */
-  write: (actionId: string, req: { method: string; path: string; body: unknown }) => Promise<Reply>;
+  write: (actionId: string, req: { method: string; path: string; body: unknown; upload?: UploadSpec }) => Promise<Reply>;
   can: (resource: string, action: string) => Promise<boolean>;
   role: string;
   audit: (e: AuditEntry) => Promise<void>;
@@ -986,7 +995,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     }
     let reply: Reply;
     try {
-      reply = await deps.write(i === 0 ? cid : `${cid}.${i}`, { method: req.method, path: req.path, body: req.body ?? undefined });
+      reply = await deps.write(i === 0 ? cid : `${cid}.${i}`, { method: req.method, path: req.path, body: req.body ?? undefined, ...(req.upload ? { upload: req.upload } : {}) });
     } catch (e) {
       reply = { status: 502, body: { error: e instanceof Error ? e.message : String(e) } };
     }

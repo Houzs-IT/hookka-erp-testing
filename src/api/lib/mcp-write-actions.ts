@@ -315,7 +315,7 @@ export type ActionDeps = {
   /** A GET as the person (routes/mcp.ts readValue: module gate → inner GET → redaction). */
   read: (path: string, query?: Obj) => Promise<Reply>;
   /** The ONE armed in-process write, as the person (routes/mcp.ts innerAction). */
-  write: (actionId: string, req: { method: string; path: string; body: unknown }) => Promise<Reply>;
+  write: (actionId: string, req: { method: string; path: string; body: unknown; upload?: import("./mcp-attachments").UploadSpec }) => Promise<Reply>;
   /** The ERP's own permission check (rbac.ts hasPermission). */
   can: (resource: string, action: string) => Promise<boolean>;
   /** The ERP audit trail for a route that does not write one itself. */
@@ -638,6 +638,16 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
   const { matchRoute, missingRoutePermission, callTier, changeRequestAllowed } = await import("./mcp-change");
   for (const r of p.requests) {
+    // An attachment (propose_attachment only): its own fence and route; always high.
+    if (r.upload && tool !== "propose_attachment") return fail("Only propose_attachment attaches files.", 403);
+    if (r.upload) {
+      const fence = changeRequestAllowed(r);
+      if (!fence.ok) return fail(fence.error, 400);
+      p.tier = "high";
+      const lacks = await missingRoutePermission(cd, fence.route);
+      if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
+      continue;
+    }
     const hit = matchRoute(r.method, r.path);
     if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
     const fence = changeRequestAllowed(r);

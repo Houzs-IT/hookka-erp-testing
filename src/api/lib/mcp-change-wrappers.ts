@@ -26,6 +26,8 @@ import { docOf, getPath, type ChangeDeps, type ChangePayload, type DocWatch } fr
 import { pickSupplierDateSlot, readSupplierDates, supplierDateLabel } from "../../lib/po-supplier-dates";
 import { repriceSoItems, soPriceEditBlock } from "./so-price-edit";
 import { APPROVAL_WRAPPERS, APPROVAL_WRAPPER_MODULE } from "./mcp-approvals";
+import { buildAttachment } from "./mcp-attachments";
+import { buildFromDocument } from "./mcp-doc-intake";
 
 type Obj = Record<string, unknown>;
 type Built = { ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number };
@@ -534,6 +536,9 @@ export const WRAPPERS: Record<string, (deps: ChangeDeps, args: Obj) => Promise<B
   propose_delivery_order: buildDeliveryOrder,
   // owner 2026-12-15: approvals + public holidays (lib/mcp-approvals.ts)
   ...APPROVAL_WRAPPERS,
+  // owner 2026-12-17 (PR L): a photo / PDF -> a draft document; a file attached to a record
+  propose_from_document: buildFromDocument,
+  propose_attachment: buildAttachment,
 };
 
 /** Which module switch each named tool needs (tools/list visibility). */
@@ -548,6 +553,9 @@ export const WRAPPER_MODULE: Record<string, string> = {
   propose_po_supplier_date: "purchase-orders",
   propose_delivery_order: "delivery-orders",
   ...APPROVAL_WRAPPER_MODULE,
+  // Several modules each (the document kind / target decides); "" = listed when any module is on, the module's own switch is checked at propose time.
+  propose_from_document: "",
+  propose_attachment: "",
 };
 
 export { getPath };
