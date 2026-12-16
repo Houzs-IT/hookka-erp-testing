@@ -11150,7 +11150,6 @@
    "bodyTypes": {
     "method": "string",
     "reference": "string",
-    "bankAccount": "string",
     "allocations": "array",
     "amountSen": "integer"
    },
