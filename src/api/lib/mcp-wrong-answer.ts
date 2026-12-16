@@ -64,7 +64,7 @@ export function cleanText(input: unknown): string {
  * Personal numbers and secrets out, in this order: bearer tokens and API keys,
  * JWTs, long opaque strings, emails, Malaysian IC numbers, card numbers,
  * Malaysian phone numbers (leading 0 or +60, spaces or dashes allowed),
- * passport numbers (a letter and 7-8 digits) and any run of 9+ digits that is
+ * passport numbers (a letter and 7-8 digits) and any run of 8+ digits that is
  * not grouped by commas (bank accounts). Amounts such as 1,234,567.89 and
  * dates stay.
  */
@@ -75,11 +75,13 @@ function scrubPersonal(input: unknown): string {
     .replace(/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]+)?/g, "[token]")
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email]")
     .replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}/g, "[token]")
+    // 60 + 9-10 digits before the IC rule: 601234567890 is a WhatsApp-style phone (an IC starting 60 is redacted either way).
+    .replace(/(?<![\d,.+])\+?60\d{9,10}(?![\d,])/g, "[phone]")
     .replace(/(?<![\d,.])\d{6}-?\d{2}-?\d{4}(?![\d,])/g, "[ic]")
     .replace(/(?<![\d,.])\d{4}(?:[\s-]\d{4}){3}(?![\d,])/g, "[number]")
     .replace(/(?<![\d,.+])(?:\+\s?60[\s-]?|60[\s-]|0)\d{1,2}[\s-]?\d{3,4}[\s-]?\d{4}(?![\d,])/g, "[phone]")
     .replace(/\b[A-Za-z]\d{7,8}\b/g, "[id]")
-    .replace(/(?<![\d,.])\d{9,}(?![\d,])/g, "[number]");
+    .replace(/(?<![\d,.])\d{8,}(?![\d,])/g, "[number]");
 }
 
 /** A question or note: personal numbers and secrets scrubbed, whitespace collapsed, at most `max` code points. */
@@ -178,28 +180,30 @@ export type FeedbackRow = {
   hubTicketCode: string | null;
   status: FeedbackStatus;
   questionRedacted: string;
-  /** ISO time the row was made; with id, the order the daily limit is counted in. */
+  /** ISO time the row was made. */
   createdAt: string;
 };
 /**
  * pending: reserved, hub call in flight. filed: the hub made (or returned) a ticket.
  * refused: over the daily limit. hub_not_configured: no key. hub_failed: network,
  * 5xx or 429, worth retrying. hub_rejected: the hub's 4xx, not worth retrying.
- * Only pending (recent) and filed count toward the limit.
+ * Only pending and filed rows of the last 24 hours count toward the limit.
  */
 export type FeedbackStatus = "pending" | "filed" | "refused" | "hub_not_configured" | "hub_failed" | "hub_rejected";
-/** How long a pending row holds a place in the daily limit (a request that died mid-call frees it after this). */
-export const PENDING_HOLD_MS = 10 * 60_000;
 export type FeedbackStore = {
   /** An earlier report with this key that reached the hub. */
   findFiled(key: string): Promise<{ hubTicketCode: string } | null>;
   /** Reserve a place: insert the row as pending BEFORE counting, so concurrent calls cannot all pass. */
   insertPending(row: FeedbackRow): Promise<void>;
   /**
-   * This person's filed rows of the last 24 hours plus pending rows younger than
-   * PENDING_HOLD_MS, made at or before `row` (created_at, then id): the place `row` holds.
+   * ALL of this person's filed and pending rows of the last 24 hours, `row`
+   * itself included. No ordering: every concurrent call counts every other
+   * reserved row, so two calls can never each miss the other. The price is an
+   * occasional extra refusal near the limit; the limit is never exceeded. A
+   * pending row (a request cancelled between the hub call and finish) holds
+   * its place for the full 24 hours.
    */
-  countAhead(row: FeedbackRow): Promise<number>;
+  countRecent(staffId: string, now: Date): Promise<number>;
   /** Set the outcome on a reserved row. */
   finish(id: string, status: Exclude<FeedbackStatus, "pending">, hubTicketCode: string | null): Promise<void>;
 };
@@ -357,8 +361,8 @@ export async function reportWrongAnswer(deps: WrongAnswerDeps, args: Record<stri
   const earlier = await deps.store.findFiled(key);
   if (earlier) return duplicate(earlier.hubTicketCode);
 
-  // Reserve first, count second: two calls at once each see the other's row, so
-  // the 20-a-day limit holds under concurrency.
+  // Reserve first, count second (everything reserved, no ordering): two calls at
+  // once each see the other's row, so the 20-a-day limit holds under concurrency.
   const row: FeedbackRow = {
     id: deps.newId(),
     callId,
@@ -374,7 +378,7 @@ export async function reportWrongAnswer(deps: WrongAnswerDeps, args: Record<stri
     createdAt: deps.now.toISOString(),
   };
   await deps.store.insertPending(row);
-  if ((await deps.store.countAhead(row)) > WRONG_ANSWER.perDay) {
+  if ((await deps.store.countRecent(me.id, deps.now)) > WRONG_ANSWER.perDay) {
     await deps.store.finish(row.id, "refused", null);
     return fail(429, `You have filed ${WRONG_ANSWER.perDay} wrong-answer reports in the last 24 hours, the limit. Tell IT directly, or try again tomorrow.`, "rate limited", questionRedacted, metricIds);
   }

@@ -18,7 +18,7 @@
 // the first read/write — migrations do not auto-apply on deploy.
 // ---------------------------------------------------------------------------
 import { memoizeSelfApply, runSelfApply } from "./self-apply";
-import { PENDING_HOLD_MS, type FeedbackStore } from "./mcp-wrong-answer";
+import type { FeedbackStore } from "./mcp-wrong-answer";
 
 type Db = D1Database;
 
@@ -500,16 +500,10 @@ export function d1FeedbackStore(db: Db): FeedbackStore {
         .bind(f.id, f.callId, f.kind, f.metricId, f.mcpValue, f.staffValue, f.staffId, f.idempotencyKey, f.questionRedacted || null, f.createdAt)
         .run();
     },
-    async countAhead(f) {
-      const at = Date.parse(f.createdAt);
+    async countRecent(staffId, now) {
       const r = await db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM mcp_feedback
-           WHERE staff_id = ?
-             AND ((status = 'filed' AND created_at > ?) OR (status = 'pending' AND created_at > ?))
-             AND (created_at < ? OR (created_at = ? AND id <= ?))`,
-        )
-        .bind(f.staffId, new Date(at - 86_400_000).toISOString(), new Date(at - PENDING_HOLD_MS).toISOString(), f.createdAt, f.createdAt, f.id)
+        .prepare("SELECT COUNT(*) AS n FROM mcp_feedback WHERE staff_id = ? AND status IN ('filed', 'pending') AND created_at > ?")
+        .bind(staffId, new Date(now.getTime() - 86_400_000).toISOString())
         .first<{ n: number | string }>();
       return Number(r?.n ?? 0);
     },

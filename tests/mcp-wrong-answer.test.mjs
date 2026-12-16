@@ -35,7 +35,7 @@ const tick = () => new Promise((r) => setImmediate(r));
  * d1FeedbackStore): `filed` earlier rows already there; every call yields, so
  * concurrent reports really interleave.
  */
-function fakeStore(filed = 0) {
+function fakeStore(filed = 0, jitter = null) {
   const rows = [];
   for (let i = 0; i < filed; i++) {
     rows.push({ id: `mcpf_old_${String(i).padStart(3, "0")}`, staffId: reporter.id, status: "filed", hubTicketCode: `HK-9${i}`, idempotencyKey: `old${i}`, createdAt: new Date(NOW.getTime() - 3600_000).toISOString() });
@@ -48,18 +48,12 @@ function fakeStore(filed = 0) {
       return r ? { hubTicketCode: r.hubTicketCode } : null;
     },
     async insertPending(row) {
-      await tick();
+      await (jitter ? jitter() : tick());
       rows.push({ ...row, status: "pending", hubTicketCode: null });
     },
-    async countAhead(row) {
-      await tick();
-      const at = Date.parse(row.createdAt);
-      return rows.filter(
-        (x) =>
-          x.staffId === row.staffId &&
-          ((x.status === "filed" && Date.parse(x.createdAt) > at - 86_400_000) || (x.status === "pending" && Date.parse(x.createdAt) > at - W.PENDING_HOLD_MS)) &&
-          (x.createdAt < row.createdAt || (x.createdAt === row.createdAt && x.id <= row.id)),
-      ).length;
+    async countRecent(staffId, now) {
+      await (jitter ? jitter() : tick());
+      return rows.filter((x) => x.staffId === staffId && (x.status === "filed" || x.status === "pending") && Date.parse(x.createdAt) > now.getTime() - 86_400_000).length;
     },
     async finish(id, status, hubTicketCode) {
       await tick();
@@ -160,15 +154,31 @@ test('At most 20 a person a day', async () => {
   check(W.WRONG_ANSWER.perDay === 20, "the limit is one constant");
 });
 
-test('Concurrency: 25 reports at once file exactly 20', async () => {
-  const hub = fakeHub((n) => ({ status: 201, body: { code: `HK-${1000 + n}`, status: "open" } }));
+test('Concurrency: never more than 20, with random ids and random delays (20 rounds)', async () => {
+  const sleep = () => new Promise((r) => setTimeout(r, Math.floor(Math.random() * 31)));
+  for (let round = 0; round < 20; round++) {
+    const hub = fakeHub((n) => ({ status: 201, body: { code: `HK-${1000 + n}`, status: "open" } }));
+    const store = fakeStore(0, sleep);
+    // Each request has its own start time (jittered) and a random id, as in production.
+    const out = await Promise.all(
+      Array.from({ length: 25 }, (_, i) =>
+        W.reportWrongAnswer(
+          deps({ fetch: hub.fetch, store, now: new Date(NOW.getTime() + Math.floor(Math.random() * 30)), newId: () => `mcpf_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}` }),
+          { ...ARGS, question: `ZZTEST round ${round} question ${i}` },
+        ),
+      ),
+    );
+    const filed = out.filter((o) => o.ok).length;
+    check(filed <= 20, `round ${round}: never more than 20 filed (${filed})`);
+    check(hub.calls.length === filed && hub.calls.length <= 20, `round ${round}: the hub is called at most 20 times (${hub.calls.length})`);
+    check(store.rows.filter((r) => r.status === "pending").length === 0, `round ${round}: no row left pending`);
+    check(out.every((o) => o.ok || o.status === 429), `round ${round}: every other call is refused with 429`);
+  }
+  // Made one after another, exactly 20 go through.
   const store = fakeStore();
-  const d = deps({ fetch: hub.fetch, store });
-  const out = await Promise.all(Array.from({ length: 25 }, (_, i) => W.reportWrongAnswer(d, { ...ARGS, question: `ZZTEST question number ${i}` })));
-  check(out.filter((o) => o.ok).length === 20, `exactly 20 filed (${out.filter((o) => o.ok).length})`);
-  check(out.filter((o) => o.status === 429).length === 5, "the other 5 are refused");
-  check(hub.calls.length === 20, "the hub is called 20 times, never more");
-  check(store.rows.filter((r) => r.status === "filed").length === 20 && store.rows.filter((r) => r.status === "refused").length === 5, "rows: 20 filed, 5 refused, none left pending");
+  const seq = [];
+  for (let i = 0; i < 25; i++) seq.push(await W.reportWrongAnswer(deps({ store }), { ...ARGS, question: `ZZTEST one by one ${i}` }));
+  check(seq.filter((o) => o.ok).length === 20 && seq.slice(20).every((o) => o.status === 429), "one by one: 20 filed, then refused");
 });
 
 test('Failures do not lock a person out', async () => {
@@ -179,10 +189,13 @@ test('Failures do not lock a person out', async () => {
   }
   const o = await W.reportWrongAnswer(deps({ store }), ARGS);
   check(o.ok, "only pending and filed rows count toward the 20");
-  // A pending row from a request that died long ago no longer holds a place.
-  const stale = fakeStore(19);
-  stale.rows.push({ id: "mcpf_old_stale", staffId: reporter.id, status: "pending", hubTicketCode: null, idempotencyKey: "s", createdAt: new Date(NOW.getTime() - W.PENDING_HOLD_MS - 1000).toISOString() });
-  check((await W.reportWrongAnswer(deps({ store: stale }), ARGS)).ok, "a stale pending row frees its place");
+  // A pending row (a request cancelled between the hub call and finish) holds its place for 24 hours.
+  const held = fakeStore(19);
+  held.rows.push({ id: "mcpf_old_pending", staffId: reporter.id, status: "pending", hubTicketCode: null, idempotencyKey: "s", createdAt: new Date(NOW.getTime() - 23 * 3600_000).toISOString() });
+  check((await W.reportWrongAnswer(deps({ store: held }), ARGS)).status === 429, "a pending row of 23 hours ago still holds its place");
+  const old = fakeStore(19);
+  old.rows.push({ id: "mcpf_old_pending", staffId: reporter.id, status: "pending", hubTicketCode: null, idempotencyKey: "s", createdAt: new Date(NOW.getTime() - 25 * 3600_000).toISOString() });
+  check((await W.reportWrongAnswer(deps({ store: old }), ARGS)).ok, "after 24 hours it frees its place");
 });
 
 test('No hub key: a clear answer and a logged attempt, never silent', async () => {
@@ -247,14 +260,16 @@ test('Text the hub accepts: no NUL or control characters, cut by code point', as
 });
 
 test('Redaction of phones, long numbers, passports, IC and emails (values, note, question)', async () => {
-  for (const pii of ["0123456789", "+60 12-345 6789", "012-3456789", "1234567890", "A12345678", "900101-14-5678", "900101145678", "zz@example.test"]) {
+  for (const pii of ["0123456789", "+60 12-345 6789", "012-3456789", "1234567890", "A12345678", "900101-14-5678", "900101145678", "zz@example.test", "60123456789", "601234567890", "+60123456789", "12345678"]) {
     for (const f of [W.scrubSecrets, W.scrubValue, W.redactQuestion]) {
       const out = f(`ZZTEST ${pii} RM 1,234.50`);
       check(!out.includes(pii), `${f.name} drops ${pii} (${out})`);
     }
   }
   check(W.scrubSecrets("call +60 12-345 6789 now") === "call [phone] now", "a +60 phone becomes [phone]");
-  check(W.scrubSecrets("acct 1234567890") === "acct [number]", "9+ digits become [number]");
+  check(W.scrubSecrets("acct 1234567890") === "acct [number]" && W.scrubSecrets("ref 12345678") === "ref [number]", "8+ plain digits become [number]");
+  check(W.scrubSecrets("wa 60123456789") === "wa [phone]" && W.scrubSecrets("wa 601234567890") === "wa [phone]", "60 + 9-10 digits, no separator, is a phone");
+  check(W.scrubSecrets("sold 1,234,567 units, 1234567 left") === "sold 1,234,567 units, 1234567 left", "comma-grouped amounts and 7-digit counts stay");
   check(W.scrubSecrets("passport A12345678") === "passport [id]", "a passport becomes [id]");
   check(W.scrubSecrets("on 2026-12-16 we sold 1,234,567 pcs") === "on 2026-12-16 we sold 1,234,567 pcs", "dates and comma-grouped amounts stay");
   // Values keep only number formatting.

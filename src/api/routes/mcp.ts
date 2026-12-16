@@ -2791,7 +2791,6 @@ async function callTool(c: Context<Env>, id: McpIdentity, token: string, name: s
   return result;
 }
 
-/** The hub address and Hookka's hub key (the same ones IT Support uses), or null while either is unset. */
 /**
  * The definition sent as meta.metric_definition. Hookka has no metric registry
  * on main yet (track M adds mcp/metrics.json), so the glossary is the source:
@@ -2805,6 +2804,7 @@ export function metricDefinition(metricId: string): string | null {
   return hit ? hit.definition.slice(0, 500) : null;
 }
 
+/** The hub address and Hookka's hub key (the same ones IT Support uses), or null while either is unset. */
 function hubConfig(c: Context<Env>): HubConfig | null {
   const base = (c.env.IT_HUB_URL ?? "").trim().replace(/\/+$/, "");
   const key = (c.env.IT_HUB_API_KEY ?? "").trim();
