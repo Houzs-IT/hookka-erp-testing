@@ -87,9 +87,22 @@ test("schema: every override body is copied into the catalog as the only keys, w
     assert.ok(r, k);
     // #1781: a bank-account key never reaches the AI, except the company's own account on a payment (generator BANK_KEY filter).
     assert.deepEqual(r.bodyKeys, Object.keys(o.body).filter((x) => !(BANK_KEY.test(x) && !/Sen$/.test(x)) || COMPANY_ACCOUNT_KEYS[k] === x).sort(), k);
-    assert.deepEqual(r.bodyTypes, o.body, k);
+    assert.deepEqual(r.bodyTypes, Object.fromEntries(Object.entries(o.body).filter(([x]) => !(BANK_KEY.test(x) && !/Sen$/.test(x)) || COMPANY_ACCOUNT_KEYS[k] === x)), k);
   }
   assert.ok(n >= 70, `only ${n} routes carry a body schema`);
+});
+
+test("no route lists a bank key to the AI — bodyKeys or bodyTypes — except the company's own account on the 3 payment routes", () => {
+  const seen = [];
+  for (const r of CATALOG) {
+    for (const k of [...(r.bodyKeys ?? []), ...Object.keys(r.bodyTypes ?? {})]) {
+      if (BANK_KEY.test(k) && !/Sen$/.test(k)) seen.push(`${r.method} ${r.path} ${k}`);
+    }
+  }
+  const allowed = new Set(Object.entries(COMPANY_ACCOUNT_KEYS).map(([route, k]) => `${route} ${k}`));
+  assert.deepEqual(seen.filter((x) => !allowed.has(x)), []);
+  assert.equal(by("POST", "/api/payments/:id/restate").bodyTypes.bankAccount, undefined);
+  assert.equal(by("POST", "/api/payments/:id/restate").bodyKeys.includes("bankAccount"), false);
 });
 
 test("schema: types, dates, months and lists of values", () => {
