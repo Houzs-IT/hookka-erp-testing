@@ -592,6 +592,25 @@ press; the `?highlight=` link stays alongside it.
   Disconnect (one / all of a person);
 - everyone else: their own connections + Disconnect.
 
+Layout since 2026-12-16 (owner: "the switches are confusing"; UI, text and links
+only — what each switch does is unchanged):
+- top of the page, for **every** signed-in person: "AI changes waiting for your
+  approval" (anchor `#ai-approvals`), with an empty state that says what it is
+  for. confirm_action's answer for a high-risk change now carries the direct link
+  `<origin>/settings/ai-connector#ai-approvals` and the sentence "Open this link
+  and press Approve; nothing changes until you do." (`awaitingApprovalText`).
+- top bar: "N AI changes waiting for your approval" badge (hidden at 0), linking
+  there; it polls `GET /api/mcp-admin/me/approvals/count` once a minute (own
+  session only, never an AI token). The AI Connector menu link is always shown.
+- Super Admin, in this order: **Allow AI to make changes (main switch)** — off =
+  nothing below works, on = each module still needs its own switch; then **AI
+  changes by module** (search, "only on" filter; per row the name, "N normal · M
+  high-risk changes", a Normal switch and a High-risk switch disabled until
+  Normal is on, plus one line on what high-risk means); then **Built-in actions**
+  (meetings and email follow the main switch; Mail Center replies, PO / case
+  notes and PO approve keep their own switches); then stats, access requests,
+  people and the rest.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

@@ -441,6 +441,24 @@ async function requestFor(deps: ActionDeps, kind: ActionKind, payload: unknown):
   return { ok: true, ...route, body: { actionLog: [...kase.actionLog, caseLogEntry(s(p.text), deps.userName, today, new Date(now).toISOString(), rand6())] } };
 }
 
+/** Where the person approves a high-risk AI change in Hookka (AiConnectorApprovals.tsx, id="ai-approvals"). */
+export const APPROVALS_PATH = "/settings/ai-connector#ai-approvals";
+
+/**
+ * confirm_action's answer once a high-risk change waits for the person's own
+ * Approve (owner 2026-12-16): the direct link and one plain sentence the AI
+ * passes on, so the person does not have to find the list in Settings.
+ */
+export function awaitingApprovalText(title: string | undefined, origin?: string): string {
+  const link = `${(origin ?? "").replace(/\/+$/, "")}${APPROVALS_PATH}`;
+  return (
+    `HIGH-RISK — not done yet. ${title ?? ""}\n` +
+    `Tell the person, word for word: "Open this link and press Approve; nothing changes until you do. ${link}"\n` +
+    `It waits for the person's own Approve in Hookka (Settings → AI Connector → "AI changes waiting for your approval"); they can also Reject it there. ` +
+    "You cannot approve it, and nothing more needs to be called. It waits 60 minutes."
+  );
+}
+
 /**
  * confirm_action, for every kind: the main switch → under the daily cap → the
  * action's own switch (peeked, so a switched-off action is refused without
@@ -473,10 +491,7 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
           ok: true,
           status: 202,
           target: `await-approval:${cid}`,
-          text:
-            `HIGH-RISK — not done yet. ${cp.title}\n` +
-            `It now waits for the person's own Approve in Hookka: Settings → AI Connector → "AI changes waiting for your approval"${deps.origin ? ` (${deps.origin}/settings/ai-connector#ai-approvals)` : ""}. ` +
-            "Tell them to open it, check the change there and press Approve (or Reject). You cannot approve it, and nothing more needs to be called. It waits 60 minutes.",
+          text: awaitingApprovalText(cp.title, deps.origin),
         };
       }
       return fail("That confirmation is unknown, already used, cancelled, expired (10 minutes) or not yours. Propose it again.", 404);

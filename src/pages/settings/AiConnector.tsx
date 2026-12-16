@@ -1,5 +1,7 @@
 // Settings › AI Connector (docs/plans/mcp-connector.md; owner approved the design
-// 2026-11-25). Everyone: whether they may connect, how to connect Claude /
+// 2026-11-25; switch layout reworked 2026-12-16: approvals on top for everyone,
+// then for Super Admin the main switch, the per-module switches right under
+// it, and the older named actions as "Built-in actions"). Everyone: whether they may connect, how to connect Claude /
 // ChatGPT, their connected apps and what the AI looked up for them, Request
 // access, Disconnect. Super Admin: approvals, who is connected, every question,
 // give / remove access. Backed by /api/mcp-admin.
@@ -7,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { useToast } from "@/components/ui/toast";
 import { AiBriefSettings } from "./AiBriefSettings";
-import { AiConnectorModules, type ChangeModule, type ModuleSwitchMap } from "./AiConnectorModules";
+import { AiConnectorBuiltIn, AiConnectorModules, Toggle, type BuiltInRow, type ChangeModule, type ModuleSwitchMap } from "./AiConnectorModules";
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
@@ -15,6 +17,11 @@ type Call = { at: string; userId: string; name: string; app: string; tool: strin
 type Limits = { perMinute: number; perDay: number };
 type Latency = { tool: string; calls: number; p50: number; p95: number; max: number; cached: number };
 type WriteActions = { mail_reply?: boolean; note?: boolean; po_approval?: boolean };
+/** Built-in actions with no switch of their own: they work whenever the main switch is on. */
+const MAIN_ONLY_ROWS: { key: string; label: string; help: string }[] = [
+  { key: "meeting", label: "Book meetings", help: "Books a meeting for the person, as that person. They see it first and confirm it." },
+  { key: "email", label: "Send emails", help: "Sends an email from the person's own mailbox. They see it first and confirm it." },
+];
 const WRITE_ACTION_ROWS: { key: keyof WriteActions; label: string; help: string }[] = [
   { key: "mail_reply", label: "Reply to Mail Center threads", help: "Drafts a reply in an existing thread from the person's own mailbox; not sent if a colleague replies first. Needs Mail Center send permission." },
   { key: "note", label: "Add notes to purchase orders and service cases", help: "Adds one dated note with the person's name (PO notes, case “Action taken”). Needs edit permission on that document." },
@@ -437,6 +444,8 @@ export default function AiConnectorPage() {
         subtitle="Ask Claude or ChatGPT about Hookka ERP in your own words. Each person sees only what their ERP permissions allow."
       />
 
+      <AiConnectorApprovals />
+
       <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`}>
         <div className="min-w-0 flex-1 basis-[420px] space-y-2">
           <div className="text-xs font-semibold uppercase tracking-wide text-[#6B6B66]">Connector URL — paste this into Claude or ChatGPT</div>
@@ -460,80 +469,24 @@ export default function AiConnectorPage() {
         </div>
       </section>
 
-      {me.actionsEnabled && <AiConnectorApprovals />}
-
       {me.isSuperAdmin && ov && (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[
-              ["Allowed to connect", ov.stats.allowed, "people approved (you always may)"],
-              ["Connected now", ov.stats.connectedPeople, appsLine || "no apps yet"],
-              ["Questions today", ov.stats.callsToday, ov.limits ? `limit ${ov.limits.perMinute} a minute, ${ov.limits.perDay} a day per person` : "ERP look-ups made"],
-              ["Refused (no permission)", ov.stats.refusedToday, "today"],
-            ].map(([l, v, s]) => (
-              <div key={String(l)} className={`${CARD} space-y-1 p-4`}>
-                <div className="text-xs text-[#6B6B66]">{l}</div>
-                <div className={`text-2xl font-bold ${l === "Refused (no permission)" && Number(v) > 0 ? "text-[#B42318]" : ""}`}>{v}</div>
-                <div className="text-xs text-[#6B6B66]">{s}</div>
-              </div>
-            ))}
-          </div>
-
-          <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`}>
+          <section className={`${CARD} flex flex-wrap items-center justify-between gap-4 p-5`} aria-labelledby="ai-main">
             <div className="min-w-0 flex-1 basis-[420px] space-y-1">
-              <h2 className="text-base font-bold">Allow AI actions (meetings, email)</h2>
+              <h2 id="ai-main" className="text-base font-bold">Allow AI to make changes (main switch)</h2>
               <p className="text-[13px] text-[#55534E]">
-                When on, a connected AI can book a meeting or send an email for the person — it shows them each one first and does it only after they confirm. Up to 30 a day per person, as that person, logged below. This is also the main switch for the write actions below. These named actions stay as they are; everything else is switched per module below.
+                When this is off, nothing below works: the AI can only read. When it is on, each module (and each built-in action) below still needs its own switch. The person always sees each change first and confirms it; up to 30 a day per person, as that person, logged below.
               </p>
             </div>
             <label className="flex items-center gap-3 text-sm font-semibold">
               <span>{ov.actionsEnabled ? "On" : "Off"}</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={!!ov.actionsEnabled}
-                aria-label="Allow AI actions (meetings, email)"
+              <Toggle
+                on={!!ov.actionsEnabled}
+                label="Allow AI to make changes (main switch)"
                 disabled={busy}
-                onClick={() => act(() => api("/api/mcp-admin/admin/actions", { method: "POST", body: JSON.stringify({ enabled: !ov.actionsEnabled }) }), ov.actionsEnabled ? "AI actions switched off" : "AI actions switched on")}
-                className={`relative h-7 w-12 rounded-full transition-colors disabled:opacity-50 ${FOCUS} ${ov.actionsEnabled ? "bg-[#6B5C32]" : "bg-[#D9D4C7]"}`}
-              >
-                <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${ov.actionsEnabled ? "left-[22px]" : "left-0.5"}`} />
-              </button>
+                onClick={() => act(() => api("/api/mcp-admin/admin/actions", { method: "POST", body: JSON.stringify({ enabled: !ov.actionsEnabled }) }), ov.actionsEnabled ? "AI changes switched off" : "AI changes switched on")}
+              />
             </label>
-          </section>
-
-          <section className={`${CARD} space-y-3 p-5`}>
-            <div className="space-y-1">
-              <h2 className="text-base font-bold">AI write actions</h2>
-              <p className="text-[13px] text-[#55534E]">
-                Each is off until you turn it on, and works only while “Allow AI actions” above is on. The person always sees the exact change first and confirms it; the ERP&apos;s own permission and checks decide, and it is logged here and in the ERP&apos;s audit trail. These named actions stay as they are; everything else is switched per module below.
-              </p>
-            </div>
-            {WRITE_ACTION_ROWS.map((r) => {
-              const on = !!ov.writeActions?.[r.key];
-              return (
-                <div key={r.key} className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFEBE2] pt-3">
-                  <div className="min-w-0 flex-1 basis-[320px]">
-                    <div className="text-sm font-semibold">{r.label}</div>
-                    <div className="text-[13px] text-[#55534E]">{r.help}</div>
-                  </div>
-                  <label className="flex items-center gap-3 text-sm font-semibold">
-                    <span>{on ? (ov.actionsEnabled ? "On" : "On (main switch off)") : "Off"}</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={on}
-                      aria-label={r.label}
-                      disabled={busy}
-                      onClick={() => act(() => api("/api/mcp-admin/admin/write-actions", { method: "POST", body: JSON.stringify({ action: r.key, enabled: !on }) }), on ? `${r.label}: off` : `${r.label}: on`)}
-                      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${FOCUS} ${on ? "bg-[#6B5C32]" : "bg-[#D9D4C7]"}`}
-                    >
-                      <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
-                    </button>
-                  </label>
-                </div>
-              );
-            })}
           </section>
 
           <AiConnectorModules
@@ -549,9 +502,37 @@ export default function AiConnectorPage() {
             }
           />
 
+          <AiConnectorBuiltIn
+            rows={[
+              ...MAIN_ONLY_ROWS.map((r): BuiltInRow => ({ ...r, on: null })),
+              ...WRITE_ACTION_ROWS.map((r): BuiltInRow => ({ ...r, on: !!ov.writeActions?.[r.key] })),
+            ]}
+            mainOn={!!ov.actionsEnabled}
+            busy={busy}
+            onSet={(key, enabled) => {
+              const label = WRITE_ACTION_ROWS.find((r) => r.key === key)?.label ?? key;
+              void act(() => api("/api/mcp-admin/admin/write-actions", { method: "POST", body: JSON.stringify({ action: key, enabled }) }), `${label}: ${enabled ? "on" : "off"}`);
+            }}
+          />
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["Allowed to connect", ov.stats.allowed, "people approved (you always may)"],
+              ["Connected now", ov.stats.connectedPeople, appsLine || "no apps yet"],
+              ["Questions today", ov.stats.callsToday, ov.limits ? `limit ${ov.limits.perMinute} a minute, ${ov.limits.perDay} a day per person` : "ERP look-ups made"],
+              ["Refused (no permission)", ov.stats.refusedToday, "today"],
+            ].map(([l, v, s]) => (
+              <div key={String(l)} className={`${CARD} space-y-1 p-4`}>
+                <div className="text-xs text-[#6B6B66]">{l}</div>
+                <div className={`text-2xl font-bold ${l === "Refused (no permission)" && Number(v) > 0 ? "text-[#B42318]" : ""}`}>{v}</div>
+                <div className="text-xs text-[#6B6B66]">{s}</div>
+              </div>
+            ))}
+          </div>
+
           <section id="approve" className="overflow-hidden rounded-xl border border-[#EADFC2] bg-white">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEBE2] bg-[#FBF7EC] px-5 py-4">
-              <h2 className="text-base font-bold">Waiting for your approval ({ov.requests.length})</h2>
+              <h2 className="text-base font-bold">Access requests waiting for your approval ({ov.requests.length})</h2>
               <span className="text-[13px] text-[#55534E]">Staff press “Request access” on this page; you get a bell notification.</span>
             </div>
             {ov.requests.length === 0 && <p className="px-5 py-4 text-sm text-[#6B6B66]">No requests waiting.</p>}

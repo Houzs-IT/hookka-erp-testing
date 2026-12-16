@@ -430,7 +430,7 @@ export const SCREENS: ScreenEntry[] = [
     path: "/settings/ai-connector",
     title: "AI Connector",
     purpose:
-      "Connect Claude or ChatGPT to the ERP. Each person requests access and sees their own connections; the AI sees only what that person's ERP permissions allow. Super Admin also approves requests, turns access on / off per person, and controls AI actions (book a meeting, send an email) and write actions.",
+      "Connect Claude or ChatGPT to the ERP. At the top, every person sees \"AI changes waiting for your approval\": high-risk changes they said yes to in chat, done only when they press Approve there (direct link /settings/ai-connector#ai-approvals; the top bar shows how many wait). Each person requests access and sees their own connections; the AI sees only what that person's ERP permissions allow. Super Admin also approves access requests, turns access on / off per person, and sets what the AI may change: the main switch, then one Normal and one High-risk switch per module, then the built-in actions (meetings, email, Mail Center replies, PO / case notes, PO approve).",
     sidebar: "SYSTEM → AI Connector",
     sections: [],
     actions: [
@@ -441,7 +441,10 @@ export const SCREENS: ScreenEntry[] = [
       { label: "Reject", kind: "row-action", does: "Super Admin only: rejects a pending access request." },
       { label: "Turn on", kind: "button", does: "Super Admin only: turns access on for a person without a request." },
       { label: "Remove", kind: "row-action", does: "Super Admin only: removes a person's access." },
-      { label: "Allow AI actions (meetings, email)", kind: "toggle", does: "Super Admin only: main switch for AI actions; each one is shown to the person and done only after they confirm.", sideEffects: "Lets connected AIs book meetings / send email as the person." },
+      { label: "Approve", kind: "row-action", does: "Under \"AI changes waiting for your approval\": does the high-risk change your AI app prepared, as you. Nothing changes until you press it; Reject drops it." },
+      { label: "Allow AI to make changes (main switch)", kind: "toggle", does: "Super Admin only: when off, no AI change of any kind works; when on, each module and built-in action still needs its own switch. Each change is shown to the person and done only after they confirm.", sideEffects: "Lets connected AIs make the switched-on changes as the person." },
+      { label: "AI changes by module", kind: "toggle", does: "Super Admin only: per module a Normal switch and a High-risk switch (cancel, void, money, salary, access, mass changes; usable only while Normal is on, and each also needs the person's own Approve)." },
+      { label: "Built-in actions", kind: "toggle", does: "Super Admin only: meetings and email follow the main switch; Mail Center replies, PO / case notes and PO approve each have their own switch." },
       { label: "Run check", kind: "button", does: "Super Admin only: runs the leak check of what the connector exposes." },
     ],
     detail: "basic",

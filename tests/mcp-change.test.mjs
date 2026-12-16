@@ -457,3 +457,26 @@ test("audit source: a write through an MCP token is logged as ai-connector", () 
   const ent = readFileSync(new URL("../src/api/lib/entity-audit.ts", import.meta.url), "utf8");
   assert.match(ent, /viaConnector\(c\) \? "ai-connector" : "ui"/);
 });
+
+test("high: confirm_action's answer gives the direct Approve link and the plain sentence (owner 2026-12-16)", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "service-cases", "service-cases!");
+  const p = await propose(erp, db, "propose_case_update", { number_or_id: "SC-2612-004", status: "CANCELLED" });
+  const r = await wa.confirmPending({ ...erp.deps(db), origin: "https://erp.example" }, p.confirmationId);
+  assert.equal(r.status, 202);
+  assert.ok(r.text.includes("https://erp.example/settings/ai-connector#ai-approvals"), r.text);
+  assert.ok(r.text.includes("Open this link and press Approve; nothing changes until you do."), r.text);
+  assert.equal(erp.writes.length, 0, "still nothing written");
+  // the badge count: one waiting for u1, none for anyone else; gone once rejected
+  const now = erp.deps(db).now?.() ?? Date.now();
+  assert.equal(await actions.waitingApprovalCount(db, "u1", now), 1);
+  assert.equal(await actions.waitingApprovalCount(db, "u2", now), 0);
+  assert.equal(await actions.rejectApproval(db, p.confirmationId, "u1"), true);
+  assert.equal(await actions.waitingApprovalCount(db, "u1", now), 0);
+  // no origin known: the path still goes in, never "undefined"
+  const t = wa.awaitingApprovalText("Change X", undefined);
+  assert.match(t, /"Open this link and press Approve; nothing changes until you do\. \/settings\/ai-connector#ai-approvals"/);
+  assert.ok(!t.includes("undefined"));
+  assert.ok(wa.awaitingApprovalText("X", "https://erp.example/").includes("https://erp.example/settings/ai-connector#ai-approvals"));
+});
