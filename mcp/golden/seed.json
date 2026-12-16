@@ -42,6 +42,30 @@
     }
    }
   },
+  "store": {
+   "userId": "zztest-store",
+   "role": "ZZTEST_STORE",
+   "label": "ZZTEST storekeeper (no price, cost or finance permission)",
+   "deny": [],
+   "permissions": [
+    "purchase-orders:read",
+    "sales-orders:read",
+    "delivery-orders:read",
+    "inventory:read"
+   ]
+  },
+  "rnd": {
+   "userId": "zztest-rnd",
+   "role": "ZZTEST_RND",
+   "label": "ZZTEST R&D (costing, no price or finance permission)",
+   "deny": [],
+   "permissions": [
+    "products:read",
+    "product-costing:read",
+    "sales-orders:read",
+    "dashboard:read"
+   ]
+  },
   "no_access": {
    "userId": "zztest-none",
    "role": "ZZTEST_NO_ACCESS",
@@ -489,12 +513,47 @@
   },
   "/api/products": {
    "list": true,
-   "rows": [],
+   "rows": [
+    {
+     "id": "zz-p-5",
+     "code": "ZZTEST-P-5",
+     "name": "ZZTEST Sofa Set",
+     "category": "SOFA"
+    }
+   ],
    "filters": {
     "search": [
      "code",
      "name"
     ]
+   }
+  },
+  "/api/product-costing/zz-p-5": {
+   "body": {
+    "success": true,
+    "data": {
+     "product": {
+      "id": "zz-p-5",
+      "code": "ZZTEST-P-5",
+      "name": "ZZTEST Sofa Set",
+      "category": "SOFA"
+     },
+     "bom": {
+      "version": "1",
+      "status": "ACTIVE",
+      "effectiveFrom": "2026-01-01"
+     },
+     "tier": "A",
+     "totalSen": 50000,
+     "labourSen": 20000,
+     "materialSen": 30000,
+     "minutes": 120,
+     "tiers": [],
+     "byDept": [],
+     "nodes": [],
+     "materialLines": 3,
+     "missingLines": 0
+    }
    }
   },
   "/api/production-orders/board": {

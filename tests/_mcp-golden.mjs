@@ -75,7 +75,8 @@ function fakeContext(principal, logged) {
   const db = emptyDb(logged);
   return {
     req: { url: "https://hookka.zztest.invalid/api/mcp", header: () => undefined, method: "POST" },
-    env: { DB: db },
+    // A non-admin role's permissions come from the seed (principals.<name>.permissions), read the way rbac.ts reads its cache.
+    env: { DB: db, SESSION_CACHE: { get: async (key) => (key === `rbac:perms:${SEED.principals[principal].role}` ? SEED.principals[principal].permissions ?? [] : null), put: async () => {} } },
     var: { DB: db },
     executionCtx: { waitUntil: () => {}, passThroughOnException: () => {} },
     get: (k) => vars.get(k),
@@ -112,6 +113,7 @@ export function actualOf(text, path, logged = []) {
 export function passes(text, ch, logged = []) {
   const v = actualOf(text, ch.path, logged);
   if (ch.absent) return v === undefined;
+  if (ch.excludes !== undefined) return Array.isArray(v) ? !v.includes(ch.excludes) : typeof v === "string" ? !v.includes(ch.excludes) : v === undefined;
   if (Array.isArray(v) && ch.contains !== undefined) return v.includes(ch.contains);
   if (ch.contains !== undefined) return typeof v === "string" && v.includes(ch.contains);
   return JSON.stringify(v) === JSON.stringify(ch.equals);

@@ -1866,13 +1866,12 @@ async function quickTool(c: Context<Env>, id: McpIdentity, token: string, name: 
       readValue(c, token, "/api/workers", undefined),
       readValue(c, token, "/api/suppliers", undefined),
       readValue(c, token, "/api/supplier-materials", undefined),
+      readValue(c, token, "/api/accounting/dashboard", { granularity: "month", from: booksCheckMonth(today), to: booksCheckMonth(today) }),
     ]);
-    const booksMonth = booksCheckMonth(today);
-    const books = await readValue(c, token, "/api/accounting/dashboard", { granularity: "month", from: booksMonth, to: booksMonth });
-    if (reads.every((r) => !r.ok && r.status === 403)) {
+    const [setup, cost, sos, wk, sup, bind, books] = reads;
+    if (reads.slice(0, 6).every((r) => !r.ok && r.status === 403)) {
       return fin("data_gaps", { result: text("You don't have access to any of the lists data_gaps checks (products, product costing, sales orders, workers, suppliers).", true), status: 403, note: "no permission" });
     }
-    const [setup, cost, sos, wk, sup, bind] = reads;
     return fin(
       "data_gaps",
       P.done(
@@ -1887,7 +1886,8 @@ async function quickTool(c: Context<Env>, id: McpIdentity, token: string, name: 
             suppliers: P.opt(sup, "suppliers"),
             bindings: P.opt(bind, "supplier material bindings"),
           }),
-          staleChecks(books.ok ? { value: books.value } : { unavailable: books.status === 403 ? "no access to the finance dashboard" : "the finance dashboard could not be read" }, today),
+          // No finance access: no staleData at all (the person does not see the ledger).
+          books.ok ? staleChecks({ value: books.value }, today) : books.status === 403 ? undefined : staleChecks({ unavailable: "the finance dashboard could not be read" }, today),
         ),
       ),
     );

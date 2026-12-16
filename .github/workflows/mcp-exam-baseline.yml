@@ -2,14 +2,17 @@ name: MCP exam baseline guard
 
 # The golden exam (tests/mcp-exam.test.mjs, run by `npm test` in deploy.yml)
 # fails when the score drops below mcp/golden/baseline.json. This guard stops
-# the baseline itself from being lowered without a reviewed PR that carries the
-# exam-baseline-lowered label.
+# the yardstick from being bent without review (scripts/check-exam-baseline.mjs):
+# lowering the baseline, changing or deleting an existing case, or changing a
+# seed.json value needs a reviewed PR with the exam-baseline-lowered label.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - "mcp/golden/**"
+      - "scripts/check-exam-baseline.mjs"
+      - ".github/workflows/mcp-exam-baseline.yml"
 
 permissions:
   contents: read
@@ -21,16 +24,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Baseline may only go down with the exam-baseline-lowered label
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Exam yardstick unchanged, or the exam-baseline-lowered label
         env:
           BASE_REF: ${{ github.base_ref }}
           LOWER_OK: ${{ contains(github.event.pull_request.labels.*.name, 'exam-baseline-lowered') }}
-        run: |
-          set -eu
-          new=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("mcp/golden/baseline.json","utf8")).score)')
-          old=$(git show "origin/${BASE_REF}:mcp/golden/baseline.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).score)}catch{console.log(0)}})')
-          echo "baseline score: ${old} -> ${new}"
-          if [ "${new}" -lt "${old}" ] && [ "${LOWER_OK}" != "true" ]; then
-            echo "::error::mcp/golden/baseline.json lowers the exam score from ${old} to ${new}. That needs a reviewed PR with the exam-baseline-lowered label."
-            exit 1
-          fi
+        run: node scripts/check-exam-baseline.mjs

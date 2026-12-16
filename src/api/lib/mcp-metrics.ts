@@ -236,29 +236,38 @@ export function booksFreshness(body: unknown, metric: Metric, today: string): { 
   return { stale: true, why: `No ledger figures yet for ${due.join(", ")}, more than ${staleDays(metric.stale_after)} days after month end.` };
 }
 
-/** One figure with what it means and how fresh it is. */
-export type MetricValue = { metric: string; label: string; value: unknown; definition: string; source: string; as_of: string; stale: boolean; stale_why?: string };
+/** One figure in an answer: the metric id, its value, when it was read and whether it may be behind. The definition is metric_definition's job (keeps answers small). */
+export type MetricValue = { metric: string; value: unknown; as_of: string; stale: boolean };
 
-/** One figure with its definition, source, as_of and stale flag. */
-export function withMetric(id: string, value: unknown, ctx: { now: number; body?: unknown }): MetricValue {
+/** One figure with its metric id, as_of and stale flag (+ why, when stale). */
+export function withMetric(id: string, value: unknown, ctx: { now: number; body?: unknown }): MetricValue & { why?: string } {
   const m = metricById(id);
   if (!m) throw new Error(`metric ${id} is not in mcp/metrics.json`);
-  const base = { metric: m.id, label: m.label, value, definition: m.definition_text, source: m.source, as_of: myIso(ctx.now) };
+  const base = { metric: m.id, value, as_of: myIso(ctx.now) };
   if (m.freshness.kind === "books_posted") {
     const f = booksFreshness(ctx.body, m, myToday(new Date(ctx.now)));
-    return { ...base, stale: f.stale, ...(f.why ? { stale_why: f.why } : {}) };
+    return { ...base, stale: f.stale, ...(f.why ? { why: f.why } : {}) };
   }
   return { ...base, stale: false };
 }
 
-/** A quick answer with as_of and metrics[]; a binding whose path is absent (a part the person may not read, a field hidden from them) is left out. */
-export function attachMetrics(tool: string, body: Obj, now: number): Obj {
+/** Metrics that are money (or a ratio of money): left out of metrics[] whenever the ERP hid any money field from the person, because a summary then shows a masked amount as 0. */
+export const isMoneyMetric = (id: string): boolean => /_rm$|margin_pct$|^hookka\.costing\./.test(id);
+
+/** A quick answer with as_of and metrics[] ({metric, value, as_of, stale}); staleWhy once when any is stale. A binding whose path is absent (a part the person may not read, a field hidden from them) is left out, and so is every money metric when hidden lists a money family (price / cost / salary). */
+export function attachMetrics(tool: string, body: Obj, now: number, hidden: readonly string[] = []): Obj {
   const binds = TOOL_METRICS[tool] ?? [];
-  const metrics = binds.flatMap((b) => {
+  const moneyHidden = hidden.length > 0 || Array.isArray(body.hiddenFields) || typeof body.moneyHidden === "string";
+  const whys = new Set<string>();
+  const metrics: MetricValue[] = binds.flatMap((b) => {
+    if (moneyHidden && isMoneyMetric(b.id)) return [];
     const v = firstValue(body, b.path);
-    return v === undefined || typeof v === "string" || isObj(v) || Array.isArray(v) ? [] : [withMetric(b.id, v, { now, body })];
+    if (v === undefined || typeof v === "string" || isObj(v) || Array.isArray(v)) return [];
+    const { why, ...entry } = withMetric(b.id, v, { now, body });
+    if (why) whys.add(why);
+    return [entry];
   });
-  return { ...body, as_of: myIso(now), metrics };
+  return { ...body, as_of: myIso(now), metrics, ...(whys.size ? { staleWhy: [...whys].join(" ") } : {}) };
 }
 
 type TextResult = { content: ({ type: string; text?: string } & Obj)[]; isError?: boolean };
@@ -278,30 +287,71 @@ export function withMetricsResult<T extends TextResult>(name: string, result: T,
     return result;
   }
   if (!isObj(parsed)) return result;
-  return { ...result, content: [{ ...first, text: head + JSON.stringify(attachMetrics(name, parsed, now)) }] };
+  const hidden = head ? head.replace(/^Fields hidden for this person: /, "").replace(/\.\n$/, "").split(", ").filter(Boolean) : [];
+  return { ...result, content: [{ ...first, text: head + JSON.stringify(attachMetrics(name, parsed, now, hidden)) }] };
 }
 
 const STOP = new Set([
   "a", "an", "the", "of", "in", "on", "for", "to", "and", "or", "is", "are", "was", "were", "be", "how", "many", "much", "what", "whats",
   "which", "who", "our", "we", "us", "my", "me", "i", "do", "does", "did", "have", "has", "this", "that", "last", "next", "month", "year",
-  "week", "quarter", "today", "now", "total", "number", "count", "rm", "by", "per", "all", "company", "erp", "hookka", "figure",
-  "figures", "show", "give", "tell", "rate", "amount", "with", "from", "at", "it", "so", "far", "there", "currently", "right",
+  "week", "quarter", "today", "now", "number", "count", "rm", "by", "per", "all", "company", "erp", "hookka", "figure",
+  "figures", "show", "give", "tell", "with", "from", "at", "it", "so", "far", "there", "currently", "right", "please", "can", "you",
 ]);
-const terms = (s: string): string[] => [...new Set(s.toLowerCase().replace(/[^a-z0-9& ]+/g, " ").split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w)))];
+const terms = (s: string): string[] => [...new Set(s.toLowerCase().replace(/[^a-z0-9%& ]+/g, " ").split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w)))];
 const stem = (w: string) => w.replace(/(ies|es|s)$/, "");
 
-/** Registered metrics a question names, best first (a match needs half of its meaningful words; rarer words weigh more); null = no meaningful words. */
+/** Capitalised words that are ERP vocabulary, not a name. */
+const VOCAB = new Set(["SO", "SOS", "DO", "DOS", "PO", "POS", "GRN", "AR", "AP", "GP", "RM", "KPI", "MRP", "BOM", "HR", "ERP", "AI", "OT", "PNL", "P&L", "YTD", "MTD", "QTD", "Q1", "Q2", "Q3", "Q4", "HOOKKA"]);
+const DOC_NO = /\b[A-Z]{2,5}-?\d{3,}[\w/-]*/i;
+const ZH_DETAIL = /(部门|司机|客户|供应商|工人|员工|这张|这个单|单号|发票号)/;
+const KPI_WORD = /\b(revenue|sales|turnover|profit|gp|margin|owed?|receivables?|payables?|debtors?|creditors?|on[- ]?time|efficiency|kpi|satisfaction|score|rate|percentage|average|growth|cash|ebitda|nps|churn|conversion|total)\b|%|营业额|营收|销售额|毛利|利润|应收|应付|准时率|效率|满意度|周转/i;
+
+/** Whether a question names one document, customer, person, supplier, worker or department (a detail / scoped question, answered with erp_get), or asks for a company-level KPI. */
+export function questionScope(question: string): "detail" | "kpi" | "other" {
+  const q = question.trim();
+  if (DOC_NO.test(q) || ZH_DETAIL.test(q)) return "detail";
+  const words = q.match(/[A-Za-z][A-Za-z&]*/g) ?? [];
+  const startsWithWord = /^[A-Za-z]/.test(q);
+  // A capitalised word that is not ERP vocabulary is a name; the question's first word only when it is not an ordinary word ("What", "Revenue").
+  const ordinary = (w: string) => STOP.has(w.toLowerCase()) || OPENERS.has(w.toLowerCase()) || metricWords().has(stem(w.toLowerCase()));
+  const named = words.some((w, i) => /^[A-Z]/.test(w) && !VOCAB.has(w.toUpperCase()) && !(i === 0 && startsWithWord && ordinary(w)));
+  if (named) return "detail";
+  return KPI_WORD.test(q) ? "kpi" : "other";
+}
+
+const OPENERS = new Set(["when", "where", "why", "list", "compare", "total", "average", "gross", "net", "overall", "current", "latest"]);
+let metricWordsMemo: Set<string> | null = null;
+const metricWords = (): Set<string> => (metricWordsMemo ??= new Set(METRICS.flatMap((m) => terms(`${m.label} ${(m.aliases ?? []).join(" ")}`).map(stem))));
+
+/** Registered metrics a question names, best first. Strict: EVERY meaningful word of the question must be one of the metric's words (label, id, aliases), so a scoped or detail question never borrows a company metric; no match beats a wrong match. null = no meaningful (latin) words. */
+/** Chinese KPI words, as the registry's English words (longest first). */
+const ZH_TERMS: [RegExp, string][] = [
+  [/毛利率/g, " gross margin "],
+  [/毛利/g, " gross profit "],
+  [/净利润?|利润/g, " net profit "],
+  [/营业额|营收|销售额/g, " sales "],
+  [/应收(账款|帐款)?/g, " receivables "],
+  [/应付(账款|帐款)?/g, " payables "],
+  [/准时率/g, " on time "],
+  [/效率/g, " efficiency "],
+];
+
 export function matchMetrics(question: string): Metric[] | null {
-  const q = terms(question).map(stem);
+  const q = terms(ZH_TERMS.reduce((t, [re, en]) => t.replace(re, en), question)).map(stem);
   if (!q.length) return null;
-  const words = METRICS.map((m) => new Set(terms(`${m.label} ${m.id.replace(/[._]/g, " ")} ${(m.aliases ?? []).join(" ")}`).map(stem)));
-  const weight = (w: string) => 1 / Math.max(1, words.filter((ws) => ws.has(w)).length);
-  return METRICS.map((m, i) => {
-    const hits = q.filter((w) => words[i].has(w));
-    return { m, hit: hits.length, score: hits.reduce((s, w) => s + weight(w), 0) };
+  const stems = (t: string) => new Set(terms(t).map(stem));
+  const same = (a: Set<string>, b: string[]) => a.size === b.length && b.every((w) => a.has(w));
+  return METRICS.map((m) => {
+    const all = new Set([...stems(`${m.label} ${m.id.replace(/[._]/g, " ")}`), ...(m.aliases ?? []).flatMap((a) => [...stems(a)])]);
+    const label = stems(m.label);
+    const covered = q.every((w) => all.has(w));
+    const alias = (m.aliases ?? []).some((a) => same(stems(a), q));
+    const labelShare = label.size ? q.filter((w) => label.has(w)).length / label.size : 0;
+    return { m, ok: covered && (alias || labelShare >= 0.5), alias, labelShare };
   })
-    .filter((x) => x.hit > 0 && x.hit / q.length >= 0.5)
-    .sort((a, b) => b.score - a.score)
+    .filter((x) => x.ok)
+    .sort((a, b) => Number(b.alias) - Number(a.alias) || b.labelShare - a.labelShare)
+    .slice(0, 3)
     .map((x) => x.m);
 }
 
@@ -315,7 +365,7 @@ export const NOT_DEFINED = `not defined in ${SYSTEM_NAME}`;
 export const METRIC_DEFINITION_TOOL = {
   name: "metric_definition",
   title: "What a figure means",
-  description: `The Hookka ERP metric registry: what each figure the quick answers give means (definition, source, formula, grain, data owner, freshness). No arguments = the list; id = one metric; question = which metric answers it. If a number question maps to no metric it answers "${NOT_DEFINED}" and logs the question for IT. Read-only.`,
+  description: `The Hookka ERP metric registry: what each figure the quick answers give means (definition, source, formula, grain, data owner, freshness). No arguments = the list; id = one metric; question = which metric answers a company-level KPI question. A company KPI with no registered metric gets "${NOT_DEFINED}" (logged for IT); a question about one document, customer, person, supplier, worker or department, or a count or detail, is sent back to erp_get. Read-only.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -328,7 +378,10 @@ export const METRIC_DEFINITION_TOOL = {
 
 const full = (m: Metric) => ({ ...m, tools: toolsFor(m.id) });
 
-/** metric_definition's answer, the log note (no-guide = unanswered) and the logged target. */
+const DETAIL_NEXT =
+  "No registered company metric is asked for here: this is about one document, customer, person, supplier, worker or department, or a count or detail. Do NOT answer \"not defined\": answer it from the ERP's own data with list_endpoints -> erp_get (search / fetch for one document) and say how you computed it.";
+
+/** metric_definition's answer, the log note (no-guide = a company KPI with no registered metric) and the logged target. */
 export function metricDefinitionAnswer(args: Record<string, unknown>): { body: Obj; note: string; target: string } {
   const id = typeof args.id === "string" ? args.id.trim() : "";
   const question = typeof args.question === "string" ? args.question.trim().slice(0, 300) : "";
@@ -337,19 +390,25 @@ export function metricDefinitionAnswer(args: Record<string, unknown>): { body: O
     if (m) return { body: { system: SYSTEM_NAME, metric: full(m) }, note: "", target: `metric:${id}` };
     return { body: { system: SYSTEM_NAME, matched: false, answer: `"${id.slice(0, 60)}" is ${NOT_DEFINED}.`, known: METRICS.map((x) => x.id) }, note: NO_GUIDE_NOTE, target: `metric:${scrubQuestion(id)}` };
   }
-  const hits = question ? matchMetrics(question) : null;
-  if (hits) {
-    if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, metrics: hits.slice(0, 5).map(full) }, note: "", target: `metric?${scrubQuestion(question)}` };
-    return {
-      body: {
-        system: SYSTEM_NAME,
-        matched: false,
-        answer: `That figure is ${NOT_DEFINED}. Say so to the person; do not work it out from other numbers. The question was logged for IT.`,
-        known: METRICS.map((x) => ({ id: x.id, label: x.label })),
-      },
-      note: NO_GUIDE_NOTE,
-      target: scrubQuestion(question),
-    };
+  if (question) {
+    const scope = questionScope(question);
+    if (scope === "detail") return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
+    const hits = matchMetrics(question) ?? [];
+    if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, metrics: hits.map(full) }, note: "", target: `metric?${scrubQuestion(question)}` };
+    if (scope === "kpi") {
+      return {
+        body: {
+          system: SYSTEM_NAME,
+          matched: false,
+          scope,
+          answer: `That company figure is ${NOT_DEFINED}. Say so to the person; do not work it out from other numbers. The question was logged for IT.`,
+          known: METRICS.map((x) => ({ id: x.id, label: x.label })),
+        },
+        note: NO_GUIDE_NOTE,
+        target: scrubQuestion(question),
+      };
+    }
+    return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
   }
   return {
     body: {
@@ -363,8 +422,8 @@ export function metricDefinitionAnswer(args: Record<string, unknown>): { body: O
   };
 }
 
-/** The server-instructions rule for numbers. */
-export const METRIC_RULE = `NUMBERS: every figure a quick answer gives is a registered Hookka ERP metric; the answer's metrics[] says which (metric, definition, source, as_of, stale). When asked how a figure is counted, quote its definition; when stale is true, say the data may be behind and why. A number question that maps to no registered metric (metric_definition lists them): call metric_definition with the question, then tell the person it is ${NOT_DEFINED}. Never derive such a figure yourself from erp_get rows or other numbers.`;
+/** The server-instructions rule for numbers (company KPIs only; detail questions keep the erp_get path). */
+export const METRIC_RULE = `COMPANY NUMBERS: a company-level KPI or aggregate (revenue / sales, GP and margin, AR or AP totals, on-time %, efficiency and the like) comes from a quick answer; its metrics[] names the registered metric (metric, value, as_of, stale) and metric_definition {id} gives the definition, source and owner. When stale is true, say the figure may be behind and why (staleWhy). If a company KPI maps to no registered metric, call metric_definition {question}; when it answers matched: false with "${NOT_DEFINED}", tell the person exactly that and never derive the KPI yourself. This rule does NOT cover questions about one document, customer, person, supplier, worker or department, or a count or detail ("how many SOs did customer X place", "the total of invoice INV-…", "how many days of leave did Ahmad take"): answer those with list_endpoints -> erp_get as above and say how you computed it.`;
 
 /** The metrics whose data can go stale (not read live). */
 export const FRESHNESS_CHECKED = METRICS.filter((m) => m.freshness.kind !== "live");

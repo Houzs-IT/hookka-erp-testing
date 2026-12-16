@@ -6,12 +6,34 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
-import { answerFor, BASELINE, CASES, passes, SEED_NOW } from "./_mcp-golden.mjs";
+import { answerFor, BASELINE, CASES, passes, SEED, SEED_NOW } from "./_mcp-golden.mjs";
+import { baselineErrors, compareExam } from "../scripts/check-exam-baseline.mjs";
 
 test("the exam has at least 30 cases with unique ids and checks", () => {
   assert.ok(CASES.length >= 30, `only ${CASES.length} cases`);
   assert.equal(new Set(CASES.map((c) => c.id)).size, CASES.length);
   for (const c of CASES) assert.ok(c.checks?.length, `${c.id} has no checks`);
+});
+
+test("baseline.json holds an integer score between 0 and the number of cases", () => {
+  assert.ok(Number.isInteger(BASELINE.total) && BASELINE.total === CASES.length, "baseline total must be the integer number of cases");
+  assert.ok(Number.isInteger(BASELINE.score) && BASELINE.score >= 0 && BASELINE.score <= BASELINE.total, `baseline score must be an integer in 0..${BASELINE.total}`);
+  assert.deepEqual(baselineErrors(BASELINE, CASES.length), []);
+});
+
+test("the baseline guard: lowering, changing or deleting a case, or changing a seed value needs the label; adding a case is free", () => {
+  const base = { baseline: { score: 2, total: 2 }, cases: [{ id: "a", checks: [1] }, { id: "b", checks: [2] }], seed: { routes: { x: { rows: [1, 2] } } } };
+  const same = structuredClone(base);
+  assert.deepEqual(compareExam(base, same), { errors: [], needsLabel: [] });
+  const added = { ...structuredClone(base), baseline: { score: 3, total: 3 }, cases: [...base.cases, { id: "c", checks: [3] }], seed: { routes: { x: { rows: [1, 2, 3] } }, more: 1 } };
+  assert.deepEqual(compareExam(base, added), { errors: [], needsLabel: [] });
+  assert.equal(compareExam(base, { ...same, baseline: { score: 1, total: 2 } }).needsLabel.length, 1);
+  assert.equal(compareExam(base, { ...same, cases: [base.cases[0], { id: "b", checks: [9] }] }).needsLabel.length, 1);
+  assert.equal(compareExam(base, { ...same, baseline: { score: 1, total: 1 }, cases: [base.cases[0]] }).needsLabel.length, 2);
+  assert.equal(compareExam(base, { ...same, seed: { routes: { x: { rows: [1, 9] } } } }).needsLabel.length, 1);
+  for (const score of [2.5, -1, 3, "2", null, 1e9]) assert.ok(compareExam(base, { ...same, baseline: { score, total: 2 } }).errors.length, `score ${JSON.stringify(score)} must fail`);
+  assert.ok(compareExam(base, { ...same, baseline: { score: 2, total: 5 } }).errors.length, "total must equal the case count");
+  assert.deepEqual(compareExam(null, { baseline: BASELINE, cases: CASES, seed: SEED }), { errors: [], needsLabel: [] });
 });
 
 test("the golden exam score does not drop below the baseline", async () => {
@@ -29,6 +51,7 @@ test("the golden exam score does not drop below the baseline", async () => {
     const score = CASES.length - failed.length;
     console.log(`golden exam: ${score}/${CASES.length} (baseline ${BASELINE.score}/${BASELINE.total})`);
     assert.equal(BASELINE.total, CASES.length, "baseline.json total must equal the number of cases: update the baseline in the same PR as the cases");
+    assert.ok(Number.isInteger(BASELINE.score) && BASELINE.score >= 0 && BASELINE.score <= CASES.length, "baseline score must be an integer in 0..total");
     assert.ok(score >= BASELINE.score, `score ${score} is below the baseline ${BASELINE.score}. Failed:\n${failed.join("\n")}`);
   } finally {
     mock.timers.reset();

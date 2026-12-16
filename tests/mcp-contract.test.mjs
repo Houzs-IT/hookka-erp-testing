@@ -61,9 +61,10 @@ test("answers: every quick answer carries as_of, and every metric entry is compl
       assert.match(body.as_of ?? "", /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/, `${tool} has no as_of`);
       assert.ok(Array.isArray(body.metrics), `${tool} has no metrics[]`);
       for (const m of body.metrics) {
-        for (const k of ["metric", "definition", "source", "as_of"]) assert.ok(typeof m[k] === "string" && m[k], `${tool} ${m.metric} ${k}`);
+        assert.deepEqual(Object.keys(m).sort(), ["as_of", "metric", "stale", "value"], `${tool}: a metric entry is {metric, value, as_of, stale} only`);
+        assert.ok(M.metricById(m.metric), `${tool} ${m.metric}`);
+        assert.equal(m.as_of, body.as_of);
         assert.equal(typeof m.stale, "boolean", `${tool} ${m.metric} stale`);
-        assert.ok("value" in m);
       }
       checked += 1;
     }
@@ -71,6 +72,26 @@ test("answers: every quick answer carries as_of, and every metric entry is compl
   } finally {
     mock.timers.reset();
   }
+});
+
+test("matching: detail questions never get a company metric or a \"not defined\" refusal; company KPIs do", () => {
+  for (const q of ["ZZ Furniture 这个月下了几张 SO", "发票 INV-2611-003 的总额", "11 月给 ABC 交了几套沙发", "Ahmad 今年请了几天假", "10 月付了供应商 Y 多少", "upholstery 部门有几个工人", "司机 Ali 上周送了几张 DO", "how many orders did ZZ Furniture place"]) {
+    const o = M.metricDefinitionAnswer({ question: q });
+    assert.equal(o.body.matched, false, q);
+    assert.equal(o.note, "", q);
+    assert.ok(!JSON.stringify(o.body).includes("not defined in Hookka ERP") || String(o.body.next).includes("Do NOT"), q);
+  }
+  assert.equal(M.metricDefinitionAnswer({ question: "upholstery workers" }).body.matched, false, "a department's workers is not workers_without_department");
+  assert.equal(M.metricDefinitionAnswer({ question: "what is our customer satisfaction score" }).note, "no-guide");
+  assert.equal(M.metricDefinitionAnswer({ question: "sales this month" }).body.metrics[0].id, "hookka.sales.orders_rm");
+});
+
+test("masking: a money metric is never reported when the ERP hid a money field", () => {
+  const body = { salesOrdersRm: 0, unitsSold: { bedframeUnits: 3, sofaSets: 1 } };
+  const ids = (b) => b.metrics.map((m) => m.metric);
+  assert.ok(ids(M.attachMetrics("sales_summary", body, SEED_NOW)).includes("hookka.sales.orders_rm"));
+  const masked = ids(M.attachMetrics("sales_summary", body, SEED_NOW, ["price"]));
+  assert.ok(!masked.some(M.isMoneyMetric) && masked.includes("hookka.sales.bedframe_units"));
 });
 
 test("wiring: metrics are added before the answer cache, and metric_definition and the rule are served", () => {

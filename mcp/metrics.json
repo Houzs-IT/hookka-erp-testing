@@ -30,9 +30,9 @@
     {
       "id": "hookka.sales.delivered_rm",
       "label": "Delivered this month (RM)",
-      "definition_text": "Value of goods delivered in the month.",
+      "definition_text": "Value of the delivery orders shipped (dispatched) in the month, by dispatch month, valued at the sales order line price.",
       "source": "Dashboard overview",
-      "formula": "deliveredThisMonthSen / 100",
+      "formula": "sum(shipped DO lines x SO line price, by dispatch month) / 100",
       "grain": "month",
       "filters": [],
       "owner_role": "Logistics (delivery)",
@@ -49,9 +49,9 @@
     {
       "id": "hookka.sales.invoiced_rm",
       "label": "Invoiced this month (RM)",
-      "definition_text": "Value of invoices dated in the month.",
+      "definition_text": "Value of invoices dated in the month, CANCELLED invoices excluded.",
       "source": "Dashboard overview",
-      "formula": "invoicesThisMonthSen / 100",
+      "formula": "sum(invoice total, status != CANCELLED) / 100",
       "grain": "month",
       "filters": [],
       "owner_role": "Finance (accounts receivable)",
@@ -414,9 +414,9 @@
     {
       "id": "hookka.stock.raw_below_minimum",
       "label": "Raw materials below minimum",
-      "definition_text": "Raw materials below their own minimum stock (no minimum = never low).",
+      "definition_text": "Active raw materials with a minimum stock set whose balance is 0 or more and below that minimum. Negative stock is not counted here (see Raw materials with negative stock); no minimum = never low.",
       "source": "Inventory",
-      "formula": "count(balance < min)",
+      "formula": "count(min > 0 and 0 <= balance < min)",
       "grain": "today",
       "filters": [],
       "owner_role": "Store / inventory",
@@ -1141,7 +1141,9 @@
       "version": 1,
       "aliases": [
         "margin",
-        "gross margin"
+        "gross margin",
+        "gp margin",
+        "gross profit margin"
       ]
     },
     {
