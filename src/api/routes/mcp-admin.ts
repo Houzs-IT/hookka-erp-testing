@@ -33,6 +33,7 @@ import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
 import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
+import { latestReport, reportFor } from "../lib/mcp-weekly-report";
 import { LEAK_CHECK_CLIENT_ID, latencyByTool, RATE_PER_DAY, RATE_PER_MINUTE } from "../lib/mcp-limits";
 
 const LIMITS = { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY };
@@ -332,6 +333,17 @@ app.get("/me/wrong-answers", async (c) => {
   const all = role(c) === "SUPER_ADMIN";
   const rows = await listWrongAnswers(c.var.DB, all ? null : uid(c));
   return c.json({ success: true, data: { everyone: all, rows } });
+});
+
+/**
+ * Activity › Wrong answers › "Open last report" (PR F): the newest weekly AI
+ * report. Super Admin reads the full text; everyone else reads the counts-only
+ * text, with no names and no one's question. Never an AI token.
+ */
+app.get("/me/weekly-report", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
+  const r = await latestReport(c.var.DB);
+  return c.json({ success: true, data: { report: r ? reportFor(r, role(c) === "SUPER_ADMIN") : null } });
 });
 
 /**

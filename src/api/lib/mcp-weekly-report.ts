@@ -1,0 +1,254 @@
+// ---------------------------------------------------------------------------
+// mcp-weekly-report.ts — the weekly AI report (PR F, owner 2026-12-17, design
+// Main.dc.html › Activity › Wrong answers › "Weekly AI report").
+//
+// Every Monday 09:00 Malaysia time .github/workflows/mcp-weekly-report.yml
+// POSTs /api/internal/mcp-weekly-report (CRON_SECRET). The report covers the
+// last full week (Monday 00:00 to Monday 00:00, Malaysia time), in Chinese:
+//
+//   questions asked        mcp_calls (no leak-check runs, no rate-limited calls)
+//   wrong answers          mcp_feedback (report_wrong_answer rows / IT tickets)
+//   fixes shipped          sent by the workflow: AI-connector PRs merged that week
+//   exam score             sent by the workflow (it runs tests/mcp-exam.test.mjs);
+//                          else mcp/golden/baseline.json, marked as the baseline
+//   top unanswered topics  mcp_calls with no guide found (note "no-guide")
+//
+// Two texts are stored. Super Admin: everything, including which question was
+// reported wrong, by whom, and the unanswered questions. Staff: counts only.
+// Nothing about another person (no names, no question text) is in that version.
+// Nothing is sent outside the company: no email, no WhatsApp. The report is
+// only stored, and it is read in Settings › AI Connector.
+//
+// Table mcp_weekly_reports (runtime self-apply; migrations-postgres/0267 is the
+// record): one row per week, id = the week's Monday (YYYY-MM-DD). A second run
+// for the same week keeps the first (idempotent), and rows are never deleted.
+// ---------------------------------------------------------------------------
+import { memoizeSelfApply } from "./self-apply";
+import { NO_GUIDE_NOTE } from "./mcp-howto";
+import { LEAK_CHECK_CLIENT_ID } from "./mcp-limits";
+import baseline from "../../../mcp/golden/baseline.json" with { type: "json" };
+
+type Db = D1Database;
+type Obj = Record<string, unknown>;
+
+const DAY = 86_400_000;
+const str = (r: Obj | null | undefined, ...k: string[]): string => {
+  if (!r) return "";
+  for (const key of k) if (r[key] !== undefined && r[key] !== null && r[key] !== "") return String(r[key]);
+  return "";
+};
+const num = (r: Obj | null | undefined, ...k: string[]): number => Number(str(r, ...k)) || 0;
+
+// ── storage ─────────────────────────────────────────────────────────────────
+
+let _ready: Promise<void> | null = null;
+export const WEEKLY_REPORT_DDL = [
+  `CREATE TABLE IF NOT EXISTS mcp_weekly_reports (
+     id          TEXT PRIMARY KEY,
+     period_from TEXT NOT NULL,
+     period_to   TEXT NOT NULL,
+     created_at  TEXT NOT NULL,
+     stats_json  TEXT NOT NULL,
+     text_admin  TEXT NOT NULL,
+     text_staff  TEXT NOT NULL
+   )`,
+];
+
+export function ensureWeeklyReportTable(db: Db): Promise<void> {
+  return memoizeSelfApply(() => _ready, (p) => { _ready = p; }, async () => {
+    for (const s of WEEKLY_REPORT_DDL) await db.prepare(s).run();
+  });
+}
+export function _resetWeeklyReportForTests(): void {
+  _ready = null;
+}
+
+// ── the week ────────────────────────────────────────────────────────────────
+
+/** The last full Monday–Sunday week before `now`, Malaysia time: [from, to) as ISO instants, id = that Monday. */
+export function lastWeek(now: number): { id: string; from: string; to: string; fromDay: string; toDay: string } {
+  const myNow = new Date(now + 8 * 3600_000);
+  const dow = (myNow.getUTCDay() + 6) % 7; // Monday = 0
+  const thisMonday = myNow.toISOString().slice(0, 10);
+  const mondayMs = Date.parse(`${thisMonday}T00:00:00Z`) - dow * DAY;
+  const thisMon = new Date(mondayMs).toISOString().slice(0, 10);
+  const prevMon = new Date(mondayMs - 7 * DAY).toISOString().slice(0, 10);
+  const prevSun = new Date(mondayMs - DAY).toISOString().slice(0, 10);
+  return { id: prevMon, from: new Date(`${prevMon}T00:00:00+08:00`).toISOString(), to: new Date(`${thisMon}T00:00:00+08:00`).toISOString(), fromDay: prevMon, toDay: prevSun };
+}
+
+// ── input from the workflow (repo facts the Worker cannot see) ─────────────
+
+export type Fix = { number: number; title: string };
+export type Exam = { score: number; total: number; fromBaseline: boolean };
+export type ReportInput = { exam: Exam; fixes: Fix[] | null };
+
+const clean = (v: unknown, max: number): string =>
+  String(v ?? "")
+    .normalize("NFKC")
+    // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\p{Cs}/gu, "")
+    .trim()
+    .slice(0, max);
+
+/** The workflow's body, checked. A missing or bad exam falls back to the committed baseline; missing fixes = "no record". */
+export function readInput(body: unknown): ReportInput {
+  const b = body && typeof body === "object" ? (body as Obj) : {};
+  const e = b.exam && typeof b.exam === "object" ? (b.exam as Obj) : {};
+  const score = Number(e.score);
+  const total = Number(e.total);
+  const examOk = Number.isInteger(score) && Number.isInteger(total) && total > 0 && total <= 10_000 && score >= 0 && score <= total;
+  const exam: Exam = examOk ? { score, total, fromBaseline: false } : { score: Number(baseline.score) || 0, total: Number(baseline.total) || 0, fromBaseline: true };
+  let fixes: Fix[] | null = null;
+  if (Array.isArray(b.fixes)) {
+    fixes = (b.fixes as unknown[])
+      .slice(0, 30)
+      .map((f) => (f && typeof f === "object" ? (f as Obj) : {}))
+      .filter((f) => Number.isInteger(Number(f.number)) && Number(f.number) > 0)
+      .map((f) => ({ number: Number(f.number), title: clean(f.title, 120) }));
+  }
+  return { exam, fixes };
+}
+
+// ── the numbers ─────────────────────────────────────────────────────────────
+
+export type WeeklyStats = {
+  questions: number;
+  people: number;
+  topTools: { tool: string; n: number }[];
+  wrong: { at: string; name: string; question: string; status: string; ticket: string }[];
+  unansweredTotal: number;
+  unanswered: { tool: string; question: string; n: number }[];
+};
+
+export async function gatherStats(db: Db, from: string, to: string): Promise<WeeklyStats> {
+  const qa = await db
+    .prepare(
+      `SELECT COUNT(*) AS n, COUNT(DISTINCT user_id) AS people FROM mcp_calls
+        WHERE created_at >= ? AND created_at < ? AND COALESCE(client_id, '') <> ? AND COALESCE(status, 0) <> 429`,
+    )
+    .bind(from, to, LEAK_CHECK_CLIENT_ID)
+    .first<Obj>();
+  const tools = await db
+    .prepare(
+      `SELECT tool, COUNT(*) AS n FROM mcp_calls
+        WHERE created_at >= ? AND created_at < ? AND COALESCE(client_id, '') <> ? AND COALESCE(status, 0) <> 429
+        GROUP BY tool ORDER BY n DESC LIMIT 5`,
+    )
+    .bind(from, to, LEAK_CHECK_CLIENT_ID)
+    .all<Obj>();
+  const wrong = await db
+    .prepare(
+      `SELECT f.created_at, f.status, f.hub_ticket_code, f.question_redacted, f.metric_id, f.kind, u.displayName AS display_name, u.email
+         FROM mcp_feedback f LEFT JOIN users u ON u.id = f.staff_id
+        WHERE f.created_at >= ? AND f.created_at < ? ORDER BY f.created_at DESC LIMIT 50`,
+    )
+    .bind(from, to)
+    .all<Obj>();
+  const gapTotal = await db
+    .prepare(`SELECT COUNT(*) AS n FROM mcp_calls WHERE created_at >= ? AND created_at < ? AND (note = ? OR error_class = 'no_guide')`)
+    .bind(from, to, NO_GUIDE_NOTE)
+    .first<Obj>();
+  const gaps = await db
+    .prepare(
+      `SELECT tool, target, COUNT(*) AS n FROM mcp_calls
+        WHERE created_at >= ? AND created_at < ? AND (note = ? OR error_class = 'no_guide') AND COALESCE(target, '') <> ''
+        GROUP BY tool, target ORDER BY n DESC LIMIT 5`,
+    )
+    .bind(from, to, NO_GUIDE_NOTE)
+    .all<Obj>();
+  return {
+    questions: num(qa, "n"),
+    people: num(qa, "people"),
+    topTools: (tools.results ?? []).map((r) => ({ tool: str(r, "tool"), n: num(r, "n") })),
+    wrong: (wrong.results ?? []).map((r) => ({
+      at: str(r, "created_at", "createdAt"),
+      name: str(r, "display_name", "displayName", "displayname", "email"),
+      question: clean(str(r, "question_redacted", "questionRedacted") || str(r, "metric_id", "metricId") || str(r, "kind"), 120),
+      status: str(r, "status"),
+      ticket: str(r, "hub_ticket_code", "hubTicketCode"),
+    })),
+    unansweredTotal: num(gapTotal, "n"),
+    unanswered: (gaps.results ?? []).map((r) => ({ tool: str(r, "tool"), question: clean(str(r, "target"), 120), n: num(r, "n") })),
+  };
+}
+
+// ── the text (pure) ─────────────────────────────────────────────────────────
+
+const day = (iso: string): string => (iso ? new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(5, 10) : "");
+
+/** Super Admin's report (everything) and staff's (counts only: no names, no question text of anyone). */
+export function composeReport(week: { fromDay: string; toDay: string }, s: WeeklyStats, input: ReportInput): { admin: string; staff: string } {
+  const head = `AI 助手周报（${week.fromDay} 至 ${week.toDay}）`;
+  const tickets = s.wrong.filter((w) => w.status === "filed").length;
+  const exam = `${input.exam.score}/${input.exam.total}${input.exam.fromBaseline ? "（基线分数，本周未实测）" : ""}`;
+  const fixLine = input.fixes === null ? "本周上线的修复：无记录" : `本周上线的修复：${input.fixes.length} 项`;
+  const shared = [
+    head,
+    "",
+    `1. 提问次数：${s.questions} 次（${s.people} 人）`,
+    `2. 回答被报错：${s.wrong.length} 次（已开 IT 工单 ${tickets} 张）`,
+    `3. ${fixLine}`,
+    `4. 考试分数：${exam}`,
+    `5. 没找到答案的问题：${s.unansweredTotal} 次`,
+  ];
+  const admin = [...shared];
+  if (s.topTools.length) admin.push("", "最常用的功能：" + s.topTools.map((t) => `${t.tool} ${t.n} 次`).join("、"));
+  if (s.wrong.length) {
+    admin.push("", "被报错的回答：");
+    for (const w of s.wrong.slice(0, 10)) admin.push(`- ${day(w.at)} ${w.name || "（未知）"}：「${w.question || "—"}」${w.ticket ? ` · 工单 ${w.ticket}` : ""}`);
+    if (s.wrong.length > 10) admin.push(`- ……还有 ${s.wrong.length - 10} 条，见「Wrong answers」`);
+  }
+  if (input.fixes?.length) {
+    admin.push("", "上线的修复：");
+    for (const f of input.fixes.slice(0, 15)) admin.push(`- #${f.number} ${f.title}`);
+  }
+  if (s.unanswered.length) {
+    admin.push("", "没答上的问题（前 5）：");
+    for (const g of s.unanswered) admin.push(`- ${g.tool}「${g.question}」× ${g.n}`);
+  }
+  const staff = [...shared, "", "（详细内容只有 Super Admin 看得到。）"];
+  return { admin: admin.join("\n"), staff: staff.join("\n") };
+}
+
+// ── run + read ──────────────────────────────────────────────────────────────
+
+export type StoredReport = { id: string; periodFrom: string; periodTo: string; createdAt: string; textAdmin: string; textStaff: string };
+
+/** The cron: build last week's report and store it. A second run for the same week keeps the first. */
+export async function runWeeklyReport(db: Db, body: unknown, now = Date.now()): Promise<{ id: string; created: boolean; questions: number; wrong: number }> {
+  await ensureWeeklyReportTable(db);
+  const w = lastWeek(now);
+  const stats = await gatherStats(db, w.from, w.to);
+  const input = readInput(body);
+  const text = composeReport(w, stats, input);
+  const r = await db
+    .prepare(
+      `INSERT INTO mcp_weekly_reports (id, period_from, period_to, created_at, stats_json, text_admin, text_staff) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO NOTHING RETURNING id`,
+    )
+    .bind(w.id, w.from, w.to, new Date(now).toISOString(), JSON.stringify({ ...stats, exam: input.exam, fixes: input.fixes }), text.admin, text.staff)
+    .first<Obj>();
+  return { id: w.id, created: !!r, questions: stats.questions, wrong: stats.wrong.length };
+}
+
+/** The newest stored report, or null. */
+export async function latestReport(db: Db): Promise<StoredReport | null> {
+  await ensureWeeklyReportTable(db);
+  const r = await db.prepare(`SELECT id, period_from, period_to, created_at, text_admin, text_staff FROM mcp_weekly_reports ORDER BY id DESC LIMIT 1`).first<Obj>();
+  if (!r) return null;
+  return {
+    id: str(r, "id"),
+    periodFrom: str(r, "period_from", "periodFrom"),
+    periodTo: str(r, "period_to", "periodTo"),
+    createdAt: str(r, "created_at", "createdAt"),
+    textAdmin: str(r, "text_admin", "textAdmin"),
+    textStaff: str(r, "text_staff", "textStaff"),
+  };
+}
+
+/** What a viewer may read: Super Admin the full text, everyone else the counts-only text. */
+export function reportFor(r: StoredReport, superAdmin: boolean): { weekStart: string; createdAt: string; full: boolean; text: string } {
+  return { weekStart: r.id, createdAt: r.createdAt, full: superAdmin, text: superAdmin ? r.textAdmin : r.textStaff };
+}

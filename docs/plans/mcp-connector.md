@@ -571,7 +571,6 @@ press; the `?highlight=` link stays alongside it.
 - `explain_error` with no match offers `report_wrong_answer`.
 - Tests: `tests/mcp-wrong-answer.test.mjs` (fake hub, concurrency, 4xx handling, control characters and code-point cuts, redaction cases, warm/cold self-apply, the purge).
 
-<<<<<<< HEAD
 ## 3i. Approval delegation — "Away? Let someone approve for you" (PR C, owner 2026-12-17)
 
 > **Last verified: 2026-12-17** against `src/api/lib/mcp-delegation.ts`, `src/api/routes/mcp-admin.ts` (`/me/delegation*`, `/me/delegated/:id/:decision`), `src/pages/settings/AiDelegationPanel.tsx`.
@@ -594,7 +593,7 @@ press; the `?highlight=` link stays alongside it.
   - A Super Admin can **Stop** (reject) someone else's waiting change. It is audited with both people, and the owner gets an in-app notification.
   - A Super Admin can never approve someone else's change. The in-app Approve claims only the caller's own rows, and the delegated route needs an active delegation.
   - The bulk buttons are hidden in this view.
-=======
+<<<<<<< HEAD
 ## 3i. Proactive alerts to the person responsible (PR D, 2026-12-17)
 
 Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.ts` (tables, read-only loaders, delivery), `src/api/routes/mcp-alerts.ts`; UI `src/pages/settings/AiConnectorAlerts.tsx` (AI permissions › Alerts, Connect › My alerts). Tests `tests/mcp-alerts.test.mjs`.
@@ -603,7 +602,22 @@ Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.t
 - `POST /api/internal/mcp-alerts/run` (CRON_SECRET) on every heartbeat; works once per Malaysia day from 08:00 (`mcp_alert_runs` claim). Delivery = in-app notifications only, never email / WhatsApp.
 - Dedupe per person + item on `type|id|status` (`mcp_alert_sent`); 10 per person per day. Scoped as the person: same org only, module read, customer scope, money via `makeRedactor`.
 - `my_alerts` MCP tool (read-only): the person's alerts live, narrowed to their org in SQL.
->>>>>>> 28d892643 (docs(mcp): proactive alerts (§3i))
+=======
+## 3j. Weekly AI report (PR F, owner 2026-12-17)
+
+> **Last verified: 2026-12-17** against `src/api/lib/mcp-weekly-report.ts`, `src/api/worker.ts` (`/api/internal/mcp-weekly-report`), `.github/workflows/mcp-weekly-report.yml` and `src/pages/settings/AiWeeklyReportCard.tsx`.
+
+- **When:** every Monday at 09:00 Malaysia time, the workflow runs the golden exam (`tests/mcp-exam.test.mjs`) and lists the AI-connector PRs merged that week.
+- **How:** the workflow POSTs both to `/api/internal/mcp-weekly-report`, using the existing `CRON_SECRET` (no new secret).
+- **What the server adds:** the questions asked (`mcp_calls`, without leak-check runs or rate-limited calls), the wrong answers reported (`mcp_feedback`) and the top unanswered topics (no guide found).
+- **Report:** a short Chinese report for the last full Monday–Sunday week, stored in `mcp_weekly_reports`. It is self-applied, and `migrations-postgres/0267` is the record.
+  - One row per week; a re-run keeps the first one. Rows are never deleted.
+  - If the workflow sends no exam score, the report uses `mcp/golden/baseline.json` and marks it as the baseline.
+- **Who sees it:** Settings › AI Connector › Activity › Wrong answers › "Open last report" (`GET /api/mcp-admin/me/weekly-report`, never an AI token).
+  - Super Admin reads the full text, including names, reported questions, the fix PRs and the unanswered questions.
+  - Everyone else reads counts only.
+- **Nothing is sent outside the company:** no email, no WhatsApp.
+>>>>>>> ef7ff5ac9 (feat(mcp): weekly AI report — every Monday 09:00 MYT, in Chinese (PR F))
 
 ## 4. OAuth (what Claude / ChatGPT need)
 

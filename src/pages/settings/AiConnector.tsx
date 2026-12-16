@@ -25,6 +25,7 @@ import { AlertsCard, MyAlertsCard } from "./AiConnectorAlerts";
 import { AiConnectorPermissions, type Plan, type SwitchSet } from "./AiConnectorModules";
 import { AiConnectorApprovals } from "./AiConnectorApprovals";
 import { AiConnectorChanges } from "./AiConnectorChanges";
+import { AiWeeklyReportCard } from "./AiWeeklyReportCard";
 
 type Conn = { tokenId: string; userId: string; name: string; role: string; app: string; connectedAt: string; lastUsedAt: string | null; callsWeek?: number };
 type Call = { at: string; userId: string; name: string; app: string; tool: string; target: string; ok: boolean; status: number; note: string };
@@ -804,6 +805,7 @@ export default function AiConnectorPage() {
               ))}
             </section>
           )}
+          {shownSub === "wrong" && <AiWeeklyReportCard />}
 
           {shownSub === "usage" && admin && ov && (
             <>
