@@ -74,6 +74,8 @@ test("nested bank details are removed too: bank: {account}, bankDetails", () => 
   const { value, removed } = M.stripNeverShown({ name: "ZZTEST", bank: { account: "ZZTEST-1", name: "ZZTEST Bank" }, bankDetails: { no: "ZZTEST-2" }, banking: "kept", bankruptcyFlag: false });
   assert.equal(removed, true);
   assert.deepEqual(value, { name: "ZZTEST", banking: "kept", bankruptcyFlag: false });
+  const flat = M.stripNeverShown({ name: "ZZTEST", bankName: "ZZTEST Bank", bankCode: "ZZTEST", bankBranch: "ZZTEST KL", bank_name: "x" });
+  assert.deepEqual(flat.value, { name: "ZZTEST" });
 });
 
 test("every audit resource written with a literal name maps to an ERP module or is a Super-Admin-only security event", async () => {
