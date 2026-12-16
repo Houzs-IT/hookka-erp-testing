@@ -20,7 +20,7 @@ import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { ensureNotificationsUserColumn } from "./it-support";
 import { appLabel, ensureMcpTables, hasMcpAccess, listWrongAnswers, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
 import { listAiChanges, proposeUndo } from "../lib/mcp-undo";
-import { bulkResultsFor, type BulkChangeRowResult } from "../lib/mcp-bulk";
+import { BULK_CLOSED_STATUS, bulkProgress, bulkResultsFor, bulkRunState, reproposeRemaining, type BulkChangeRowResult } from "../lib/mcp-bulk";
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
 import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
 import { hasPermission } from "../lib/rbac";
@@ -247,10 +247,21 @@ app.get("/me/approvals", async (c) => {
   const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
   // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
   for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt });
-  // A bulk change (PR E): once approved, the result of each row that has run (the person's own).
-  const decidedBulk = data.filter((d) => d.bulkRows && !d.forOwner && (d.state === "approved" || d.state === "failed" || d.state === "running")).map((d) => String(d.id));
-  const results = await bulkResultsFor(c.var.DB, uid(c), decidedBulk).catch(() => ({}) as Record<string, BulkChangeRowResult[]>);
-  return c.json({ success: true, data: { approvals: data.map((d) => (results[String(d.id)] ? { ...d, rowResults: results[String(d.id)] } : d)) } });
+  // A bulk change (PR E): once approved, each row as it ran (the person's own). The payload is blanked once
+  // finished, so the row table also says it was a bulk and how many rows it had.
+  const usedAt = new Map(rows.filter((r) => r.usedAt).map((r) => [r.id, r.usedAt]));
+  const results = await bulkResultsFor(c.var.DB, uid(c), [...usedAt.keys()]).catch(() => ({}) as Record<string, BulkChangeRowResult[]>);
+  const out = data.map((d) => {
+    const res = d.forOwner ? undefined : results[String(d.id)];
+    if (!res && !(d.bulkRows && d.state !== "waiting")) return d;
+    const list = res ?? [];
+    const n = Number(d.bulkRows) || list[0]?.total || list.length;
+    // No finish and no row activity for a few minutes: interrupted; its not-run rows may be proposed again.
+    const state = d.state === "running" ? bulkRunState(usedAt.get(String(d.id)) ?? "", list, now) : d.state;
+    const progress = bulkProgress(n, list);
+    return { ...d, state, bulkRows: n, rowResults: list, bulkProgress: progress, reproposable: d.state === "running" && state === "interrupted" && progress.notRun.length > 0 };
+  });
+  return c.json({ success: true, data: { approvals: out } });
 });
 
 /** One row of the Approvals list (the person's own, or a colleague's they approve for). */
@@ -262,7 +273,9 @@ function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
     : r.usedAt
       ? r.resultStatus === null && Array.isArray(p.bulkRows)
         ? "running"
-        : r.resultStatus !== null && r.resultStatus >= 200 && r.resultStatus < 300
+        : r.resultStatus === BULK_CLOSED_STATUS
+          ? "interrupted"
+          : r.resultStatus !== null && r.resultStatus >= 200 && r.resultStatus < 300
           ? "approved"
           : "failed"
       : Date.parse(r.expiresAt) <= now
@@ -284,7 +297,7 @@ function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
     summary: r.summary,
     waitingSince: r.awaitingSince,
     expiresAt: r.expiresAt,
-    result: state === "approved" || state === "failed" ? r.resultNote : "",
+    result: state === "approved" || state === "failed" || state === "interrupted" ? r.resultNote : "",
     // A bulk change (PR E): how many rows; the result of each row is added for the person's own.
     bulkRows: Array.isArray(p.bulkRows) ? p.bulkRows.length : 0,
   };
@@ -339,6 +352,22 @@ app.post("/me/approvals/:id/reject", async (c) => {
   const ok = await rejectApproval(c.var.DB, c.req.param("id"), uid(c));
   if (!ok) return c.json({ success: false, error: "This change is no longer waiting." }, 404);
   return c.json({ success: true, data: { message: "Rejected. Nothing was changed." } });
+});
+
+// "Propose the remaining rows again" for a bulk change that stopped part way (PR E review 2026-12-17):
+// the owner only, never an AI token. A NEW proposal of the rows that did not run (never the uncertain
+// ones), built and checked again as the person, waiting for a new Approve. Nothing runs here.
+app.post("/me/approvals/:id/repropose-remaining", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can do this, in Hookka itself." }, 403);
+  const id = c.req.param("id");
+  if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return c.json({ success: false, error: "Unknown approval." }, 400);
+  const o = await reproposeRemaining(
+    { db: c.var.DB, userId: uid(c), read: sessionRead(c), write: async () => ({ status: 405, body: { error: "nothing is written here" } }), can: (r, a) => hasPermission(c, r, a), role: role(c), audit: async () => undefined },
+    id,
+  );
+  if (!o.ok) return c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 409) as 409);
+  await emitAudit(c, { resource: "ai-connector", resourceId: `approval:${id}`, action: "bulk-reproposed", before: null, after: { newApproval: o.id, rows: o.rows }, source: "ai-connector" });
+  return c.json({ success: true, data: { message: o.text, id: o.id } });
 });
 
 /**

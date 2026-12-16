@@ -43,7 +43,7 @@ export const APPROVAL_FILTERS: { key: ApprovalFilter; label: string }[] = [
   { key: "expired", label: "Expired" },
 ];
 export function inFilter(state: string, f: ApprovalFilter): boolean {
-  return f === "done" ? state === "approved" || state === "failed" || state === "running" : state === f;
+  return f === "done" ? state === "approved" || state === "failed" || state === "running" || state === "interrupted" : state === f;
 }
 
 /** The inline confirm for "Approve all" — how many, and how many are high-risk. */

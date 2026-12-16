@@ -250,7 +250,7 @@ export async function actionWeight(db: Db, id: string, userId: string): Promise<
  * AI app: stored already waiting for the person's own Approve (60 minutes), so
  * it shows in Approvals and runs only through approveInApp. No AI token.
  */
-export async function createAwaitingChange(db: Db, a: { userId: string; payload: unknown; summary: string }, now = Date.now()): Promise<{ id: string; expiresAt: string }> {
+export async function createAwaitingChange(db: Db, a: { userId: string; payload: unknown; summary: string; weight?: number }, now = Date.now()): Promise<{ id: string; expiresAt: string }> {
   await ensureActionTables(db);
   const id = newId();
   const iso = new Date(now).toISOString();
@@ -262,6 +262,7 @@ export async function createAwaitingChange(db: Db, a: { userId: string; payload:
     )
     .bind(id, IN_APP_TOKEN, a.userId, "change", JSON.stringify(a.payload), a.summary.slice(0, 2000), iso, expiresAt, iso)
     .run();
+  if (a.weight && a.weight > 1) await db.prepare("UPDATE mcp_pending_actions SET weight = ? WHERE id = ?").bind(Math.floor(a.weight), id).run();
   return { id, expiresAt };
 }
 /** token_id of a change prepared in Hookka itself: no AI token can ever confirm it (confirm_action matches the token). */

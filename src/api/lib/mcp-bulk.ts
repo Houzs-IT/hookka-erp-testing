@@ -14,32 +14,47 @@
 //            before-read) and can be downloaded as Excel.
 //   approve  each row runs on its own through runChange: its own stale check
 //            (refused rows are skipped, the rest still run), its own audit row,
-//            its own result — written to mcp_bulk_results as soon as that row
-//            has run (one row per row), so a run stopped part way still shows
-//            which rows are done, and a done row is never run again.
+//            its own result. mcp_bulk_row_results gets a "started" row BEFORE a
+//            row runs and its result right after; if either cannot be written
+//            the batch stops there. A row that has a started row is never run
+//            again (a row started with no result is "uncertain").
+//   stopped  no chunking and no resume: the Approve claim is one-shot. A batch
+//            with no finish and no row activity for BULK_STALL_MS shows as
+//            "interrupted" (ran / uncertain / not run); the person may propose
+//            the NOT-RUN rows again as a NEW bulk proposal (reproposeRemaining),
+//            which waits for a new Approve. Uncertain rows are never re-run.
 //   limit    a bulk counts as bulkWeight(rows) actions against the daily cap.
 // ---------------------------------------------------------------------------
 import { memoizeSelfApply } from "./self-apply";
-import { buildGenericChange, callTier, matchRoute, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload, type Tier } from "./mcp-change";
+import { buildGenericChange, callTier, changeLines, matchRoute, moduleAllowed, readBefore, runChange, type ChangeDeps, type ChangeOutcome, type ChangePayload, type Tier } from "./mcp-change";
+import { createAwaitingChange, finishPendingAction } from "./mcp-actions";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
 
 export const BULK_MAX = 200;
 export const BULK_TOOL = "propose_bulk_change";
-export type BulkChangeRowResult = { row: number; record: string; ok: boolean; status: number; text: string };
+/** One row of a bulk run. state: ran (has a result), uncertain (started, no result), reproposed (not run; in a new proposal). */
+export type BulkRowState = "ran" | "uncertain" | "reproposed";
+export type BulkChangeRowResult = { row: number; record: string; ok: boolean; status: number; text: string; state?: BulkRowState; at?: string; total?: number };
+/** No finish and no row activity for this long: the run is taken as interrupted (Workers stop a request long before). */
+export const BULK_STALL_MS = 5 * 60_000;
 
 let _ready: Promise<void> | null = null;
 function ensureBulkTables(db: Db): Promise<void> {
   return memoizeSelfApply(() => _ready, (p) => { _ready = p; }, async () => {
     await db
       .prepare(
-        `CREATE TABLE IF NOT EXISTS mcp_bulk_results (
+        // A NEW name (review 2026-12-17): an earlier canary may have left mcp_bulk_results with another shape.
+        `CREATE TABLE IF NOT EXISTS mcp_bulk_row_results (
            id          TEXT NOT NULL,
            row_no      INTEGER NOT NULL,
            user_id     TEXT NOT NULL,
-           done_at     TEXT NOT NULL,
-           row_json    TEXT NOT NULL,
+           record      TEXT NOT NULL,
+           total       INTEGER NOT NULL,
+           started_at  TEXT NOT NULL,
+           done_at     TEXT,
+           row_json    TEXT,
            PRIMARY KEY (id, row_no)
          )`,
       )
@@ -138,71 +153,194 @@ export async function runBulkChange(
   record?: (rowCid: string, row: ChangePayload) => Promise<void>,
 ): Promise<ChangeOutcome & { rows: BulkChangeRowResult[] }> {
   const n = p.bulkRows?.length ?? 0;
-  // Rows already run for this approval (a run that stopped part way): kept, never run again.
-  const already = new Map((await bulkResultsFor(deps.db, deps.userId, [cid]).catch(() => ({}) as Record<string, BulkChangeRowResult[]>))[cid]?.map((r) => [r.row, r]) ?? []);
+  const iso = () => new Date(deps.now?.() ?? Date.now()).toISOString();
+  await ensureBulkTables(deps.db);
   const rows: BulkChangeRowResult[] = [];
+  let stop = "";
   for (let i = 0; i < n; i++) {
-    const prev = already.get(i + 1);
-    if (prev) {
-      rows.push(prev);
-      continue;
-    }
     const row = bulkRow(p, i);
     const rowCid = `${cid}.r${i + 1}`;
+    const rec = row.docs[0]?.number || row.docs[0]?.id || row.requests[0].path;
+    // Closed meanwhile (its remaining rows were proposed again): nothing more runs here.
+    if (!(await batchOpen(deps.db, cid))) {
+      stop = `Stopped before row ${i + 1}: this change was closed while it ran (its remaining rows were proposed again).`;
+      break;
+    }
+    // "Started" BEFORE the write: a row with this mark is never run again. Cannot write it → stop.
+    let started: boolean;
+    try {
+      started = await startBulkRow(deps.db, cid, deps.userId, i + 1, n, rec, iso());
+    } catch (e) {
+      stop = `Stopped before row ${i + 1}: it could not be marked as started (${e instanceof Error ? e.message : String(e)}). Rows ${i + 1}–${n} did not run.`;
+      break;
+    }
+    if (!started) continue; // already started or proposed again: never twice
     let o: ChangeOutcome;
     try {
       o = await runChange(deps, rowCid, row);
     } catch (e) {
       o = { ok: false, status: 500, text: `Not done — ${e instanceof Error ? e.message : String(e)}` };
     }
-    const record_ = row.docs[0]?.number || row.docs[0]?.id || row.requests[0].path;
-    const result: BulkChangeRowResult = { row: i + 1, record: record_, ok: o.ok, status: o.status, text: o.text.split("\n")[0].slice(0, 300) };
+    const result: BulkChangeRowResult = { row: i + 1, record: rec, ok: o.ok, status: o.status, text: o.text.split("\n")[0].slice(0, 300), state: "ran" };
     rows.push(result);
-    // Kept the moment the row has run, before the next one starts.
-    await saveBulkRow(deps.db, cid, deps.userId, result, deps.now?.() ?? Date.now());
+    // Kept the moment the row has run. Cannot write it → stop: nothing more runs without a record.
+    try {
+      await finishBulkRow(deps.db, cid, result, iso());
+    } catch (e) {
+      stop = `Stopped after row ${i + 1}: its result could not be saved (${e instanceof Error ? e.message : String(e)}) — it ${o.ok ? "did run" : "was not done"}; check it in the ERP. Rows after it did not run.`;
+      break;
+    }
     if (o.ok && record) await record(rowCid, row);
   }
   const done = rows.filter((r) => r.ok).length;
   const failed = rows.filter((r) => !r.ok);
   const text =
+    (stop ? `${stop}\n` : "") +
     `${done === n ? "Done" : done ? "Partly done" : "Not done"}: ${done} of ${n} rows changed.` +
     (failed.length ? `\nNot done: ${failed.slice(0, 20).map((r) => `row ${r.row} ${r.record} (${r.text.replace(/^Not done — /, "")})`).join("; ")}${failed.length > 20 ? ` +${failed.length - 20} more` : ""}.` : "") +
     "\nEach row is logged in the change history under your name, via the AI connector.";
+  if (stop) return { ok: false, status: 500, text, rows };
   // Partly done is still a decision that ran: 207 keeps it apart from a clean 200.
   return { ok: done > 0, status: done === n ? 200 : done ? 207 : failed[0]?.status ?? 409, text, rows };
 }
 
-async function saveBulkRow(db: Db, id: string, userId: string, row: BulkChangeRowResult, now: number): Promise<void> {
-  try {
-    await ensureBulkTables(db);
-    await db
-      .prepare("INSERT INTO mcp_bulk_results (id, row_no, user_id, done_at, row_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id, row_no) DO NOTHING")
-      .bind(id, row.row, userId, new Date(now).toISOString(), JSON.stringify(row))
-      .run();
-  } catch (e) {
-    console.warn("[mcp-bulk] row result not kept:", e instanceof Error ? e.message : String(e));
-  }
+async function batchOpen(db: Db, id: string): Promise<boolean> {
+  const r = await db.prepare("SELECT result_status FROM mcp_pending_actions WHERE id = ?").bind(id).first<Obj>();
+  return !!r && (r.result_status ?? r.resultStatus ?? null) === null;
 }
 
-/** Per-row results of this person's approved bulk changes (the approval card). */
+/** Insert the "started" mark; false if the row already has one (started before, or proposed again). Throws on a DB error. */
+async function startBulkRow(db: Db, id: string, userId: string, rowNo: number, total: number, record: string, at: string): Promise<boolean> {
+  const r = await db
+    .prepare("INSERT INTO mcp_bulk_row_results (id, row_no, user_id, record, total, started_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id, row_no) DO NOTHING RETURNING row_no")
+    .bind(id, rowNo, userId, record.slice(0, 200), total, at)
+    .first<Obj>();
+  return !!r;
+}
+
+async function finishBulkRow(db: Db, id: string, row: BulkChangeRowResult, at: string): Promise<void> {
+  await db.prepare("UPDATE mcp_bulk_row_results SET done_at = ?, row_json = ? WHERE id = ? AND row_no = ?").bind(at, JSON.stringify(row), id, row.row).run();
+}
+
+/** Per-row results of this person's bulk changes (the approval card): ran, uncertain (started, no result) and proposed again. */
 export async function bulkResultsFor(db: Db, userId: string, ids: string[]): Promise<Record<string, BulkChangeRowResult[]>> {
   const want = ids.filter(Boolean);
   if (!want.length) return {};
   await ensureBulkTables(db);
   const res = await db
-    .prepare(`SELECT id, row_no, row_json FROM mcp_bulk_results WHERE user_id = ? AND id IN (${want.map(() => "?").join(", ")}) ORDER BY id, row_no`)
+    .prepare(`SELECT id, row_no, record, total, started_at, done_at, row_json FROM mcp_bulk_row_results WHERE user_id = ? AND id IN (${want.map(() => "?").join(", ")}) ORDER BY id, row_no`)
     .bind(userId, ...want)
     .all<Obj>();
   const out: Record<string, BulkChangeRowResult[]> = {};
   for (const r of res.results ?? []) {
+    const rowNo = Number(r.row_no ?? r.rowNo);
+    const at = s(r.done_at ?? r.doneAt) || s(r.started_at ?? r.startedAt);
+    const json = s(r.row_json ?? r.rowJson);
+    const total = Number(r.total) || undefined;
+    let one: BulkChangeRowResult;
     try {
-      (out[s(r.id)] ??= []).push(JSON.parse(s(r.row_json ?? r.rowJson)) as BulkChangeRowResult);
+      one = json ? { state: "ran", ...(JSON.parse(json) as BulkChangeRowResult), at, total } : { row: rowNo, record: s(r.record), ok: false, status: 0, text: "Started, but no result was saved: check this record in the ERP.", state: "uncertain", at, total };
     } catch {
-      /* skip a broken row */
+      continue;
     }
+    (out[s(r.id)] ??= []).push(one);
   }
   for (const k of Object.keys(out)) out[k].sort((a, b) => a.row - b.row);
   return out;
+}
+
+/** Which rows ran, which are uncertain, which did not run (row numbers, 1-based). */
+export function bulkProgress(n: number, rows: BulkChangeRowResult[]): { ran: number[]; uncertain: number[]; notRun: number[]; reproposed: number[] } {
+  const by = new Map(rows.map((r) => [r.row, r.state ?? "ran"]));
+  const out = { ran: [] as number[], uncertain: [] as number[], notRun: [] as number[], reproposed: [] as number[] };
+  for (let i = 1; i <= n; i++) {
+    const st = by.get(i);
+    (st === "ran" ? out.ran : st === "uncertain" ? out.uncertain : st === "reproposed" ? out.reproposed : out.notRun).push(i);
+  }
+  return out;
+}
+
+/** An approved bulk with no finish: still running, or interrupted (no activity for BULK_STALL_MS). */
+export function bulkRunState(usedAt: string, rows: BulkChangeRowResult[], now: number): "running" | "interrupted" {
+  const last = Math.max(Date.parse(usedAt) || 0, ...rows.map((r) => Date.parse(r.at ?? "") || 0));
+  return now - last > BULK_STALL_MS ? "interrupted" : "running";
+}
+
+/** A closed interrupted bulk (its not-run rows were proposed again): finishPendingAction status. */
+export const BULK_CLOSED_STATUS = 0;
+
+/**
+ * "Propose the remaining rows again" (review 2026-12-17): only the owner, only an
+ * interrupted bulk. Builds a NEW bulk proposal from the rows that did NOT run —
+ * built and checked again as the person (fresh before-read), waiting for a new
+ * Approve in Hookka. Uncertain rows are never included. Each not-run row is
+ * claimed first (a "started" mark: it can never also run in the old batch, even
+ * if that run is still alive), then the old one is closed (a live run stops).
+ */
+export async function reproposeRemaining(
+  deps: ChangeDeps & { userId: string; now?: () => number },
+  id: string,
+): Promise<{ ok: true; id: string; rows: number[]; text: string } | { ok: false; status: number; text: string }> {
+  const now = deps.now?.() ?? Date.now();
+  await ensureBulkTables(deps.db);
+  const a = await deps.db.prepare("SELECT user_id, payload_json, used_at, result_status FROM mcp_pending_actions WHERE id = ?").bind(id).first<Obj>();
+  if (!a || s(a.user_id ?? a.userId) !== deps.userId) return { ok: false, status: 404, text: "Unknown approval." };
+  let p: ChangePayload;
+  try {
+    p = JSON.parse(s(a.payload_json ?? a.payloadJson) || "{}") as ChangePayload;
+  } catch {
+    return { ok: false, status: 409, text: "This change can no longer be read." };
+  }
+  const usedAt = s(a.used_at ?? a.usedAt);
+  if (!p.bulkRows?.length || !usedAt || (a.result_status ?? a.resultStatus ?? null) !== null) return { ok: false, status: 409, text: "Only a bulk change that stopped part way can have its remaining rows proposed again." };
+  const done = (await bulkResultsFor(deps.db, deps.userId, [id]))[id] ?? [];
+  if (bulkRunState(usedAt, done, now) !== "interrupted") return { ok: false, status: 409, text: "It may still be running. Try again in a few minutes." };
+  const prog = bulkProgress(p.bulkRows.length, done);
+  if (!prog.notRun.length) return { ok: false, status: 409, text: "No row is left that did not run." };
+  const changes = (rowsNo: number[]) => rowsNo.map((r) => ({ method: p.requests[r - 1].method, path: p.requests[r - 1].path, body: p.requests[r - 1].body }));
+  const title = `remaining ${prog.notRun.length} rows of an interrupted bulk change`;
+  // Built and checked as the person now, before anything is closed.
+  const built = await buildBulkChange(deps, { title, changes: changes(prog.notRun) });
+  if (!built.ok) return { ok: false, status: built.status, text: `Cannot propose them again: ${built.error}` };
+  for (const g of bulkGateRows(built.payload)) {
+    const off = await moduleAllowed(deps.db, g.module, g.tier);
+    if (off) return { ok: false, status: 403, text: off };
+  }
+  const unreadable = await readBefore(deps, built.payload);
+  if (unreadable) return { ok: false, status: 403, text: `Cannot propose them again — ${unreadable}` };
+  // Claim each not-run row (the old batch can then never run it), then close the old one.
+  const iso = new Date(now).toISOString();
+  const claimed: number[] = [];
+  for (const r of prog.notRun) {
+    const rec = p.docs[r - 1]?.number || p.docs[r - 1]?.id || p.requests[r - 1].path;
+    const mark: BulkChangeRowResult = { row: r, record: rec, ok: false, status: 0, text: "Not run here: proposed again.", state: "reproposed" };
+    const got = await deps.db
+      .prepare("INSERT INTO mcp_bulk_row_results (id, row_no, user_id, record, total, started_at, done_at, row_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id, row_no) DO NOTHING RETURNING row_no")
+      .bind(id, r, deps.userId, rec.slice(0, 200), p.bulkRows.length, iso, iso, JSON.stringify(mark))
+      .first<Obj>();
+    if (got) claimed.push(r);
+  }
+  if (!claimed.length) return { ok: false, status: 409, text: "No row is left that did not run." };
+  const payload = claimed.length === prog.notRun.length ? built.payload : (await rebuild(deps, changes(claimed), title)) ?? null;
+  if (!payload) {
+    await finishPendingAction(deps.db, id, BULK_CLOSED_STATUS, `Interrupted: rows ${prog.ran.join(", ") || "none"} ran; the rest could not be proposed again.`);
+    return { ok: false, status: 409, text: "Cannot propose them again now. Ask the AI to prepare them again." };
+  }
+  const summary = bulkSummary(payload, changeLines(payload));
+  const made = await createAwaitingChange(deps.db, { userId: deps.userId, payload, summary, weight: bulkWeight(claimed.length) }, now);
+  await finishPendingAction(
+    deps.db,
+    id,
+    BULK_CLOSED_STATUS,
+    `Interrupted: ${prog.ran.length} rows ran, ${prog.uncertain.length} uncertain (not run again); ${claimed.length} rows proposed again (${made.id}).`,
+  );
+  return { ok: true, id: made.id, rows: claimed, text: `${claimed.length} rows that did not run are proposed again. They wait for your Approve.` };
+}
+
+async function rebuild(deps: ChangeDeps, changes: Obj[], title: string): Promise<ChangePayload | null> {
+  const b = await buildBulkChange(deps, { title, changes });
+  if (!b.ok) return null;
+  return (await readBefore(deps, b.payload)) ? null : b.payload;
 }
 
 /** What the AI shows for a bulk proposal: the first rows, and where the full list is. */

@@ -8,7 +8,26 @@ import { downloadBulkExcel, type BulkPair, type BulkRowOutcome } from "@/lib/ai-
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]";
 
-export function AiConnectorBulkPreview({ title, rows, pairs, results, running = false }: { title: string; rows: number; pairs: BulkPair[]; results?: BulkRowOutcome[]; running?: boolean }) {
+type Progress = { ran: number[]; uncertain: number[]; notRun: number[]; reproposed: number[] };
+const listRows = (xs: number[]) => (xs.length > 12 ? `${xs.slice(0, 12).join(", ")} +${xs.length - 12} more` : xs.join(", "));
+
+export function AiConnectorBulkPreview({
+  title,
+  rows,
+  pairs,
+  results,
+  running = false,
+  progress,
+  onRepropose,
+}: {
+  title: string;
+  rows: number;
+  pairs: BulkPair[];
+  results?: BulkRowOutcome[];
+  running?: boolean;
+  progress?: Progress;
+  onRepropose?: () => void;
+}) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
   const res = results ?? [];
@@ -36,8 +55,29 @@ export function AiConnectorBulkPreview({ title, rows, pairs, results, running = 
       </div>
       {running && (
         <p className="text-[13px] text-[#8A6A1F]" data-testid="ai-bulk-running">
-          {res.length} of {rows} rows have run so far. Each row is saved as soon as it has run. If this number stops moving, the run stopped part way: the rows that ran are kept, a row that ran is never run again, and the rest did not run — ask the AI to propose them again.
+          {(progress?.ran.length ?? res.length)} of {rows} rows have run so far. Each row is saved as soon as it has run, and a row that has started is never run again.
         </p>
+      )}
+      {!running && progress && (
+        <div className="flex flex-col gap-1 rounded-lg border border-[#F1D3CF] bg-[#FDF6F5] px-3 py-2 text-[13px] text-[#3D3B36]" data-testid="ai-bulk-interrupted">
+          <p className="font-semibold text-[#B42318]">The run stopped part way. Nothing more will run for this change.</p>
+          <p>Ran: {progress.ran.length ? `rows ${listRows(progress.ran)}` : "none"}.</p>
+          {progress.uncertain.length > 0 && <p>Uncertain (started, no result saved — check these in the ERP; they are never run again): rows {listRows(progress.uncertain)}.</p>}
+          {progress.notRun.length > 0 && <p>Did not run: rows {listRows(progress.notRun)}.</p>}
+          {progress.reproposed.length > 0 && <p>Proposed again as a new change: rows {listRows(progress.reproposed)}.</p>}
+          {onRepropose && progress.notRun.length > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={onRepropose}
+                className={`mt-1 h-8 rounded-lg border border-[#D9D4C7] bg-white px-3 text-[13px] font-semibold text-[#1F1D1A] hover:bg-[#F6F4EF] ${FOCUS}`}
+              >
+                Propose the remaining {progress.notRun.length} rows again
+              </button>
+              <p className="mt-1 text-xs text-[#5A5550]">A new change with only the rows that did not run, checked again now. It waits for your Approve.</p>
+            </div>
+          )}
+        </div>
       )}
       {pairs.length > 0 && (
         <div className="max-h-80 overflow-auto rounded-lg border border-[#EFEBE2]">

@@ -155,9 +155,9 @@ test("Activity › AI changes: Undo with an inline confirm, and the row states (
 
 test("bulk change card: every row before -> after, Excel download, per-row results (PR E)", async () => {
   const preview = read("src/pages/settings/AiConnectorBulkPreview.tsx");
-  assert.match(approvals, /\{\(r\.bulkRows \?\? 0\) > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{r\.bulkRows \?\? 0\} pairs=\{r\.pairs \?\? \[\]\} results=\{r\.rowResults\} running=\{r\.state === "running"\} \/>\}/);
+  assert.match(approvals, /\{\(r\.bulkRows \?\? 0\) > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{r\.bulkRows \?\? 0\} pairs=\{r\.pairs \?\? \[\]\} results=\{r\.rowResults\} running=\{r\.state === "running"\} progress=\{r\.state === "running" \|\| r\.state === "interrupted" \? r\.bulkProgress : undefined\} onRepropose=\{r\.reproposable && onRepropose && !busy \? \(\) => onRepropose\(r\.id\) : undefined\} \/>\}/);
   assert.match(preview, /data-testid="ai-bulk-running"/, "a bulk still running or stopped part way says how many rows have run");
-  assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running"/);
+  assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running" \|\| state === "interrupted"/);
   assert.match(preview, /Download Excel/);
   assert.match(preview, /downloadBulkExcel\(title, pairs, res\)/);
   assert.match(preview, /line-through">\{p\.before\}/);

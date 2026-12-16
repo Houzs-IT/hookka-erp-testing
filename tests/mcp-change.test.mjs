@@ -845,29 +845,117 @@ test("#1782 review 2: a bulk change counts one action per 10 rows against the da
   assert.match(readFileSync("src/api/lib/mcp-write-actions.ts", "utf8"), /weight: p\.bulkRows \? bulkWeight\(p\.bulkRows\.length\) : 1/);
 });
 
-test("#1782 review 3: each row's result is kept as soon as it has run — a run killed part way shows the done rows and never runs them again", async () => {
+function bulkRunDeps(erp, db, at = Date.parse("2026-12-13T02:00:00Z")) {
+  const { tokenId: _t, auditEntry, ...d } = erp.deps(db);
+  return { ...d, audit: auditEntry, userId: "u1", now: () => at };
+}
+// The Approve claim, as approveInApp does it, then the run "killed" by the test.
+function claimBulk(db, id, at = "2026-12-13T02:00:00.000Z") {
+  db.rows.get(id).used_at = at;
+  return JSON.parse(db.rows.get(id).payload_json);
+}
+
+test("#1782 review 3: a row is marked started BEFORE it runs and its result saved right after — a killed run shows what ran and never runs a row twice", async () => {
   const db = fakeDb();
   const erp = fakeErp();
   const p = await bulkWaiting(erp, db);
-  const stored = JSON.parse(db.rows.get(p.confirmationId).payload_json);
-  const { tokenId: _t, auditEntry, ...d } = erp.deps(db);
-  const cdeps = { ...d, audit: auditEntry, userId: "u1" };
+  const stored = claimBulk(db, p.confirmationId);
   // the run dies right after row 1 (e.g. the Worker is stopped)
-  await assert.rejects(bulk.runBulkChange(cdeps, p.confirmationId, stored, async () => { throw new Error("killed"); }));
+  await assert.rejects(bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored, async () => { throw new Error("killed"); }));
   assert.equal(erp.writes.length, 1);
-  const kept = await bulk.bulkResultsFor(db, "u1", [p.confirmationId]);
-  assert.deepEqual(kept[p.confirmationId].map((r) => [r.row, r.ok]), [[1, true]], "row 1 is kept before row 2 starts");
-  // run again for the same approval: row 1 is not run again, row 2 runs once
-  const again = await bulk.runBulkChange(cdeps, p.confirmationId, stored);
-  assert.equal(erp.writes.length, 2);
+  const kept = (await bulk.bulkResultsFor(db, "u1", [p.confirmationId]))[p.confirmationId];
+  assert.deepEqual(kept.map((r) => [r.row, r.state, r.ok, r.total]), [[1, "ran", true, 2]], "row 1 is kept before row 2 starts");
+  assert.deepEqual(bulk.bulkProgress(2, kept), { ran: [1], uncertain: [], notRun: [2], reproposed: [] });
+  // no finish: "running" for a few minutes, then "interrupted"
+  assert.equal(bulk.bulkRunState("2026-12-13T02:00:00.000Z", kept, Date.parse("2026-12-13T02:03:00Z")), "running");
+  assert.equal(bulk.bulkRunState("2026-12-13T02:00:00.000Z", kept, Date.parse("2026-12-13T02:06:00Z")), "interrupted");
+  // the same batch run again (never in the app — the claim is one-shot): row 1 is not run again
+  await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
   assert.deepEqual(erp.writes.map((w) => w.path), ["/api/sales-orders/so-1/dates", "/api/service-cases/sc-1/status"]);
-  assert.match(again.text, /Done: 2 of 2 rows changed/);
-  assert.deepEqual((await bulk.bulkResultsFor(db, "u1", [p.confirmationId]))[p.confirmationId].map((r) => r.row), [1, 2]);
-  // the approvals card: an approved bulk with no result yet is "running", and its rows are shown
+});
+
+test("#1782 review 3: the started mark or a result cannot be saved — the batch stops there; a started row with no result is uncertain and never run again", async () => {
+  // result of row 1 cannot be saved: stop, row 2 never starts
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  const stored = claimBulk(db, p.confirmationId);
+  db.failBulkFinishAt = 1;
+  const o = await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+  assert.equal(o.ok, false);
+  assert.equal(o.status, 500);
+  assert.match(o.text, /Stopped after row 1: its result could not be saved .* it did run; check it in the ERP\. Rows after it did not run\./);
+  assert.equal(erp.writes.length, 1);
+  const res = (await bulk.bulkResultsFor(db, "u1", [p.confirmationId]))[p.confirmationId];
+  assert.deepEqual(res.map((r) => [r.row, r.state]), [[1, "uncertain"]]);
+  db.failBulkFinishAt = 0;
+  await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+  assert.deepEqual(erp.writes.map((w) => w.path), ["/api/sales-orders/so-1/dates", "/api/service-cases/sc-1/status"], "the uncertain row 1 is not run again");
+  // the started mark of row 2 cannot be written: row 2 does not run
+  const db2 = fakeDb();
+  const erp2 = fakeErp();
+  const p2 = await bulkWaiting(erp2, db2);
+  db2.failBulkStartAt = 2;
+  const a = await approveInApp(erp2, db2, p2.confirmationId);
+  assert.equal(a.status, 500);
+  assert.match(a.text, /Stopped before row 2: it could not be marked as started/);
+  assert.deepEqual(erp2.writes.map((w) => w.path), ["/api/sales-orders/so-1/dates"]);
+  assert.match(readFileSync("src/api/lib/mcp-bulk.ts", "utf8"), /CREATE TABLE IF NOT EXISTS mcp_bulk_row_results/, "a NEW table name, never the old mcp_bulk_results shape");
+  assert.doesNotMatch(readFileSync("src/api/lib/mcp-bulk.ts", "utf8"), /(INTO|FROM|UPDATE|EXISTS) mcp_bulk_results\b/);
+});
+
+test("#1782 review 3: an interrupted bulk — only its NOT-RUN rows are proposed again as a NEW change (never the uncertain ones), the old one closed", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  const stored = claimBulk(db, p.confirmationId);
+  // row 1 started, its result not saved (uncertain); the batch stops; nothing finishes the approval (killed)
+  db.failBulkFinishAt = 1;
+  await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+  db.failBulkFinishAt = 0;
+  assert.equal(erp.writes.length, 1);
+  // too early: it may still be running
+  const early = await bulk.reproposeRemaining(bulkRunDeps(erp, db, Date.parse("2026-12-13T02:02:00Z")), p.confirmationId);
+  assert.equal(early.ok, false);
+  assert.match(early.text, /may still be running/);
+  // someone else's: unknown
+  assert.equal((await bulk.reproposeRemaining({ ...bulkRunDeps(erp, db, Date.parse("2026-12-13T02:10:00Z")), userId: "u2" }, p.confirmationId)).status, 404);
+  const later = bulkRunDeps(erp, db, Date.parse("2026-12-13T02:10:00Z"));
+  const again = await bulk.reproposeRemaining(later, p.confirmationId);
+  assert.equal(again.ok, true, again.text);
+  assert.deepEqual(again.rows, [2], "only the row that did not run; uncertain row 1 is never proposed again");
+  const fresh = db.rows.get(again.id);
+  assert.equal(fresh.token_id, "in-app", "no AI token can confirm it: it waits for the person's Approve");
+  assert.ok(fresh.awaiting_since);
+  const np = JSON.parse(fresh.payload_json);
+  assert.deepEqual(np.requests.map((r) => r.path), ["/api/service-cases/sc-1/status"]);
+  assert.equal(np.tier, "high");
+  assert.equal(erp.writes.length, 1, "nothing runs on re-propose");
+  // the old one is closed (interrupted), its row 2 marked as proposed again
+  assert.equal(db.rows.get(p.confirmationId).result_status, bulk.BULK_CLOSED_STATUS);
+  assert.match(db.rows.get(p.confirmationId).result_note, /1 rows proposed again/);
+  const res = (await bulk.bulkResultsFor(db, "u1", [p.confirmationId]))[p.confirmationId];
+  assert.deepEqual(res.map((r) => [r.row, r.state]), [[1, "uncertain"], [2, "reproposed"]]);
+  // never twice, and the old batch can no longer run anything
+  assert.equal((await bulk.reproposeRemaining(later, p.confirmationId)).ok, false);
+  const o = await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+  assert.match(o.text, /Stopped before row 1: this change was closed/);
+  assert.equal(erp.writes.length, 1);
+  // the new one runs normally once approved
+  const ok = await approveInApp(erp, db, again.id);
+  assert.equal(ok.ok, true, ok.text);
+  assert.equal(erp.st.kase.status, "IN_PROGRESS");
+  // the route: owner only, never an AI token; the card shows ran / uncertain / not run and offers it only when interrupted
   const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
-  assert.match(admin, /r\.resultStatus === null && Array\.isArray\(p\.bulkRows\)\s*\? "running"/);
-  assert.match(admin, /d\.state === "running"\)/);
-  assert.match(readFileSync("src/pages/settings/AiConnectorBulkPreview.tsx", "utf8"), /a row that ran is never run again/);
+  const route = admin.slice(admin.indexOf('app.post("/me/approvals/:id/repropose-remaining"'));
+  assert.match(route.slice(0, 400), /if \(viaAiToken\(c\)\) return c\.json\(\{ success: false, error: "Only you can do this, in Hookka itself\." \}, 403\);/);
+  assert.match(admin, /bulkRunState\(usedAt\.get\(String\(d\.id\)\) \?\? "", list, now\)/);
+  assert.match(admin, /reproposable: d\.state === "running" && state === "interrupted" && progress\.notRun\.length > 0/);
+  assert.match(admin, /r\.resultStatus === BULK_CLOSED_STATUS\s*\? "interrupted"/);
+  const preview = readFileSync("src/pages/settings/AiConnectorBulkPreview.tsx", "utf8");
+  assert.match(preview, /data-testid="ai-bulk-interrupted"/);
+  assert.match(preview, /Propose the remaining \{progress\.notRun\.length\} rows again/);
+  assert.match(preview, /they are never run again/);
 });
 
 test("bulk: the tool is offered like propose_change, and the AI is told it waits for Approve", () => {

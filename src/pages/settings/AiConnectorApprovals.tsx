@@ -35,6 +35,7 @@ const DONE: Record<Approval["state"], { text: string; cls: string }> = {
   rejected: { text: "Rejected — nothing changed", cls: "text-[#55534E]" },
   expired: { text: "Expired — nothing changed", cls: "text-[#55534E]" },
   running: { text: "Approved — running", cls: "text-[#8A6A1F]" },
+  interrupted: { text: "Stopped part way", cls: "text-[#B42318]" },
 };
 
 function ago(iso: string): string {
@@ -44,7 +45,7 @@ function ago(iso: string): string {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 }
 
-export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void }) {
+export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void }) {
   const high = r.tier === "high";
   const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? timeLeft(r.expiresAt) : ""].filter(Boolean).join(" · ");
   return (
@@ -56,7 +57,7 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
-        {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} />}
+        {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} />}
         {!(r.bulkRows ?? 0) && (r.pairs ?? []).map((p, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
             <span className="text-[#5A5550]">
@@ -150,7 +151,7 @@ function EveryoneRowView({ r, busy, onStop }: { r: EveryoneRow; busy: boolean; o
 export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n: number) => void; admin?: boolean }) {
   const { toast } = useToast();
   // "Approve all" / "Reject all" and their counts cover only the person's own changes, never a colleague's (PR C).
-  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll } = useAiApprovals();
+  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll, repropose } = useAiApprovals();
   const [filter, setFilter] = useState<ApprovalFilter>("waiting");
   // Super Admin only (owner 2026-12-17): Mine | Everyone. The server refuses anyone else.
   const [who, setWho] = useState<"mine" | "all">("mine");
@@ -172,6 +173,13 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const one = (id: string, what: "approve" | "reject") => {
     clearBulk();
     decide(id, what).then(
+      (m) => toast.success(m),
+      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    );
+  };
+  const again = (id: string) => {
+    clearBulk();
+    repropose(id).then(
       (m) => toast.success(m),
       (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
     );
@@ -351,7 +359,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           )}
           {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
           {shown.map((r) => (
-            <ApprovalRow key={r.id} r={r} busy={busy !== null} onDecide={one} />
+            <ApprovalRow key={r.id} r={r} busy={busy !== null} onDecide={one} onRepropose={again} />
           ))}
         </div>
       )}
