@@ -143,6 +143,7 @@ const EXCLUSION_REASONS = [
   /^sign-in, passwords and sessions$/,
   /^the AI connector's own settings and sign-in/,
   /^the generic settings store also holds the AI connector's own switches/,
+  /^a settings key outside the business allowlist/,
   /^file upload: a binary file body/,
   /^worker phone app \(worker PIN token\)/,
   /^internal job \(cron \/ service\)/,

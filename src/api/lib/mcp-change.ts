@@ -131,9 +131,66 @@ const HARD_NEVER: { re: RegExp; reason: string; method?: string }[] = [
   { re: /^\/api\/customer-crm\/send-quote$/, reason: "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)" },
 ];
 
+/**
+ * Settings keys (PUT /api/kv-config/<key>) the AI connector may ever write:
+ * plainly business settings an ERP settings screen writes. Every other key is
+ * never, whatever the catalog JSON says: the connector's own switches,
+ * permission or sign-in switches, secret-like keys, system / session
+ * settings, and any key nobody has reviewed. Checked when the catalog loads
+ * (enforceCatalogRoute), at propose time and again at execute time
+ * (changeRequestAllowed, on the concrete key).
+ */
+export const KV_BUSINESS_KEYS: ReadonlySet<string> = new Set([
+  "gst_rate_pct",
+  "public_holidays",
+  "finance_print_footer",
+  "coa_stock_map",
+  "daily-report-config",
+  "org-departments",
+  "settings-departments",
+  "settings-lead-times",
+  "settings-numbering",
+  "settings-surcharges",
+  "settings-work-calendar",
+  "settings-company-hookka",
+  "settings-company-ohana",
+  "outsource_issue.enforce",
+  "variants-config",
+]);
+/** Never a business key, even if someone adds it to the list above: the connector, access, sign-in, secrets. */
+const KV_NEVER_WORDS = /(^mcp|secret|token|password|passwd|totp|2fa|otp|pin$|api[_-]?key|webhook|oauth|smtp|credential|permission|role|access|auth|session|login)/i;
+const KV_PREFIX = "/api/kv-config/";
+export const KV_NOT_ALLOWED_REASON = "a settings key outside the business allowlist (the AI connector's own switches, access, sign-in and system settings are never changed through it)";
+
+/** The concrete settings key of a PUT /api/kv-config/<key> path (decoded), or null for any other path. */
+export function kvKeyOf(path: string): string | null {
+  const p = path.split("?")[0];
+  if (!p.startsWith(KV_PREFIX)) return null;
+  const raw = p.slice(KV_PREFIX.length);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** Whether the AI connector may write this settings key at all. A customer's Maintenance copy is variants-config:<customer id>. */
+export function kvKeyAllowed(key: string): boolean {
+  const k = key.trim();
+  if (!k || k.includes("/") || KV_NEVER_WORDS.test(k)) return false;
+  if (KV_BUSINESS_KEYS.has(k)) return true;
+  return /^variants-config:[A-Za-z0-9._~-]+$/.test(k);
+}
+
 /** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
 export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
   if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
+  if (r.path.startsWith(KV_PREFIX) && r.tier !== "never") {
+    // A catalogued key route: its own key, or the customer-copy pattern (":key{variants-config…}").
+    const key = r.path.slice(KV_PREFIX.length);
+    const ok = key.startsWith(":key{variants-config") ? true : !key.startsWith(":") && kvKeyAllowed(key);
+    if (!ok) return { ...r, tier: "never", reason: KV_NOT_ALLOWED_REASON };
+  }
   const dr = r.deletesRows;
   if (dr) {
     const unallowed = dr.unallowed ?? dr.tables;
@@ -609,6 +666,9 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   const r = hit.route;
   if (isDeleteRoute(req.method, r.path) || isDeleteRoute(req.method, req.path)) return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${NO_DELETE_REASON}.` };
   if (r.tier === "never") return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${r.reason}.` };
+  // The concrete settings key, checked on its own (propose and execute both come through here).
+  const kvKey = kvKeyOf(req.path);
+  if (kvKey !== null && !kvKeyAllowed(kvKey)) return { ok: false, error: `The AI connector can never change the setting "${kvKey.slice(0, 60)}": ${KV_NOT_ALLOWED_REASON}.` };
   if (r.value && r.value.type !== "object") {
     const bad = valueShapeError(r.value, req.body) ?? deepBodyError(req.body, r.module);
     return bad ? { ok: false, error: bad } : { ok: true, route: r };

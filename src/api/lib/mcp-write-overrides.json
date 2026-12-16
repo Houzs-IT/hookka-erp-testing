@@ -854,8 +854,8 @@
    }
   },
   "settings-system": {
-   "tier": "high",
-   "reason": "system settings (session time-out, concurrent sessions)",
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions",
    "label": "System settings",
    "bodyKeys": [
     "currency",

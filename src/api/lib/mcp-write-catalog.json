@@ -3,8 +3,8 @@
  "totals": {
   "routes": 791,
   "normal": 232,
-  "high": 257,
-  "never": 302,
+  "high": 256,
+  "never": 303,
   "neverDelete": 126,
   "neverDeletesRows": 9,
   "noOwnAudit": 477,
@@ -8662,8 +8662,8 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kv-config/settings-system",
    "audit": "none",
-   "tier": "high",
-   "reason": "system settings (session time-out, concurrent sessions)",
+   "tier": "never",
+   "reason": "sign-in, passwords and sessions",
    "label": "System settings",
    "via": "PUT /api/kv-config/:key",
    "reviewed": true

@@ -1,0 +1,102 @@
+// PUT /api/kv-config/<key> through the AI connector: only the business-key
+// allowlist (mcp-change.ts KV_BUSINESS_KEYS), checked when the catalog loads,
+// at propose time and again at execute time. ZZTEST values only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { fakeDb } from "./_mcp-fake-db.mjs";
+
+const ch = await import("../src/api/lib/mcp-change.ts");
+const wa = await import("../src/api/lib/mcp-write-actions.ts");
+const actions = await import("../src/api/lib/mcp-actions.ts");
+
+async function harness(current = {}) {
+  const db = fakeDb();
+  await actions.setActionsEnabled(db, true, "admin");
+  for (const m of ch.catalogModules()) {
+    db.kv.set(ch.moduleSwitchKey(m.module, false), JSON.stringify({ enabled: true }));
+    db.kv.set(ch.moduleSwitchKey(m.module, true), JSON.stringify({ enabled: true }));
+  }
+  const writes = [];
+  const deps = {
+    db,
+    tokenId: "t1",
+    userId: "zztest-u1",
+    userName: "ZZTEST Admin",
+    role: "SUPER_ADMIN",
+    now: () => Date.parse("2026-12-17T02:00:00Z"),
+    can: async () => true,
+    read: async (path) => (path in current ? { status: 200, body: { success: true, data: current[path] } } : { status: 404, body: { success: false } }),
+    write: async (_id, req) => {
+      writes.push(req);
+      return { status: 200, body: { success: true } };
+    },
+  };
+  return { deps, writes };
+}
+
+test("an allowlisted business key is callable at high tier (GST rate)", async () => {
+  assert.equal(ch.kvKeyAllowed("gst_rate_pct"), true);
+  assert.equal(ch.matchRoute("PUT", "/api/kv-config/gst_rate_pct").route.tier, "high");
+  const { deps, writes } = await harness({ "/api/kv-config/gst_rate_pct": { pct: 6 } });
+  const p = await wa.proposeChange(deps, "propose_change", { method: "PUT", path: "/api/kv-config/gst_rate_pct", body: { pct: 8 } });
+  assert.equal(p.ok, true, p.text);
+  assert.equal(p.tier, "high");
+  assert.equal(writes.length, 0, "a proposal writes nothing");
+});
+
+test("the AI connector's own settings keys are refused at propose time", async () => {
+  const { deps, writes } = await harness({ "/api/kv-config/mcp_actions_enabled": { enabled: false } });
+  for (const key of ["mcp_actions_enabled", "mcp_module_high_accounting", "mcp_proactive_settings"]) {
+    assert.equal(ch.kvKeyAllowed(key), false, key);
+    assert.equal(ch.matchRoute("PUT", `/api/kv-config/${key}`).route.tier, "never", key);
+    const p = await wa.proposeChange(deps, "propose_change", { method: "PUT", path: `/api/kv-config/${key}`, body: { enabled: true } });
+    assert.equal(p.ok, false, key);
+  }
+  assert.equal(writes.length, 0);
+});
+
+test("an unknown key, a secret-like key and the system / session settings are refused", async () => {
+  const { deps, writes } = await harness({ "/api/kv-config/zztest_unknown_key": { a: 1 }, "/api/kv-config/settings-system": { sessionTimeoutHours: 8 } });
+  for (const key of ["zztest_unknown_key", "zztest_api_key", "zztest_webhook_url", "role_permissions_zztest", "settings-system"]) {
+    assert.equal(ch.kvKeyAllowed(key), false, key);
+    const p = await wa.proposeChange(deps, "propose_change", { method: "PUT", path: `/api/kv-config/${key}`, body: { a: 2 } });
+    assert.equal(p.ok, false, key);
+    assert.equal(ch.changeRequestAllowed({ method: "PUT", path: `/api/kv-config/${key}`, body: { a: 2 } }).ok, false, key);
+  }
+  assert.equal(writes.length, 0);
+});
+
+test("the catalog JSON cannot open a key the allowlist does not hold", () => {
+  for (const path of ["/api/kv-config/zztest_new_setting", "/api/kv-config/zztest_secret_token", "/api/kv-config/mcp_zztest"]) {
+    const r = ch.enforceCatalogRoute({ method: "PUT", path, module: "kv-config", file: "x", permissions: ["users:update"], bodyKeys: [], readsBody: true, bodyPassedOn: true, beforePath: path, audit: "none", tier: "normal", reason: "" });
+    assert.equal(r.tier, "never", path);
+    assert.match(r.reason, /allowlist/);
+  }
+  const ok = ch.enforceCatalogRoute({ method: "PUT", path: "/api/kv-config/public_holidays", module: "kv-config", file: "x", permissions: [], bodyKeys: [], readsBody: true, bodyPassedOn: true, beforePath: null, audit: "none", tier: "normal", reason: "" });
+  assert.equal(ok.tier, "normal");
+  // Every catalogued key route that is not never is on the allowlist.
+  for (const r of ch.CATALOG) {
+    if (!r.path.startsWith("/api/kv-config/") || r.tier === "never") continue;
+    const key = r.path.slice("/api/kv-config/".length);
+    assert.ok(key.startsWith(":key{variants-config") || ch.kvKeyAllowed(key), r.path);
+  }
+});
+
+test("execute time: a stored request for a key off the allowlist is refused before any write", async () => {
+  const { deps, writes } = await harness();
+  // A customer's Maintenance copy is allowed; its encoded form too.
+  assert.equal(ch.kvKeyAllowed("variants-config:zz-c-1"), true);
+  assert.equal(ch.kvKeyOf("/api/kv-config/variants-config%3Azz-c-1"), "variants-config:zz-c-1");
+  assert.equal(ch.kvKeyAllowed("variants-config:../mcp"), false);
+  const o = await ch.runChange({ ...deps, audit: async () => {} }, "c1", {
+    name: "x",
+    module: "kv-config",
+    tier: "high",
+    requests: [{ method: "PUT", path: "/api/kv-config/mcp_actions_enabled", body: { enabled: true } }],
+    docs: [],
+    title: "",
+  });
+  assert.equal(o.ok, false);
+  assert.match(o.text, /write fence|never/);
+  assert.equal(writes.length, 0);
+});
