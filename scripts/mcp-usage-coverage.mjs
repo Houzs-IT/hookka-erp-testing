@@ -28,7 +28,9 @@ import { auditModuleOf } from "../src/api/lib/audit-modules.ts";
 const CATALOG = JSON.parse(readFileSync(new URL("../src/api/lib/mcp-write-catalog.json", import.meta.url), "utf8"));
 
 /** A "never" reason that is an owner hard rule: never opened, whatever the usage. */
-export const HARD_RULE = /(delete|remove|deletes rows|sign-in|password|session|2fa|totp|users \/ roles|access|file upload|binary file|worker app|worker portal|in-app ai assistant)/i;
+export const HARD_RULE = /(delete|remove|deletes rows|sign-in|password|session|2fa|totp|users \/ roles|access|file upload|binary file|worker app|worker phone app|worker portal|in-app ai assistant|exfiltration|own switches)/i;
+/** Not an employee action at all (cron, device / public link, machine hook, a typing signal): never a candidate either. */
+export const NOT_EMPLOYEE = /^(internal job|no-login|machine-to-machine|a typing-presence)/i;
 
 /** The change-log rows {resource, action, n} from any of the accepted shapes. */
 export function usageRows(input) {
@@ -92,7 +94,7 @@ export function coverage(rows, { min = 5 } = {}) {
       aiCan.push({ ...entry, tier: best.tier, route: `${best.method} ${best.path}` });
       continue;
     }
-    const soft = routes.filter((r) => !HARD_RULE.test(r.reason ?? ""));
+    const soft = routes.filter((r) => !HARD_RULE.test(r.reason ?? "") && !NOT_EMPLOYEE.test(r.reason ?? ""));
     if (soft.length) openUp.push({ ...entry, routes: soft.slice(0, 3).map((r) => `${r.method} ${r.path}: ${r.reason}`) });
   }
   return { min, aiCan, openUp, noRoute };

@@ -63,6 +63,9 @@ test("usage coverage: reads a summary, matches the catalog, sorts into three lis
   assert.ok(r.aiCan.some((e) => e.module === "sales-orders" && e.action === "update"));
   assert.ok(!r.openUp.some((e) => e.module === "auth"), "sign-in is a hard rule, never a candidate");
   assert.ok(r.noRoute.some((e) => e.module === "zztest-nowhere"));
+  for (const reason of ["worker phone app (worker PIN token), not an office login", "internal job (cron / service), not an employee action", "no-login / device / webhook route, not an employee action"]) {
+    assert.ok(U.HARD_RULE.test(reason) || U.NOT_EMPLOYEE.test(reason), reason);
+  }
   const byModule = U.usageRows(`Fields hidden for this person: price.\n${JSON.stringify({ byModule: [{ module: "grn", actions: { create: 7 } }] })}`);
   assert.deepEqual(byModule, [{ resource: "grn", action: "create", n: 7 }]);
 });
