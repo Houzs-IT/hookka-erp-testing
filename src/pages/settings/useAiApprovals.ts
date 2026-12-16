@@ -28,6 +28,9 @@ export type Approval = {
   delegationEndsAt?: string;
   /** Why this person cannot approve it (the ERP permission they lack); "" = they can. */
   blocked?: string;
+  /** A bulk change (PR E): how many rows, and once approved the result of each row. */
+  bulkRows?: number;
+  rowResults?: { row: number; record: string; ok: boolean; status: number; text: string }[];
 };
 export type BulkResult = { id: string; ok: boolean; status: number; message: string };
 

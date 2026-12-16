@@ -6,10 +6,13 @@ export function fakeDb() {
   const kv = new Map();
   /** mcp_ai_changes (lib/mcp-undo.ts): one row per AI change that ran. */
   const changes = new Map();
+  /** mcp_bulk_results (lib/mcp-bulk.ts): per-row results of an approved bulk change. */
+  const bulk = new Map();
   const db = {
     rows,
     kv,
     changes,
+    bulk,
     batches: 0,
     /** All-or-nothing like the real adapter's batch (one transaction): kv is restored if a statement throws. */
     async batch(stmts) {
@@ -39,6 +42,11 @@ export function fakeDb() {
           if (q.startsWith("INSERT INTO mcp_pending_actions")) {
             const [id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, awaiting_since = null] = args;
             rows.set(id, { id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, used_at: null, cancelled_at: null, awaiting_since });
+            return {};
+          }
+          if (q.startsWith("INSERT INTO mcp_bulk_results")) {
+            const [id, user_id, done_at, rows_json] = args;
+            if (!bulk.has(id)) bulk.set(id, { id, user_id, done_at, rows_json });
             return {};
           }
           if (q.startsWith("INSERT INTO mcp_ai_changes")) {
@@ -78,6 +86,10 @@ export function fakeDb() {
             const user = q.includes("AND user_id = ?") ? rest[0] : null;
             const lim = rest[rest.length - 1];
             return { results: [...changes.values()].filter((r) => r.done_at >= since && (!user || r.user_id === user)).sort((a, b) => (a.done_at < b.done_at ? 1 : -1)).slice(0, lim) };
+          }
+          if (q.startsWith("SELECT id, rows_json FROM mcp_bulk_results WHERE user_id = ? AND id IN")) {
+            const [user, ...ids] = args;
+            return { results: ids.map((id) => bulk.get(id)).filter((r) => r && r.user_id === user) };
           }
           if (q.startsWith("SELECT id FROM mcp_pending_actions WHERE id IN")) {
             const now = args[args.length - 1];

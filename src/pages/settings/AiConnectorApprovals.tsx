@@ -20,6 +20,7 @@ import { useAiApprovals, type Approval } from "./useAiApprovals";
 import { AiDelegationPanel } from "./AiDelegationPanel";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
+import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -54,7 +55,8 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
-        {(r.pairs ?? []).map((p, i) => (
+        {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} />}
+        {!(r.bulkRows ?? 0) && (r.pairs ?? []).map((p, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
             <span className="text-[#5A5550]">
               {p.doc} · {p.field}
@@ -68,6 +70,7 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
           </div>
         ))}
         {!(r.pairs ?? []).length &&
+          !(r.bulkRows ?? 0) &&
           r.lines.map((l, i) => (
             <p key={i} className="text-[13px] text-[#3D3B36]">
               {l}

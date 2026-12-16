@@ -48,9 +48,10 @@ import {
   rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload, companyAccountError } from "./mcp-change";
+import { buildGenericChange, changeLines, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload, companyAccountError } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
+import { BULK_TOOL, buildBulkChange, bulkGateRows, bulkSummary, runBulkChange } from "./mcp-bulk";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -489,8 +490,11 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   if (peek === "change") {
     const pend = await peekPendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
     const cp = obj(pend?.payload) as unknown as ChangePayload;
-    const off = await moduleAllowed(deps.db, s(cp.module), (cp.tier ?? "normal") as ChangePayload["tier"]);
-    if (off) return fail(off, 403);
+    // A bulk change: each row's own module switch (the whole waits for the in-app Approve).
+    for (const g of cp.bulkRows ? bulkGateRows(cp) : [{ module: s(cp.module), tier: (cp.tier ?? "normal") as ChangePayload["tier"] }]) {
+      const off = await moduleAllowed(deps.db, g.module, g.tier);
+      if (off) return fail(off, 403);
+    }
     if (cp.tier === "high") {
       // HIGH-RISK: the yes in chat is not enough — the person approves it in Hookka itself.
       if (pend?.awaiting || (await markAwaitingApproval(deps.db, cid, deps.tokenId, deps.userId, deps.now?.()))) {
@@ -567,12 +571,20 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   if (!act) return fail("This change is no longer waiting: it was already approved or rejected, or it expired (60 minutes). Ask the AI to prepare it again.", 404);
   const cp = obj(act.payload) as unknown as ChangePayload;
   // An undo needs the switches the original change needed (gateTier); anything else its own tier.
-  const off = await moduleAllowed(deps.db, s(cp.module), cp.tier || cp.gateTier ? switchTierOf(cp) : "high");
+  // A bulk change: each row checks its own module switch when it runs (runChange → switchTierOf).
+  const off = cp.bulkRows ? null : await moduleAllowed(deps.db, s(cp.module), cp.tier || cp.gateTier ? switchTierOf(cp) : "high");
   if (off) {
     await finishPendingAction(deps.db, id, 403, off);
     return fail(off, 403);
   }
-  const o = await runChange({ db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) }, id, cp);
+  const cdeps = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) };
+  if (cp.bulkRows) {
+    // Every row on its own: stale check, write, audit, result; each row that ran can be undone on its own.
+    const b = await runBulkChange({ ...cdeps, userId: deps.userId, now: deps.now }, id, cp, (rowCid, row) => recordAiChange(deps, rowCid, row));
+    await finishPendingAction(deps.db, id, b.status, b.text);
+    return { ok: b.ok, text: b.text, status: b.status, target: `${target} ${s(cp.name)}` };
+  }
+  const o = await runChange(cdeps, id, cp);
   await finishPendingAction(deps.db, id, o.status, o.text);
   if (o.ok) await recordAiChange(deps, id, cp);
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
@@ -626,7 +638,7 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   const main = await kindAllowed(deps.db, "change");
   if (main) return fail(main, 403);
   const cd = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined), userName: deps.userName };
-  const build = tool === "propose_change" ? buildGenericChange : WRAPPERS[tool];
+  const build = tool === "propose_change" ? buildGenericChange : tool === BULK_TOOL ? buildBulkChange : WRAPPERS[tool];
   if (!build) return fail(`Unknown tool ${tool}.`, 400);
   const b = await build(cd, args);
   if (!b.ok) return fail(b.error, b.status);
@@ -659,11 +671,14 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
     const lacks = await missingRoutePermission(cd, hit.route);
     if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
   }
-  const off = await moduleAllowed(deps.db, p.module, p.tier);
-  if (off) return fail(off, 403);
+  // A bulk change: each row's module switch for its own tier (the whole is high: in-app Approve).
+  for (const g of p.bulkRows ? bulkGateRows(p) : [{ module: p.module, tier: p.tier }]) {
+    const off = await moduleAllowed(deps.db, g.module, g.tier);
+    if (off) return fail(off, 403);
+  }
   const unreadable = await readBefore(cd, p);
   if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
-  const summary = changeSummary(p, b.warnings);
+  const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
   const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };
 }

@@ -736,6 +736,24 @@ Undo by reversal (owner 2026-12-16, PR B; `lib/mcp-undo.ts`):
   `switchTierOf`: the stored tier and the tier of each call worked out again
   from the body actually sent — whichever is higher.
 
+Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
+- MCP tool `propose_bulk_change {title?, changes: [{method, path, body}] ≤ 200}`
+  (offered like propose_change: main switch + any module on). Each row is built
+  and checked exactly like propose_change (catalog, never-delete, fence, lines
+  rules, read as the person); existing records only (no creates), one row per
+  record; each row needs its module switch for its own tier (at propose, at
+  confirm and when it runs) and the person's permission for its route.
+- The whole proposal is ALWAYS high: confirm_action never runs it; it waits for
+  the person's Approve. The approval card lists every row before -> after
+  (scrollable table) with **Download Excel** (`src/lib/ai-approvals-excel.ts`,
+  xlsx loaded on click).
+- On Approve each row runs on its own through runChange (`<id>.r<n>`): its own
+  stale re-read (a changed row is skipped, the rest still run), switch, fence,
+  permission, write and audit row. Result per row in `mcp_bulk_results`
+  (self-applied) → `/me/approvals` `rowResults`; status 200 all / 207 some /
+  409 none. Each row that ran is its own entry in Activity › AI changes, with
+  its own Undo.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

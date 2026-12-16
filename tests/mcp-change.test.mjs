@@ -715,3 +715,96 @@ test("#1778 review: the switch a change needs is worked out again from the body 
   assert.match(src, /const off = await moduleAllowed\(deps\.db, payload\.module, switchTierOf\(payload\)\);/);
   assert.match(readFileSync("src/api/lib/mcp-write-actions.ts", "utf8"), /moduleAllowed\(deps\.db, s\(cp\.module\), cp\.tier \|\| cp\.gateTier \? switchTierOf\(cp\) : "high"\)/);
 });
+
+// ── Bulk changes with preview (owner 2026-12-16, PR E; lib/mcp-bulk.ts) ──────
+const bulk = await import("../src/api/lib/mcp-bulk.ts");
+const TWO = [
+  { method: "PATCH", path: "/api/sales-orders/so-1/dates", body: { customerDeliveryDate: "2026-12-30" } },
+  { method: "PUT", path: "/api/service-cases/sc-1/status", body: { status: "IN_PROGRESS" } },
+];
+async function bulkWaiting(erp, db, changes = TWO) {
+  await switchOn(db, "sales-orders", "service-cases");
+  const p = await propose(erp, db, "propose_bulk_change", { title: "two records", changes });
+  assert.ok(p.confirmationId, p.text);
+  const c = await confirm(erp, db, p.confirmationId);
+  assert.equal(c.status, 202, c.text);
+  return p;
+}
+
+test("bulk: one proposal for many records is ALWAYS high — after the yes it waits for the in-app Approve; every row before -> after", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  assert.equal(p.tier, "high", "normal rows, but a bulk change is high as a whole");
+  assert.match(p.summary, /HIGH-RISK bulk change/);
+  assert.match(p.summary, /SO-2612-001|so-1/);
+  assert.equal(erp.writes.length, 0, "nothing runs on confirm_action");
+  const stored = JSON.parse(db.rows.get(p.confirmationId).payload_json);
+  assert.equal(stored.bulkRows.length, 2);
+  const pairs = ch.changePairs(stored);
+  assert.deepEqual(pairs.map((x) => [x.field, x.before, x.after]), [["customerDeliveryDate", "2026-12-20", "2026-12-30"], ["status", "OPEN", "IN_PROGRESS"]]);
+});
+
+test("bulk: on Approve each row runs on its own — stale row skipped, the rest done, one audit + one result per row, each row undoable", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  erp.st.kase.status = "ON_HOLD"; // row 2 changed since the proposal
+  const a = await approveInApp(erp, db, p.confirmationId);
+  assert.equal(a.ok, true, a.text);
+  assert.equal(a.status, 207);
+  assert.match(a.text, /Partly done: 1 of 2 rows changed/);
+  assert.match(a.text, /row 2 .*changed after you saw it/);
+  assert.equal(erp.st.so.customerDeliveryDate, "2026-12-30");
+  assert.equal(erp.st.kase.status, "ON_HOLD", "the stale row is not overwritten");
+  assert.equal(erp.audits.length, 1);
+  assert.equal(erp.audits[0].after.confirmationId, `${p.confirmationId}.r1`);
+  const res = await bulk.bulkResultsFor(db, "u1", [p.confirmationId]);
+  assert.deepEqual(res[p.confirmationId].map((r) => [r.row, r.ok, r.status]), [[1, true, 200], [2, false, 409]]);
+  assert.deepEqual(await bulk.bulkResultsFor(db, "u2", [p.confirmationId]), {}, "only the person's own results");
+  // each row that ran is an AI change of its own, with Undo
+  const list = await undo.listAiChanges(db, { userId: "u1", superAdmin: false }, "u1", NOW);
+  assert.deepEqual(list.map((r) => r.id), [`${p.confirmationId}.r1`]);
+  assert.equal(list[0].canUndo, true);
+  const u = await undo.proposeUndo(undoDeps(erp, db), `${p.confirmationId}.r1`);
+  assert.equal(u.ok, true, u.text);
+});
+
+test("bulk: each row still needs its module switch — at propose and again at Approve", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "sales-orders");
+  const p = await propose(erp, db, "propose_bulk_change", { changes: TWO });
+  assert.equal(p.ok, false);
+  assert.equal(p.status, 403);
+  assert.match(p.text, /service-cases/);
+  const db2 = fakeDb();
+  const erp2 = fakeErp();
+  const w = await bulkWaiting(erp2, db2);
+  db2.kv.set(ch.moduleSwitchKey("service-cases", false), JSON.stringify({ enabled: false }));
+  const a = await approveInApp(erp2, db2, w.confirmationId);
+  assert.equal(a.status, 207);
+  assert.equal(erp2.writes.length, 1);
+  assert.equal((await bulk.bulkResultsFor(db2, "u1", [w.confirmationId]))[w.confirmationId][1].status, 403);
+});
+
+test("bulk: at most 200 rows, one row per record, existing records only, never a delete", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  await switchOn(db, "sales-orders", "service-cases", "fabrics");
+  const many = Array.from({ length: 201 }, () => TWO[0]);
+  assert.match((await propose(erp, db, "propose_bulk_change", { changes: many })).text, /At most 200 rows/);
+  assert.match((await propose(erp, db, "propose_bulk_change", { changes: [TWO[0], TWO[0]] })).text, /already in this bulk change/);
+  assert.match((await propose(erp, db, "propose_bulk_change", { changes: [{ method: "DELETE", path: "/api/fabrics/fab-1" }] })).text, /never do this|never deletes|delete/i);
+  assert.match((await propose(erp, db, "propose_bulk_change", { changes: [] })).text, /changes must be a list/);
+  assert.equal(bulk.BULK_MAX, 200);
+  assert.equal(erp.writes.length, 0);
+});
+
+test("bulk: the tool is offered like propose_change, and the AI is told it waits for Approve", () => {
+  const mcp = readFileSync("src/api/routes/mcp.ts", "utf8");
+  assert.match(mcp, /name: "propose_bulk_change"/);
+  assert.match(mcp, /maxItems: 200/);
+  assert.match(mcp, /if \(name === "propose_change" \|\| name === "propose_bulk_change"\) return main && anyModule;/);
+  assert.match(mcp, /const CHANGE_TOOLS = new Set\(\["propose_change", "propose_bulk_change"/);
+});
