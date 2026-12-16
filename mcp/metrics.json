@@ -471,7 +471,10 @@
       "version": 1,
       "aliases": [
         "negative stock",
-        "negative raw materials"
+        "negative raw materials",
+        "negative stock items",
+        "items in negative stock",
+        "items with negative stock"
       ]
     },
     {
@@ -494,7 +497,9 @@
         "below minimum",
         "stock below minimum",
         "below minimum stock",
-        "raw materials below minimum"
+        "raw materials below minimum",
+        "items below minimum",
+        "items below minimum stock"
       ]
     },
     {
@@ -1165,7 +1170,8 @@
         "efficiency",
         "production efficiency",
         "factory efficiency",
-        "efficiency %"
+        "efficiency %",
+        "efficiency rate"
       ]
     },
     {

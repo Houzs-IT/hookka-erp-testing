@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 import registry from "../../../mcp/metrics.json" with { type: "json" };
 import { NO_GUIDE_NOTE, scrubQuestion } from "./mcp-howto";
+import { maskHiddenMoney } from "./mcp-masked-money";
 import { myToday } from "./mcp-quick";
 
 /** How fresh a metric's data is: read live, or from the ledger's monthly figures (a month has none until finance closes it). */
@@ -274,7 +275,7 @@ type TextResult = { content: ({ type: string; text?: string } & Obj)[]; isError?
 
 const HEAD = /^(Fields hidden for this person: .*\.\n)/;
 
-/** callTool's step for a fresh quick answer of a number tool: parse its JSON text (after an optional "Fields hidden" line) and add as_of / metrics. Errors, other tools and non-JSON text are untouched. */
+/** callTool's step for a fresh quick answer of a number tool: parse its JSON text (after an optional "Fields hidden" line), mask the money hidden from the person (maskHiddenMoney) and add as_of / metrics. Errors, other tools and non-JSON text are untouched. */
 export function withMetricsResult<T extends TextResult>(name: string, result: T, now: number): T {
   if (!NUMBER_TOOLS.has(name) || result.isError || result.content.length !== 1) return result;
   const first = result.content[0];
@@ -288,7 +289,9 @@ export function withMetricsResult<T extends TextResult>(name: string, result: T,
   }
   if (!isObj(parsed)) return result;
   const hidden = head ? head.replace(/^Fields hidden for this person: /, "").replace(/\.\n$/, "").split(", ").filter(Boolean) : [];
-  return { ...result, content: [{ ...first, text: head + JSON.stringify(attachMetrics(name, parsed, now, hidden)) }] };
+  // A money field hidden from this person never prints as 0 (or a partial total): it says "hidden (no access)".
+  const { value } = maskHiddenMoney(parsed, hidden);
+  return { ...result, content: [{ ...first, text: head + JSON.stringify(attachMetrics(name, value, now, hidden)) }] };
 }
 
 const STOP = new Set([
@@ -351,10 +354,14 @@ const ZH_TERMS: [RegExp, string][] = [
   [/应收(账款|帐款)?/g, " receivables "],
   [/应付(账款|帐款)?/g, " payables "],
   [/准时率/g, " on time rate "],
+  [/逾期采购订?单|过期采购订?单/g, " overdue purchase orders "],
+  [/逾期销售订?单|逾期订单/g, " overdue sales orders "],
+  [/采购订?单/g, " purchase orders "],
+  [/逾期/g, " overdue "],
   [/效率/g, " efficiency "],
 ];
 /** Chinese words that only set the time or ask the question. */
-const ZH_FILLER = /这个月|本月|上个月|上月|下个月|今年|去年|本季度?|这季度?|上季度?|今天|昨天|本周|这周|上周|我们|公司|一共|总共|目前|现在|请问|是多少|多少|是|的|几|吗|呢|有|总|月|年|季度|[，。？?！!、\s]/g;
+const ZH_FILLER = /多少钱|金额|钱|几张|几个|这个月|本月|上个月|上月|下个月|今年|去年|本季度?|这季度?|上季度?|今天|昨天|本周|这周|上周|我们|公司|一共|总共|目前|现在|请问|是多少|多少|是|的|几|吗|呢|有|总|月|年|季度|[，。？?！!、\s]/g;
 const ZH_DETAIL = /(部门|司机|客户|供应商|工人|员工|这张|单号|发票号|这个人)/;
 const PERSON_WORDS = new Set(["customer", "supplier", "driver", "worker", "staff", "employee", "salesman", "salesperson", "agent", "for", "to", "from"]);
 
@@ -406,6 +413,8 @@ export function matchMetrics(question: string): Metric[] | null {
   const zh = ZH_TERMS.reduce((t, [re, en]) => t.replace(re, en), question);
   const anyMetric = vocabMetricOnly();
   const units = questionUnits(question);
+  // Two units at once ("GP margin RM", "margin amount") is no one figure: erp_get.
+  if (units.size > 1) return [];
   // The asked unit's own words say which unit, not which figure: drop them from the question and from the metric's anchors.
   const unitWords = new Set([...units].flatMap((u) => [...UNIT_WORDS[u]]));
   const q = [...new Set(terms(zh).filter((w) => !FILLER.has(w) && !unitWords.has(w) && !(/^\d+$/.test(w) && !anyMetric.has(w))))];
