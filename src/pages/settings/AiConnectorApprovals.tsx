@@ -17,6 +17,8 @@ import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { APPROVAL_FILTERS, approveAllText, inFilter, niceModule, rejectAllText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "./useAiApprovals";
+import { AiDelegationPanel } from "./AiDelegationPanel";
+import { forOwnerTag } from "@/lib/ai-delegation";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -47,6 +49,7 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
       <div className="flex min-w-0 flex-1 basis-[420px] flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
+          {r.forOwner && <span className="rounded-full bg-[#2563EB]/10 px-2.5 py-px text-xs font-bold text-[#1E40AF]">{forOwnerTag(r.forOwner.name)}</span>}
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
@@ -85,13 +88,14 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
           </details>
         )}
         {r.result && <p className="text-[13px] text-[#55534E]">{r.result}</p>}
+        {r.state === "waiting" && r.blocked && <p className="text-[13px] text-[#B42318]">You can't approve this: Hookka requires {r.blocked}, which you don't hold. It waits for {r.forOwner?.name ?? "the person"}.</p>}
       </div>
       {r.state === "waiting" ? (
         <div className="flex shrink-0 gap-2">
           <button type="button" disabled={busy} className={SECONDARY} onClick={() => onDecide(r.id, "reject")}>
             Reject
           </button>
-          <button type="button" disabled={busy} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
+          <button type="button" disabled={busy || !!r.blocked} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
             Approve
           </button>
         </div>
@@ -104,15 +108,17 @@ export function ApprovalRow({ r, busy, onDecide }: { r: Approval; busy: boolean;
 
 export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => void }) {
   const { toast } = useToast();
-  const { rows, waiting, busy, bulk, clearBulk, decide, decideAll } = useAiApprovals();
+  // "Approve all" / "Reject all" and their counts cover only the person's own changes, never a colleague's (PR C).
+  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll } = useAiApprovals();
   const [filter, setFilter] = useState<ApprovalFilter>("waiting");
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const ref = useRef<HTMLElement>(null);
 
   const waitingCount = waiting.length;
+  const tabCount = allWaiting.length;
   useEffect(() => {
-    onCount?.(waitingCount);
-  }, [onCount, waitingCount]);
+    onCount?.(tabCount);
+  }, [onCount, tabCount]);
   const loaded = rows !== null;
   useEffect(() => {
     if (loaded && window.location.hash === "#ai-approvals") ref.current?.scrollIntoView({ block: "start" });
@@ -210,6 +216,8 @@ export function AiConnectorApprovals({ onCount }: { onCount?: (n: number) => voi
           </ul>
         </div>
       )}
+
+      <AiDelegationPanel />
 
       <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5 px-5 pt-3.5">
         {APPROVAL_FILTERS.map((f) => {

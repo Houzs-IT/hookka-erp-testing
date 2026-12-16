@@ -8,6 +8,7 @@
 import { useToast } from "@/components/ui/toast";
 import { niceModule, timeLeft } from "@/lib/ai-approvals";
 import { useAiApprovals } from "@/pages/settings/useAiApprovals";
+import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
 import { M } from "../theme";
 import { useBack } from "../lib/use-back";
@@ -48,6 +49,7 @@ export function AiApprovalsScreen() {
             <div key={r.id} style={{ background: M.card, border: "1px solid #EADFC2", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ padding: "1px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: tone.bg, color: tone.fg }}>{r.tier === "high" ? "HIGH-RISK" : "NORMAL"}</span>
+                {r.forOwner && <span style={{ padding: "1px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: "rgba(37,99,235,.1)", color: "#1E40AF" }}>{forOwnerTag(r.forOwner.name)}</span>}
                 <span style={{ fontSize: 12, color: M.ink }}>{[r.module ? niceModule(r.module) : "", timeLeft(r.expiresAt)].filter(Boolean).join(" · ")}</span>
               </div>
               <div style={{ fontSize: 16, fontWeight: 600, color: M.raisin }}>{r.title}</div>
@@ -66,11 +68,12 @@ export function AiApprovalsScreen() {
                     {l}
                   </div>
                 ))}
+              {r.blocked && <div style={{ fontSize: 13, color: "#B42318" }}>You can't approve this: Hookka requires {r.blocked}, which you don't hold.</div>}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginTop: 4 }}>
                 <button type="button" disabled={busy !== null} onClick={() => void go(r.id, "reject")} style={{ height: 48, borderRadius: 10, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
                   Reject
                 </button>
-                <button type="button" disabled={busy !== null} onClick={() => void go(r.id, "approve")} style={{ height: 48, borderRadius: 10, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
+                <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => void go(r.id, "approve")} style={{ height: 48, borderRadius: 10, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
                   {busy === r.id ? "Working…" : "Approve"}
                 </button>
               </div>
