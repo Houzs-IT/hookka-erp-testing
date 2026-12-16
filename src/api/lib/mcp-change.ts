@@ -162,12 +162,18 @@ const KV_NEVER_WORDS = /(^mcp|secret|token|password|passwd|totp|2fa|otp|pin$|api
 const KV_PREFIX = "/api/kv-config/";
 export const KV_NOT_ALLOWED_REASON = "a settings key outside the business allowlist (the AI connector's own switches, access, sign-in and system settings are never changed through it)";
 
-/** A bank name / account / details key anywhere in a body (bankAccountNo, bankName, bank: {account}, bankDetails, iban, swift). */
+/**
+ * A bank name / account / details key (bankAccount, bankAccountNo, bankName, bank: {account}, bankDetails, iban,
+ * swift, accountNumber). Owner 2026-12-17: never written through the AI connector on ANY route (a swapped worker
+ * or supplier account is salary / payment redirection); staff change them in the ERP themselves. An amount
+ * (bankChargeSen) is not a bank detail. scripts/gen-mcp-write-catalog.mjs keeps the same pattern out of bodyKeys.
+ */
 const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
+export const isBankKey = (k: string): boolean => BANK_KEY.test(k) && !/Sen$/.test(k);
 export function hasBankKey(v: unknown, depth = 0): boolean {
   if (depth > 20 || !v || typeof v !== "object") return false;
   if (Array.isArray(v)) return v.some((x) => hasBankKey(x, depth + 1));
-  return Object.entries(v as Record<string, unknown>).some(([k, x]) => BANK_KEY.test(k) || hasBankKey(x, depth + 1));
+  return Object.entries(v as Record<string, unknown>).some(([k, x]) => isBankKey(k) || hasBankKey(x, depth + 1));
 }
 
 /** The concrete settings key of a PUT /api/kv-config/<key> path (decoded), or null for any other path. */
@@ -192,6 +198,7 @@ export function kvKeyAllowed(key: string): boolean {
 
 /** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
 export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
+  if (r.bodyKeys?.some(isBankKey)) r = { ...r, bodyKeys: r.bodyKeys.filter((k) => !isBankKey(k)) };
   if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
   if (r.path.startsWith(KV_PREFIX) && r.tier !== "never") {
     // A catalogued key route: its own key, or the customer-copy pattern (":key{variants-config…}").
@@ -677,8 +684,8 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   // The concrete settings key, checked on its own (propose and execute both come through here).
   const kvKey = kvKeyOf(req.path);
   if (kvKey !== null && !kvKeyAllowed(kvKey)) return { ok: false, error: `The AI connector can never change the setting "${kvKey.slice(0, 60)}": ${KV_NOT_ALLOWED_REASON}.` };
-  // Bank details printed on every invoice / PV: a swapped account is payment fraud. Never written through the connector, at any depth.
-  if (kvKey !== null && hasBankKey(req.body)) return { ok: false, error: `The AI connector can never change bank details (bank name / account) in "${kvKey.slice(0, 60)}": change them in the ERP yourself.` };
+  // Bank details (every route, any depth): a swapped account is salary / payment redirection. Never written through the connector.
+  if (hasBankKey(req.body)) return { ok: false, error: `The AI connector can never send bank details (bank name / account / IBAN / SWIFT)${kvKey !== null ? ` in "${kvKey.slice(0, 60)}"` : ` to ${r.method} ${r.path}`}: change them in the ERP yourself.` };
   if (r.value && r.value.type !== "object") {
     const bad = valueShapeError(r.value, req.body) ?? deepBodyError(req.body, r.module);
     return bad ? { ok: false, error: bad } : { ok: true, route: r };

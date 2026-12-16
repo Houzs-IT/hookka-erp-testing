@@ -120,3 +120,39 @@ test("company details: other fields stay high, bank name / account are refused a
   assert.equal(o.ok, false);
   assert.equal(writes.length, 0);
 });
+
+test("bank details are refused on EVERY route, at propose and at execute (workers, other parties, customers, suppliers)", async () => {
+  const current = {
+    "/api/workers/zz-w-1": { id: "zz-w-1", name: "ZZTEST Worker" },
+    "/api/accounting/other-parties/zz-op-1": { id: "zz-op-1", name: "ZZTEST Party" },
+    "/api/customers/zz-c-1": { id: "zz-c-1", name: "ZZTEST Customer" },
+    "/api/suppliers/zz-s-1": { id: "zz-s-1", name: "ZZTEST Supplier" },
+  };
+  const { deps, writes } = await harness(current);
+  const calls = [
+    ["PUT", "/api/workers/zz-w-1"],
+    ["POST", "/api/workers"],
+    ["PUT", "/api/accounting/other-parties/zz-op-1"],
+    ["POST", "/api/accounting/other-parties"],
+    ["PUT", "/api/customers/zz-c-1"],
+    ["POST", "/api/customers"],
+    ["PUT", "/api/suppliers/zz-s-1"],
+    ["POST", "/api/suppliers"],
+  ];
+  const bodies = [{ bankAccount: "ZZTEST-9999" }, { bankName: "ZZTEST Bank" }, { name: "x", bank: { accountNo: "ZZTEST-9999" } }, { iban: "ZZTEST" }, { swiftCode: "ZZTEST" }, { accountNumber: "ZZTEST-1" }];
+  for (const [method, path] of calls) {
+    for (const body of bodies) {
+      const fence = ch.changeRequestAllowed({ method, path, body });
+      assert.equal(fence.ok, false, `fence ${method} ${path} ${JSON.stringify(body)}`);
+      const p = await wa.proposeChange(deps, "propose_change", { method, path, body });
+      assert.equal(p.ok, false, `propose ${method} ${path} ${JSON.stringify(body)}`);
+    }
+    const o = await ch.runChange({ ...deps, audit: async () => {} }, `c-${method}-${path}`, { name: "x", module: "x", tier: "high", requests: [{ method, path, body: { bankAccount: "ZZTEST-9999" } }], docs: [], title: "" });
+    assert.equal(o.ok, false, `execute ${method} ${path}`);
+  }
+  assert.equal(writes.length, 0);
+  // No catalogued route offers a bank key; an amount (bankChargeSen) is not a bank detail.
+  for (const r of ch.CATALOG) assert.ok(!r.bodyKeys.some(ch.isBankKey), `${r.method} ${r.path}`);
+  assert.equal(ch.isBankKey("bankChargeSen"), false);
+  assert.equal(ch.hasBankKey({ name: "x", notes: "bank holiday", banking: undefined }), true, "a key named banking* is treated as bank");
+});
