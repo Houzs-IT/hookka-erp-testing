@@ -136,7 +136,7 @@ export function makeFakeDb({ cards = defaultCards(), slots = [], workers = defau
       return state.cards.filter((c) => c.qr_token === args[0]);
     }
     if (/^WITH gone AS [(] DELETE FROM outsource_issues/i.test(text)) {
-      const hit = state.issues.find((i) => i.id === args[0] && i.org_id === args[1] && i.status === "INCOMPLETE");
+      const hit = state.issues.find((i) => i.id === args[0] && i.org_id === args[1] && i.status === "INCOMPLETE" && !i.submitted_at);
       if (hit) {
         state.issues = state.issues.filter((i) => i !== hit);
         state.issueCards = state.issueCards.filter((c) => c.issue_id !== hit.id);

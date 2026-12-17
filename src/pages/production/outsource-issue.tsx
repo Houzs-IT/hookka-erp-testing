@@ -8,10 +8,12 @@ import {
   CornerUpLeft,
   RefreshCw,
   ScanLine,
+  Trash2,
   Undo2,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { QrCameraScanner } from "@/components/qr-camera-scanner";
 import { Input } from "@/components/ui/input";
 import { DataGrid } from "@/components/ui/data-grid";
@@ -131,10 +133,41 @@ interface ReviewPermissions {
   issue: UseOutsourceIssueResult;
   canApprove: boolean;
   canSendBack: boolean;
+  canDelete: boolean;
+}
+
+function DeleteButton({ row, issue }: { row: OutsourceIssueWithDone; issue: UseOutsourceIssueResult }): JSX.Element {
+  const { confirm } = useConfirm();
+  const onDelete = async (): Promise<void> => {
+    const ok = await confirm({
+      title: "Delete this item?",
+      message: row.workDone
+        ? `Delete this item issued to ${row.workerName}? ${describeIssue(row)}. Its work is already done, so it cannot be issued again; this only clears the open issue.`
+        : `Delete this item issued to ${row.workerName}? ${describeIssue(row)}. The worker will no longer have it; scan it again to issue it to the right worker.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (ok) await issue.undoIssue(row);
+  };
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="text-red-600 hover:text-red-700"
+      aria-label={`Delete ${describeIssue(row)}`}
+      disabled={issue.undoingId !== ""}
+      onClick={() => void onDelete()}
+    >
+      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+      Delete
+    </Button>
+  );
 }
 
 function ReviewCell({ row, review }: { row: OutsourceIssueWithDone; review: ReviewPermissions }): JSX.Element | null {
-  const { issue, canApprove, canSendBack } = review;
+  const { issue, canApprove, canSendBack, canDelete } = review;
+  if (row.status === "INCOMPLETE" && canDelete) return <DeleteButton row={row} issue={issue} />;
   if (row.status !== "PENDING_APPROVAL" || (!canApprove && !canSendBack)) return null;
   const isBusy = issue.reviewingId === row.id;
   return (
@@ -647,6 +680,7 @@ export default function OutsourceIssuePage(): JSX.Element {
     issue,
     canApprove: !isPermissionsLoading && hasPermission("production-orders", "create"),
     canSendBack: !isPermissionsLoading && hasPermission("outsource-issues", "update"),
+    canDelete: !isPermissionsLoading && hasPermission("outsource-issues", "delete"),
   };
 
   return (

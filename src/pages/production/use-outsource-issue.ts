@@ -262,7 +262,7 @@ export function useOutsourceIssue(): UseOutsourceIssueResult {
       const envelope = await readEnvelope<OutsourceIssue>(response);
       if (response.ok || response.status === 404) {
         setSessionIssues((current) => current.filter((item) => item.id !== issue.id));
-        setFeedback({ tone: "success", message: `Undone: ${describeIssue(issue)}` });
+        setFeedback({ tone: "success", message: `Removed: ${describeIssue(issue)}` });
         lastScanRef.current = { value: "", at: 0 };
         invalidateCachePrefix(ISSUES_URL);
         setListReloadTick((current) => current + 1);

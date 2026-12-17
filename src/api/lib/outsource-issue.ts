@@ -431,7 +431,8 @@ export async function issueItem(
 export type UndoOutcome =
   | { kind: "undone"; issue: OutsourceIssue }
   | { kind: "not-found" }
-  | { kind: "already-completed"; issue: OutsourceIssue };
+  | { kind: "already-completed"; issue: OutsourceIssue }
+  | { kind: "pending-approval"; issue: OutsourceIssue };
 
 export async function undoIssue(
   db: Runner,
@@ -444,14 +445,16 @@ export async function undoIssue(
   await db
     .prepare(
       `WITH gone AS (
-         DELETE FROM outsource_issues WHERE id = ? AND org_id = ? AND status = 'INCOMPLETE' RETURNING id
+         DELETE FROM outsource_issues WHERE id = ? AND org_id = ? AND status = 'INCOMPLETE' AND submitted_at IS NULL RETURNING id
        )
        DELETE FROM outsource_issue_cards WHERE issue_id IN (SELECT id FROM gone)`,
     )
     .bind(request.id, request.orgId)
     .run();
   const remaining = await findIssueById(db, request.orgId, request.id);
-  if (remaining) return { kind: "already-completed", issue: remaining };
+  if (remaining) {
+    return { kind: remaining.status === "PENDING_APPROVAL" ? "pending-approval" : "already-completed", issue: remaining };
+  }
   return { kind: "undone", issue: before };
 }
 
