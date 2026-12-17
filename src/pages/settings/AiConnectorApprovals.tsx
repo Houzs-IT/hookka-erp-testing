@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
-import { APPROVAL_FILTERS, approveAllText, inFilter, niceModule, rejectAllText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
+import { APPROVAL_FILTERS, approveAllText, expiresClock, inFilter, niceModule, rejectAllText, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "./useAiApprovals";
 import { AiDelegationPanel } from "./AiDelegationPanel";
 import { forOwnerTag } from "@/lib/ai-delegation";
@@ -86,7 +86,8 @@ export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }
 
 export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void }) {
   const high = r.tier === "high";
-  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? timeLeft(r.expiresAt) : ""].filter(Boolean).join(" · ");
+  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ");
+  const by = requestedByText(r.requestedBy);
   return (
     <div className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"}`}>
       <div className="flex min-w-0 flex-1 basis-[420px] flex-col gap-1">
@@ -96,6 +97,7 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; b
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
+        {by && <div className="text-xs text-[#5A5550]">{by}</div>}
         {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} />}
         {r.plain && <PlainChange plain={r.plain} />}
         {!r.plain &&
@@ -164,10 +166,10 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; b
 }
 
 /** One row of the Super Admin "Everyone" view: person, tag, title, before → after, status, and Stop while it waits. */
-function EveryoneRowView({ r, busy, onStop }: { r: EveryoneRow; busy: boolean; onStop: (id: string) => void }) {
+function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: boolean; onStop: (id: string) => void; onMine: () => void }) {
   const high = r.tier === "high";
   const st = everyoneStatus(r);
-  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? timeLeft(r.expiresAt) : ""].filter(Boolean).join(" · ");
+  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ");
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-[#EFEBE2] px-5 py-3">
       <div className="w-[120px] shrink-0 font-semibold">{r.ownerName}</div>
@@ -177,6 +179,7 @@ function EveryoneRowView({ r, busy, onStop }: { r: EveryoneRow; busy: boolean; o
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
         <div className="font-semibold">{r.title}</div>
+        <div className="text-xs text-[#5A5550]">{requestedByText({ name: r.ownerName, login: r.ownerLogin })}</div>
         {r.pairs.map((p, i) => (
           <div key={i} className="text-xs text-[#5A5550]">
             {p.doc} · {p.field}: <span className="line-through">{p.before}</span> → <span className="font-semibold text-[#4D4224]">{p.after}</span>
@@ -184,8 +187,14 @@ function EveryoneRowView({ r, busy, onStop }: { r: EveryoneRow; busy: boolean; o
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <span className={`text-[13px] font-semibold ${st.cls}`}>{st.text}</span>
-        {r.state === "waiting" && (
+        <span className={`text-[13px] font-semibold ${st.cls}`}>{r.mine && r.state === "waiting" ? "Waiting for your Approve" : st.text}</span>
+        {/* Your own change: approved in Mine (Stop is only for other people's; the server refuses your own). */}
+        {r.state === "waiting" && r.mine && (
+          <button type="button" className={PRIMARY} onClick={onMine}>
+            Approve in Mine
+          </button>
+        )}
+        {r.state === "waiting" && !r.mine && (
           <button type="button" disabled={busy} className={SECONDARY} onClick={() => onStop(r.id)}>
             Stop
           </button>
@@ -382,6 +391,10 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 key={r.id}
                 r={r}
                 busy={ev.busy !== null}
+                onMine={() => {
+                  setWho("mine");
+                  setFilter("waiting");
+                }}
                 onStop={(id) =>
                   void ev.stop(id).then(
                     (m) => toast.success(m),

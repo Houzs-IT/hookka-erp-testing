@@ -9,6 +9,9 @@ export type EveryoneRow = {
   id: string;
   ownerId: string;
   ownerName: string;
+  ownerLogin?: string;
+  /** The Super Admin's own change: approve it in Mine (Stop is for other people's). */
+  mine?: boolean;
   state: "waiting" | "approved" | "failed" | "rejected" | "expired";
   tier: "high" | "normal";
   module: string;

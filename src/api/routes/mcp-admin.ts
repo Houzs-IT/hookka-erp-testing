@@ -243,11 +243,14 @@ app.get("/me/approvals", async (c) => {
   if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
   const now = Date.now();
   const rows = await approvalsFor(c.var.DB, uid(c), now);
-  const data: Record<string, unknown>[] = rows.map((r) => approvalView(r, now, role(c) === "SUPER_ADMIN"));
+  // "Requested by" on every row (owner 2026-12-17): whose AI connection asked for it — the Hookka
+  // account that was signed in when the AI app was connected, not the AI app's own account.
+  const me = { id: uid(c), name: await userName(c, uid(c)), login: await userLogin(c, uid(c)) };
+  const data: Record<string, unknown>[] = rows.map((r) => ({ ...approvalView(r, now, role(c) === "SUPER_ADMIN"), requestedBy: me }));
   // Colleagues' waiting changes this person approves for while they are away (PR C): marked "for <owner>".
   const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
   // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
-  for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt });
+  for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt, requestedBy: { id: d.owner.id, name: d.owner.name, login: await userLogin(c, d.owner.id) } });
   // A bulk change (PR E): once approved, each row as it ran (the person's own). The payload is blanked once
   // finished, so the row table also says it was a bulk and how many rows it had.
   const usedAt = new Map(rows.filter((r) => r.usedAt).map((r) => [r.id, r.usedAt]));
@@ -310,6 +313,12 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
     // A bulk change (PR E): how many rows; the result of each row is added for the person's own.
     bulkRows: Array.isArray(p.bulkRows) ? p.bulkRows.length : 0,
   };
+}
+
+/** The sign-in of a user (their login email), shown as "Requested by: name (login)". */
+async function userLogin(c: Context<Env>, id: string): Promise<string> {
+  const u = await c.var.DB.prepare("SELECT email FROM users WHERE id = ?").bind(id).first<Record<string, unknown>>().catch(() => null);
+  return u ? s(u, "email") : "";
 }
 
 async function userName(c: Context<Env>, id: string): Promise<string> {
@@ -521,7 +530,7 @@ app.post("/me/delegation", async (c) => {
 // never approve it (the in-app Approve claims only the caller's own rows).
 
 app.get("/me/approvals/everyone", async (c) => {
-  const r = await everyoneApprovals({ db: c.var.DB, nameOf: (id) => userName(c, id) }, { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) });
+  const r = await everyoneApprovals({ db: c.var.DB, nameOf: (id) => userName(c, id), loginOf: (id) => userLogin(c, id) }, { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) });
   return r.ok ? c.json({ success: true, data: { approvals: r.rows } }) : c.json({ success: false, error: r.error }, r.status as 403);
 });
 

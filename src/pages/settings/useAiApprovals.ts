@@ -25,6 +25,8 @@ export type Approval = {
   waitingSince: string;
   expiresAt: string;
   result: string;
+  /** The Hookka account whose AI connection asked for it (owner 2026-12-17). */
+  requestedBy?: { id: string; name: string; login: string };
   /** A colleague's change this person approves for while they are away (PR C, delegation). */
   forOwner?: { id: string; name: string };
   delegationEndsAt?: string;

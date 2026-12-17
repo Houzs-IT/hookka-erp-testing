@@ -6,7 +6,7 @@
 // desktop tab (useAiApprovals): each decision is claimed, re-read, run and
 // audited on the server.
 import { useToast } from "@/components/ui/toast";
-import { niceModule, timeLeft } from "@/lib/ai-approvals";
+import { expiresClock, niceModule, requestedByText, timeLeft } from "@/lib/ai-approvals";
 import { useAiApprovals } from "@/pages/settings/useAiApprovals";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
@@ -50,9 +50,10 @@ export function AiApprovalsScreen() {
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ padding: "1px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: tone.bg, color: tone.fg }}>{r.tier === "high" ? "HIGH-RISK" : "NORMAL"}</span>
                 {r.forOwner && <span style={{ padding: "1px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: "rgba(37,99,235,.1)", color: "#1E40AF" }}>{forOwnerTag(r.forOwner.name)}</span>}
-                <span style={{ fontSize: 12, color: M.ink }}>{[r.module ? niceModule(r.module) : "", timeLeft(r.expiresAt)].filter(Boolean).join(" · ")}</span>
+                <span style={{ fontSize: 12, color: M.ink }}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})`].filter(Boolean).join(" · ")}</span>
               </div>
               <div style={{ fontSize: 16, fontWeight: 600, color: M.raisin }}>{r.title}</div>
+              {r.requestedBy && <div style={{ fontSize: 12, color: M.ink }}>{requestedByText(r.requestedBy)}</div>}
               {(r.pairs ?? []).map((p, i) => (
                 <div key={i} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
                   <span style={{ fontSize: 12, color: M.ink }}>

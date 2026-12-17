@@ -451,6 +451,35 @@ export async function claimApproval(db: Db, id: string, userId: string, now = Da
   }
 }
 
+/** Malaysia clock time of an ISO instant, e.g. "18:35" (the time staff read on the page). */
+export function myClock(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  return new Date(t + 8 * 3_600_000).toISOString().slice(11, 16);
+}
+
+/**
+ * Why the person's Approve could not claim this row — a plain reason instead of
+ * one generic line (owner 2026-12-17): someone else's change, not yet confirmed
+ * in the chat, already decided, or expired (with the time it expired).
+ */
+export async function approvalRefusal(db: Db, id: string, userId: string, now = Date.now()): Promise<string> {
+  await ensureActionTables(db);
+  const r = await db
+    .prepare("SELECT user_id, awaiting_since, expires_at, used_at, cancelled_at FROM mcp_pending_actions WHERE id = ?")
+    .bind(id)
+    .first<Record<string, unknown>>()
+    .catch(() => null);
+  if (!r) return "This change is unknown. Ask the AI to prepare it again.";
+  if (str(r, "user_id", "userId") !== userId) return "This change was requested by someone else: only the person who asked the AI for it can approve it (a Super Admin can only stop it).";
+  if (str(r, "used_at", "usedAt")) return "This change was already approved.";
+  if (str(r, "cancelled_at", "cancelledAt")) return "This change was already rejected or stopped. Nothing was changed.";
+  if (!str(r, "awaiting_since", "awaitingSince")) return "This change was not confirmed in the chat yet: say yes to the AI first, then approve it here.";
+  const exp = str(r, "expires_at", "expiresAt");
+  if (Date.parse(exp) <= now) return `This change expired at ${myClock(exp)} (Malaysia time), 60 minutes after it was confirmed in the chat. Nothing was changed. Ask the AI to prepare it again.`;
+  return "This change is no longer waiting. Ask the AI to prepare it again.";
+}
+
 /** The person's Reject in Hookka: the change is dropped, nothing is done. */
 export async function rejectApproval(db: Db, id: string, userId: string, now = Date.now()): Promise<boolean> {
   await ensureActionTables(db);

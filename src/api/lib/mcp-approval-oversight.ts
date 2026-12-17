@@ -42,6 +42,10 @@ export type EveryoneRow = {
   id: string;
   ownerId: string;
   ownerName: string;
+  /** The requester's sign-in (email), so the same name twice is never ambiguous. */
+  ownerLogin: string;
+  /** The Super Admin's own change: approved in Mine, never stopped here. */
+  mine: boolean;
   state: "waiting" | "approved" | "failed" | "rejected" | "expired";
   tier: "high" | "normal";
   module: string;
@@ -63,7 +67,7 @@ function refuse(o: Overseer): { status: number; error: string } | null {
 
 /** Every person's high-risk AI changes of the last 7 days. Super Admin only. */
 export async function everyoneApprovals(
-  deps: { db: Db; nameOf: (id: string) => Promise<string>; now?: () => number },
+  deps: { db: Db; nameOf: (id: string) => Promise<string>; loginOf?: (id: string) => Promise<string>; now?: () => number },
   o: Overseer,
 ): Promise<{ ok: true; rows: EveryoneRow[] } | { ok: false; status: number; error: string }> {
   const no = refuse(o);
@@ -88,6 +92,11 @@ export async function everyoneApprovals(
   const name = async (id: string) => {
     if (!names.has(id)) names.set(id, (await deps.nameOf(id)) || id);
     return names.get(id)!;
+  };
+  const logins = new Map<string, string>();
+  const login = async (id: string) => {
+    if (!logins.has(id)) logins.set(id, (await deps.loginOf?.(id)) || "");
+    return logins.get(id)!;
   };
   const rows: EveryoneRow[] = [];
   for (const r of res.results ?? []) {
@@ -117,6 +126,8 @@ export async function everyoneApprovals(
       id,
       ownerId: owner,
       ownerName: await name(owner),
+      ownerLogin: deps.loginOf ? await login(owner) : "",
+      mine: owner === o.userId,
       state,
       tier: p.tier === "high" ? "high" : "normal",
       module: typeof p.module === "string" ? p.module : "",

@@ -34,6 +34,20 @@ export function timeLeft(expiresAt: string, now = Date.now()): string {
   return mins <= 0 ? "expired" : `${mins} min left`;
 }
 
+/** "Expires 18:35" — Malaysia clock time of an ISO instant (the same instant the server compares). */
+export function expiresClock(expiresAt: string): string {
+  const t = Date.parse(expiresAt);
+  if (Number.isNaN(t)) return "";
+  return new Date(t + 8 * 3_600_000).toISOString().slice(11, 16);
+}
+
+/** "Requested by: Violet (violet@…)" — the Hookka account whose AI connection asked for it. */
+export function requestedByText(by: { name?: string; login?: string } | undefined | null): string {
+  if (!by || (!by.name && !by.login)) return "";
+  const name = by.name || by.login || "";
+  return `Requested by: ${name}${by.login && by.login !== name ? ` (${by.login})` : ""}`;
+}
+
 /** Approvals tab filter (owner 2026-12-16): Waiting (default) / Done / Rejected / Expired. Done = approved, incl. ones the ERP refused. */
 export type ApprovalFilter = "waiting" | "done" | "rejected" | "expired";
 export const APPROVAL_FILTERS: { key: ApprovalFilter; label: string }[] = [
