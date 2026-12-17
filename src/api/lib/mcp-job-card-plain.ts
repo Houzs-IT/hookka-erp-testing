@@ -14,12 +14,13 @@ import type { ChangePayload, DocField } from "./mcp-change";
 
 export const JOB_CARD_TOOL = "propose_job_card_complete";
 
-/** Shown with a completing card only when every other card of the order is already done. */
-export const LAST_STAGE_NOTE = "This is the last open stage of the order.";
-
 /** What the ERP also does when a card turns completed, in the words office staff use. */
-export const PLAIN_EFFECTS = ["Moves the finished pieces into work-in-progress stock", "Records the labour cost for this stage", "Uses up the raw materials for this stage from stock"];
-export const LAST_STAGE_EFFECT = "This is the last stage, so the production order and the sales order are marked complete too";
+export const PLAIN_EFFECTS = ["Moves the finished pieces into work-in-progress stock", "Records the labour cost for this stage", "Uses up the raw materials for this stage from stock", "Updates the production order's progress"];
+/** Un-scanned pieces of the card get the PIC (applyPoUpdate piece_pics). */
+export const piecesEffect = (who: string): string => (who ? `Pieces not yet scanned are recorded as done by ${who}` : "Pieces not yet scanned are recorded as done");
+/** Stored as the proposal's notes by the builder (checked at propose time); shown as effects. */
+export const lastStageNote = (poNo: string): string => `This is the last stage, so production order ${clean(poNo)} will be marked complete.`;
+export const soReadyNote = (soNo: string): string => `Sales order ${clean(soNo)} will then be ready to ship.`;
 
 export type PlainView = {
   sentence: string;
@@ -66,11 +67,10 @@ export function plainJobCard(p: Partial<ChangePayload>): PlainView | null {
   if (completing) changes.push({ label: "Status", before: plainStatus(st.before), after: plainStatus(st.intended) });
   changes.push({ label: "Completion date", before: plainDate(date.before), after: day });
   changes.push({ label: "Person in charge", before: clean(str(pic.before)) || "none", after: who || "none" });
-  const effects = completing ? [...PLAIN_EFFECTS, ...((p.notes ?? []).includes(LAST_STAGE_NOTE) ? [LAST_STAGE_EFFECT] : [])] : [];
+  const effects = completing ? [...PLAIN_EFFECTS, piecesEffect(who), ...(p.notes ?? []).map((n) => clean(str(n)).replace(/\.$/, ""))] : [];
+  const by = who ? `, done by ${who}` : "";
   return {
-    sentence: completing
-      ? `Mark the ${stage} job card of ${order} as completed on ${day}, done by ${who}.`
-      : `Change the ${stage} job card of ${order} (already completed) to completed on ${day}, done by ${who}.`,
+    sentence: completing ? `Mark the ${stage} job card of ${order} as completed on ${day}${by}.` : `Change the ${stage} job card of ${order} (already completed) to completed on ${day}${by}.`,
     facts: [
       { label: "Order", value: order },
       { label: "Stage", value: stage },

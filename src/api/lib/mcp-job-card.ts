@@ -16,7 +16,8 @@
 // its status, date or PIC since the proposal refuses it.
 // ---------------------------------------------------------------------------
 import { docOf, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
-import { LAST_STAGE_NOTE, plainJobCard } from "./mcp-job-card-plain";
+import { lastStageNote, plainJobCard, soReadyNote } from "./mcp-job-card-plain";
+import { filterJcsForCompletionGate } from "./wip-expected";
 
 type Obj = Record<string, unknown>;
 type Built = { ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number };
@@ -125,8 +126,22 @@ export async function buildJobCardComplete(deps: ChangeDeps, args: Obj): Promise
   };
   const body: Obj = { jobCardId: jcId, completedDate: date, pic1Id: picId };
   if (!wasDone) body.status = "COMPLETED";
-  // The last open card: the ERP also completes the order (and its sales order) — said in the summary.
-  const last = !wasDone && cards.every((j) => s(j.id) === jcId || DONE.has(s(j.status)));
+  // The last open card: the ERP completes the order (recomputePoStatusAndProgress, with its own gate —
+  // an HB-only bedframe's DIVAN cards do not count); the sales order turns ready to ship only when every
+  // other production order of it is already COMPLETED (cascadePoCompletionToSO). Checked now, said in the summary.
+  const gate = filterJcsForCompletionGate({ itemCategory: s(po.itemCategory) || null, specialOrder: s(po.specialOrder) || null }, cards);
+  const last = !wasDone && gate.some((j) => s(j.id) === jcId) && gate.every((j) => s(j.id) === jcId || DONE.has(s(j.status)));
+  const notes: string[] = [];
+  if (last) {
+    notes.push(lastStageNote(poNo));
+    const soId = s(po.salesOrderId);
+    if (SAFE_ID.test(soId)) {
+      const so = await deps.read(`/api/sales-orders/${soId}`);
+      const sib = so.status === 200 && Array.isArray(obj(so.body).linkedPOs) ? arr(obj(so.body).linkedPOs) : null;
+      // Not readable = not said (never guessed).
+      if (sib && sib.length && sib.every((x) => s(x.id) === f.id || s(x.status) === "COMPLETED")) notes.push(soReadyNote(s(docOf(so.body).companySOId) || s(po.companySOId) || "of this order"));
+    }
+  }
   const payload: ChangePayload = {
     name: "propose_job_card_complete",
     module: "production-orders",
@@ -134,7 +149,7 @@ export async function buildJobCardComplete(deps: ChangeDeps, args: Obj): Promise
     requests: [{ method: "PATCH", path: `/api/production-orders/${f.id}`, body, extraKeys: Object.keys(body) }],
     docs: [doc],
     title: "",
-    ...(last ? { notes: [LAST_STAGE_NOTE] } : {}),
+    ...(notes.length ? { notes } : {}),
   };
   // One plain sentence (lib/mcp-job-card-plain.ts): no ids, no field names, no status codes.
   payload.title = plainJobCard(payload)?.sentence ?? `${poNo} ${stageName}: completed ${date}, by ${picName}.`;

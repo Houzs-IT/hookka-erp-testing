@@ -20,6 +20,8 @@ function seedOrder() {
     id: "zz-po-1",
     poNo: "ZZTEST-PO-2612-001",
     status: "IN_PROGRESS",
+    salesOrderId: "zz-so-1",
+    companySOId: "ZZTEST-SO-1",
     jobCards: STAGES.map((d, i) => ({ id: `zz-jc-${i + 1}`, departmentCode: d, departmentName: d === "WEBBING" ? "Webbing" : d, status: "WAITING", completedDate: null, pic1Id: null, pic1Name: null, wipLabel: `ZZTEST WIP ${i + 1}` })),
   };
 }
@@ -31,7 +33,10 @@ function world() {
     { id: "zz-w-2", empNo: "ZZ002", name: "ZZTEST Aung Ko" },
     { id: "zz-w-3", empNo: "ZZ003", name: "ZZTEST Mya" },
   ];
+  // The sales order's other production order (cascadePoCompletionToSO: READY_TO_SHIP only when all are COMPLETED).
+  const soPOs = [{ id: "zz-po-1", status: "IN_PROGRESS" }, { id: "zz-po-9", status: "IN_PROGRESS" }];
   const read = async (path, q) => {
+    if (path === "/api/sales-orders/zz-so-1") return { status: 200, body: { success: true, data: { id: "zz-so-1", companySOId: "ZZTEST-SO-1" }, linkedPOs: soPOs } };
     const m = /^\/api\/production-orders\/([^/]+)$/.exec(path);
     if (m) return orders[m[1]] ? { status: 200, body: { success: true, data: structuredClone(orders[m[1]]) } } : { status: 404, body: { success: false } };
     if (path === "/api/workers") return { status: 200, body: { success: true, data: workers } };
@@ -42,7 +47,7 @@ function world() {
     }
     return { status: 404, body: {} };
   };
-  return { orders, read };
+  return { orders, read, soPOs };
 }
 
 async function harness() {
@@ -168,7 +173,8 @@ test("plain summary: one sentence, Order / Stage / Status / Completion date / Pe
   assert.doesNotMatch(p.summary, LEAKS);
   for (const l of ["Order: ZZTEST-PO-2612-001", "Stage: Webbing", "Status: Waiting -> Completed", "Completion date: not set -> 17 Dec 2026", "Person in charge: none -> ZZTEST Aung Min"]) assert.ok(p.summary.includes(`- ${l}`), l);
   for (const x of plainLib.PLAIN_EFFECTS) assert.ok(p.summary.includes(x), x);
-  assert.ok(!p.summary.includes(plainLib.LAST_STAGE_EFFECT), "not the last stage: no order / SO completion line");
+  assert.ok(p.summary.includes("Pieces not yet scanned are recorded as done by ZZTEST Aung Min"));
+  assert.doesNotMatch(p.summary, /will be marked complete|ready to ship/, "not the last stage: no order / SO line");
   // The Approvals page and the Super Admin view: the same plain pairs, no ids.
   const pairs = ch.changePairs(pl);
   assert.deepEqual(pairs.map((x) => `${x.field}: ${x.before} -> ${x.after}`), ["Status: Waiting -> Completed", "Completion date: not set -> 17 Dec 2026", "Person in charge: none -> ZZTEST Aung Min"]);
@@ -178,15 +184,36 @@ test("plain summary: one sentence, Order / Stage / Status / Completion date / Pe
   assert.equal(pl.requests[0].body.pic1Id, "zz-w-1");
 });
 
-test("plain summary: the last open stage also says the order and sales order complete; an already-completed card has no effects", async () => {
+test("plain summary: the last stage completes the production order; the SO line only when its other POs are completed; already-completed card has no effects", async () => {
   const h = await harness();
   for (const j of h.w.orders["zz-po-1"].jobCards) if (j.id !== "zz-jc-5") j.status = "COMPLETED";
   await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
-  assert.ok(plainLib.plainJobCard(stored(h.deps)).effects.includes(plainLib.LAST_STAGE_EFFECT));
+  let v = plainLib.plainJobCard(stored(h.deps));
+  assert.ok(v.effects.includes("This is the last stage, so production order ZZTEST-PO-2612-001 will be marked complete"));
+  assert.ok(!v.effects.some((x) => /ready to ship/.test(x)), "another PO of the SO is still open: no SO line");
+  h.w.soPOs[1].status = "COMPLETED";
+  await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
+  v = plainLib.plainJobCard(stored(h.deps));
+  assert.ok(v.effects.includes("Sales order ZZTEST-SO-1 will then be ready to ship"));
+  assert.doesNotMatch(JSON.stringify(v), LEAKS);
+
+  // HB-only bedframe: the DIVAN cards do not hold the order open (filterJcsForCompletionGate).
+  const hb = await harness();
+  const po = hb.w.orders["zz-po-1"];
+  Object.assign(po, { itemCategory: "BEDFRAME", specialOrder: "Headboard Only" });
+  for (const j of po.jobCards) j.status = j.id === "zz-jc-5" ? "WAITING" : "COMPLETED";
+  po.jobCards[0].status = "WAITING";
+  po.jobCards[0].wipType = "DIVAN";
+  await wa.proposeChange(hb.deps, "propose_job_card_complete", ARGS);
+  assert.ok(plainLib.plainJobCard(stored(hb.deps)).effects.some((x) => /will be marked complete/.test(x)), "the DIVAN card is not counted");
+  po.jobCards[0].wipType = "HB";
+  await wa.proposeChange(hb.deps, "propose_job_card_complete", ARGS);
+  assert.ok(!plainLib.plainJobCard(stored(hb.deps)).effects.some((x) => /will be marked complete/.test(x)), "a counted open card: not the last stage");
+
   const h2 = await harness();
   Object.assign(h2.w.orders["zz-po-1"].jobCards[4], { status: "COMPLETED", completedDate: "2026-12-16", pic1Id: "zz-w-3", pic1Name: "ZZTEST Mya" });
   const p = await wa.proposeChange(h2.deps, "propose_job_card_complete", ARGS);
-  const v = plainLib.plainJobCard(stored(h2.deps));
+  v = plainLib.plainJobCard(stored(h2.deps));
   assert.deepEqual(v.effects, []);
   assert.deepEqual(v.changes.map((c) => `${c.label}: ${c.before} -> ${c.after}`), ["Completion date: 16 Dec 2026 -> 17 Dec 2026", "Person in charge: ZZTEST Mya -> ZZTEST Aung Min"]);
   assert.match(v.sentence, /^Change the Webbing job card of ZZTEST-PO-2612-001 \(already completed\) to completed on 17 Dec 2026, done by ZZTEST Aung Min\.$/);
@@ -195,11 +222,22 @@ test("plain summary: the last open stage also says the order and sales order com
   assert.equal(plainLib.plainStatus("IN_PROGRESS"), "In progress");
 });
 
+test("plain summary: a PIC with no name never renders 'done by .'", () => {
+  const p = { name: "propose_job_card_complete", tier: "high", docs: [{ number: "ZZTEST-PO-1", fields: [{ label: "Webbing status", before: "WAITING", intended: "COMPLETED" }, { label: "Webbing completion date", before: null, intended: "2026-12-17" }, { label: "Webbing PIC", before: null, intended: "" }, { label: "Webbing PIC id", before: null, intended: "zz-w-9" }] }] };
+  const v = plainLib.plainJobCard(p);
+  assert.equal(v.sentence, "Mark the Webbing job card of ZZTEST-PO-1 as completed on 17 Dec 2026.");
+  assert.ok(v.effects.includes("Pieces not yet scanned are recorded as done"));
+  assert.doesNotMatch(JSON.stringify(v), /done by \.|zz-w-9/);
+});
+
 test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for the requester's own row, only Stop on others' for Super Admin", () => {
   const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   const admin = src("src/api/routes/mcp-admin.ts");
   assert.match(admin, /title: plain \? plain\.sentence/);
-  assert.match(admin, /requests: state === "waiting" && !plain &&/);
+  assert.match(admin, /requests: state === "waiting" && \(!plain \|\| technical\) &&/);
+  // Technical details: only a Super Admin, only on their own rows (never a delegate's view), collapsed.
+  assert.match(admin, /rows\.map\(\(r\) => approvalView\(r, now, role\(c\) === "SUPER_ADMIN"\)\)/);
+  assert.match(admin, /viewForDelegate\(approvalView\(d\.row, now\)/);
   assert.match(admin, /summary: plain \? "" : r\.summary/);
   // Only the requester's own row can be claimed for Approve; a Super Admin's Stop never touches their own and never approves.
   assert.match(src("src/api/lib/mcp-actions.ts"), /SET used_at = \?\s+WHERE id = \? AND user_id = \? AND awaiting_since IS NOT NULL/);
@@ -210,6 +248,7 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   assert.match(own, /\{r\.plain && <PlainChange plain=\{r\.plain\} \/>\}/);
   assert.match(own, /r\.state === "waiting" \?[\s\S]*onDecide\(r\.id, "approve"\)[\s\S]*Approve/);
   assert.match(own, /Waiting for your Approve/);
+  assert.match(own, /<details[\s\S]{0,200}\{r\.plain \? "Technical details" : "Exactly what runs"\}/);
   assert.doesNotMatch(everyone, /approve/i, "the Everyone view has Stop only");
   // Mine is the default and carries a count badge; non-admins see only their own list (no toggle needed).
   assert.match(ui, /useState<"mine" \| "all">\("mine"\)/);

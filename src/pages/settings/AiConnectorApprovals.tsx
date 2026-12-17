@@ -129,7 +129,7 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; b
           ))}
         {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
           <details className="text-xs text-[#6B5C32]">
-            <summary className={`cursor-pointer ${FOCUS}`}>Exactly what runs</summary>
+            <summary className={`cursor-pointer ${FOCUS}`}>{r.plain ? "Technical details" : "Exactly what runs"}</summary>
             {r.requests!.map((q, i) => (
               <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
                 {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}

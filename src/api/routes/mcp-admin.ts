@@ -243,7 +243,7 @@ app.get("/me/approvals", async (c) => {
   if (viaAiToken(c)) return c.json({ success: false, error: "Only you can see this, in Hookka itself." }, 403);
   const now = Date.now();
   const rows = await approvalsFor(c.var.DB, uid(c), now);
-  const data: Record<string, unknown>[] = rows.map((r) => approvalView(r, now));
+  const data: Record<string, unknown>[] = rows.map((r) => approvalView(r, now, role(c) === "SUPER_ADMIN"));
   // Colleagues' waiting changes this person approves for while they are away (PR C): marked "for <owner>".
   const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
   // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
@@ -269,7 +269,7 @@ app.get("/me/approvals", async (c) => {
 const summaryTitle = (t: string): string => t.split("\n").find((l) => l && !l.startsWith("HIGH-RISK change")) ?? "";
 
 /** One row of the Approvals list (the person's own, or a colleague's they approve for). */
-function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
+function approvalView(r: ApprovalRow, now: number, technical = false): Record<string, unknown> {
   const p = (r.payload ?? {}) as Partial<ChangePayload>;
   // A bulk change approved but with no result yet is still running, or stopped part way (PR E review): its rows show what ran.
   const state = r.cancelledAt
@@ -286,7 +286,8 @@ function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
         ? "expired"
         : "waiting";
   // A tool with a plain-language view (a job card backfill): one sentence, a before / after list and the
-  // effects in plain words; no ids or field names, so "Exactly what runs" is not shown for it.
+  // effects in plain words; no ids or field names, so "Exactly what runs" is not shown for it — except to a
+  // Super Admin on their own row, under a collapsed "Technical details" (review 2026-12-17).
   const plain = plainJobCard(p);
   return {
     id: r.id,
@@ -301,7 +302,7 @@ function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
     module: typeof p.module === "string" ? p.module : "",
     notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
     calls: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
-    requests: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
+    requests: state === "waiting" && (!plain || technical) && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
     summary: plain ? "" : r.summary,
     waitingSince: r.awaitingSince,
     expiresAt: r.expiresAt,
