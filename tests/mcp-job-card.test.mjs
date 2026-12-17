@@ -236,7 +236,7 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   assert.match(admin, /title: plain \? plain\.sentence/);
   assert.match(admin, /requests: state === "waiting" && \(!plain \|\| technical\) &&/);
   // Technical details: only a Super Admin, only on their own rows (never a delegate's view), collapsed.
-  assert.match(admin, /rows\.map\(\(r\) => approvalView\(r, now, role\(c\) === "SUPER_ADMIN"\)\)/);
+  assert.match(admin, /rows\.map\(\(r\) => \(\{ \.\.\.approvalView\(r, now, role\(c\) === "SUPER_ADMIN"\)/);
   assert.match(admin, /viewForDelegate\(approvalView\(d\.row, now\)/);
   assert.match(admin, /summary: plain \? "" : r\.summary/);
   // Only the requester's own row can be claimed for Approve; a Super Admin's Stop never touches their own and never approves.
@@ -249,7 +249,8 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   assert.match(own, /r\.state === "waiting" \?[\s\S]*onDecide\(r\.id, "approve"\)[\s\S]*Approve/);
   assert.match(own, /Waiting for your Approve/);
   assert.match(own, /<details[\s\S]{0,200}\{r\.plain \? "Technical details" : "Exactly what runs"\}/);
-  assert.doesNotMatch(everyone, /approve/i, "the Everyone view has Stop only");
+  // Others' rows: Stop only; the Super Admin's own row only links to Mine (tests/mcp-approval-requester.test.mjs).
+  assert.doesNotMatch(everyone, /onDecide|"approve"/, "the Everyone view never approves");
   // Mine is the default and carries a count badge; non-admins see only their own list (no toggle needed).
   assert.match(ui, /useState<"mine" \| "all">\("mine"\)/);
   assert.match(ui, /\["mine", "Mine", waitingCount\]/);

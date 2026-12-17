@@ -117,6 +117,10 @@ export function fakeDb() {
             bulk.set(k, { id, row_no, user_id, record, total, started_at, done_at, row_json });
             return { row_no };
           }
+          if (q.startsWith("SELECT user_id, awaiting_since, expires_at, used_at, cancelled_at FROM mcp_pending_actions WHERE id = ?")) {
+            const r = rows.get(args[0]);
+            return r ? { user_id: r.user_id, awaiting_since: r.awaiting_since, expires_at: r.expires_at, used_at: r.used_at, cancelled_at: r.cancelled_at } : null;
+          }
           if (q.startsWith("SELECT result_status FROM mcp_pending_actions WHERE id = ?")) {
             const r = rows.get(args[0]);
             return r ? { result_status: r.result_status ?? null } : null;

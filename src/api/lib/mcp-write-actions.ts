@@ -43,6 +43,7 @@ import {
   peekPendingKind,
   readMailboxes,
   markAwaitingApproval,
+  approvalRefusal,
   claimApproval,
   approvalsFor,
   isWaitingApproval,
@@ -581,7 +582,7 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
     return fail(capText(await actionWeight(deps.db, id, deps.userId)), 429);
   }
   const act = await claimApproval(deps.db, id, deps.userId, deps.now?.());
-  if (!act) return fail("This change is no longer waiting: it was already approved or rejected, or it expired (60 minutes). Ask the AI to prepare it again.", 404);
+  if (!act) return fail(await approvalRefusal(deps.db, id, deps.userId, deps.now?.()), 404);
   const cp = obj(act.payload) as unknown as ChangePayload;
   // An undo needs the switches the original change needed (gateTier); anything else its own tier.
   // A bulk change: each row checks its own module switch when it runs (runChange → switchTierOf).

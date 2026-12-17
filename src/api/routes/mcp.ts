@@ -233,7 +233,7 @@ wellKnown.get("/oauth-authorization-server/*", (c) => c.json(authorizationServer
 
 // ── session (the ERP login) for the authorize page ──────────────────────────
 
-type SessionUser = { userId: string; role: string; name: string; orgId: string | null };
+type SessionUser = { userId: string; role: string; name: string; email: string; orgId: string | null };
 
 async function sessionUser(c: Context<Env>): Promise<SessionUser | null> {
   const token = readCookie(c.req.header("cookie"), SESSION_COOKIE);
@@ -255,6 +255,7 @@ async function sessionUser(c: Context<Env>): Promise<SessionUser | null> {
     userId: String(r.userId ?? r.userid),
     role: String(r.role ?? "").toUpperCase(),
     name: String(r.displayName || r.display_name || r.displayname || r.email || "your account"),
+    email: String(r.email ?? ""),
     orgId: (r.orgId ?? r.orgid ?? null) as string | null,
   };
 }
@@ -378,7 +379,8 @@ app.get("/oauth/authorize", async (c) => {
   return page(
     "Allow AI to read Hookka ERP",
     `<h1>${app_} wants to use Hookka ERP as you</h1>
-<p>Signed in as <b>${esc(who.name)}</b></p>
+<p>Signed in as <b>${esc(who.name)}</b>${who.email ? ` (${esc(who.email)})` : ""}</p>
+<p>Everything this AI app reads, proposes and is approved for runs as <b>this Hookka account</b> — whoever uses the AI app. If this is not your account, press Cancel, sign out of Hookka in this browser and sign in as yourself.</p>
 <p>Your access goes to <b>${esc(new URL(p.redirectUri).host)}</b>. If that is not the AI app you are adding, press Cancel.</p>
 <ul>
 <li><span class="tick" aria-hidden="true">✓</span><span><b>Looks things up.</b> It cannot change orders, money, stock or approvals, and cannot delete anything.</span></li>
