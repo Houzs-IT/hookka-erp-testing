@@ -48,7 +48,9 @@
       "aliases": [
         "delivered value",
         "delivered sales",
-        "deliveries value"
+        "deliveries value",
+        "shipped",
+        "delivered"
       ]
     },
     {
@@ -297,7 +299,8 @@
         "unbilled",
         "uninvoiced deliveries",
         "uninvoiced dos",
-        "delivered not invoiced"
+        "delivered not invoiced",
+        "uninvoiced delivery orders"
       ]
     },
     {
@@ -319,7 +322,8 @@
       "version": 1,
       "aliases": [
         "uninvoiced value",
-        "value of uninvoiced deliveries"
+        "value of uninvoiced deliveries",
+        "delivered not invoiced value"
       ]
     },
     {
@@ -1126,7 +1130,8 @@
       "version": 1,
       "aliases": [
         "bedframes produced",
-        "bedframe output"
+        "bedframe output",
+        "units produced"
       ]
     },
     {
@@ -1146,7 +1151,8 @@
       "version": 1,
       "aliases": [
         "sofas produced",
-        "sofa output"
+        "sofa output",
+        "units produced"
       ]
     },
     {
