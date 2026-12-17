@@ -27,9 +27,11 @@
 //
 // Pure where it can be; I/O through ChangeDeps (tests/mcp-change.test.mjs).
 // ---------------------------------------------------------------------------
+import { type UploadSpec, uploadRequestError, uploadRoute } from "./mcp-attachments";
 import catalog from "./mcp-write-catalog.json" with { type: "json" };
 import { hasArray, linesDropError } from "./keep-lines";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
+import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -68,7 +70,24 @@ export type CatalogRoute = {
   allowDelete?: { tables: string[]; why: string; soft?: boolean; ownLines?: OwnLinesSpec };
   /** List fields a call may shorten: an access change, not a deleted record (PUT /api/user-permissions/:userId); every entry taken away is listed for the person. */
   revokes?: { keys: string[]; why: string };
+  /** The type of each body key, from the route's own validation (mcp-write-overrides.json body); a list = the only values allowed. */
+  bodyTypes?: Record<string, BodyType>;
+  /** Keys that name the record's SUBJECT, not the actor (a KPI rating's userId): allowed although they are identity keys elsewhere. */
+  subjectKeys?: string[];
+  /** The before-reader is a list: the record is the row whose fields equal these (":param" from the path). */
+  beforePick?: Record<string, string>;
+  /** Allowed only while the record, read now, has one of these values: see beforeStateError. */
+  onlyWhen?: OnlyWhenSpec;
 };
+
+/**
+ * read = GET path (:param from the route); rows = where the list is in the
+ * reply; pick = the record ({field: ":param"}); after = a numeric id pages a
+ * newest-first list from id + 1 (query key); field / allow = the only values
+ * (exact, case and type) the change may run on; anything else, a missing field
+ * included, is refused with why.
+ */
+export type OnlyWhenSpec = { read: string; rows: string; pick: Record<string, string>; after?: string; field: string; allow: (string | number | boolean)[]; why: string };
 
 /**
  * How to read the lines an "own lines" route rewrites (round 3 of the #1753
@@ -91,9 +110,22 @@ const DELETE_PHRASE = /zero-?out/i;
 export const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
 export const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 
+/**
+ * Routes whose path carries a delete word but that keep the record, read from
+ * the handler (mcp-gaps 2026-12-16): revoking a worker penalty puts it back to
+ * DRAFT (UPDATE, no row removed); scrapping a service-order return is a
+ * stock write-off (rows added, none removed). Exact method + path only; the generator
+ * holds the same list (tests/mcp-write-coverage.test.mjs checks).
+ */
+export const NOT_A_DELETE: readonly { method: string; re: RegExp; why: string }[] = [
+  { method: "POST", re: /^\/api\/worker-penalties\/(?::id|[A-Za-z0-9._~-]{1,120})\/revoke$/, why: "un-approves the penalty: it goes back to DRAFT and every line is kept" },
+  { method: "POST", re: /^\/api\/service-orders\/(?::id|[A-Za-z0-9._~-]{1,120})\/returns\/(?::rid|[A-Za-z0-9._~-]{1,120})\/scrap$/, why: "writes the returned unit off stock (a stock adjustment, a stock movement and a cost-ledger line are added): no row is removed" },
+];
+
 /** A DELETE, or a path with a delete word in a literal segment (or in a param's allowed values): never callable. */
 export function isDeleteRoute(method: string, pattern: string): boolean {
   if (method.toUpperCase() === "DELETE") return true;
+  if (NOT_A_DELETE.some((x) => x.method === method.toUpperCase() && x.re.test(pattern))) return false;
   const words = pattern
     .split("/")
     .filter(Boolean)
@@ -130,9 +162,128 @@ const HARD_NEVER: { re: RegExp; reason: string; method?: string }[] = [
   { re: /^\/api\/customer-crm\/send-quote$/, reason: "sends a file the AI built to any address: an exfiltration channel (send quotes from the ERP; mail goes through propose_email with its own switch and recipient rules)" },
 ];
 
+/**
+ * Settings keys (PUT /api/kv-config/<key>) the AI connector may ever write:
+ * plainly business settings an ERP settings screen writes. Every other key is
+ * never, whatever the catalog JSON says: the connector's own switches,
+ * permission or sign-in switches, secret-like keys, system / session
+ * settings, and any key nobody has reviewed. Checked when the catalog loads
+ * (enforceCatalogRoute), at propose time and again at execute time
+ * (changeRequestAllowed, on the concrete key).
+ */
+export const KV_BUSINESS_KEYS: ReadonlySet<string> = new Set([
+  "gst_rate_pct",
+  "public_holidays",
+  "finance_print_footer",
+  "coa_stock_map",
+  "daily-report-config",
+  "org-departments",
+  "settings-departments",
+  "settings-lead-times",
+  "settings-numbering",
+  "settings-surcharges",
+  "settings-work-calendar",
+  "settings-company-hookka",
+  "settings-company-ohana",
+  "outsource_issue.enforce",
+  "variants-config",
+]);
+/** Never a business key, even if someone adds it to the list above: the connector, access, sign-in, secrets. */
+const KV_NEVER_WORDS = /(^mcp|secret|token|password|passwd|totp|2fa|otp|pin$|api[_-]?key|webhook|oauth|smtp|credential|permission|role|access|auth|session|login)/i;
+const KV_PREFIX = "/api/kv-config/";
+export const KV_NOT_ALLOWED_REASON = "a settings key outside the business allowlist (the AI connector's own switches, access, sign-in and system settings are never changed through it)";
+
+/**
+ * A bank name / account / details key (bankAccount, bankAccountNo, bankName, bank: {account}, bankDetails, iban,
+ * swift, accountNumber). Owner 2026-12-17: never written through the AI connector on ANY route (a swapped worker
+ * or supplier account is salary / payment redirection); staff change them in the ERP themselves. An amount
+ * (bankChargeSen) is not a bank detail. scripts/gen-mcp-write-catalog.mjs keeps the same pattern out of bodyKeys.
+ */
+const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
+export const isBankKey = (k: string): boolean => BANK_KEY.test(k) && !/Sen$/.test(k);
+export function hasBankKey(v: unknown, depth = 0): boolean {
+  if (depth > 20 || !v || typeof v !== "object") return false;
+  if (Array.isArray(v)) return v.some((x) => hasBankKey(x, depth + 1));
+  return Object.entries(v as Record<string, unknown>).some(([k, x]) => isBankKey(k) || hasBankKey(x, depth + 1));
+}
+
+/**
+ * Bookkeeping, not bank details (owner 2026-12-17): WHICH of the company's own registered accounts a payment or a
+ * cash-flow line belongs to. Only this top-level key on these three routes, only a plain code / id, and only one
+ * the company has registered (companyAccountError, read as the person at propose AND at execute). A free-text
+ * account number or an unregistered value is refused. Everywhere else every bank key stays blocked.
+ */
+export const COMPANY_ACCOUNT_KEYS: Record<string, { key: string; list: string; what: string }> = {
+  "POST /api/payments": { key: "bankAccount", list: "coa", what: "bank (SBK) or cash (SCH) account code" },
+  "POST /api/accounting/other-party-payments": { key: "bankAccount", list: "coa", what: "bank (SBK) or cash (SCH) account code" },
+  "POST /api/cash-flow": { key: "bankAccountId", list: "cash-flow", what: "company bank account" },
+};
+const companyAccountSpec = (method: string, routePath: string) => COMPANY_ACCOUNT_KEYS[`${method.toUpperCase()} ${routePath}`] ?? null;
+/** The body without the one allowed company-account key (so the bank fence still checks everything else). */
+function withoutCompanyAccount(method: string, routePath: string, body: unknown): unknown {
+  const spec = companyAccountSpec(method, routePath);
+  if (!spec || !isPlain(body) || !(spec.key in body)) return body;
+  const { [spec.key]: _picked, ...rest } = body as Record<string, unknown>;
+  return rest;
+}
+/** The company's own registered account codes / ids, read as the person. */
+async function registeredCompanyAccounts(read: ChangeDeps["read"], list: string): Promise<Set<string> | null> {
+  if (list === "coa") {
+    const r = await read("/api/accounting/coa");
+    if (r.status !== 200) return null;
+    const rows = Array.isArray(obj(r.body).data) ? (obj(r.body).data as unknown[]).map(obj) : [];
+    return new Set(rows.filter((x) => x.specialAccountType === "SBK" || x.specialAccountType === "SCH").map((x) => String(x.code ?? "")).filter(Boolean));
+  }
+  const r = await read("/api/cash-flow");
+  if (r.status !== 200) return null;
+  const d = obj(obj(r.body).data ?? r.body);
+  const rows = Array.isArray(d.bankAccounts) ? (d.bankAccounts as unknown[]).map(obj) : [];
+  return new Set(rows.map((x) => String(x.id ?? "")).filter(Boolean));
+}
+/** The picked company account must be exactly one the company registered (propose and execute). */
+export async function companyAccountError(read: ChangeDeps["read"], req: ChangeRequest): Promise<string | null> {
+  const hit = matchRoute(req.method, req.path);
+  const spec = hit ? companyAccountSpec(req.method, hit.route.path) : null;
+  if (!spec || !isPlain(req.body) || !(spec.key in (req.body as Record<string, unknown>))) return null;
+  const v = (req.body as Record<string, unknown>)[spec.key];
+  if (typeof v !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(v)) return `${spec.key} must be one of the company's own registered ${spec.what}s, not free text or an account number.`;
+  const set = await registeredCompanyAccounts(read, spec.list);
+  if (!set) return `The company's registered accounts could not be read, so ${spec.key} cannot be checked.`;
+  if (!set.has(v)) return `"${v.slice(0, 40)}" is not one of the company's own registered ${spec.what}s.`;
+  return null;
+}
+
+/** The concrete settings key of a PUT /api/kv-config/<key> path (decoded), or null for any other path. */
+export function kvKeyOf(path: string): string | null {
+  const p = path.split("?")[0];
+  if (!p.startsWith(KV_PREFIX)) return null;
+  const raw = p.slice(KV_PREFIX.length);
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+/** Whether the AI connector may write this settings key at all. A customer's Maintenance copy is variants-config:<customer id>. */
+export function kvKeyAllowed(key: string): boolean {
+  const k = key.trim();
+  if (!k || k.includes("/") || KV_NEVER_WORDS.test(k)) return false;
+  if (KV_BUSINESS_KEYS.has(k)) return true;
+  return /^variants-config:[A-Za-z0-9._~-]+$/.test(k);
+}
+
 /** The run-time floor under every catalog entry: a delete or a HARD_NEVER route is never, whatever the JSON says. */
 export function enforceCatalogRoute(r: CatalogRoute): CatalogRoute {
+  const picked = COMPANY_ACCOUNT_KEYS[`${r.method} ${r.path}`]?.key;
+  if (r.bodyKeys?.some((k) => isBankKey(k) && k !== picked)) r = { ...r, bodyKeys: r.bodyKeys.filter((k) => !isBankKey(k) || k === picked) };
   if (isDeleteRoute(r.method, r.path)) return { ...r, tier: "never", reason: NO_DELETE_REASON };
+  if (r.path.startsWith(KV_PREFIX) && r.tier !== "never") {
+    // A catalogued key route: its own key, or the customer-copy pattern (":key{variants-config…}").
+    const key = r.path.slice(KV_PREFIX.length);
+    const ok = key.startsWith(":key{variants-config") ? true : !key.startsWith(":") && kvKeyAllowed(key);
+    if (!ok) return { ...r, tier: "never", reason: KV_NOT_ALLOWED_REASON };
+  }
   const dr = r.deletesRows;
   if (dr) {
     const unallowed = dr.unallowed ?? dr.tables;
@@ -324,6 +475,8 @@ export type ChangeRequest = {
   extraKeys?: string[];
   /** Keys the ERP screen sets from who is signed in (a leave's approvedBy = the person's name). Server-built by a named tool, never from the AI. */
   serverKeys?: string[];
+  /** A file for one of the four attachment routes (lib/mcp-attachments.ts). Server-built by propose_attachment, never from the AI. */
+  upload?: UploadSpec;
 };
 /** watch = not changed by the call, only checked again before it runs (a decision's status). */
 export type DocField = { label: string; get: string; intended: unknown; before: unknown; watch?: boolean };
@@ -333,6 +486,8 @@ export type DocWatch = {
   number: string;
   /** GET that shows the document ("" = none); `{id}` is filled from the create reply. */
   readPath: string;
+  /** readPath is a list: the document is the row whose fields equal these values. */
+  pick?: Record<string, string>;
   fields: DocField[];
   /** For a create: which request makes it, and where its id / number are in the reply. */
   createdBy?: { request: number; idAt: string; numberAt: string; readPath: string };
@@ -355,6 +510,12 @@ export type ChangePayload = {
    */
   undoOf?: string;
   gateTier?: Tier;
+  /**
+   * Bulk change (owner 2026-12-16, PR E; lib/mcp-bulk.ts): row i is requests[i]
+   * + docs[i], with its own module and tier. Always tier "high" as a whole;
+   * on Approve each row runs on its own (stale check, audit, result).
+   */
+  bulkRows?: { module: string; tier: Tier; title: string }[];
 };
 
 /** Keys never accepted from the AI on any route: identity / tenant / actor fields the session decides. */
@@ -407,7 +568,7 @@ const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array
  * identity or tenant field, no password or PIN, no file the AI built, no
  * prototype keys. `serverKeys` are allowed at the top level only.
  */
-export function deepBodyError(body: unknown, module: string, serverKeys: string[] = []): string | null {
+export function deepBodyError(body: unknown, module: string, serverKeys: string[] = [], subjectKeys: string[] = []): string | null {
   const walk = (v: unknown, depth: number, where: string): string | null => {
     if (depth > 12) return "The body is nested too deeply.";
     if (Array.isArray(v)) {
@@ -426,7 +587,8 @@ export function deepBodyError(body: unknown, module: string, serverKeys: string[
       if (ACTIVE_KEY.test(k) && isOffFlag(val) && HIDE_ON_DEACTIVATE.has(module)) return `"${at}: ${JSON.stringify(val)}" takes the record off every list — that counts as a delete, and the AI connector never deletes. Do that in the ERP.`;
       if (SECRET_KEY.test(k)) return `"${at}" is a password / PIN — never set through the AI connector.`;
       if (FILE_KEY.test(k)) return `"${at}" is a file the AI built — the AI connector never sends one; the ERP makes its own documents.`;
-      if (BLOCKED_KEYS.has(k) && !(depth === 0 && serverKeys.includes(k))) return `"${at}" is set by the ERP from who is signed in — it cannot be sent.`;
+      if (BLOCKED_KEYS.has(k) && !(depth === 0 && serverKeys.includes(k)) && !subjectKeys.includes(k)) return `"${at}" is set by the ERP from who is signed in — it cannot be sent.`;
+      if (STATUS_KEY.test(k) && typeof val === "string" && DELETE_VALUE.test(val.trim())) return `"${at}: ${JSON.stringify(val)}" deletes or hides the record — the AI connector never deletes. Do that in the ERP.`;
       const e = walk(val, depth + 1, at);
       if (e) return e;
     }
@@ -539,6 +701,28 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
 }
 
 /**
+ * A change that is fine on some records but would send company data outside
+ * on others (turning a public "anyone" guest link back on): the record is read
+ * as the person at propose and again just before the write, and the change
+ * runs only while it is in an allowed state. Not found, not readable or any
+ * other state = refused. null = fine.
+ */
+export async function beforeStateError(deps: { read: ChangeDeps["read"] }, route: CatalogRoute, params: Record<string, string>): Promise<string | null> {
+  const sp = route.onlyWhen;
+  if (!sp) return null;
+  const want = Object.entries(sp.pick).map(([k, v]) => [k, fillPath(v, params)] as const);
+  const first = want[0]?.[1] ?? "";
+  if (sp.after && !/^\d{1,12}$/.test(first)) return `"${first}" is not a valid id.`;
+  const r = await deps.read(fillPath(sp.read, params), sp.after ? { [sp.after]: String(Number(first) + 1) } : undefined);
+  if (r.status !== 200) return `${route.label ?? route.path} could not be read now (HTTP ${r.status}), so the AI cannot check it — do it in the ERP.`;
+  const rows = getPath(r.body, sp.rows);
+  const doc = Array.isArray(rows) ? rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) : undefined;
+  if (!isPlain(doc)) return `it was not found in the list you can read, so the change cannot be checked.`;
+  // An allow-list, not a block-list (review of #1772): a missing field or "ANYONE" is refused too.
+  return sp.allow.some((v) => v === doc[sp.field]) ? null : sp.why;
+}
+
+/**
  * A whole-list PUT (PO items, a product's BOM, a supplier's materials …) may
  * edit and add lines, never drop one (review 2026-12-15, keep-lines.ts): every
  * line / entry the record has NOW must still be sent, at every level. A list
@@ -595,11 +779,22 @@ export function loginIdentifierError(r: { method: string; path: string; module: 
 
 /** The write fence for one request: a catalogued, non-never, non-delete route; a body of the route's shape with only keys that route reads. */
 export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: CatalogRoute } | { ok: false; error: string } {
+  // An attachment: only the four upload shapes of lib/mcp-attachments.ts, the file checked again. The raw routes stay never.
+  if (req.upload) {
+    const e = uploadRequestError(req.method, req.path, req.upload);
+    const r = e ? null : uploadRoute(req.method, req.path, req.upload);
+    return r ? { ok: true, route: r } : { ok: false, error: `The AI connector cannot attach this: ${e ?? "not an attachment route"}.` };
+  }
   const hit = matchRoute(req.method, req.path);
   if (!hit) return { ok: false, error: `${req.method} ${shownPath(req.path)} is not a write route of this ERP.` };
   const r = hit.route;
   if (isDeleteRoute(req.method, r.path) || isDeleteRoute(req.method, req.path)) return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${NO_DELETE_REASON}.` };
   if (r.tier === "never") return { ok: false, error: `The AI connector can never call ${r.method} ${r.path}: ${r.reason}.` };
+  // The concrete settings key, checked on its own (propose and execute both come through here).
+  const kvKey = kvKeyOf(req.path);
+  if (kvKey !== null && !kvKeyAllowed(kvKey)) return { ok: false, error: `The AI connector can never change the setting "${kvKey.slice(0, 60)}": ${KV_NOT_ALLOWED_REASON}.` };
+  // Bank details (every route, any depth): a swapped account is salary / payment redirection. Never written through the connector.
+  if (hasBankKey(withoutCompanyAccount(req.method, r.path, req.body))) return { ok: false, error: `The AI connector can never send bank details (bank name / account / IBAN / SWIFT)${kvKey !== null ? ` in "${kvKey.slice(0, 60)}"` : ` to ${r.method} ${r.path}`}: change them in the ERP yourself.` };
   if (r.value && r.value.type !== "object") {
     const bad = valueShapeError(r.value, req.body) ?? deepBodyError(req.body, r.module);
     return bad ? { ok: false, error: bad } : { ok: true, route: r };
@@ -617,7 +812,7 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
   if (typeof req.body !== "object" || Array.isArray(req.body)) return { ok: false, error: "The body must be a JSON object." };
   const allowed = new Set([...r.bodyKeys, ...(req.extraKeys ?? [])]);
   const server = new Set(req.serverKeys ?? []);
-  const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)));
+  const deep = deepBodyError(req.body, r.module, [...server].filter((k) => allowed.has(k)), r.subjectKeys ?? []);
   if (deep) return { ok: false, error: deep };
   const login = loginIdentifierError(r, req.body);
   if (login) return { ok: false, error: login };
@@ -628,6 +823,8 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
       return { ok: false, error: `${r.method} ${r.path} does not take "${k}".${known.length ? ` It takes: ${known.slice(0, 40).join(", ")}.` : " Its fields could not be read from the code, so it can only be used through a named tool."}` };
     }
   }
+  const typed = bodyTypeError(r.bodyTypes, req.body);
+  if (typed) return { ok: false, error: `${r.method} ${r.path}: ${typed}` };
   return { ok: true, route: r };
 }
 
@@ -733,7 +930,7 @@ export type ChangeDeps = {
   /** A GET as the person (module gate, redaction, the route's own scope). */
   read: (path: string, query?: Obj) => Promise<Reply>;
   /** One armed in-process write as the person. */
-  write: (actionId: string, req: { method: string; path: string; body: unknown }) => Promise<Reply>;
+  write: (actionId: string, req: { method: string; path: string; body: unknown; upload?: UploadSpec }) => Promise<Reply>;
   can: (resource: string, action: string) => Promise<boolean>;
   role: string;
   audit: (e: AuditEntry) => Promise<void>;
@@ -768,7 +965,15 @@ export async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: t
   const [rp, qs] = d.readPath.split("?");
   const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
   if (r.status !== 200) return { ok: false, status: r.status, error: r.status === 403 ? "you cannot read it" : r.status === 404 ? "it was not found" : `HTTP ${r.status}` };
-  const doc = docOf(r.body);
+  let doc = docOf(r.body);
+  if (d.pick) {
+    const rows = Array.isArray(obj(r.body).data) ? (obj(r.body).data as unknown[]) : Array.isArray(r.body) ? (r.body as unknown[]) : [];
+    const want = Object.entries(d.pick);
+    const row = rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v));
+    // Not in the list the person can read = not theirs to change (or not on its first page): refused, never guessed.
+    if (!row) return { ok: false, status: 404, error: "it was not found in the list you can read" };
+    doc = row as Obj;
+  }
   return { ok: true, values: d.fields.map((f) => (!f.get ? undefined : f.get === "@data" ? obj(r.body).data : getPath(f.get.startsWith("data[") ? r.body : doc, f.get))) };
 }
 
@@ -827,14 +1032,22 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   // User management: the record before the change is what the access check and the summary compare against.
   const userAdmin = !!route.revokes || !!roleGranted(route, body) || reenablesUser(route, body, null);
-  if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin)) {
+  if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin || route.beforePick)) {
     const cur = await deps.read(readPath);
     if (cur.status === 200) {
       current = obj(cur.body).data;
       currentDoc = docOf(cur.body);
+      if (route.beforePick) {
+        const want = Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)] as const);
+        const rows = Array.isArray(current) ? current : [];
+        currentDoc = (rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) as Obj | undefined) ?? null;
+        // Not on the list the person can read = not theirs to change: refused, never guessed.
+        if (!currentDoc) return { ok: false, status: 404, error: `${route.label ?? shownPath(req.path)} was not found in the list you can read, so the change cannot be checked.` };
+        current = currentDoc;
+      }
       // The scanner could not see the keys (the route hands its body to a helper): the record's own fields are the keys it can take.
-      if (!shaped && keysUnknown) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
-    } else if (shaped || kvKey || hasLines || route.revokes) return { ok: false, status: cur.status, error: `${route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
+      if (!shaped && keysUnknown && currentDoc) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
+    } else if (shaped || kvKey || hasLines || route.revokes || route.beforePick) return { ok: false, status: cur.status, error: `${route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
   }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
@@ -844,6 +1057,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   if (grant) return { ok: false, status: 403, error: grant };
   const own = await ownLinesError(deps, route, hit.params, body);
   if (own) return { ok: false, status: 403, error: own };
+  const state = await beforeStateError(deps, route, hit.params);
+  if (state) return { ok: false, status: 403, error: state };
   if (hasLines) {
     const dropped = childDropError(currentDoc, body);
     if (dropped) return { ok: false, status: 403, error: dropped };
@@ -874,6 +1089,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     id: shaped || kvKey ? route.label ?? id : id,
     number: shaped || kvKey ? route.label ?? id : id,
     readPath,
+    ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)])) } : {}),
     fields: shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
   };
   if (method === "POST" && !route.path.includes(":")) {
@@ -965,6 +1181,8 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     if (!fence.ok) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — blocked by the AI connector's write fence: ${fence.error}` });
     const lacks = await missingRoutePermission(deps, fence.route);
     if (lacks) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — the ERP requires the ${lacks} permission for ${req.method} ${shownPath(req.path)}.` });
+    const acct = await companyAccountError(deps.read, req);
+    if (acct) return finish(deps, cid, payload, done, { ok: false, status: 400, text: `Not done — ${acct}` });
     // Never more access than the person approving holds — checked again against the record now.
     if (fence.route.revokes || roleGranted(fence.route, req.body)) {
       const hitNow = matchRoute(req.method, req.path);
@@ -977,6 +1195,8 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     // An "own lines" route: every line there NOW must still be sent (checked again, just before the write).
     const own = await ownLinesError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {}, req.body);
     if (own) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${own}` });
+    const state = await beforeStateError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {});
+    if (state) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${state}` });
     if (fence.route.value?.type === "list" && fence.route.beforePath) {
       // A list setting can only grow — checked again against what it holds NOW.
       const cur = await deps.read(req.path);
@@ -986,7 +1206,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     }
     let reply: Reply;
     try {
-      reply = await deps.write(i === 0 ? cid : `${cid}.${i}`, { method: req.method, path: req.path, body: req.body ?? undefined });
+      reply = await deps.write(i === 0 ? cid : `${cid}.${i}`, { method: req.method, path: req.path, body: req.body ?? undefined, ...(req.upload ? { upload: req.upload } : {}) });
     } catch (e) {
       reply = { status: 502, body: { error: e instanceof Error ? e.message : String(e) } };
     }

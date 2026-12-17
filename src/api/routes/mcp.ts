@@ -25,6 +25,8 @@
 // ACTION_ALLOWLIST + takeConfirmedAction, checked in auth-middleware.ts; the
 // owner's switch (default off) and the storage are lib/mcp-actions.ts.
 // ---------------------------------------------------------------------------
+import { PROPOSE_ATTACHMENT_TOOL } from "../lib/mcp-attachments";
+import { draftFromDocument, PROPOSE_FROM_DOCUMENT_TOOL } from "../lib/mcp-doc-intake";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { Env } from "../worker";
@@ -123,6 +125,7 @@ import { GAP_SO_SCAN, summariseDataGaps } from "../lib/mcp-proactive";
 import { auditModuleOf, mayReadAudit } from "../lib/audit-modules";
 import { runSystemChanges, SYSTEM_CHANGES_TOOL } from "../lib/mcp-system-changes";
 import { booksCheckMonth, METRIC_DEFINITION_TOOL, METRIC_RULE, metricById, metricDefinitionAnswer, staleChecks, TOOL_METRICS, withGapOwners, withMetricsResult } from "../lib/mcp-metrics";
+import { findRouteFile, parseRouteFileId, ROUTE_FILES, routeFileKindFor, routeFileList } from "../lib/mcp-route-files";
 import { decodeDataUrl, dedupeRefs, documentDigest, FILE_SOURCES, fileList, findFile, type FileRef, parseFileRefId, pickDocument, refsFromDataUrls, refsFromFileRows, refsFromLineFiles } from "../lib/mcp-document";
 import { renderPurchaseOrderPdf, renderServerPdf, SERVER_PDF_KINDS, XLSX_CONTENT_TYPE, type PdfKind } from "../lib/mcp-pdf";
 import { base64, FILE_MAX_BYTES, filePart, fileUri, partArg, type FileInput, type ResourceItem } from "../lib/mcp-file-parts";
@@ -497,7 +500,7 @@ Every change anywhere in the ERP (who changed what, when; what the system is use
 Keep replies short: lead with the count and the few lines that matter, give links. If a tool says the person has no access to something, say so in one line — never guess the figure.
 When a person asks for a document by number ("send me SO-2611-011"), call get_document {number}: it returns the data, attaches the PDF and lists the uploaded files; get_file {id} returns one of those files when the person wants it. Otherwise for a PDF: find the document id, then get_pdf (sales orders, purchase orders, delivery orders and invoices come back as the PDF file itself). Production stickers: get_sticker_pdf {code: production order number, job card id or sales order number, department?} — department PACKING for the FG (packing) stickers, FIBRE for the Fibre stickers, omitted for the job-card stickers.
 FILES: every PDF, Excel file, sticker sheet and uploaded file comes back as the file itself in the reply, never as a link. A file over 10 MB comes in parts: the reply says parts N and the call for the next part (part: 2, 3 ...); a PDF is cut into whole PDFs by pages, anything else into pieces to join in order. Over 100 MB a file is not sent.
-ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order. Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. APPROVALS: pending_approvals lists what waits for the person's decision (time adjustments, POs, leave, worker penalties, service-case requests, payment vouchers); approve / reject {kind, id} prepare the decision (approve_time_adjustment {id, approved_minutes?} / reject_time_adjustment {id, reason} for time adjustments), propose_public_holiday_add {date} adds a public holiday. HIGH-RISK changes (cancel, void, reverse, reopen, deactivate, any price / amount / rate / salary / bank field, a list of lines, users / access, mass changes) are not done by confirm_action: after the person's yes they wait for the person's own Approve in Hookka (Settings → AI Connector); you cannot approve them. NOTHING IS EVER DELETED through the connector (no delete, remove, trash, hide, merge, dedupe or clear, no dropping a line from a list, at any setting): tell the person to do that in the ERP. A list of lines must be sent whole (every line kept). Never add a query string to a path. Who may do what (users, permissions), passwords and PINs are never changed, and the connector never sends a file it built. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
+ACTIONS (only if the admin switched them on): to book a meeting call propose_meeting, to send an email call propose_email. They do NOTHING yet — they return a summary and a confirmationId. Show the person that summary word for word and ask them to confirm. Only call confirm_action after they explicitly say yes; if they say no or want changes, call cancel_action (and propose again with the changes). Never confirm on your own, never confirm something the person has not seen. When the admin switched them on, the same goes for propose_mail_reply (reply to a Mail Center thread — thread_id from daily_brief), propose_note (a note on a purchase order or service case) and propose_po_approval (mark a sent PO Confirmed). CHANGES (round 5, per module the admin switched on): propose_change {method, path, body} for any write route listed by list_endpoints (under changes), propose_bulk_change {changes: [...]} for the same kind of change on up to 200 existing records (always waits for the person's Approve in Hookka), and the named tools propose_production_date, propose_so_dates, propose_sales_order, propose_so_confirm, propose_customer_price, propose_so_prices, propose_case_update, propose_po_supplier_date, propose_delivery_order, propose_job_card_complete (backfill ONE job card's completion date and PIC, as the production department page does). Each runs as the person with their own permissions, shows every field before -> after, and is logged under their name via the AI connector. APPROVALS: pending_approvals lists what waits for the person's decision (time adjustments, POs, leave, worker penalties, service-case requests, payment vouchers); approve / reject {kind, id} prepare the decision (approve_time_adjustment {id, approved_minutes?} / reject_time_adjustment {id, reason} for time adjustments), propose_public_holiday_add {date} adds a public holiday. DOCUMENTS (a photo or PDF the person gives you): read it yourself, then propose_from_document {kind: supplier_invoice | supplier_do | customer_po, party, document_no, date, po_number, lines} returns the draft matched against the ERP (anything unmatched is listed; nothing is proposed until it all matches) and a confirmationId; propose_attachment {target: pod | pv | po | pi | so | invoice | product | case | jv | opb | meeting, number, mime_type, base64} attaches one photo / PDF (max 5 MB) to that record after the person's Approve in Hookka. HIGH-RISK changes (cancel, void, reverse, reopen, deactivate, any price / amount / rate / salary / bank field, a list of lines, users / access, mass changes) are not done by confirm_action: after the person's yes they wait for the person's own Approve in Hookka (Settings → AI Connector); you cannot approve them. NOTHING IS EVER DELETED through the connector (no delete, remove, trash, hide, merge, dedupe or clear, no dropping a line from a list, at any setting): tell the person to do that in the ERP. A list of lines must be sent whole (every line kept). Never add a query string to a path. Who may do what (users, permissions), passwords and PINs are never changed, and the connector never sends a file it built. Sign-in, passwords, file uploads and the connector's own settings can never be changed. Limit: ${ACTIONS_PER_DAY} confirmed actions a day per person (whoami shows what is left).
 If a call says "not available to your role", tell the user they do not have permission for that data.
 HELP ("how do I…", "where is…", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links (end-to-end chains such as order to cash or procure to pay come back as one flow); module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). "Show me where": show_me {path, label} or {guide_id, step} returns a screenshot of the page, where the button is (red-box coordinates; the annotated picture attached as an SVG file) (test data — say so) plus the live-page link. What a screen or button does: explain_screen.
 WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT ticket (no confirmation needed, nothing in the ERP changes); tell them the ticket number it returns. If it says IT must set the hub key, tell them exactly that.
@@ -711,7 +714,7 @@ export const TOOLS = [
   {
     name: "get_file",
     title: "One uploaded file of a document",
-    description: "One file from get_document's files list, by its fileId. Returns the file itself, never a link: an image as an image, anything else (PDF, Excel, Word, video) as an attached file. Big files come in parts (part=1..N, at most 10 MB each): a PDF as whole PDFs by pages, anything else as pieces to join in order. Over 100 MB it is not sent. Only files on records this person may open.",
+    description: "One file from get_document's files list, or from the files list erp_get adds under a meeting, an outbox email or an IT Support ticket, by its fileId. Returns the file itself, never a link: an image as an image, anything else (PDF, Excel, Word, video) as an attached file. Big files come in parts (part=1..N, at most 10 MB each): a PDF as whole PDFs by pages, anything else as pieces to join in order. Over 100 MB it is not sent. Only files on records this person may open.",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "A fileId from get_document's files list" }, part: PART_PARAM }, required: ["id"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
@@ -1006,6 +1009,37 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+  // ── PR E (owner 2026-12-16): one proposal for many records, always approved in Hookka ──
+  {
+    name: "propose_bulk_change",
+    title: "Propose the same kind of change on many records (needs the person's yes and their Approve in Hookka)",
+    description:
+      "Prepare up to 200 changes at once — one {method, path, body} per existing record, each exactly as propose_change would take it (read the records first; no creates, each record once). Nothing is changed yet: it reads every record as the person and returns before -> after and a confirmationId. A bulk change is ALWAYS high-risk: after the person's explicit yes, confirm_action does NOT run it — it waits for the person's own Approve in Hookka (Settings → AI Connector), where every row is listed and can be downloaded as Excel. On Approve each row is checked again on its own (a row changed since is skipped), logged on its own, and its result shown. Nothing can ever be deleted through the connector.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "A short description of the bulk change, e.g. \"Move delivery dates of the KL orders to 30 Dec\"" },
+        changes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 200,
+          items: {
+            type: "object",
+            properties: {
+              method: { type: "string", enum: ["POST", "PUT", "PATCH"] },
+              path: { type: "string", description: "ERP API path of ONE existing record, e.g. /api/sales-orders/so-123/dates" },
+              body: { description: "Only the fields being changed for that record." },
+            },
+            required: ["method", "path"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["changes"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
   {
     name: "propose_production_date",
     title: "Propose production order dates (needs the person's yes)",
@@ -1156,6 +1190,28 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
+  {
+    name: "propose_job_card_complete",
+    title: "Propose a job card's completion date and PIC (needs the person's yes)",
+    description:
+      "Backfill ONE job card, as office staff do by hand on the production department page: the production order number, the stage (department, e.g. Webbing), the completion date and the PIC (a worker's name, employee number or id; it must match exactly one worker). Only that card is changed, as the person with their own production-orders:update permission. A card not yet completed turns COMPLETED, which also moves its WIP stock, posts its labour cost, issues its raw materials and updates the order's progress: that waits for the person's Approve in Hookka. Refused when the order number matches no order or several, the stage is missing or has several cards (give job_card), the PIC matches no worker or several, or the order is cancelled or on hold. Nothing is done yet: show the summary and only call confirm_action after the person says yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        production_order: { type: "string", description: "The production order number, e.g. PO/2612-010" },
+        stage: { type: "string", description: "The department of the job card, e.g. Webbing" },
+        completed_date: { type: "string", description: "YYYY-MM-DD, not in the future" },
+        pic: { type: "string", description: "The worker who did it: name, employee number or id" },
+        job_card: { type: "string", description: "Only when the order has several cards of that stage: the card's WIP label or id" },
+      },
+      required: ["production_order", "stage", "completed_date", "pic"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  // ── owner 2026-12-17 (PR L): a photo / PDF -> a draft; a file attached to a record ──
+  PROPOSE_FROM_DOCUMENT_TOOL,
+  PROPOSE_ATTACHMENT_TOOL,
   // ── approvals + public holidays (owner 2026-12-15, lib/mcp-approvals.ts) ──
   {
     name: "approve",
@@ -1342,7 +1398,10 @@ async function readEndpoint(
 ): Promise<{ result: ToolResult; status: number; note: string; target: string }> {
   const r = await readValue(c, token, rawPath, query);
   if (!r.ok) return { result: text(r.message, true), status: r.status, note: r.note, target: r.target };
-  let out = JSON.stringify(pickFields(r.value, fields));
+  // A record whose files live behind its own download route: list them as get_file ids (never the bytes, never a link).
+  const rf = routeFileKindFor(r.target);
+  const files = rf ? routeFileList(rf.kind, rf.recordId, r.value) : [];
+  let out = JSON.stringify(files.length ? { ...(pickFields(r.value, fields) as Record<string, unknown>), filesForGetFile: files } : pickFields(r.value, fields));
   let cut = false;
   if (out.length > MAX_RESULT_CHARS) {
     out = out.slice(0, MAX_RESULT_CHARS);
@@ -1543,8 +1602,10 @@ async function proposeAction(c: Context<Env>, id: McpIdentity, token: string, ki
  * from lib/mcp-write-actions.ts requestFor, already checked against
  * ACTION_ALLOWLIST and actionBodyAllowed.
  */
-async function innerAction(c: Context<Env>, id: McpIdentity, token: string, actionId: string, route: { method: string; path: string; body: unknown }): Promise<{ status: number; body: unknown }> {
+async function innerAction(c: Context<Env>, id: McpIdentity, token: string, actionId: string, route: { method: string; path: string; body: unknown; upload?: unknown }): Promise<{ status: number; body: unknown }> {
   if (!isCanonicalInnerTarget(route.path)) return { status: 400, body: { success: false, error: "Invalid path" } };
+  // An attachment is always high: it runs only from the person's own Approve in Hookka (mcp-admin.ts), never from the AI token.
+  if (route.upload) return { status: 403, body: { success: false, error: "An attachment waits for the person's Approve in Hookka." } };
   if (!appRef) throw new Error("MCP app not initialised");
   let ctx: unknown;
   try {
@@ -1632,12 +1693,29 @@ async function proposeWriteStep(c: Context<Env>, id: McpIdentity, token: string,
 
 /** propose_change / the named change tools (round 5): build, check, read before, store. Nothing is written yet. */
 async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string, tool: string, args: Record<string, unknown>): Promise<Step> {
+  // propose_from_document: the draft (what matched, what did not) is shown whether or not a proposal could be made.
+  let draft: unknown = undefined;
+  if (tool === "propose_from_document") {
+    const d = await draftFromDocument(actionDeps(c, id, token).read, args);
+    if (!d.ok) return { result: text(d.error, true), status: d.status, target: "propose:propose_from_document", note: "" };
+    draft = d.draft;
+    if (!d.draft.ready) {
+      return {
+        result: text(JSON.stringify({ proposed: false, draft, next: "Nothing proposed: tell the person what did not match (unmatched) and ask how to fix it, or whether to leave those lines out (skip_unmatched_lines: true)." })),
+        status: 200,
+        target: "propose:propose_from_document unmatched",
+        note: "unmatched",
+      };
+    }
+  }
   const o = await proposeChange(actionDeps(c, id, token), tool, args);
+  if (!o.ok && draft !== undefined) return { result: text(JSON.stringify({ proposed: false, draft, why: o.text })), status: 200, target: o.target, note: "not proposed" };
   if (!o.ok) return { result: text(o.text, true), status: o.status, target: o.target, note: "" };
   const high = o.tier === "high";
   return {
     result: text(
       JSON.stringify({
+        ...(draft !== undefined ? { proposed: true, draft } : {}),
         confirmationId: o.confirmationId,
         risk: high ? "HIGH" : "normal",
         summary: o.summary,
@@ -1654,7 +1732,7 @@ async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string
   };
 }
 
-const CHANGE_TOOLS = new Set(["propose_change", ...Object.keys(WRAPPERS)]);
+const CHANGE_TOOLS = new Set(["propose_change", "propose_bulk_change", ...Object.keys(WRAPPERS)]);
 
 // ── round 4c: role-aware tools/list (P1) ────────────────────────────────────
 
@@ -1692,7 +1770,7 @@ async function toolAccess(c: Context<Env>): Promise<(name: string) => Promise<bo
   };
   const one = async (name: string): Promise<boolean> => {
     if (WRITE_TOOL_KIND[name]) return writeOk(name);
-    if (name === "propose_change") return main && anyModule;
+    if (name === "propose_change" || name === "propose_bulk_change") return main && anyModule;
     if (WRAPPERS[name]) return main && (WRAPPER_MODULE[name] ? !!modules[WRAPPER_MODULE[name]]?.on : anyModule);
     if (name === "propose_meeting") return main && meetOn;
     if (name === "propose_email") return main && meetOn && (await ask("mail-center", "create"));
@@ -2299,6 +2377,7 @@ async function fileBytes(c: Context<Env>, token: string, f: FileRef): Promise<Ui
 
 /** get_file: one uploaded file, after re-reading its record as the person and finding it in that record's list. */
 async function getFileTool(c: Context<Env>, token: string, rawId: unknown, rawPart: unknown): Promise<Step> {
+  if (parseRouteFileId(rawId)) return routeFileTool(c, token, rawId, rawPart);
   const ref = parseFileRefId(rawId);
   const target = `file:${String(rawId ?? "")}`.slice(0, 200);
   if (!ref) return { result: text("Give a fileId from get_document's files list.", true), status: 400, target, note: "" };
@@ -2315,6 +2394,28 @@ async function getFileTool(c: Context<Env>, token: string, rawId: unknown, rawPa
   if (!bytes) return { result: text("The file could not be read just now.", true), status: 502, target, note: "read failed" };
   const callFor = (k: number) => `get_file {id: "${String(rawId)}", part: ${k}}`;
   return fileStep({ bytes, fileName: f.name, mimeType: f.mimeType, uriKind: ref.kind, uriId: ref.recordId, part, callFor }, {}, target, "");
+}
+
+/** get_file for a file behind a module's own download route: the record is read first, the file must be on its list (lib/mcp-route-files.ts). */
+async function routeFileTool(c: Context<Env>, token: string, rawId: unknown, rawPart: unknown): Promise<Step> {
+  const ref = parseRouteFileId(rawId);
+  const target = `file:${String(rawId ?? "")}`.slice(0, 200);
+  if (!ref) return { result: text("Give a fileId from a files list.", true), status: 400, target, note: "" };
+  const part = partArg(rawPart);
+  if (part === null) return { result: text(BAD_PART, true), status: 400, target, note: "bad part" };
+  const spec = ROUTE_FILES[ref.kind];
+  const read = await readValue(c, token, spec.record(ref.recordId), undefined);
+  if (!read.ok) return { result: text(read.message, true), status: read.status, target, note: read.note };
+  const f = findRouteFile(ref.kind, read.value, ref.key);
+  if (!f) return { result: text("That file is not (or no longer) on this record.", true), status: 404, target, note: "not on record" };
+  if (f.size > FILE_MAX_BYTES) return { result: text(`${f.name} is over the ${FILE_MAX_BYTES / 1048576} MB the connector can send. It is not sent.`, true), status: 413, target, note: "too big" };
+  const res = await innerGet(c, token, spec.download(ref.recordId, f.key));
+  if (res.status !== 200) return { result: text(res.status === 403 ? "Not available to your role." : "The file could not be read just now.", true), status: res.status === 403 ? 403 : 502, target, note: `HTTP ${res.status}` };
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength > FILE_MAX_BYTES) return { result: text(`${f.name} is over the ${FILE_MAX_BYTES / 1048576} MB the connector can send. It is not sent.`, true), status: 413, target, note: "too big" };
+  const mimeType = f.mimeType !== "application/octet-stream" ? f.mimeType : (res.headers.get("content-type") ?? f.mimeType).split(";")[0].trim() || f.mimeType;
+  const callFor = (k: number) => `get_file {id: "${String(rawId)}", part: ${k}}`;
+  return fileStep({ bytes, fileName: f.name, mimeType, uriKind: ref.kind, uriId: ref.recordId, part, callFor }, {}, target, "");
 }
 
 /** get_sticker_pdf: job-card, FG (packing) or Fibre stickers of a production order, job card or sales order, read as the person. */

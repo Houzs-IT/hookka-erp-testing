@@ -2,8 +2,9 @@ name: MCP self-improvement (weekly, opens a PR for human review)
 
 # The "越用越准" loop for the AI Connector (scripts/mcp-self-improve.mjs):
 # reads last week's wrong-answer tickets (and, when its token is set, the
-# question log's unanswered questions), asks Claude to draft better tool
-# descriptions, metric aliases and new golden-exam questions, runs the exam,
+# question log's unanswered questions), asks Claude to draft metric aliases
+# and new golden-exam questions (tool descriptions are drafted but only
+# counted: never written into source, the PR body or a log), runs the exam,
 # tsc and npm test, and opens a DRAFT PR labelled needs-human-review only when
 # the exam score does not drop. It never merges, never deploys and never
 # touches the database. The repository is public: the script commits, logs and

@@ -36,6 +36,7 @@ import { approvalsFor, ensureActionTables, isWaitingApproval, rejectApproval, ty
 import { matchRoute, missingRoutePermission, type ChangePayload } from "./mcp-change";
 import { makeRedactor, REDACTION_RULES } from "./mcp-access";
 import { HIDDEN_MONEY } from "./mcp-masked-money";
+import { NEVER_SHOWN_KEY, stripNeverShown } from "./audit-modules";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -184,7 +185,9 @@ export function notDelegableReason(payload: unknown): string {
   const reqs = Array.isArray(p.requests) ? p.requests : [];
   if (!reqs.length) return "it has nothing to run";
   if (NEVER_DELEGATED_MODULES.has(String(p.module ?? ""))) return "payroll changes are never handed over";
+  if (String(p.name ?? "") === "propose_attachment") return "an attachment stays with the person who gave the file";
   for (const q of reqs) {
+    if (q && typeof q === "object" && "upload" in q && (q as { upload?: unknown }).upload) return "an attachment stays with the person who gave the file";
     const path = String(q?.path ?? "");
     if (NEVER_DELEGATED_PATH.test(path)) return /payment-vouchers/i.test(path) ? "payment vouchers are never handed over" : "payroll and salary changes are never handed over";
     const hit = matchRoute(String(q?.method ?? ""), path);
@@ -428,6 +431,11 @@ function maskDeep(v: unknown, hidden: (k: string) => boolean, depth = 0): unknow
   return v;
 }
 
+/** Before → after pairs without any field that is never shown (bank account, IC, passport, secrets). */
+export function neverShownPairs<T extends Obj>(pairs: T[]): T[] {
+  return pairs.filter((p) => !NEVER_SHOWN_KEY.test(String(p.field ?? "").replace(/\s+/g, "")) && !NEVER_SHOWN_KEY.test(String(p.field ?? "").replace(/\s+/g, "_")));
+}
+
 /** "RM 1,234.50" in a title → hidden: the title was written with the owner's access. */
 const maskRm = (t: string): string => t.replace(/RM\s?-?[\d,]+(?:\.\d+)?/gi, HIDDEN_VALUE);
 
@@ -439,10 +447,11 @@ export async function viewForDelegate(view: View, blocked: string, can: (r: stri
     return { ...view, title: maskRm(String(view.title ?? "")), summary: "", pairs: [], lines: [], notes: [], requests: [], calls: [], valuesHidden: true, blocked: blocked || `read access to ${module || "this module"}` };
   }
   const hidden = await hiddenKeyTest(can, module);
-  const pairs = (Array.isArray(view.pairs) ? (view.pairs as Obj[]) : []).map((p) =>
+  // Bank account numbers, IC / passport numbers, secrets: never shown to anyone here (audit-modules NEVER_SHOWN_KEY).
+  const pairs = neverShownPairs(Array.isArray(view.pairs) ? (view.pairs as Obj[]) : []).map((p) =>
     hidden(String(p.field ?? "").replace(/\s+/g, "")) ? { ...p, before: HIDDEN_VALUE, after: HIDDEN_VALUE } : p,
   );
-  const requests = (Array.isArray(view.requests) ? (view.requests as Obj[]) : []).map((q) => ({ ...q, body: maskDeep(q.body, hidden) }));
+  const requests = (Array.isArray(view.requests) ? (view.requests as Obj[]) : []).map((q) => ({ ...q, body: maskDeep(stripNeverShown(q.body).value, hidden) }));
   const title = hidden("amountSen") ? maskRm(String(view.title ?? "")) : String(view.title ?? "");
   return { ...view, title, summary: "", pairs, requests, lines: [], notes: [] };
 }

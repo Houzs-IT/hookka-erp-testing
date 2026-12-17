@@ -316,8 +316,9 @@ const MONTHS = ["january", "february", "march", "april", "may", "june", "july", 
 const FILLER = new Set([
   ...MONTHS, ...MONTHS.map((m) => m.slice(0, 3)), "sept", "q1", "q2", "q3", "q4", "h1", "h2", "ytd", "mtd", "qtd", "fy",
   "month", "year", "week", "quarter", "today", "yesterday", "daily", "monthly", "yearly", "annual", "last", "next", "previous", "so",
-  "total", "our", "company", "overall", "p&l", "pnl", "figure", "amount", "rm", "ringgit", "percent", "percentage",
+  "total", "our", "company", "factory", "overall", "p&l", "pnl", "figure", "amount", "rm", "ringgit", "percent", "percentage",
   "what", "were", "will", "be", "than", "vs", "versus", "compared", "change", "trend", "since", "until", "till", "far",
+  "up", "been", "had", "ever", "morning", "afternoon", "big", "anything",
 ].map(stem));
 /** KPI words beyond the registry's own (a question made only of these and registry words is a company KPI question). */
 const KPI_EXTRA = new Set([
@@ -326,6 +327,7 @@ const KPI_EXTRA = new Set([
   "average", "avg", "satisfaction", "score", "nps", "churn", "conversion", "efficiency", "productivity", "utilisation", "utilization",
   "headcount", "staff", "attrition", "inventory", "stock", "days", "dso", "dpo", "on", "time", "ontime", "late", "lateness", "cost",
   "costs", "expense", "expenses", "income", "balance", "sheet", "equity", "asset", "assets", "liability", "liabilities", "budget", "forecast",
+  "ebit", "operating", "roi", "roe", "roa", "bank", "actual", "worth", "employee", "employees",
 ].map(stem));
 /** ERP words that look like names but are vocabulary. */
 const ERP_WORDS = new Set(["so", "sos", "do", "dos", "po", "pos", "grn", "ar", "ap", "gp", "bom", "mrp", "hr", "ot", "kpi", "ytd", "mtd", "qtd"]);
@@ -333,7 +335,7 @@ const ERP_WORDS = new Set(["so", "sos", "do", "dos", "po", "pos", "grn", "ar", "
 /** Product words: a question naming a product is a detail question (erp_get), even where a metric id mentions the product. */
 const PRODUCT_WORDS = new Set(["sofa", "bedframe", "bed", "mattress", "accessory", "fabric", "foam", "wood", "divan", "headboard", "pillow"].map(stem));
 /** KPIs Hookka does not register: a KPI question naming one of these is answered "not defined". */
-const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b/i;
+const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b|\b(stock|inventory) value\b|\bvalue of (stock|inventory)\b|\boperating (profit|income)\b|\bcash in (the )?bank\b|\bbank balance\b|\b(how many|number of) (employees|staff|workers|people) (do|does) (we|the company|our company|hookka) have\b|\btotal (number of )?(employees|staff|workers)\b|^\s*(the )?number of (employees|staff|workers)\s*\??\s*$|\b(inventory|stock) worth\b/i;
 
 let vocabMemo: Set<string> | null = null;
 /** Every word a company-KPI question may use: the registry's words, KPI words, time / scope words, ERP words. */
@@ -344,9 +346,53 @@ const vocab = (): Set<string> =>
   ].filter((w) => !PRODUCT_WORDS.has(w))));
 
 const DOC_NO = /\b[A-Z]{2,5}-?\d{3,}[\w/-]*/i;
-/** Chinese KPI phrases, as the registry's English words (longest first). */
+/** Chinese KPI phrases, as the registry's English words (the more specific phrase first). A phrase that names one customer, supplier or worker keeps that word, so it stays a detail question. */
 const ZH_TERMS: [RegExp, string][] = [
-  [/供应商准时率|供应商准时交货率|供应商的准时率/g, " supplier on time rate "],
+  [/供应商的?准时(交货)?率|供应商准时交货/g, " supplier on time rate "],
+  [/供应商的?价格变动|供应商涨价|采购价格变动|价格变动/g, " supplier price changes "],
+  [/供应商(迟交|延迟交货|晚交货|交货延迟|迟到)/g, " late supplier deliveries "],
+  [/客户(一共|总共)?欠(我们)?的?|客户欠款/g, " receivables "],
+  [/我们欠供应商的?|欠供应商的?/g, " payables "],
+  [/(逾期|过期)的?应付(账款|帐款)?|应付(账款|帐款)?(逾期|过期)/g, " overdue payables "],
+  [/(7|七)天内(到期)?的?应付(账款|帐款)?|应付(账款|帐款)?(7|七)天内到期/g, " payables due next 7 days "],
+  [/(超过|超出)?(90|九十)天(以上)?的?应收(账款|帐款)?|应收(账款|帐款)?(超过|超出)?(90|九十)天(以上)?/g, " receivables over 90 days "],
+  [/已?(送货|交货)但?还?(没|未)开发?票/g, " delivered not invoiced "],
+  [/已?出货但?还?(没|未)开发?票/g, " shipped not invoiced "],
+  [/(没|未)开发?票/g, " uninvoiced "],
+  [/开了?(多少)?张?发票|已?开票/g, " invoiced "],
+  [/(逾期|过期)的?采购订?单|采购订?单(逾期|过期)/g, " overdue purchase orders "],
+  [/(逾期|过期)的?销售订?单|(逾期|过期)的?订单|销售订?单(逾期|过期)/g, " overdue sales orders "],
+  [/(未完成|未结|未关闭)的?采购订?单/g, " open purchase orders "],
+  [/(等待|等|待)收货的?采购订?单|采购订?单(等待|待)收货/g, " pos awaiting receipt "],
+  [/已收货的?采购订?单/g, " pos received "],
+  [/采购订?单/g, " purchase orders "],
+  [/(过期|逾期)还?(没|未)送的?送货单|送货单(过期|逾期)/g, " overdue delivery orders "],
+  [/要送的?送货单|待送的?送货单|到期的?送货单/g, " delivery orders due "],
+  [/送货单|交货单/g, " delivery orders "],
+  [/(准备|可以|待)出货的?订单/g, " ready to ship orders "],
+  [/还?(没|未)(交货|送货|出货)的?订单/g, " undelivered orders "],
+  [/(生产中|在生产)的?订单/g, " orders in production "],
+  [/(进行中|在做|未完成)的?生产订?单/g, " live production orders "],
+  [/(延误|延迟|落后|逾期)的?生产订?单|生产订?单?(延误|延迟|落后)/g, " late production orders "],
+  [/完成了?(多少)?张?生产订?单|已完成的?生产订?单/g, " completed production orders "],
+  [/没有?BOM的?生产订?单/gi, " production orders without bom "],
+  [/没有?BOM的?产品/gi, " products without bom "],
+  [/没有?(售价|价格|卖价)的?产品/g, " products without price "],
+  [/没有?成本的?产品/g, " products without cost "],
+  [/没有?交货日期的?销售订?单/g, " sos without delivery date "],
+  [/没有?部门的?(工人|员工)/g, " workers without department "],
+  [/生产订?单/g, " production orders "],
+  [/生产周期|生产时间|生产交期/g, " production lead time "],
+  [/生产产值|产值/g, " production value "],
+  [/(工厂|生产)?效率/g, " efficiency "],
+  [/生产了?(多少)?[张个件]?床架|床架产量/g, " bedframes produced "],
+  [/生产了?(多少)?[套张个]?沙发|沙发产量/g, " sofas produced "],
+  [/卖了?(多少)?[张个件]?床架|床架(销量|卖了多少)/g, " bedframes sold "],
+  [/卖了?(多少)?[套张个]?沙发|沙发(销量|卖了多少)/g, " sofas sold "],
+  [/生产了多少|产量|完成了多少/g, " units produced "],
+  [/出了?(多少)?货|出货|发货/g, " shipped "],
+  [/送了?(多少)?货|交了?(多少)?货|送货|交货|已?交付/g, " delivered "],
+  [/卖了|卖出|卖/g, " sold "],
   [/毛利率/g, " gross margin "],
   [/毛利/g, " gross profit "],
   [/净利润?|利润/g, " net profit "],
@@ -354,19 +400,65 @@ const ZH_TERMS: [RegExp, string][] = [
   [/应收(账款|帐款)?/g, " receivables "],
   [/应付(账款|帐款)?/g, " payables "],
   [/准时率/g, " on time rate "],
-  [/逾期采购订?单|过期采购订?单/g, " overdue purchase orders "],
-  [/逾期销售订?单|逾期订单/g, " overdue sales orders "],
-  [/采购订?单/g, " purchase orders "],
-  [/效率/g, " efficiency "],
+  [/缺料|物料短缺|材料短缺|缺少物料/g, " material shortages "],
+  [/负库存/g, " negative stock "],
+  [/(低于|少于)最低库存|库存不足|低库存|库存低于最低/g, " below minimum stock "],
+  [/原材料|原料/g, " raw materials "],
+  [/还?(没|未)打卡/g, " not clocked in "],
+  [/出勤|考勤|打卡/g, " attendance "],
+  [/待审批的?请假|请假审批|请假待批/g, " pending leave "],
+  [/请假|休假/g, " on leave "],
+  [/待我?审批|等我审批|待批/g, " pending approvals "],
+  [/(未结|未完成|未处理)的?(售后(案件)?|投诉)/g, " open service cases "],
+  [/售后(案件)?|投诉|服务案件/g, " service cases "],
+  [/需要关注的?事项|待处理事项/g, " items needing attention "],
+  [/库存/g, " stock "],
 ];
+/** English verb forms, as the registry's words: "how much did we sell" is the sales figure, "how many units did production finish" the units produced. */
+const EN_TERMS: [RegExp, string][] = [
+  [/\b(recievables?|receivabels?|recivables?)\b/gi, " receivables "],
+  [/\b(payabels?|payble?s?)\b/gi, " payables "],
+  [/\b(revenu|reveune|revenew|revnue)\b/gi, " revenue "],
+  [/\b(proft|porfit|profti)\b/gi, " profit "],
+  [/\b(inovice[ds]?|invocie[ds]?)\b/gi, " invoiced "],
+  [/\b(efficency|effeciency|efficiancy)\b/gi, " efficiency "],
+  [/\b(attendence|attendanse)\b/gi, " attendance "],
+  [/\b(materails|meterials)\b/gi, " materials "],
+  [/\b(deliverys|delivries)\b/gi, " deliveries "],
+  [/\b(has|have|had|is|are)n['’]?t\b/gi, " not "],
+  [/\b(profit|profits|loss|losses)\b(.*?)\b(make|made|earn|earned|making|earning)\b/gi, " $1$2 "],
+  [/\b(make|made|earn|earned|making|earning)\b(.*?)\b(profit|profits)\b/gi, " $2 $3 "],
+  [/\bhow much (money )?(did|do|have) we (make|made|earn|earned)\b/gi, " profit "],
+  [/\bmoney\b/gi, " "],
+  [/\b(with|have|has|had) no\b|\b(are |is )?missing( a| an)?\b|\blacking( a| an)?\b/gi, " without "],
+  [/\brev\b/gi, " revenue "],
+  [/\b(bill|billed)\b/gi, " invoiced "],
+  [/\bshipments?\b/gi, " shipped "],
+  [/\befficient\b/gi, " efficiency "],
+  [/\breliable\b/gi, " reliability "],
+  [/\bcomplete\b/gi, " completed "],
+  [/\bhow long (does|do|did) (it|production|an order|a production order) take\b/gi, " production lead time "],
+  [/\bp\s?&\s?l\b|\bpnl\b/gi, " profit and loss "],
+  [/\b(are we|we are|we're|we) owed\b|\bowed to us\b/gi, " receivables "],
+  [/\bowes? us\b/gi, " receivables "],
+  [/\bwe owe\b/gi, " payables "],
+  [/\bemployees?\b/gi, " staff "],
+  [/\b(sell|sells|selling)\b/gi, " sold "],
+  [/\b(deliver|delivers|delivering)\b/gi, " delivered "],
+  [/\b(shipped|shipping)\b|(?<!\bto )\bships?\b/gi, " shipped "],
+  [/\b(owed|owing) to us\b/gi, " receivables "],
+  [/\b(produce|produces|producing|make|makes|made|manufacture|manufactures|manufactured|finish|finishes|finished)\b/gi, " produced "],
+];
+/** A question in the registry's words: Chinese phrases and English verb forms rewritten. */
+const asRegistryWords = (question: string): string => [...ZH_TERMS, ...EN_TERMS].reduce((t, [re, en]) => t.replace(re, en), question);
 /** Chinese words that only set the time or ask the question. */
-const ZH_FILLER = /多少钱|金额|钱|几张|几个|这个月|本月|上个月|上月|下个月|今年|去年|本季度?|这季度?|上季度?|今天|昨天|本周|这周|上周|我们|公司|一共|总共|目前|现在|请问|是多少|多少|是|的|几|吗|呢|有|总|月|年|季度|[，。？?！!、\s]/g;
+const ZH_FILLER = /多少钱|金额|钱|(多少|几)[张单个件套位笔人天次]?|这个月|本月|上个月|上月|下个月|今年|去年|本季度?|这季度?|上季度?|今天|昨天|本周|这周|上周|我们|公司|一共|总共|目前|现在|请问|是多少|是|的|了|还|但|吗|呢|有|总|人|月|年|季度|[，。？?！!、\s]/g;
 const ZH_DETAIL = /(部门|司机|客户|供应商|工人|员工|这张|单号|发票号|这个人)/;
 const PERSON_WORDS = new Set(["customer", "supplier", "driver", "worker", "staff", "employee", "salesman", "salesperson", "agent", "for", "to", "from"]);
 
 /** Whether a question is a company-level KPI question (every content word is KPI vocabulary), or a detail / scoped one (a document, a named customer / supplier / driver / worker / person, a department, or any word that is not KPI vocabulary — probably a name). Default: detail. */
 export function questionScope(question: string): "kpi" | "detail" {
-  const zh = ZH_TERMS.reduce((t, [re, en]) => t.replace(re, en), question);
+  const zh = asRegistryWords(question);
   if (DOC_NO.test(question) || ZH_DETAIL.test(zh)) return "detail";
   if (/[\u3400-\u9fff]/.test(zh.replace(ZH_FILLER, ""))) return "detail";
   const all = tokens(zh);
@@ -399,7 +491,7 @@ export const unitOf = (m: Metric): Unit =>
 /** The units a question asks for, read before any word is dropped: how many / number / count; RM / value / amount; % / margin / rate / ratio. Empty = no unit asked. */
 export function questionUnits(question: string): Set<Unit> {
   const u = new Set<Unit>();
-  if (/\bhow many\b|\bnumber of\b|\bno\. of\b|\bcount\b|多少个|几张|几个|几单|几位|几间|几次/i.test(question)) u.add("count");
+  if (/\bhow many\b|\bnumber of\b|\bno\. of\b|\bcount\b|(多少|几)[个张单位间次件套人]/i.test(question)) u.add("count");
   if (/\brm\b|\bringgit\b|\bvalue\b|\bamount\b|金额|多少钱|的钱/i.test(question)) u.add("money");
   if (/%|\bpct\b|\bpercent(age)?\b|\bmargins?\b|\brates?\b|\bratios?\b|率/i.test(question)) u.add("percent");
   return u;
@@ -409,7 +501,7 @@ const UNIT_WORDS: Record<Unit, Set<string>> = { count: new Set(["count", "number
 
 /** Registered metrics a KPI question names, best first (at most 3). Token overlap: every meaningful word of the question (time / scope words aside) must be one of the metric's own words, and the question must contain one of its aliases or all of its label's words; the most words matched wins. No match beats a wrong match. null = nothing to match on. */
 export function matchMetrics(question: string): Metric[] | null {
-  const zh = ZH_TERMS.reduce((t, [re, en]) => t.replace(re, en), question);
+  const zh = asRegistryWords(question);
   const anyMetric = vocabMetricOnly();
   const units = questionUnits(question);
   // Two units at once ("GP margin RM", "margin amount") is no one figure: erp_get.
@@ -463,6 +555,13 @@ const full = (m: Metric) => ({ ...m, tools: toolsFor(m.id) });
 const DETAIL_NEXT =
   "No registered company metric answers this (it is about one document, customer, product, person, supplier, worker or department, or a count or detail, or no metric matched). Do NOT answer \"not defined\": answer it from the ERP's own data with list_endpoints -> erp_get (search / fetch for one document) and say how you computed it.";
 
+/** More than one metric matched: they are separate figures, each given with its own label, never summed or one picked silently ("units produced" = bedframe units and sofa sets). */
+export function separateFigures(hits: readonly Metric[]): { separate?: string } {
+  if (hits.length < 2) return {};
+  const labels = hits.map((m) => m.label);
+  return { separate: `These are ${hits.length} separate figures: ${labels.join("; ")}. Give each one with its own label and unit. Never add them together into one number, and never report only one of them without saying the others exist.` };
+}
+
 /** metric_definition's answer, the log note (no-guide = a company KPI with no registered metric) and the logged target. */
 export function metricDefinitionAnswer(args: Record<string, unknown>): { body: Obj; note: string; target: string } {
   const id = typeof args.id === "string" ? args.id.trim() : "";
@@ -477,7 +576,7 @@ export function metricDefinitionAnswer(args: Record<string, unknown>): { body: O
     const scope = questionScope(question);
     if (scope === "detail") return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
     const hits = matchMetrics(question) ?? [];
-    if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, scope, metrics: hits.map(full) }, note: "", target: `metric?${scrubQuestion(question)}` };
+    if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, scope, metrics: hits.map(full), ...separateFigures(hits) }, note: "", target: `metric?${scrubQuestion(question)}` };
     if (!NOT_REGISTERED.test(question)) return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
     return {
       body: {

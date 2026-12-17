@@ -31,6 +31,7 @@
 import {
   ACTIONS_PER_DAY,
   actionTarget,
+  actionWeight,
   confirmedSince,
   consumePendingAction,
   createPendingAction,
@@ -48,9 +49,11 @@ import {
   rejectApproval,
   type ActionKind,
 } from "./mcp-actions";
-import { buildGenericChange, changeSummary, switchTierOf, moduleAllowed, readBefore, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
+import { buildGenericChange, changeLines, changeSummary, switchTierOf, moduleAllowed, runChange, shownPath, type AuditEntry, type ChangePayload } from "./mcp-change";
 import { WRAPPERS } from "./mcp-change-wrappers";
 import { recordAiChange } from "./mcp-undo";
+import { BULK_ROWS_PER_ACTION, BULK_TOOL, buildBulkChange, bulkSummary, bulkWeight, runBulkChange } from "./mcp-bulk";
+import { bulkGateRows, checkProposal } from "./mcp-propose-checks";
 import { actionBodyAllowed, allowlistedAction } from "./mcp-inner";
 import { parseAddressList, replyRecipients, type ThreadMessageLite } from "./mail-threading";
 
@@ -315,7 +318,7 @@ export type ActionDeps = {
   /** A GET as the person (routes/mcp.ts readValue: module gate → inner GET → redaction). */
   read: (path: string, query?: Obj) => Promise<Reply>;
   /** The ONE armed in-process write, as the person (routes/mcp.ts innerAction). */
-  write: (actionId: string, req: { method: string; path: string; body: unknown }) => Promise<Reply>;
+  write: (actionId: string, req: { method: string; path: string; body: unknown; upload?: import("./mcp-attachments").UploadSpec }) => Promise<Reply>;
   /** The ERP's own permission check (rbac.ts hasPermission). */
   can: (resource: string, action: string) => Promise<boolean>;
   /** The ERP audit trail for a route that does not write one itself. */
@@ -465,6 +468,17 @@ export function awaitingApprovalText(title: string | undefined, origin?: string)
   );
 }
 
+/** The daily cap: what is used today plus what this one counts as (a bulk change: one per BULK_ROWS_PER_ACTION rows). */
+async function overDailyCap(deps: { db: D1Database; userId: string; now?: () => number }, id: string): Promise<boolean> {
+  const used = await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()));
+  return used + (await actionWeight(deps.db, id, deps.userId)) > ACTIONS_PER_DAY;
+}
+function capText(weight: number): string {
+  return weight > 1
+    ? `This bulk change counts as ${weight} of your ${ACTIONS_PER_DAY} AI actions a day (one per ${BULK_ROWS_PER_ACTION} rows), and that is more than you have left today. Make it smaller, do it in the ERP, or try again tomorrow.`
+    : `You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`;
+}
+
 /**
  * confirm_action, for every kind: the main switch → under the daily cap → the
  * action's own switch (peeked, so a switched-off action is refused without
@@ -478,8 +492,8 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   // The main switch only here; each kind's own switch (incl. "Meetings & email") is checked on the peek below.
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
-  if ((await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()))) >= ACTIONS_PER_DAY) {
-    return fail(`You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`, 429);
+  if (await overDailyCap(deps, cid)) {
+    return fail(capText(await actionWeight(deps.db, cid, deps.userId)), 429);
   }
   const peek = await peekPendingKind(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
   if (peek) {
@@ -489,8 +503,11 @@ export async function confirmPending(deps: ActionDeps, raw: string): Promise<Out
   if (peek === "change") {
     const pend = await peekPendingAction(deps.db, cid, deps.tokenId, deps.userId, deps.now?.());
     const cp = obj(pend?.payload) as unknown as ChangePayload;
-    const off = await moduleAllowed(deps.db, s(cp.module), (cp.tier ?? "normal") as ChangePayload["tier"]);
-    if (off) return fail(off, 403);
+    // A bulk change: each row's own module switch (the whole waits for the in-app Approve).
+    for (const g of cp.bulkRows ? bulkGateRows(cp) : [{ module: s(cp.module), tier: (cp.tier ?? "normal") as ChangePayload["tier"] }]) {
+      const off = await moduleAllowed(deps.db, g.module, g.tier);
+      if (off) return fail(off, 403);
+    }
     if (cp.tier === "high") {
       // HIGH-RISK: the yes in chat is not enough — the person approves it in Hookka itself.
       if (pend?.awaiting || (await markAwaitingApproval(deps.db, cid, deps.tokenId, deps.userId, deps.now?.()))) {
@@ -560,19 +577,27 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return fail("Unknown approval.", 400);
   const mainOff = await kindAllowed(deps.db, "change");
   if (mainOff) return fail(mainOff, 403);
-  if ((await confirmedSince(deps.db, deps.userId, myDayStartIso(deps.now?.()))) >= ACTIONS_PER_DAY) {
-    return fail(`You have reached today's limit of ${ACTIONS_PER_DAY} AI actions. Do it in the ERP instead, or try again tomorrow.`, 429);
+  if (await overDailyCap(deps, id)) {
+    return fail(capText(await actionWeight(deps.db, id, deps.userId)), 429);
   }
   const act = await claimApproval(deps.db, id, deps.userId, deps.now?.());
   if (!act) return fail("This change is no longer waiting: it was already approved or rejected, or it expired (60 minutes). Ask the AI to prepare it again.", 404);
   const cp = obj(act.payload) as unknown as ChangePayload;
   // An undo needs the switches the original change needed (gateTier); anything else its own tier.
-  const off = await moduleAllowed(deps.db, s(cp.module), cp.tier || cp.gateTier ? switchTierOf(cp) : "high");
+  // A bulk change: each row checks its own module switch when it runs (runChange → switchTierOf).
+  const off = cp.bulkRows ? null : await moduleAllowed(deps.db, s(cp.module), cp.tier || cp.gateTier ? switchTierOf(cp) : "high");
   if (off) {
     await finishPendingAction(deps.db, id, 403, off);
     return fail(off, 403);
   }
-  const o = await runChange({ db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) }, id, cp);
+  const cdeps = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) };
+  if (cp.bulkRows) {
+    // Every row on its own: stale check, write, audit, result; each row that ran can be undone on its own.
+    const b = await runBulkChange({ ...cdeps, userId: deps.userId, now: deps.now }, id, cp, (rowCid, row) => recordAiChange(deps, rowCid, row));
+    await finishPendingAction(deps.db, id, b.status, b.text);
+    return { ok: b.ok, text: b.text, status: b.status, target: `${target} ${s(cp.name)}` };
+  }
+  const o = await runChange(cdeps, id, cp);
   await finishPendingAction(deps.db, id, o.status, o.text);
   if (o.ok) await recordAiChange(deps, id, cp);
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
@@ -626,7 +651,7 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   const main = await kindAllowed(deps.db, "change");
   if (main) return fail(main, 403);
   const cd = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined), userName: deps.userName };
-  const build = tool === "propose_change" ? buildGenericChange : WRAPPERS[tool];
+  const build = tool === "propose_change" ? buildGenericChange : tool === BULK_TOOL ? buildBulkChange : WRAPPERS[tool];
   if (!build) return fail(`Unknown tool ${tool}.`, 400);
   const b = await build(cd, args);
   if (!b.ok) return fail(b.error, b.status);
@@ -635,23 +660,10 @@ export async function proposeChange(deps: ActionDeps, tool: string, args: Obj): 
   // a body that came from the AI (approve / reject by path) never widens it (review 2026-12-15).
   if (tool !== "propose_change" && !p.aiBody) for (const r of p.requests) r.extraKeys = [...new Set([...(r.extraKeys ?? []), ...Object.keys(obj(r.body))])];
   target = `propose:${p.name} ${p.requests.map((r) => `${r.method} ${shownPath(r.path)}`).join(", ").slice(0, 160)}`;
-  // The highest tier of the routes it calls wins (a wrapper cannot lower a high route).
-  const { matchRoute, missingRoutePermission, callTier, changeRequestAllowed } = await import("./mcp-change");
-  for (const r of p.requests) {
-    const hit = matchRoute(r.method, r.path);
-    if (!hit || hit.route.tier === "never") return fail(`${r.method} ${r.path} cannot be called by the AI connector.`, 403);
-    const fence = changeRequestAllowed(r);
-    if (!fence.ok) return fail(fence.error, 400);
-    // The call's own tier: money, a cancel / void / reverse, a list of lines → high.
-    if (callTier(hit.route, r.body).tier === "high") p.tier = "high";
-    const lacks = await missingRoutePermission(cd, hit.route);
-    if (lacks) return fail(`Not available to your role: the ERP requires the ${lacks} permission for this.`, 403);
-  }
-  const off = await moduleAllowed(deps.db, p.module, p.tier);
-  if (off) return fail(off, 403);
-  const unreadable = await readBefore(cd, p);
-  if (unreadable) return fail(`Cannot propose this — ${unreadable} A record you cannot read cannot be changed through the AI.`, 403);
-  const summary = changeSummary(p, b.warnings);
-  const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary }, deps.now?.());
+  // Every pre-check, shared with the in-app re-propose of an interrupted bulk (lib/mcp-propose-checks.ts).
+  const pre = await checkProposal(cd, p, tool);
+  if (!pre.ok) return fail(pre.text, pre.status);
+  const summary = p.bulkRows ? bulkSummary(p, changeLines(p), b.warnings) : changeSummary(p, b.warnings);
+  const pend = await createPendingAction(deps.db, { tokenId: deps.tokenId, userId: deps.userId, kind: "change", payload: p, summary, weight: p.bulkRows ? bulkWeight(p.bulkRows.length) : 1 }, deps.now?.());
   return { ok: true, text: "", status: 200, target, confirmationId: pend.id, summary, warnings: b.warnings, tier: p.tier };
 }

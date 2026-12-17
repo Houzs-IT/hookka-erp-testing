@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 
-export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired";
+export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
 export type Approval = {
   id: string;
   state: ApprovalState;
@@ -28,6 +28,13 @@ export type Approval = {
   delegationEndsAt?: string;
   /** Why this person cannot approve it (the ERP permission they lack); "" = they can. */
   blocked?: string;
+  /** A bulk change (PR E): how many rows, and once approved the result of each row. */
+  bulkRows?: number;
+  rowResults?: { row: number; record: string; ok: boolean; status: number; text: string; state?: "ran" | "uncertain" | "reproposed" }[];
+  /** A bulk that is running or stopped part way: which rows ran, are uncertain (started, no result), did not run. */
+  bulkProgress?: { ran: number[]; uncertain: number[]; notRun: number[]; reproposed: number[] };
+  /** Interrupted, with rows that did not run: they may be proposed again as a new change. */
+  reproposable?: boolean;
 };
 export type BulkResult = { id: string; ok: boolean; status: number; message: string };
 
@@ -99,8 +106,22 @@ export function useAiApprovals() {
     [after],
   );
 
+  /** A bulk that stopped part way: the rows that did not run become a NEW proposal (never the uncertain ones). */
+  const repropose = useCallback(
+    async (id: string): Promise<string> => {
+      setBusy(id);
+      try {
+        const d = await call<{ message: string }>(`/api/mcp-admin/me/approvals/${encodeURIComponent(id)}/repropose-remaining`, { method: "POST", body: "{}" });
+        return d.message;
+      } finally {
+        await after();
+      }
+    },
+    [after],
+  );
+
   const waiting = (rows ?? []).filter((r) => r.state === "waiting");
   /** Only the person's own: "Approve all" / "Reject all" never include a colleague's change (PR C). */
   const ownWaiting = waiting.filter((r) => !r.forOwner);
-  return { rows, waiting, ownWaiting, busy, bulk, clearBulk: () => setBulk(null), load, decide, decideAll };
+  return { rows, waiting, ownWaiting, busy, bulk, clearBulk: () => setBulk(null), load, decide, decideAll, repropose };
 }

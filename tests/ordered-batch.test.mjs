@@ -59,17 +59,18 @@ test("different orders still run side by side", async () => {
     { poId: "PO-1", jobCardId: "A", delay: 30 },
     { poId: "PO-2", jobCardId: "B", delay: 1 },
   ];
-  const t0 = Date.now();
   await runGroupedInOrder(
     patches,
     (p) => p.poId,
     async (p) => {
+      events.push(`start ${p.jobCardId}`);
       await sleep(p.delay);
-      events.push(p.jobCardId);
+      events.push(`end ${p.jobCardId}`);
     },
   );
-  assert.deepEqual(events, ["B", "A"], "PO-2 did not wait for PO-1");
-  assert.ok(Date.now() - t0 < 30 + 25, "ran concurrently, not 30 + 1 in series");
+  assert.deepEqual(events.filter((e) => e.startsWith("end")), ["end B", "end A"], "PO-2 did not finish before PO-1");
+  // PO-2 started while PO-1 was still running: concurrent across POs, not 30 + 1 in series.
+  assert.ok(events.indexOf("start B") < events.indexOf("end A"), "ran concurrently, not 30 + 1 in series");
 });
 
 test("results come back in input order, whatever order they finished in", async () => {

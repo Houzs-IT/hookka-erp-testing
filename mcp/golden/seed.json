@@ -865,6 +865,27 @@
     }
    ]
   },
+  "/api/raw-materials": {
+   "list": true,
+   "filters": {
+    "search": [
+     "code",
+     "name"
+    ]
+   },
+   "rows": [
+    {
+     "id": "zz-rm-1",
+     "code": "ZZTEST-RM-1",
+     "name": "ZZTEST foam"
+    },
+    {
+     "id": "zz-rm-2",
+     "code": "ZZTEST-RM-2",
+     "name": "ZZTEST fabric"
+    }
+   ]
+  },
   "/api/customers": {
    "list": true,
    "filters": {

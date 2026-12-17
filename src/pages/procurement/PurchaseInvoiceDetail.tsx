@@ -85,6 +85,16 @@ type DraftLine = {
   poUnit?: string | null;
   /** HK-0149: with another unit, how much of the PO line it covers. */
   poQty?: number | null;
+  /** Received by this invoice's own stock-in, so its unit may change. */
+  autoReceived: boolean;
+};
+
+// The stock-in a save ran (the PUT response's `stockIn`).
+type StockInResult = {
+  grnNumber?: string | null;
+  received?: unknown[];
+  skipped?: { materialCode: string | null; reason: string }[];
+  note?: string;
 };
 
 // Status lifecycle (post-simplification, owner 2026-06-29):
@@ -134,6 +144,7 @@ type PurchaseInvoiceItem = {
   uom?: string | null;
   poUnit?: string | null;
   poQty?: number | null;
+  autoReceived?: boolean;
 };
 
 // Linked documents, returned by GET /api/purchase-invoices/:id alongside the
@@ -493,6 +504,7 @@ export default function PurchaseInvoiceDetailPage() {
         uom: it.uom ?? it.poUnit ?? null,
         poUnit: it.poUnit ?? null,
         poQty: it.poQty ?? null,
+        autoReceived: !!it.autoReceived,
       })),
     );
     setDirty(false);
@@ -509,7 +521,7 @@ export default function PurchaseInvoiceDetailPage() {
   function addLine() {
     setDLines((p) => [
       ...p,
-      { materialCode: "", materialName: "", supplierSku: "", qty: "1", unitPriceRm: "0.00", taxRm: "0.00", lineType: "STOCKED", grnItemId: null },
+      { materialCode: "", materialName: "", supplierSku: "", qty: "1", unitPriceRm: "0.00", taxRm: "0.00", lineType: "STOCKED", grnItemId: null, autoReceived: false },
     ]);
     setDirty(true);
   }
@@ -622,12 +634,20 @@ export default function PurchaseInvoiceDetailPage() {
           items,
         }),
       });
-      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string; stockIn?: StockInResult } | null;
       if (!res.ok || !j?.success) {
         toast.error(j?.error || `Save failed (${res.status})`);
         return;
       }
       toast.success("Invoice saved");
+      const si = j.stockIn;
+      // Services and lines already on a GRN are skipped on every save: not news.
+      const notPosted = (si?.skipped ?? []).filter((s) => s.reason !== "NOT_STOCKED" && s.reason !== "FROM_GRN");
+      if (notPosted.length > 0) {
+        toast.error(`Stock-in skipped: ${notPosted.map((s) => `${s.materialCode ?? "line"} (${s.reason})`).join(", ")}.`);
+      } else if (si?.grnNumber) {
+        toast.success(`Stock-in ${si.grnNumber} posted (${si.received?.length ?? 0} lines).`);
+      }
       setEditing(false);
       setDirty(false);
       invalidateCachePrefix("/api/purchase-invoices");
@@ -1069,6 +1089,7 @@ export default function PurchaseInvoiceDetailPage() {
             {(pi.status === "CONFIRMED" || pi.status === "APPROVED") && (
               <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
                 Editing a confirmed PI will reverse the old GL entry and post a new one.
+                A line its stock-in received can change unit; that stock-in is then posted again.
               </div>
             )}
             {/* Header fields */}
@@ -1190,7 +1211,7 @@ export default function PurchaseInvoiceDetailPage() {
                           <PiLineUomCell
                             uom={l.uom}
                             poUnit={l.poUnit}
-                            editable={!!l.poItemId && !l.grnItemId}
+                            editable={!!l.poItemId && (!l.grnItemId || !!l.autoReceived)}
                             onChange={(u) => patchLine(i, { uom: u })}
                             poQty={l.poQty}
                             defaultPoQty={Number(l.qty) || 0}

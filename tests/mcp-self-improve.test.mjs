@@ -70,10 +70,6 @@ test("self-improve: new cases are appended after the last id; aliases and descri
   assert.equal(added, 1);
   assert.deepEqual(registry.metrics[1].aliases, ["y"]);
   assert.deepEqual(reg.metrics[1].aliases, undefined, "the input is not changed");
-  const src = 'a = { name: "t", description: "Old text." }';
-  assert.equal(S.applyDescription(src, "Old text.", "New \"text\"."), 'a = { name: "t", description: "New \\"text\\"." }');
-  assert.equal(S.applyDescription(src, "Missing.", "New."), null);
-  assert.equal(S.applyDescription(`${src}${src}`, "Old text.", "New."), null, "two matches: not applied");
 });
 
 test("child processes get no secrets; the branch is unique per run; the SDK is pinned", async () => {
@@ -88,4 +84,45 @@ test("child processes get no secrets; the branch is unique per run; the SDK is p
   assert.match(wf, /persist-credentials: false/);
   const src = readFileSync(new URL("../scripts/mcp-self-improve.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(src, /\.\.\.process\.env/, "no child process inherits the whole environment");
+});
+
+test("self-improve: ZZTEST is a bare word only; a prefixed real name, a Chinese name or a mention never passes", () => {
+  const q = M.questionScope;
+  assert.equal(S.safeQuestion("How much does ZZTEST owe", q), true);
+  assert.equal(S.safeQuestion("How much does zztest owe", q), true);
+  for (const bad of ["How much does ZZTEST-tan-ah-kow owe", "How much does ZZTESTTanAhKow owe", "How much does ZZTestName owe", "How much does ZZTEST_tan owe", "How much does 陈亚狗 owe", "应收账款 ZZTEST", "How much does @tanahkow owe", "sales for #12 this month", "see [AR](x) aging", "sales at //example", "sales on www.example"]) {
+    assert.equal(S.safeQuestion(bad, q), false, bad);
+  }
+  for (const bad of ["@tan", "应收", "#1 sales", "a](b", "x//y", "www.x"]) assert.equal(S.unsafePublicText(bad), true, bad);
+  assert.equal(S.unsafePublicText("debtors past 90 days"), false);
+  const ctx = { metricIds: new Set(M.METRICS.map((m) => m.id)), tools: new Set(["sales_summary"]), existingQuestions: new Set(), questionScope: q, ticketVocab: new Set(), knownWords: new Set() };
+  const out = S.validateProposal(
+    {
+      cases: [{ question: "How much does ZZTEST-tan-ah-kow owe", expect: "erp_get", metric_id: null }, { question: "陈亚狗 欠多少", expect: "erp_get", metric_id: null }, { question: "How much does @tanahkow owe", expect: "erp_get", metric_id: null }],
+      aliases: [{ metric_id: "hookka.ar.over_90_rm", alias: "ZZTESTName debts" }, { metric_id: "hookka.ar.over_90_rm", alias: "逾期应收" }],
+      descriptions: [{ tool: "sales_summary", description: "Company sales this month: ask @someone or see www.example for the figures.", why: "" }, { tool: "sales_summary", description: "公司本月销售额，包括订单、已交付和已开票，与上月同期对比。".repeat(2), why: "" }],
+    },
+    ctx,
+  );
+  assert.deepEqual([out.cases, out.aliases, out.descriptions], [[], [], []]);
+});
+
+test("self-improve: tool descriptions are counted, never written into source, the PR body or a log", () => {
+  assert.equal(S.applyDescription, undefined, "no function writes a description into src/api/routes/mcp.ts");
+  assert.deepEqual(S.COMMITTED_FILES, ["mcp/metrics.json", "mcp/golden/cases.jsonl", "mcp/golden/baseline.json"]);
+  const ctx = { metricIds: new Set(), tools: new Set(["sales_summary"]), existingQuestions: new Set(), questionScope: M.questionScope, ticketVocab: new Set(), knownWords: new Set() };
+  const text = "Company sales this month in RM: sales orders, delivered and invoiced, with the same days last month.";
+  const { descriptions } = S.validateProposal({ descriptions: [{ tool: "sales_summary", description: text, why: "because" }] }, ctx);
+  assert.deepEqual(descriptions, [{ tool: "sales_summary" }], "the kept draft carries no text to publish");
+  const src = readFileSync(new URL("../scripts/mcp-self-improve.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /writeFileSync\(P\("src\//, "nothing under src/ is written");
+  assert.doesNotMatch(src, /\.description\b[^\n]*\n?[^\n]*body/, "no description text in the PR body");
+  assert.doesNotMatch(src, /e\.message/, "logs print the error class only");
+});
+
+test("self-improve: a failure is logged by its class only", () => {
+  class HttpStatusError extends Error {}
+  assert.equal(S.errorClass(new HttpStatusError("GET https://hub.invalid/x?key=zztest 401")), "HttpStatusError");
+  assert.equal(S.errorClass(new TypeError("fetch failed: https://hub.invalid")), "TypeError");
+  assert.equal(S.errorClass("x"), "error");
 });

@@ -25,17 +25,26 @@ export function piLinePoQty(uom: string | null | undefined, sent: unknown): numb
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+export type PiLineUomRow = {
+  uom?: string | null;
+  poQty?: number | null;
+  poItemId: string | null;
+  grnItemId: string | null;
+};
+
 /**
  * Resolve each row's `uom` and `poQty` in place. Only a line picked off a PO
  * line (and not received through a GRN — the GRN line already counted its
  * quantity, and `grn_items.invoiced_qty <= accepted_qty` would compare MTR
  * with ROLL) may carry a unit of its own; every other row is set to null.
+ * `unlocked` holds the grn_item_ids whose lines may change unit anyway (HK-0223).
  */
 export async function resolvePiLineUoms(
   db: D1Database,
-  rows: Array<{ uom?: string | null; poQty?: number | null; poItemId: string | null; grnItemId: string | null }>,
+  rows: PiLineUomRow[],
+  unlocked: ReadonlySet<string> = new Set(),
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const wanted = rows.filter((r) => r.uom && r.poItemId && !r.grnItemId);
+  const wanted = rows.filter((r) => r.uom && r.poItemId && (!r.grnItemId || unlocked.has(String(r.grnItemId))));
   const ids = [...new Set(wanted.map((r) => String(r.poItemId)))];
   const unitById = new Map<string, string | null>();
   if (ids.length > 0) {
@@ -46,7 +55,11 @@ export async function resolvePiLineUoms(
     for (const r of res.results ?? []) unitById.set(String(r.id), r.unit);
     const units = (await loadUomConfig(db)).units;
     for (const r of wanted) {
-      if (!isUomAllowed(String(r.uom), units)) return { ok: false, error: uomNotAllowedMsg(String(r.uom), units) };
+      // The PO line's own unit needs no entry in the unit list.
+      const poUnit = unitById.get(String(r.poItemId));
+      if (!sameUom(String(r.uom), poUnit) && !isUomAllowed(String(r.uom), units)) {
+        return { ok: false, error: uomNotAllowedMsg(String(r.uom), units) };
+      }
     }
   }
   for (const r of rows) {

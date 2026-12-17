@@ -416,6 +416,15 @@ for (const e of entries) {
     if (o.allowDelete) e.allowDelete = o.allowDelete;
     if (o.revokes) e.revokes = o.revokes;
     if (Array.isArray(o.noClear)) e.noClear = o.noClear;
+    // Body schema (mcp-gaps 2026-12-16): {key: type}; its keys are the only keys the route takes.
+    if (o.body && typeof o.body === "object") {
+      e.bodyKeys = Object.keys(o.body).sort();
+      e.bodyTypes = o.body;
+    }
+    if (o.noBody) e.readsBody = false;
+    if (Array.isArray(o.subjectKeys)) e.subjectKeys = o.subjectKeys;
+    if (o.beforePick) e.beforePick = o.beforePick;
+    if (o.onlyWhen) e.onlyWhen = o.onlyWhen;
     e.reviewed = true;
   }
 }
@@ -450,12 +459,18 @@ for (const [key, k] of Object.entries(overrides.kvKeys ?? {})) {
 // Keep in step with mcp-change.ts DELETE_WORD / DELETE_PHRASE (tests/mcp-write-coverage.test.mjs checks).
 const DELETE_WORD = /^(delete|remove|purge|destroy|erase|wipe|trash|discard|cleanup|prune|archive|dedupe|dedup|merge|clear|rebuild|revoke|scrap|hide)$/i;
 const DELETE_PHRASE = /zero-?out/i;
+// Keep in step with mcp-change.ts NOT_A_DELETE: a delete word in the path, a handler that keeps the record.
+const NOT_A_DELETE = [
+  { method: "POST", re: /^\/api\/worker-penalties\/(?::id|[A-Za-z0-9._~-]{1,120})\/revoke$/ },
+  { method: "POST", re: /^\/api\/service-orders\/(?::id|[A-Za-z0-9._~-]{1,120})\/returns\/(?::rid|[A-Za-z0-9._~-]{1,120})\/scrap$/ },
+];
 const NO_DELETE_REASON = "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)";
 const OWN_LINES_NO_READ_REASON = "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete";
 const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything";
 for (const e of entries) {
   const words = e.path.split("/").filter(Boolean).flatMap((seg) => (seg.startsWith(":") ? (/\{([^}]*)\}/.exec(seg)?.[1] ?? "").split("|") : [seg])).flatMap((w) => w.split(/[-_.]/));
-  if (e.method === "DELETE" || words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(e.path)) {
+  const keeps = NOT_A_DELETE.some((x) => x.method === e.method && x.re.test(e.path));
+  if (e.method === "DELETE" || (!keeps && (words.some((w) => DELETE_WORD.test(w)) || DELETE_PHRASE.test(e.path)))) {
     e.tier = "never";
     e.reason = NO_DELETE_REASON;
   } else if (e.deletesRows) {
@@ -500,6 +515,18 @@ const catalog = {
   },
   routes: entries,
 };
+// Bank details are never sent through the AI connector on any route (owner 2026-12-17): kept out of every
+// route's bodyKeys. Same pattern as isBankKey in src/api/lib/mcp-change.ts (an amount, *Sen, is not a bank detail).
+const BANK_KEY = /(^bank|bank(acc|account|name|details|no|code)|^iban$|^swift|accountno$|account_no$|accountnumber$|account_number$)/i;
+// Except WHICH company account a payment / cash-flow line belongs to (COMPANY_ACCOUNT_KEYS in mcp-change.ts),
+// checked against the company's registered accounts at propose and execute.
+const COMPANY_ACCOUNT_KEYS = { "POST /api/payments": "bankAccount", "POST /api/accounting/other-party-payments": "bankAccount", "POST /api/cash-flow": "bankAccountId" };
+const keepKey = (e, k) => !(BANK_KEY.test(k) && !/Sen$/.test(k)) || COMPANY_ACCOUNT_KEYS[`${e.method} ${e.path}`] === k;
+for (const e of entries) {
+  e.bodyKeys = e.bodyKeys.filter((k) => keepKey(e, k));
+  // The override body schema too: a bank key is not even listed to the AI (the fence refuses it anyway).
+  if (e.bodyTypes) e.bodyTypes = Object.fromEntries(Object.entries(e.bodyTypes).filter(([k]) => keepKey(e, k)));
+}
 const json = JSON.stringify(catalog, null, 1) + "\n";
 
 if (process.argv.includes("--csv")) {

@@ -559,6 +559,13 @@ press; the `?highlight=` link stays alongside it.
 - Confirm (`lib/mcp-change.ts runChange`): switches again → the record unchanged since the proposal (409 otherwise) → body fence → the person's permission → one armed in-process call per request (`<cid>`, `<cid>.1`…) → read again → one audit row per document (before, after, via ai-connector, confirmationId). High tier: confirm_action does not write. The change waits (`mcp_pending_actions.awaiting_since`, self-applied, 60 minutes) for the person's own Approve in Hookka — Settings → AI Connector → "AI changes waiting for your approval" (`/api/mcp-admin/me/approvals`, their normal session; an MCP token is refused there and the catalog never reaches it). Approve runs the same `runChange` (switches, 409, fence, permission, audit); Reject drops it. The old second code (`second_code`) is no longer used.
 - Audit source: any write made with an MCP token is logged with source `ai-connector` (`audit.ts viaConnector`). Service-case PUT / status and customer price POST now journal field diffs (`entity-audit-routes.ts`).
 - Not used: `/api/production-orders/bulk-patch` (it re-calls PATCH over the network with the caller's token, which the fence refuses); bulk dates are sequential PATCHes.
+- **Coverage gaps (owner brief 2026-12-16, after #1768's read gates):**
+  - *Body schema:* an override may carry `body {key: type}` (string, number, integer, boolean, ymd, ym, array, string[], object, json, or a list of allowed values). The generator makes its keys the route's only keys and copies the types (`bodyTypes`); `changeRequestAllowed` refuses a wrong type (`lib/mcp-body-schema.ts`). Lifecycle routes take `action` "void" | "unvoid" only, never "delete". A status / action value that deletes or hides (delete, deleted, remove, purge, trash, hide, archive …) is refused on every route.
+  - *Before-read from a list:* `beforePath` + `beforePick {field: ":param"}` reads the person's own list and picks the row; a record not on that list (another company's, or not theirs) is refused at propose. `subjectKeys` lets a route take an identity key that names the subject, not the actor (KPI rating / survey / link `userId`). `noBody` marks a route that reads no body.
+  - *Opened (high unless noted):* fund-transfer / OR / other-party / PV / supplier-payment / journal / payment lifecycle (void / unvoid), OR create and restate (lines read back from the receipts list), PV confirm-bank, section maps, cash-flow inputs, payment restate, consignment-note edit, edit-lock overrides, DO customer notice (high: it goes to the customer), employee advances, payroll hour deductions, payslip generation, salary history, KPI rules / rating / survey / assignees, org-chart reporting, organisations (high: legal and tax details), announcements (high: a broadcast), meeting rooms create and guest links (high), working hours (high), fabric price tiers (high); normal: production folders, scan-complete, lead times, WIP minutes, QC skip / generate, forecasts, fabric tracking, raw material create, party aliases, maintenance config, notifications read, board notes, scan sample confirm, IT Support ticket / reply / confirm. Worker penalty revoke is high: it puts the penalty back to DRAFT and keeps every line (`NOT_A_DELETE`, generator and run time).
+  - *Never, with the reason:* admin backfills / fixes and PO-number resync (repair scripts), agents gate / phase / config decide (automation control), datagrid layouts (screen layout), presence, sheets-sync backfill, report email recipients (company reports to a new address), product / raw-material spreadsheet imports, master BOM template replace-all, meeting room PATCH (replaces closures, no read-back), production-order bulk-patch (re-sends each patch outside the fence), cash-position tick, AP exclude and bank-reco finalize stay never (the same route deletes its marker row on untick / un-exclude / reopen), supplier-payment restate (no line read-back).
+  - *Reads:* `/api/agents`, `/api/cnc-cut-list`, `/api/cs-agent`, `/api/delivery-agent`, `/api/dashboard/prototype`, `/api/it-support` (the person's own tickets), `/api/mail-center` (sign-in links masked), `/api/mdm`, `/api/ocr-accuracy`, `/api/party-aliases`, `/api/rd-team-members`, `/api/scan-po`, `/api/scan-queue`, `/api/maintenance-config` are readable behind a module read (`mcp-access.ts`); every blocked prefix has a stated reason (`MCP_BLOCKED_REASONS`). Reads go through the app's routes, so #1768's read gates apply.
+  - *Files behind a module route (`lib/mcp-route-files.ts`):* erp_get of a meeting, an outbox email or an IT Support ticket adds `filesForGetFile`; `get_file` reads that record first, the file must be on it, then the module's download route runs as the person.
 
 ## 3h. Wrong-answer reports + call-log fields (phase 2, owner 2026-12-16)
 
@@ -571,7 +578,6 @@ press; the `?highlight=` link stays alongside it.
 - `explain_error` with no match offers `report_wrong_answer`.
 - Tests: `tests/mcp-wrong-answer.test.mjs` (fake hub, concurrency, 4xx handling, control characters and code-point cuts, redaction cases, warm/cold self-apply, the purge).
 
-<<<<<<< HEAD
 ## 3i. Approval delegation — "Away? Let someone approve for you" (PR C, owner 2026-12-17)
 
 > **Last verified: 2026-12-17** against `src/api/lib/mcp-delegation.ts`, `src/api/routes/mcp-admin.ts` (`/me/delegation*`, `/me/delegated/:id/:decision`), `src/pages/settings/AiDelegationPanel.tsx`.
@@ -594,7 +600,6 @@ press; the `?highlight=` link stays alongside it.
   - A Super Admin can **Stop** (reject) someone else's waiting change. It is audited with both people, and the owner gets an in-app notification.
   - A Super Admin can never approve someone else's change. The in-app Approve claims only the caller's own rows, and the delegated route needs an active delegation.
   - The bulk buttons are hidden in this view.
-=======
 ## 3i. Proactive alerts to the person responsible (PR D, 2026-12-17)
 
 Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.ts` (tables, read-only loaders, delivery), `src/api/routes/mcp-alerts.ts`; UI `src/pages/settings/AiConnectorAlerts.tsx` (AI permissions › Alerts, Connect › My alerts). Tests `tests/mcp-alerts.test.mjs`.
@@ -603,7 +608,22 @@ Code: `src/api/lib/mcp-alerts.ts` (rules, pure), `src/api/lib/mcp-alerts-store.t
 - `POST /api/internal/mcp-alerts/run` (CRON_SECRET) on every heartbeat; works once per Malaysia day from 08:00 (`mcp_alert_runs` claim). Delivery = in-app notifications only, never email / WhatsApp.
 - Dedupe per person + item on `type|id|status` (`mcp_alert_sent`); 10 per person per day. Scoped as the person: same org only, module read, customer scope, money via `makeRedactor`.
 - `my_alerts` MCP tool (read-only): the person's alerts live, narrowed to their org in SQL.
->>>>>>> 28d892643 (docs(mcp): proactive alerts (§3i))
+## 3k. Weekly AI report (PR F, owner 2026-12-17)
+
+> **Last verified: 2026-12-17** against `src/api/lib/mcp-weekly-report.ts`, `src/api/worker.ts` (`/api/internal/mcp-weekly-report`), `.github/workflows/mcp-weekly-report.yml` and `src/pages/settings/AiWeeklyReportCard.tsx`.
+
+- **When:** every Monday at 09:00 Malaysia time, the workflow runs the golden exam (`tests/mcp-exam.test.mjs`) and lists the AI-connector PRs merged that week.
+- **How:** the workflow POSTs both to `/api/internal/mcp-weekly-report`, using the existing `CRON_SECRET` (no new secret). curl reads the `x-cron-secret` header from stdin (`--header @-`), so the secret is never on its argv.
+- **What the server adds:** the questions asked (`mcp_calls`, without leak-check runs or rate-limited calls), the wrong answers reported (`mcp_feedback`) and the top unanswered topics (no guide found), by tool with a count only.
+- **Report:** a short Chinese report for the last full Monday–Sunday week, stored in `mcp_weekly_reports`. It is self-applied, and `migrations-postgres/0267` is the record.
+  - One row per week; a re-run keeps the first one. Rows are never deleted.
+  - A missed week can be filled later: run the workflow by hand with the optional `week` input, that week's Monday (`YYYY-MM-DD`, Malaysia time). The server re-checks it: a real Monday of a week that is already over, else 422 and nothing stored. The fixes are the PRs merged that week; the exam is measured on today's `main`, since a past score cannot be re-run.
+  - Rows are kept for good, so no question text is stored: unanswered topics are the tool plus a count, and a reported wrong answer is the person, the metric or kind, and the ticket. The questions themselves stay in the call log and feedback tables, which clear them on their own schedule.
+  - A measured exam score is required. If the exam fails or gives no score, the workflow stops before the POST and fails, and the server refuses a body without a score (422). Nothing is stored for that week, so a later run, scheduled or manual, can fill it.
+- **Who sees it:** Settings › AI Connector › Activity › Wrong answers › "Open last report" (`GET /api/mcp-admin/me/weekly-report`, never an AI token).
+  - Super Admin reads the full text, including names, the reported metric or kind and tickets, the fix PRs and the unanswered topics by tool.
+  - Everyone else reads counts only.
+- **Nothing is sent outside the company:** no email, no WhatsApp.
 
 ## 4. OAuth (what Claude / ChatGPT need)
 
@@ -715,6 +735,46 @@ Undo by reversal (owner 2026-12-16, PR B; `lib/mcp-undo.ts`):
 - every change (not only undo), at confirm and at Approve, is gated on
   `switchTierOf`: the stored tier and the tier of each call worked out again
   from the body actually sent — whichever is higher.
+
+Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
+- MCP tool `propose_bulk_change {title?, changes: [{method, path, body}] ≤ 200}`
+  (offered like propose_change: main switch + any module on). Each row is built
+  and checked exactly like propose_change (catalog, never-delete, fence, lines
+  rules, read as the person); existing records only (no creates), one row per
+  record; each row needs its module switch for its own tier (at propose, at
+  confirm and when it runs) and the person's permission for its route.
+- The whole proposal is ALWAYS high: confirm_action never runs it; it waits for
+  the person's Approve. The approval card lists every row before -> after
+  (scrollable table) with **Download Excel** (`src/lib/ai-approvals-excel.ts`,
+  xlsx loaded on click).
+- On Approve each row runs on its own through runChange (`<id>.r<n>`): its own
+  stale re-read (a changed row is skipped, the rest still run), switch, fence,
+  permission, write and audit row. Per row in `mcp_bulk_row_results`
+  (self-applied; a new name — an older canary table `mcp_bulk_results` had
+  another shape) → `/me/approvals` `rowResults`; status 200 all / 207 some /
+  409 none. Each row that ran is its own entry in Activity › AI changes, with
+  its own Undo.
+- Review 2026-12-17:
+  - One row per **document**, not per path (the record's read-back path and
+    module + id: `/x/so-1/dates` and `/x/so-1` are the same record).
+  - **Daily cap:** a bulk counts `ceil(rows / 10)` actions against
+    `ACTIONS_PER_DAY` (30): a 200-row bulk is 20. Stored as
+    `mcp_pending_actions.weight` (set at propose; `confirmedSince` counts each
+    used row `weight` times); an Approve over the cap is refused (429) and the
+    change keeps waiting.
+  - **No chunking, no resume** (the Approve claim is one-shot). A row gets a
+    "started" mark BEFORE it runs and its result right after; if either cannot
+    be written the batch stops there (500, nothing after it runs). A row with a
+    started mark is never run again; started with no result = **uncertain**.
+  - An approved bulk with no finish shows "running"; after `BULK_STALL_MS`
+    (5 min) with no row activity it shows **interrupted**: rows that ran,
+    uncertain rows, rows that did not run. "Propose the remaining rows again"
+    (`POST /me/approvals/:id/repropose-remaining`, owner only, never an AI
+    token, audited `bulk-reproposed`) builds a NEW bulk proposal of the
+    not-run rows only, checked again as the person, waiting for a new Approve;
+    each of those rows is claimed in the old batch first (so it can never run
+    there), then the old one is closed (status 0, "interrupted"). Uncertain
+    rows are never proposed again or re-run: check them in the ERP.
 
 ## 6. Phases
 

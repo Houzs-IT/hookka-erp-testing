@@ -896,6 +896,34 @@ app.post("/api/internal/nightly-counter-rebuild", async (c) => {
   }
 });
 
+// Weekly AI report (AI Connector PR F, owner 2026-12-17). Every Monday 09:00
+// Malaysia time .github/workflows/mcp-weekly-report.yml POSTs here with the exam
+// score it measured and the AI-connector fixes merged that week. CRON_SECRET-
+// gated like the endpoints around it. It stores the report only and sends
+// nothing anywhere (lib/mcp-weekly-report.ts). Idempotent per week.
+app.post("/api/internal/mcp-weekly-report", async (c) => {
+  const expected = c.env.CRON_SECRET;
+  if (!expected || expected.length < 16) {
+    console.error("[mcp-weekly-report] CRON_SECRET unset or too short — refusing");
+    return c.json({ ok: false, error: "service unavailable" }, 503);
+  }
+  const given = c.req.header("x-cron-secret") || "";
+  if (!(await constantTimeEqual(given, expected))) {
+    return c.json({ ok: false, error: "forbidden" }, 403);
+  }
+  try {
+    const { runWeeklyReport } = await import("./lib/mcp-weekly-report");
+    const body = await c.req.json().catch(() => ({}));
+    const r = await runWeeklyReport(c.var.DB, body);
+    // No measured exam score, or a bad `week`: nothing stored, so a later run can still fill it.
+    if (!r.ok) return c.json({ ok: false, error: r.error }, 422);
+    return c.json({ ok: true, created: r.created, questions: r.questions, wrong: r.wrong });
+  } catch (e) {
+    console.error("[mcp-weekly-report] error:", e);
+    return c.json({ ok: false, error: "report failed" }, 500);
+  }
+});
+
 // Weekly OCR rule-distill cron entry. Same CRON_SECRET pattern as the
 // internal endpoints above. The cron workflow at
 // .github/workflows/distill-ocr-rules.yml hits this every Sunday night; the

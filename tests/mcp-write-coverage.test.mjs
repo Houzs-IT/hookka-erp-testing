@@ -143,6 +143,7 @@ const EXCLUSION_REASONS = [
   /^sign-in, passwords and sessions$/,
   /^the AI connector's own settings and sign-in/,
   /^the generic settings store also holds the AI connector's own switches/,
+  /^a settings key outside the business allowlist/,
   /^file upload: a binary file body/,
   /^worker phone app \(worker PIN token\)/,
   /^internal job \(cron \/ service\)/,
@@ -152,6 +153,16 @@ const EXCLUSION_REASONS = [
   /^a typing-presence signal/,
   /^rewrites its own lines from the body, and the ERP has no read-back/,
   /^a bank statement import replaces the month's unmatched bank lines/,
+  /^screen layout of an ERP grid/,
+  /^sets who receives the scheduled report emails/,
+  /^mass import from a spreadsheet/,
+  /^replaces the master template list from the body/,
+  /^replaces the whole room and its closure dates/,
+  /^re-sends each patch as its own request outside the connector's checks/,
+  /^sends the notice to the customer by email \/ WhatsApp, outside the company/,
+  /^runs an agent now, and that is not only suggestions/,
+  /^rewrites the note's items and invoice allocations whole/,
+  /^no ERP screen calls it/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -513,10 +524,12 @@ test("review 5: approve / reject {path, body} takes only the decision; never wid
 
 test("review 6: no file the AI built and no free recipient: send-quote is never, pdfBase64 is refused anywhere", () => {
   assert.equal(ch.matchRoute("POST", "/api/customer-crm/send-quote").route.tier, "never");
-  for (const p of ["/api/delivery-orders/do-1/resend-notice", "/api/consignment-notes/cn-1/notify-customer"]) {
+  // resend-notice re-sends a customer email, so it is never now (mcp-gaps split): refused before the body is looked at.
+  assert.equal(ch.matchRoute("POST", "/api/delivery-orders/do-1/resend-notice").route.tier, "never");
+  for (const p of ["/api/delivery-orders/do-1/resend-notice"]) {
     const r = ch.changeRequestAllowed({ method: "POST", path: p, body: { pdfBase64: "JVBERi0=" } });
     assert.equal(r.ok, false, p);
-    assert.match(r.error, /file the AI built/);
+    assert.match(r.error, /file the AI built|can never call/);
   }
 });
 
@@ -544,7 +557,7 @@ test("review should-fix: secrets, hide flags and identity keys are refused at an
   assert.match(bad({ items: [{ createdBy: "boss" }] }), /set by the ERP/);
   assert.match(bad({ items: [{ removedAt: "x" }] }), /never deletes/);
   assert.equal(bad({ isActive: true, trashed: false }), null);
-  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "never"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "never"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
+  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "high"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "high"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
     assert.equal(ch.matchRoute(m, p).route.tier, t, `${m} ${p}`);
   }
 });
@@ -689,7 +702,8 @@ test("re-review reopen: every feature except delete — high (or normal) with th
   const json = JSON.parse(readFileSync("src/api/lib/mcp-write-catalog.json", "utf8"));
   const by = (m, p) => json.routes.find((r) => r.method === m && r.path === p);
   for (const [m, p] of high) assert.equal(by(m, p)?.tier, "high", `${m} ${p}`);
-  for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["POST", "/api/agents/run-now"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
+  for (const [m, p] of [["POST", "/api/planning/proposals/generate"], ["PATCH", "/api/mail-center/threads/:id"]]) assert.equal(by(m, p)?.tier, "normal", `${m} ${p}`);
+  assert.equal(by("POST", "/api/agents/run-now")?.tier, "never", "run-now emails, calls an outside AI and deletes proposals: never (review of #1772)");
   for (const [m, p] of [["POST", "/api/accounting/fixed-assets/depreciation-undo"], ["POST", "/api/supplier-payments/un-knock"], ["POST", "/api/accounting/bank-reco/unmatch"], ["POST", "/api/admin/archive/run"], ["POST", "/api/admin/rebuild-all-pos"], ["POST", "/api/production-folders/:id/remove-jcs"], ["POST", "/api/org-chart/auto-wire-production"]]) {
     assert.equal(by(m, p)?.tier, "never", `${m} ${p}`);
   }
@@ -733,7 +747,10 @@ test("round 3 must-fix 2: the bank statement import is never; an 'own lines' rou
     if (!r.allowDelete.ownLines) assert.equal(r.tier, "never", `${r.method} ${r.path}`);
     else assert.ok(r.allowDelete.ownLines.read && r.allowDelete.ownLines.body && r.allowDelete.ownLines.key.length, `${r.method} ${r.path}`);
   }
-  for (const [m, p] of [["POST", "/api/accounting/official-receipts/:id/restate"], ["POST", "/api/supplier-payments/:paymentNo/restate"]]) assert.equal(by(m, p).tier, "never", `${m} ${p}`);
+  assert.equal(by("POST", "/api/supplier-payments/:paymentNo/restate").tier, "never");
+  // An official receipt now reads its lines back from the receipts list (mcp-gaps 2026-12-16), like a payment voucher.
+  assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").tier, "high");
+  assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").allowDelete.ownLines.read, "/api/accounting/official-receipts");
   const noRead = { ...by("POST", "/api/working-hour-entries/bulk"), tier: "high", allowDelete: { tables: ["working_hour_entries"], why: "own lines" } };
   assert.match(await ch.ownLinesError({ read: async () => ({ status: 200, body: { data: [] } }) }, noRead, {}, { entries: [] }), /no read-back/);
   // A POST with no :param (the working-hours bulk) is checked like any other.

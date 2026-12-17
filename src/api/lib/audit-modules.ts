@@ -79,7 +79,7 @@ export async function mayReadAudit(resource: string, role: string, canRead: (per
  * key name, before any diff is made.
  */
 export const NEVER_SHOWN_KEY =
-  /(password|passwd|pwd|hash|salt|secret|token|totp|^otp|_otp|Otp|mfa|2fa|pin(code)?$|recovery|apikey|api_key|private|\bic\b|icno|ic_no|icnumber|ic_number|nric|mykad|passport|bankacc|bank_acc|bankaccount|bank_account|accountno|account_no|accountnumber|account_number|iban|swift)/i;
+  /(password|passwd|pwd|hash|salt|secret|token|totp|^otp|_otp|Otp|mfa|2fa|pin(code)?$|recovery|apikey|api_key|private|\bic\b|icno|ic_no|icnumber|ic_number|nric|mykad|passport|bankacc|bank_acc|bankaccount|bank_account|accountno|account_no|accountnumber|account_number|iban|swift|^bank$|bankdetails|bank_details|bankinfo|bank_info|bankname|bank_name|bankcode|bank_code|bankbranch|bank_branch)/i;
 
 /** A copy with every NEVER_SHOWN_KEY removed at every level; removed = whether any was. */
 export function stripNeverShown(v: unknown): { value: unknown; removed: boolean } {
