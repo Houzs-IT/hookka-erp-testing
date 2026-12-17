@@ -78,14 +78,17 @@ test("posting recomputes EVERY purchase order the receipt touched", () => {
 });
 
 test("reversal decrements each line's own PO line and clamps at zero", () => {
-  const body = fnBody("restorePOReceivedQtyForGRN");
-  assert.match(body, /resolveGrnLineTargets\(db, grnId, grn\?\.poId \?\? null\)/);
+  // The clamp lives in buildPoReceivedDecrements, shared with the HK-0223 redo.
+  const restore = fnBody("restorePOReceivedQtyForGRN");
+  assert.match(restore, /resolveGrnLineTargets\(db, grnId, grn\?\.poId \?\? null\)/);
+  assert.match(restore, /buildPoReceivedDecrements\(db, targets\)/);
+  const body = fnBody("buildPoReceivedDecrements");
   assert.match(body, /clampDecrement\(currentById\.get\(t\.poItemId\) \?\? 0, t\.qty\)/);
   assert.match(body, /receivedQty = receivedQty - \?/);
 });
 
 test("two lines against the SAME PO line cannot over-restore", () => {
-  const body = fnBody("restorePOReceivedQtyForGRN");
+  const body = fnBody("buildPoReceivedDecrements");
   // Each clamp must see the running figure, not the original — otherwise both
   // lines clamp against the same starting value and take more than was there.
   assert.match(

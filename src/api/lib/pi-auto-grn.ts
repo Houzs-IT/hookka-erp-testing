@@ -284,6 +284,28 @@ async function resolvePlannedRm(
   return out;
 }
 
+/**
+ * Read-only: what autoReceivePiStock would post for these lines. `giveBack`
+ * is the PO receivedQty about to come off each PO line (the receipt being
+ * taken back), so the plan sees the PO as the post will.
+ */
+export async function dryPlanPiAutoGrn(
+  db: D1Database,
+  piLines: AutoGrnPiLine[],
+  giveBack: ReadonlyMap<string, number>,
+) {
+  const poIds = [...new Set(piLines.map((l) => l.poId).filter((x): x is string => !!x))];
+  const poLines = (await loadPoLines(db, poIds)).map((p) => {
+    const back = giveBack.get(p.id) ?? 0;
+    // The take-back reopens the PO line, so it reads as open to the re-post.
+    return back > 0 ? { ...p, receivedQty: Math.max(0, p.receivedQty - back), poStatus: "PARTIAL_RECEIVED" } : p;
+  });
+  const plan = planPiAutoGrn(piLines, poLines);
+  const skipped = [...plan.skipped];
+  const lines = await resolvePlannedRm(db, plan.lines, skipped);
+  return { lines, skipped };
+}
+
 export interface AutoGrnResult {
   grnId: string | null;
   grnNumber: string | null;

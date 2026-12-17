@@ -6558,7 +6558,7 @@
    "method": "POST",
    "path": "/api/grn",
    "module": "grn",
-   "file": "src/api/routes/grn.ts:1457",
+   "file": "src/api/routes/grn.ts:1501",
    "permissions": [
     "grn:create"
    ],
@@ -6622,7 +6622,7 @@
    "method": "DELETE",
    "path": "/api/grn/:id",
    "module": "grn",
-   "file": "src/api/routes/grn.ts:2848",
+   "file": "src/api/routes/grn.ts:2872",
    "permissions": [
     "grn:delete"
    ],
@@ -6638,7 +6638,7 @@
    "method": "PUT",
    "path": "/api/grn/:id",
    "module": "grn",
-   "file": "src/api/routes/grn.ts:1985",
+   "file": "src/api/routes/grn.ts:2029",
    "permissions": [
     "grn:update"
    ],
@@ -6684,7 +6684,7 @@
    "method": "PUT",
    "path": "/api/grn/:id/arrival",
    "module": "grn",
-   "file": "src/api/routes/grn.ts:2502",
+   "file": "src/api/routes/grn.ts:2546",
    "permissions": [
     "grn:update"
    ],
@@ -6716,7 +6716,7 @@
    "method": "POST",
    "path": "/api/grn/:id/cancel",
    "module": "grn",
-   "file": "src/api/routes/grn.ts:2653",
+   "file": "src/api/routes/grn.ts:2697",
    "permissions": [
     "grn:delete"
    ],
@@ -12844,7 +12844,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1446",
+   "file": "src/api/routes/purchase-invoices.ts:1451",
    "permissions": [
     "purchase-invoices:create"
    ],
@@ -12896,7 +12896,7 @@
    "method": "DELETE",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3172",
+   "file": "src/api/routes/purchase-invoices.ts:3184",
    "permissions": [
     "purchase-invoices:delete"
    ],
@@ -12912,7 +12912,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2332",
+   "file": "src/api/routes/purchase-invoices.ts:2337",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -12933,15 +12933,21 @@
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
+     "cost_ledger",
      "goods_in_transit",
-     "purchase_invoice_items"
+     "grns",
+     "purchase_invoice_items",
+     "rm_batches"
     ],
     "soft": false,
     "allowed": [
      "goods_in_transit"
     ],
     "unallowed": [
-     "purchase_invoice_items"
+     "cost_ledger",
+     "grns",
+     "purchase_invoice_items",
+     "rm_batches"
     ],
     "softAllowed": false,
     "replacesOwnLines": true
@@ -12960,7 +12966,7 @@
    "method": "PUT",
    "path": "/api/purchase-invoices/:id/received-date",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3091",
+   "file": "src/api/routes/purchase-invoices.ts:3103",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -12978,7 +12984,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/resync-gl",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3540",
+   "file": "src/api/routes/purchase-invoices.ts:3552",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -12994,7 +13000,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/source-document",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3129",
+   "file": "src/api/routes/purchase-invoices.ts:3141",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -13013,7 +13019,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/unvoid",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3425",
+   "file": "src/api/routes/purchase-invoices.ts:3437",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -13029,7 +13035,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/:id/void",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:3320",
+   "file": "src/api/routes/purchase-invoices.ts:3332",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -13045,7 +13051,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/auto-grn-link-backfill",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:1080",
+   "file": "src/api/routes/purchase-invoices.ts:1081",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -13061,7 +13067,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/backfill-gl-postings",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2313",
+   "file": "src/api/routes/purchase-invoices.ts:2318",
    "permissions": [
     "purchase-invoices:update"
    ],
@@ -13077,7 +13083,7 @@
    "method": "POST",
    "path": "/api/purchase-invoices/repair-gl-visibility",
    "module": "purchase-invoices",
-   "file": "src/api/routes/purchase-invoices.ts:2267",
+   "file": "src/api/routes/purchase-invoices.ts:2272",
    "permissions": [
     "purchase-invoices:update"
    ],

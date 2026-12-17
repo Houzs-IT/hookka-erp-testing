@@ -101,15 +101,15 @@ Owns the buy-side document chain: **Purchase Orders** (PO) → **Goods Receipt N
 | `buildPoReceiptStatements` | `src/api/routes/grn.ts:1030` | Guarded PO counter bump + PO status → RECEIVED/PARTIAL_RECEIVED, in the post's batch |
 | `buildPostedGRNStockAdjustment` | `src/api/routes/grn.ts:723` | Compensating DELTA for POSTED-line edit |
 | `poCounterIncrement` | `src/api/routes/grn.ts:867` | PO line receivedQty += qty with the 110% ceiling in the UPDATE (T-006 R2) |
-| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1245` | Un-post/cancel/delete: give back PO qty |
+| `restorePOReceivedQtyForGRN` | `src/api/routes/grn.ts:1311` | Un-post/cancel/delete: give back PO qty |
 | `resolveRmForGRNItem` | `src/api/routes/grn.ts:532` | Resolve GRN line → raw_material |
-| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1463` | GRN create; status derived from arrival |
-| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2502` | Arrival state transition (gate) |
-| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1440` | PI create + convert-chain + GL post |
-| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2326` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
+| `app.post("/")` (GRN create) | `src/api/routes/grn.ts:1501` | GRN create; status derived from arrival |
+| `app.put("/:id/arrival")` | `src/api/routes/grn.ts:2546` | Arrival state transition (gate) |
+| `app.post("/")` (PI create) | `src/api/routes/purchase-invoices.ts:1451` | PI create + convert-chain + GL post |
+| `app.put("/:id")` (PI edit) | `src/api/routes/purchase-invoices.ts:2337` | PI edit (DRAFT/CONFIRMED/legacy APPROVED) + GL correction |
 | `checkInvoicedQtyCeilingAfterEdit` | `src/api/routes/purchase-invoices.ts:904` | Ceiling on re-synced invoiced_qty |
 | `mapPurchaseLinesToAccounts` | `src/api/routes/purchase-invoices.ts:221` | PI lines → GL account buckets |
-| `autoReceivePiStock` | `src/api/lib/pi-auto-grn.ts:336` | PI confirm → system GRN → stock in |
+| `autoReceivePiStock` | `src/api/lib/pi-auto-grn.ts:358` | PI confirm → system GRN → stock in |
 | `planPiAutoGrn` | `src/api/lib/pi-auto-grn.ts:90` | Which PI lines match which PO line, how many |
 | `buildPiApprovalLegs` | `src/lib/pi-posting.ts:35` | PI AP GL legs on CONFIRMED (DR mapped buckets · CR 400-0000) |
 | `isPiEditable` / `checkGrnLineQtyEdit` | `src/lib/purchase-edit-rules.ts:34 / 135` | Shared FE+BE edit gates |

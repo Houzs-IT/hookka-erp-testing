@@ -961,7 +961,10 @@ const PO_HAS_SHORT_LINE =
 const PO_HAS_RECEIPT =
   "EXISTS (SELECT 1 FROM purchase_order_items WHERE purchaseOrderId = ? AND receivedQty > 0)";
 
-function poStatusStatements(
+/** PO states a receipt may still post against. */
+export const RECEIVING_PO_STATUSES = ["CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED"] as const;
+
+export function poStatusStatements(
   db: D1Database,
   poId: string,
   qtyMayHaveDropped = false,
@@ -991,7 +994,7 @@ function poStatusStatements(
         .bind(poId, poId, poId),
     ];
   }
-  const receiving = "status IN ('CONFIRMED','PARTIAL_RECEIVED','RECEIVED')";
+  const receiving = `status IN (${RECEIVING_PO_STATUSES.map((s) => `'${s}'`).join(",")})`;
   return [
     db
       .prepare(
@@ -1236,6 +1239,75 @@ function purchaseReturnBlocks(returnNo: string) {
   };
 }
 
+/**
+ * Takes stock off the lots a receipt created: the on-hand balance falls by each
+ * lot's original qty and the lot row goes. Each balance step is guarded on the
+ * lot still existing, so a second batch built from the same snapshot does nothing.
+ */
+export function buildGrnLotReversal(
+  db: D1Database,
+  lots: ReadonlyArray<{ id: string; rmId: string | null; originalQty: number | null }>,
+): { statements: D1PreparedStatement[]; reversedStock: { rmId: string; qty: number }[] } {
+  const statements: D1PreparedStatement[] = [];
+  const reversedStock: { rmId: string; qty: number }[] = [];
+  for (const b of lots) {
+    const qty = Number(b.originalQty) || 0;
+    if (qty > 0 && b.rmId) {
+      // Signed bump, the same statement shape postGRNToStock writes.
+      statements.push(
+        db
+          .prepare("UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ? AND EXISTS (SELECT 1 FROM rm_batches WHERE id = ?)")
+          .bind(-qty, b.rmId, b.id),
+      );
+      reversedStock.push({ rmId: b.rmId, qty });
+    }
+    statements.push(db.prepare("DELETE FROM rm_batches WHERE id = ?").bind(b.id));
+  }
+  return { statements, reversedStock };
+}
+
+/**
+ * PO receivedQty goes back down by each target, clamped at what the PO line
+ * holds. `guardGrnId` gates each step on that receipt still existing, for a
+ * caller whose batch may run after a twin has already taken the receipt back.
+ */
+export async function buildPoReceivedDecrements(
+  db: D1Database,
+  targets: ReadonlyArray<{ poItemId: string; qty: number }>,
+  guardGrnId?: string,
+): Promise<{ statements: D1PreparedStatement[]; restored: { poItemId: string; qty: number }[] }> {
+  const statements: D1PreparedStatement[] = [];
+  const restored: { poItemId: string; qty: number }[] = [];
+  if (targets.length === 0) return { statements, restored };
+
+  // Current receivedQty per target line, so a re-delete / double-restore can
+  // never drive a line negative.
+  const ids = [...new Set(targets.map((t) => t.poItemId))];
+  const ph = ids.map(() => "?").join(",");
+  const curRes = await db
+    .prepare(`SELECT id, receivedQty FROM purchase_order_items WHERE id IN (${ph})`)
+    .bind(...ids)
+    .all<{ id: string; receivedQty: number }>();
+  const currentById = new Map((curRes.results ?? []).map((r) => [r.id, Number(r.receivedQty) || 0]));
+
+  for (const t of targets) {
+    const dec = clampDecrement(currentById.get(t.poItemId) ?? 0, t.qty);
+    if (dec <= 0) continue;
+    // The running figure, so two lines against the SAME PO line cannot each
+    // clamp against the original value and over-restore between them.
+    currentById.set(t.poItemId, (currentById.get(t.poItemId) ?? 0) - dec);
+    statements.push(
+      guardGrnId
+        ? db
+            .prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ? AND EXISTS (SELECT 1 FROM grns WHERE id = ?)")
+            .bind(dec, t.poItemId, guardGrnId)
+        : db.prepare("UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?").bind(dec, t.poItemId),
+    );
+    restored.push({ poItemId: t.poItemId, qty: dec });
+  }
+  return { statements, restored };
+}
+
 async function restorePOReceivedQtyForGRN(
   db: D1Database,
   grnId: string,
@@ -1248,35 +1320,7 @@ async function restorePOReceivedQtyForGRN(
   const targets = await resolveGrnLineTargets(db, grnId, grn?.poId ?? null);
   if (targets.length === 0) return { poId: grn?.poId ?? null, restored: [] };
 
-  // Current receivedQty per target line, so a re-delete / double-restore can
-  // never drive a line negative.
-  const ids = [...new Set(targets.map((t) => t.poItemId))];
-  const ph = ids.map(() => "?").join(",");
-  const curRes = await db
-    .prepare(`SELECT id, receivedQty FROM purchase_order_items WHERE id IN (${ph})`)
-    .bind(...ids)
-    .all<{ id: string; receivedQty: number }>();
-  const currentById = new Map(
-    (curRes.results ?? []).map((r) => [r.id, Number(r.receivedQty) || 0]),
-  );
-
-  const statements: D1PreparedStatement[] = [];
-  const restored: { poItemId: string; qty: number }[] = [];
-  for (const t of targets) {
-    const dec = clampDecrement(currentById.get(t.poItemId) ?? 0, t.qty);
-    if (dec <= 0) continue;
-    // Track the running figure so two lines against the SAME PO line cannot
-    // each clamp against the original value and over-restore between them.
-    currentById.set(t.poItemId, (currentById.get(t.poItemId) ?? 0) - dec);
-    statements.push(
-      db
-        .prepare(
-          "UPDATE purchase_order_items SET receivedQty = receivedQty - ? WHERE id = ?",
-        )
-        .bind(dec, t.poItemId),
-    );
-    restored.push({ poItemId: t.poItemId, qty: dec });
-  }
+  const { statements, restored } = await buildPoReceivedDecrements(db, targets);
   if (statements.length > 0) {
     await db.batch(statements);
   }
@@ -2764,28 +2808,8 @@ app.post("/:id/cancel", async (c) => {
     }
 
     // ── Reverse the perpetual stock ─────────────────────────────────────────
-    const reversedStock: { rmId: string; qty: number }[] = [];
-    const statements: D1PreparedStatement[] = [];
-    for (const b of batches) {
-      const qty = Number(b.originalQty) || 0;
-      if (qty > 0 && b.rmId) {
-        // Signed bump — the exact statement shape postGRNToStock and
-        // buildPostedGRNStockAdjustment use, so all three agree on how on-hand
-        // moves (and the SQL translator only has to know one form).
-        statements.push(
-          c.var.DB
-            .prepare("UPDATE raw_materials SET balanceQty = balanceQty + ? WHERE id = ?")
-            .bind(-qty, b.rmId),
-        );
-        reversedStock.push({ rmId: b.rmId, qty });
-      }
-      // The lot is provably untouched (guarded above), so nothing FIFO-consumed
-      // it and no RM_ISSUE references it — remove it rather than leaving a
-      // zero-qty ghost in the FIFO queue and the inventory drill-down.
-      statements.push(
-        c.var.DB.prepare("DELETE FROM rm_batches WHERE id = ?").bind(b.id),
-      );
-    }
+    // The lots are provably untouched (guarded above), so each row goes.
+    const { statements, reversedStock } = buildGrnLotReversal(c.var.DB, batches);
     if (statements.length > 0) {
       await c.var.DB.batch(statements);
     }
