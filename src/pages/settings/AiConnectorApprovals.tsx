@@ -45,6 +45,45 @@ function ago(iso: string): string {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 }
 
+/** The plain-language view: Order / Stage, then each change before → after, then what else the ERP does. */
+export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }) {
+  return (
+    <div className="flex flex-col gap-1.5 text-[13px]">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1">
+        {plain.facts.map((f) => (
+          <div key={f.label} className="contents">
+            <dt className="text-[#5A5550]">{f.label}</dt>
+            <dd className="font-semibold text-[#1F1D1A]">{f.value}</dd>
+          </div>
+        ))}
+        {plain.changes.map((c) => (
+          <div key={c.label} className="contents">
+            <dt className="text-[#5A5550]">{c.label}</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550]">{c.before}</span>
+              <span aria-hidden="true" className="text-[#8A8580]">
+                →
+              </span>
+              <span className="sr-only">changes to</span>
+              <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{c.after}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {plain.effects.length > 0 && (
+        <div>
+          <div className="font-semibold text-[#7A2E24]">When it is completed, the ERP also:</div>
+          <ul className="ml-4 list-disc text-[#3D3B36]">
+            {plain.effects.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void }) {
   const high = r.tier === "high";
   const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? timeLeft(r.expiresAt) : ""].filter(Boolean).join(" · ");
@@ -58,34 +97,39 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; b
         </div>
         <div className="text-[15px] font-semibold">{r.title}</div>
         {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} />}
-        {!(r.bulkRows ?? 0) && (r.pairs ?? []).map((p, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
-            <span className="text-[#5A5550]">
-              {p.doc} · {p.field}
-            </span>
-            <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
-            <span aria-hidden="true" className="text-[#8A8580]">
-              →
-            </span>
-            <span className="sr-only">changes to</span>
-            <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
-          </div>
-        ))}
-        {!(r.pairs ?? []).length &&
+        {r.plain && <PlainChange plain={r.plain} />}
+        {!r.plain &&
+          !(r.bulkRows ?? 0) &&
+          (r.pairs ?? []).map((p, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="text-[#5A5550]">
+                {p.doc} · {p.field}
+              </span>
+              <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
+              <span aria-hidden="true" className="text-[#8A8580]">
+                →
+              </span>
+              <span className="sr-only">changes to</span>
+              <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
+            </div>
+          ))}
+        {!r.plain &&
+          !(r.pairs ?? []).length &&
           !(r.bulkRows ?? 0) &&
           r.lines.map((l, i) => (
             <p key={i} className="text-[13px] text-[#3D3B36]">
               {l}
             </p>
           ))}
-        {r.notes.map((n, i) => (
-          <p key={i} className="text-[13px] text-[#55534E]">
-            {n}
-          </p>
-        ))}
+        {!r.plain &&
+          r.notes.map((n, i) => (
+            <p key={i} className="text-[13px] text-[#55534E]">
+              {n}
+            </p>
+          ))}
         {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
           <details className="text-xs text-[#6B5C32]">
-            <summary className={`cursor-pointer ${FOCUS}`}>Exactly what runs</summary>
+            <summary className={`cursor-pointer ${FOCUS}`}>{r.plain ? "Technical details" : "Exactly what runs"}</summary>
             {r.requests!.map((q, i) => (
               <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
                 {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
@@ -101,13 +145,16 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; b
         )}
       </div>
       {r.state === "waiting" ? (
-        <div className="flex shrink-0 gap-2">
-          <button type="button" disabled={busy} className={SECONDARY} onClick={() => onDecide(r.id, "reject")}>
-            Reject
-          </button>
-          <button type="button" disabled={busy || !!r.blocked} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
-            Approve
-          </button>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {!r.blocked && <span className="text-xs font-semibold text-[#7A2E24]">Waiting for your Approve</span>}
+          <div className="flex gap-2">
+            <button type="button" disabled={busy} className={SECONDARY} onClick={() => onDecide(r.id, "reject")}>
+              Reject
+            </button>
+            <button type="button" disabled={busy || !!r.blocked} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
+              Approve
+            </button>
+          </div>
         </div>
       ) : (
         <span className={`text-[13px] font-semibold ${DONE[r.state].cls}`}>{DONE[r.state].text}</span>
@@ -157,6 +204,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const [who, setWho] = useState<"mine" | "all">("mine");
   const everyone = admin && who === "all";
   const ev = useEveryoneApprovals(everyone);
+  const everyoneWaiting = (ev.rows ?? []).filter((r) => r.state === "waiting").length;
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   const ref = useRef<HTMLElement>(null);
 
@@ -294,10 +342,10 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           <div role="group" aria-label="Whose" className="inline-flex gap-0.5 rounded-lg border border-[#E5E1D6] bg-[#EFEBE2] p-0.5">
             {(
               [
-                ["mine", "Mine"],
-                ["all", "Everyone"],
+                ["mine", "Mine", waitingCount],
+                ["all", "Everyone", everyone ? everyoneWaiting : 0],
               ] as const
-            ).map(([k, label]) => (
+            ).map(([k, label, n]) => (
               <button
                 key={k}
                 type="button"
@@ -309,6 +357,11 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 className={`h-7 rounded-md px-3 text-[13px] font-semibold ${FOCUS} ${who === k ? "bg-white text-[#1F1D1A] shadow-sm" : "text-[#5A5550]"}`}
               >
                 {label}
+                {n > 0 && (
+                  <span aria-label={`${n} waiting`} className="ml-1.5 inline-flex min-w-[20px] items-center justify-center rounded-full bg-[#9A3B2E] px-1.5 text-[11px] font-bold text-white">
+                    {n}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -352,7 +405,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               <div>
                 <b>All done — nothing waiting for you.</b>{" "}
                 <span className="text-[#5A5550]">
-                  When you ask Claude or ChatGPT for a high-risk change (cancel, void, money, salary, users and access, or a mass change) and say yes in the chat, it shows up here and in the top bar. Only your own Approve here makes the change.
+                  When you ask Claude or ChatGPT for a high-risk change (cancel, void, money, salary, users and access, or a mass change) and say yes in the chat, it shows up here and in the top bar. Only your own Approve here makes the
+                  change.
                 </span>
               </div>
             </div>

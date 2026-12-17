@@ -42,7 +42,7 @@ import { pendingApprovals } from "../lib/mcp-approvals";
 import { kvReadPaths } from "../lib/mcp-change";
 import { MCP_ACTION_HEADER, MCP_INNER_HEADER, armConfirmedAction, mcpInnerSecret, rememberVerified } from "../lib/mcp-inner";
 import { emitAudit } from "../lib/audit";
-import { confirmPending, proposeChange, proposeWrite, WRITE_PERMISSIONS, type ActionDeps, type WriteKind } from "../lib/mcp-write-actions";
+import { APPROVALS_PATH, confirmPending, proposeChange, proposeWrite, WRITE_PERMISSIONS, type ActionDeps, type WriteKind } from "../lib/mcp-write-actions";
 import { explainScreen, whereIs } from "../lib/mcp-screens";
 import { annotatedSvg, pickShot, realPageLink, showMeContent, toBase64 } from "../lib/mcp-show-me";
 import { HELP_SHOTS_CAPTURED_AT } from "../lib/howto/help-shots";
@@ -1721,8 +1721,10 @@ async function proposeChangeStep(c: Context<Env>, id: McpIdentity, token: string
         summary: o.summary,
         warnings: o.warnings ?? [],
         expiresInMinutes: 10,
+        // Where the person approves it once they said yes and confirm_action was called (owner 2026-12-17).
+        ...(high ? { approveAt: `${appOriginOf(c)}${APPROVALS_PATH}` } : {}),
         next: high
-          ? "Nothing has been done yet. This is a HIGH-RISK change: show the summary, say it is high-risk, and ask the person to confirm. Only after they explicitly say yes call confirm_action; it is then NOT done yet — it waits for the person's own Approve in Hookka (Settings → AI Connector). Tell them that; you cannot approve it."
+          ? "Nothing has been done yet. This is a HIGH-RISK change: show the summary, say it is high-risk, and ask the person to confirm. Only after they explicitly say yes call confirm_action; it is then NOT done yet and only then appears for their Approve. Tell them: \"Open Hookka → Settings → AI Connector → Approvals (Mine) and press Approve\", with the approveAt link. You cannot approve it."
           : "Nothing has been done yet. Show this summary to the person and ask them to confirm. Only call confirm_action after they explicitly say yes; otherwise call cancel_action.",
       }),
     ),

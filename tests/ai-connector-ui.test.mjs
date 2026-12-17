@@ -47,7 +47,7 @@ test("approvals: tag, meta, title, before → after, collapsed 'Exactly what run
   assert.match(approvals, /\{high \? "HIGH-RISK" : "NORMAL"\}/);
   assert.match(approvals, /\(r\.pairs \?\? \[\]\)\.map/);
   assert.match(approvals, /line-through">\{p\.before\}/);
-  assert.match(approvals, /<summary[^>]*>Exactly what runs<\/summary>/);
+  assert.match(approvals, /<summary[^>]*>\{r\.plain \? "Technical details" : "Exactly what runs"\}<\/summary>/);
   assert.match(approvals, /onDecide\(r\.id, "reject"\)/);
   assert.match(approvals, /onDecide\(r\.id, "approve"\)/);
   assert.match(approvals, /id="ai-approvals"/);

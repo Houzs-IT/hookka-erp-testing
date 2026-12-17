@@ -32,6 +32,7 @@ import catalog from "./mcp-write-catalog.json" with { type: "json" };
 import { hasArray, linesDropError } from "./keep-lines";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
+import { plainJobCard, plainLines } from "./mcp-job-card-plain";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -830,6 +831,8 @@ export function changeRequestAllowed(req: ChangeRequest): { ok: true; route: Cat
 
 /** The summary lines: one per field, before -> after. */
 export function changeLines(p: ChangePayload, full = false): string[] {
+  const plain = plainJobCard(p);
+  if (plain) return plainLines(plain);
   const out: string[] = [];
   for (const d of p.docs) {
     const head = escCtl(d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id || d.resource}`);
@@ -851,6 +854,8 @@ export function changeLines(p: ChangePayload, full = false): string[] {
  * field (checked again before it runs) has no "after" of its own.
  */
 export function changePairs(p: ChangePayload): { doc: string; field: string; before: string; after: string }[] {
+  const plain = plainJobCard(p);
+  if (plain) return plain.changes.map((c) => ({ doc: plain.facts.map((f) => f.value).join(" · "), field: c.label, before: c.before, after: c.after }));
   const out: { doc: string; field: string; before: string; after: string }[] = [];
   for (const d of p.docs ?? []) {
     const doc = escCtl(d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id || d.resource}`);
@@ -910,6 +915,18 @@ function reenablesUser(route: CatalogRoute, body: unknown, current: Obj | null):
 }
 
 export function changeSummary(p: ChangePayload, warnings: string[] = []): string {
+  const plain = plainJobCard(p);
+  if (plain) {
+    // Plain words for office staff (owner 2026-12-17): no ids, field names, status codes or API paths.
+    return (
+      `${p.tier === "high" ? "HIGH-RISK change — after your yes here it waits for your own Approve in Hookka (Settings → AI Connector → Approvals).\n" : ""}` +
+      `${escCtl(p.title)}\n` +
+      plainLines(plain).map((l) => `- ${escCtl(l)}`).join("\n") +
+      (plain.effects.length ? `\nWhen it is completed, the ERP also:\n${plain.effects.map((x) => `- ${x}`).join("\n")}` : "") +
+      (warnings.length ? `\n${warnings.map((w) => `Warning: ${escCtl(w)}`).join("\n")}` : "") +
+      "\nOnly this job card is changed. It runs as you, with your own permission, and is logged under your name via the AI connector."
+    );
+  }
   const risk = p.tier === "high" ? "HIGH-RISK change — after your yes here it waits for your own Approve in Hookka (Settings → AI Connector).\n" : "";
   const calls = p.requests.map((r) => `${r.method} ${shownPath(r.path)}`).join(", ");
   return (

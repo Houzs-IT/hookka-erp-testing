@@ -11,11 +11,13 @@
 // ERP does on a completion: WIP stock, labour cost, raw-material issue, the
 // order's progress), and records job_card_events under the person. A card that
 // is not yet completed turns COMPLETED, which runs those effects, so the
-// proposal is high and lists them; a card already completed only gets its date
+// proposal is high and lists them in plain words (lib/mcp-job-card-plain.ts); a card already completed only gets its date
 // and PIC (normal). The card is read again just before the write: any change to
 // its status, date or PIC since the proposal refuses it.
 // ---------------------------------------------------------------------------
 import { docOf, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
+import { lastStageNote, plainJobCard, soReadyNote } from "./mcp-job-card-plain";
+import { filterJcsForCompletionGate } from "./wip-expected";
 
 type Obj = Record<string, unknown>;
 type Built = { ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number };
@@ -29,15 +31,6 @@ const SAFE_ID = /^[A-Za-z0-9._-]{1,80}$/;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const myToday = (now: number) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 const DONE = new Set(["COMPLETED", "TRANSFERRED"]);
-
-/** What the ERP also does when a card turns COMPLETED (applyPoUpdate), shown before the person decides. */
-export const COMPLETION_EFFECTS = [
-  "the WIP stock moves on for this stage",
-  "the stage's labour cost is posted",
-  "the raw materials of this stage's BOM lines are issued from stock",
-  "the order's progress and status are worked out again (the last open card completes the order and its sales order)",
-  "un-scanned pieces of this card are stamped with the PIC",
-];
 
 /** The production order whose number (or id) is exactly this, as the person can read it; 0 or several = refused. */
 async function findOrder(deps: ChangeDeps, raw: string): Promise<{ ok: true; po: Obj; id: string } | { ok: false; error: string; status: number }> {
@@ -133,14 +126,33 @@ export async function buildJobCardComplete(deps: ChangeDeps, args: Obj): Promise
   };
   const body: Obj = { jobCardId: jcId, completedDate: date, pic1Id: picId };
   if (!wasDone) body.status = "COMPLETED";
-  const warnings = wasDone ? [] : [`Completing this card also does what the production page does: ${COMPLETION_EFFECTS.join("; ")}.`];
+  // The last open card: the ERP completes the order (recomputePoStatusAndProgress, with its own gate —
+  // an HB-only bedframe's DIVAN cards do not count); the sales order turns ready to ship only when every
+  // other production order of it is already COMPLETED (cascadePoCompletionToSO). Checked now, said in the summary.
+  const gate = filterJcsForCompletionGate({ itemCategory: s(po.itemCategory) || null, specialOrder: s(po.specialOrder) || null }, cards);
+  const last = !wasDone && gate.some((j) => s(j.id) === jcId) && gate.every((j) => s(j.id) === jcId || DONE.has(s(j.status)));
+  const notes: string[] = [];
+  if (last) {
+    notes.push(lastStageNote(poNo));
+    const soId = s(po.salesOrderId);
+    if (SAFE_ID.test(soId)) {
+      const so = await deps.read(`/api/sales-orders/${soId}`);
+      const sib = so.status === 200 && Array.isArray(obj(so.body).linkedPOs) ? arr(obj(so.body).linkedPOs) : null;
+      // Not readable = not said (never guessed).
+      if (sib && sib.length && sib.every((x) => s(x.id) === f.id || s(x.status) === "COMPLETED")) notes.push(soReadyNote(s(docOf(so.body).companySOId) || s(po.companySOId) || "of this order"));
+    }
+  }
   const payload: ChangePayload = {
     name: "propose_job_card_complete",
     module: "production-orders",
     tier: wasDone ? "normal" : "high",
     requests: [{ method: "PATCH", path: `/api/production-orders/${f.id}`, body, extraKeys: Object.keys(body) }],
     docs: [doc],
-    title: `${poNo} ${stageName}: completed ${date}, PIC ${picName}${wasDone ? "" : " (the card turns COMPLETED)"}. Only this job card is changed.`,
+    title: "",
+    ...(notes.length ? { notes } : {}),
   };
-  return { ok: true, payload, warnings };
+  // One plain sentence (lib/mcp-job-card-plain.ts): no ids, no field names, no status codes.
+  payload.title = plainJobCard(payload)?.sentence ?? `${poNo} ${stageName}: completed ${date}, by ${picName}.`;
+  // The effects are in the summary itself (plain words), not a separate warning.
+  return { ok: true, payload, warnings: [] };
 }

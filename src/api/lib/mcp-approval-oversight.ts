@@ -21,6 +21,7 @@ import { ensureActionTables } from "./mcp-actions";
 import { ensureDelegationTables } from "./mcp-delegation";
 import { changePairs, type ChangePayload } from "./mcp-change";
 import { neverShownPairs } from "./mcp-delegation";
+import { plainJobCard } from "./mcp-job-card-plain";
 
 type Db = D1Database;
 type Obj = Record<string, unknown>;
@@ -119,7 +120,7 @@ export async function everyoneApprovals(
       state,
       tier: p.tier === "high" ? "high" : "normal",
       module: typeof p.module === "string" ? p.module : "",
-      title: typeof p.title === "string" && p.title ? p.title : str(r, "summary").split("\n")[0],
+      title: plainJobCard(p as Partial<ChangePayload>)?.sentence ?? (typeof p.title === "string" && p.title ? p.title : (str(r, "summary").split("\n").find((l) => l && !l.startsWith("HIGH-RISK change")) ?? "")),
       // The payload is blanked once decided; before → after is shown while it waits.
       // Never bank account / IC / passport numbers or secrets (audit-modules NEVER_SHOWN_KEY).
       pairs: Array.isArray(p.docs) ? neverShownPairs(changePairs(p as ChangePayload)) : [],

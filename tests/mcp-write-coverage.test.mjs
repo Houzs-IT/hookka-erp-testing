@@ -598,7 +598,7 @@ test("review should-fix + nits: the Approve page shows the full change; no contr
   assert.equal(ch.show("notes", "a b\u0007"), "a\\u2028b\\u0007");
   const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
   assert.match(admin, /changeLines\(p as ChangePayload, true\)/);
-  assert.match(admin, /requests: state === "waiting" && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);
+  assert.match(admin, /requests: state === "waiting" && \(!plain \|\| technical\) && Array\.isArray\(p\.requests\) \? p\.requests\.map\(\(q\) => \(\{ method: q\.method, path: q\.path, body: q\.body \?\? null \}\)\)/);
   assert.doesNotMatch(readFileSync("src/api/lib/mcp-actions.ts", "utf8"), /second_code/);
   const { NO_TIMEOUT_PATH } = { NO_TIMEOUT_PATH: new RegExp(readFileSync("src/lib/api-client.ts", "utf8").match(/export const NO_TIMEOUT_PATH = \/(.+)\/;/)[1]) };
   assert.ok(NO_TIMEOUT_PATH.test("/api/mcp-admin/me/approvals/mcpa_0123456789abcdef01234567/approve"));
