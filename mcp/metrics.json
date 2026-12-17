@@ -50,7 +50,8 @@
         "delivered sales",
         "deliveries value",
         "shipped",
-        "delivered"
+        "delivered",
+        "deliveries"
       ]
     },
     {
@@ -161,7 +162,8 @@
         "backlog",
         "in production",
         "orders in production",
-        "wip orders"
+        "wip orders",
+        "wip"
       ]
     },
     {
@@ -181,7 +183,8 @@
       "version": 1,
       "aliases": [
         "ready to ship",
-        "ready to ship orders"
+        "ready to ship orders",
+        "waiting to ship"
       ]
     },
     {
@@ -229,7 +232,9 @@
         "ar total",
         "total ar",
         "accounts receivable",
-        "debtors total"
+        "debtors total",
+        "outstanding receivables",
+        "outstanding ar"
       ]
     },
     {
@@ -254,7 +259,10 @@
         "debtors over 90 days",
         "ar over 90",
         "ar 90 days",
-        "overdue ar over 90"
+        "overdue ar over 90",
+        "debts over 90 days",
+        "90 day receivables",
+        "ar aging over 90"
       ]
     },
     {
@@ -300,7 +308,8 @@
         "uninvoiced deliveries",
         "uninvoiced dos",
         "delivered not invoiced",
-        "uninvoiced delivery orders"
+        "uninvoiced delivery orders",
+        "dos not invoiced"
       ]
     },
     {
@@ -349,7 +358,9 @@
         "ap total",
         "total ap",
         "accounts payable",
-        "creditors total"
+        "creditors total",
+        "outstanding payables",
+        "outstanding ap"
       ]
     },
     {
@@ -374,7 +385,8 @@
         "overdue ap",
         "payables past due",
         "overdue payables",
-        "past due supplier invoices"
+        "past due supplier invoices",
+        "overdue supplier invoices"
       ]
     },
     {
@@ -395,7 +407,12 @@
       "aliases": [
         "ap due next 7 days",
         "ap due this week",
-        "payables due next 7 days"
+        "payables due next 7 days",
+        "payables due",
+        "bills due this week",
+        "supplier payments due",
+        "supplier invoices due",
+        "due to suppliers"
       ]
     },
     {
@@ -586,7 +603,9 @@
       "version": 1,
       "aliases": [
         "value of overdue pos",
-        "overdue po value"
+        "overdue po value",
+        "value of late pos",
+        "late po value"
       ]
     },
     {
@@ -607,7 +626,11 @@
       "aliases": [
         "awaiting grn",
         "awaiting receipt",
-        "pos awaiting receipt"
+        "pos awaiting receipt",
+        "pending grn",
+        "grn pending",
+        "waiting for grn",
+        "pos waiting for grn"
       ]
     },
     {
@@ -674,7 +697,8 @@
         "supplier on time rate",
         "on time %",
         "supplier on time %",
-        "on time rate"
+        "on time rate",
+        "supplier reliability"
       ]
     },
     {
@@ -699,7 +723,9 @@
         "overdue orders",
         "overdue so",
         "overdue sos",
-        "overdue sales orders"
+        "overdue sales orders",
+        "late sos",
+        "late sales orders"
       ]
     },
     {
@@ -780,7 +806,10 @@
       "aliases": [
         "late deliveries",
         "dos past date",
-        "overdue delivery orders"
+        "overdue delivery orders",
+        "overdue dos",
+        "late dos",
+        "late delivery orders"
       ]
     },
     {
@@ -843,7 +872,10 @@
       "version": 1,
       "aliases": [
         "attendance",
-        "attendance today"
+        "attendance today",
+        "staff attendance",
+        "clocked in today",
+        "people clocked in"
       ]
     },
     {
@@ -863,7 +895,11 @@
       "version": 1,
       "aliases": [
         "on leave",
-        "on leave today"
+        "on leave today",
+        "people on leave",
+        "staff on leave",
+        "workers on leave",
+        "who is on leave"
       ]
     },
     {
@@ -883,7 +919,14 @@
       "version": 1,
       "aliases": [
         "not clocked in",
-        "no attendance record"
+        "no attendance record",
+        "absent today",
+        "not clocked in yet",
+        "people absent",
+        "people not clocked in",
+        "without attendance record",
+        "staff without attendance record",
+        "staff not clocked in"
       ]
     },
     {
@@ -904,7 +947,9 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "items needing attention"
+        "items needing attention",
+        "needs attention",
+        "needing attention"
       ]
     },
     {
@@ -965,7 +1010,10 @@
       "aliases": [
         "leave approval",
         "leave approvals",
-        "pending leave"
+        "pending leave",
+        "leave requests pending",
+        "pending leave requests",
+        "leave requests waiting"
       ]
     },
     {
@@ -1007,7 +1055,8 @@
       "version": 1,
       "aliases": [
         "open cases",
-        "open service cases"
+        "open service cases",
+        "open complaints"
       ]
     },
     {
@@ -1131,7 +1180,8 @@
       "aliases": [
         "bedframes produced",
         "bedframe output",
-        "units produced"
+        "units produced",
+        "beds produced"
       ]
     },
     {
@@ -1152,7 +1202,8 @@
       "aliases": [
         "sofas produced",
         "sofa output",
-        "units produced"
+        "units produced",
+        "sofa sets produced"
       ]
     },
     {
@@ -1215,7 +1266,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "raw materials short"
+        "raw materials short",
+        "short for production"
       ]
     },
     {
@@ -1235,7 +1287,9 @@
       "version": 1,
       "aliases": [
         "price changes",
-        "supplier price changes"
+        "supplier price changes",
+        "supplier price increases",
+        "price increases"
       ]
     },
     {
@@ -1344,7 +1398,9 @@
       "aliases": [
         "lead time",
         "production lead time",
-        "median lead time"
+        "median lead time",
+        "average lead time",
+        "production cycle time"
       ]
     },
     {
@@ -1390,7 +1446,8 @@
       "version": 1,
       "aliases": [
         "book gross profit",
-        "gross profit in the books"
+        "gross profit in the books",
+        "profit and loss"
       ]
     },
     {
@@ -1438,7 +1495,13 @@
       "aliases": [
         "net profit",
         "profit",
-        "bottom line"
+        "bottom line",
+        "net income",
+        "book profit",
+        "profit in the books",
+        "book net profit",
+        "net loss",
+        "profit and loss"
       ]
     },
     {
@@ -1495,7 +1558,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "boms missing materials"
+        "boms missing materials",
+        "boms without materials"
       ]
     },
     {
@@ -1554,7 +1618,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "workers without department"
+        "workers without department",
+        "staff without department"
       ]
     },
     {

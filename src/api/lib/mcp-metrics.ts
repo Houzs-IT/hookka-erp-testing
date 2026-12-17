@@ -318,6 +318,7 @@ const FILLER = new Set([
   "month", "year", "week", "quarter", "today", "yesterday", "daily", "monthly", "yearly", "annual", "last", "next", "previous", "so",
   "total", "our", "company", "factory", "overall", "p&l", "pnl", "figure", "amount", "rm", "ringgit", "percent", "percentage",
   "what", "were", "will", "be", "than", "vs", "versus", "compared", "change", "trend", "since", "until", "till", "far",
+  "up", "been", "had", "ever", "morning", "afternoon", "big", "anything",
 ].map(stem));
 /** KPI words beyond the registry's own (a question made only of these and registry words is a company KPI question). */
 const KPI_EXTRA = new Set([
@@ -326,6 +327,7 @@ const KPI_EXTRA = new Set([
   "average", "avg", "satisfaction", "score", "nps", "churn", "conversion", "efficiency", "productivity", "utilisation", "utilization",
   "headcount", "staff", "attrition", "inventory", "stock", "days", "dso", "dpo", "on", "time", "ontime", "late", "lateness", "cost",
   "costs", "expense", "expenses", "income", "balance", "sheet", "equity", "asset", "assets", "liability", "liabilities", "budget", "forecast",
+  "ebit", "operating", "roi", "roe", "roa", "bank", "actual", "worth", "employee", "employees",
 ].map(stem));
 /** ERP words that look like names but are vocabulary. */
 const ERP_WORDS = new Set(["so", "sos", "do", "dos", "po", "pos", "grn", "ar", "ap", "gp", "bom", "mrp", "hr", "ot", "kpi", "ytd", "mtd", "qtd"]);
@@ -333,7 +335,7 @@ const ERP_WORDS = new Set(["so", "sos", "do", "dos", "po", "pos", "grn", "ar", "
 /** Product words: a question naming a product is a detail question (erp_get), even where a metric id mentions the product. */
 const PRODUCT_WORDS = new Set(["sofa", "bedframe", "bed", "mattress", "accessory", "fabric", "foam", "wood", "divan", "headboard", "pillow"].map(stem));
 /** KPIs Hookka does not register: a KPI question naming one of these is answered "not defined". */
-const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b/i;
+const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b|\b(stock|inventory) value\b|\bvalue of (stock|inventory)\b|\boperating (profit|income)\b|\bcash in (the )?bank\b|\bbank balance\b|\b(how many|number of) (employees|staff|workers|people) (do|does) (we|the company|our company|hookka) have\b|\btotal (number of )?(employees|staff|workers)\b|^\s*(the )?number of (employees|staff|workers)\s*\??\s*$|\b(inventory|stock) worth\b/i;
 
 let vocabMemo: Set<string> | null = null;
 /** Every word a company-KPI question may use: the registry's words, KPI words, time / scope words, ERP words. */
@@ -414,6 +416,33 @@ const ZH_TERMS: [RegExp, string][] = [
 ];
 /** English verb forms, as the registry's words: "how much did we sell" is the sales figure, "how many units did production finish" the units produced. */
 const EN_TERMS: [RegExp, string][] = [
+  [/\b(recievables?|receivabels?|recivables?)\b/gi, " receivables "],
+  [/\b(payabels?|payble?s?)\b/gi, " payables "],
+  [/\b(revenu|reveune|revenew|revnue)\b/gi, " revenue "],
+  [/\b(proft|porfit|profti)\b/gi, " profit "],
+  [/\b(inovice[ds]?|invocie[ds]?)\b/gi, " invoiced "],
+  [/\b(efficency|effeciency|efficiancy)\b/gi, " efficiency "],
+  [/\b(attendence|attendanse)\b/gi, " attendance "],
+  [/\b(materails|meterials)\b/gi, " materials "],
+  [/\b(deliverys|delivries)\b/gi, " deliveries "],
+  [/\b(has|have|had|is|are)n['’]?t\b/gi, " not "],
+  [/\b(profit|profits|loss|losses)\b(.*?)\b(make|made|earn|earned|making|earning)\b/gi, " $1$2 "],
+  [/\b(make|made|earn|earned|making|earning)\b(.*?)\b(profit|profits)\b/gi, " $2 $3 "],
+  [/\bhow much (money )?(did|do|have) we (make|made|earn|earned)\b/gi, " profit "],
+  [/\bmoney\b/gi, " "],
+  [/\b(with|have|has|had) no\b|\b(are |is )?missing( a| an)?\b|\blacking( a| an)?\b/gi, " without "],
+  [/\brev\b/gi, " revenue "],
+  [/\b(bill|billed)\b/gi, " invoiced "],
+  [/\bshipments?\b/gi, " shipped "],
+  [/\befficient\b/gi, " efficiency "],
+  [/\breliable\b/gi, " reliability "],
+  [/\bcomplete\b/gi, " completed "],
+  [/\bhow long (does|do|did) (it|production|an order|a production order) take\b/gi, " production lead time "],
+  [/\bp\s?&\s?l\b|\bpnl\b/gi, " profit and loss "],
+  [/\b(are we|we are|we're|we) owed\b|\bowed to us\b/gi, " receivables "],
+  [/\bowes? us\b/gi, " receivables "],
+  [/\bwe owe\b/gi, " payables "],
+  [/\bemployees?\b/gi, " staff "],
   [/\b(sell|sells|selling)\b/gi, " sold "],
   [/\b(deliver|delivers|delivering)\b/gi, " delivered "],
   [/\b(shipped|shipping)\b|(?<!\bto )\bships?\b/gi, " shipped "],
@@ -526,6 +555,13 @@ const full = (m: Metric) => ({ ...m, tools: toolsFor(m.id) });
 const DETAIL_NEXT =
   "No registered company metric answers this (it is about one document, customer, product, person, supplier, worker or department, or a count or detail, or no metric matched). Do NOT answer \"not defined\": answer it from the ERP's own data with list_endpoints -> erp_get (search / fetch for one document) and say how you computed it.";
 
+/** More than one metric matched: they are separate figures, each given with its own label, never summed or one picked silently ("units produced" = bedframe units and sofa sets). */
+export function separateFigures(hits: readonly Metric[]): { separate?: string } {
+  if (hits.length < 2) return {};
+  const labels = hits.map((m) => m.label);
+  return { separate: `These are ${hits.length} separate figures: ${labels.join("; ")}. Give each one with its own label and unit. Never add them together into one number, and never report only one of them without saying the others exist.` };
+}
+
 /** metric_definition's answer, the log note (no-guide = a company KPI with no registered metric) and the logged target. */
 export function metricDefinitionAnswer(args: Record<string, unknown>): { body: Obj; note: string; target: string } {
   const id = typeof args.id === "string" ? args.id.trim() : "";
@@ -540,7 +576,7 @@ export function metricDefinitionAnswer(args: Record<string, unknown>): { body: O
     const scope = questionScope(question);
     if (scope === "detail") return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
     const hits = matchMetrics(question) ?? [];
-    if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, scope, metrics: hits.map(full) }, note: "", target: `metric?${scrubQuestion(question)}` };
+    if (hits.length) return { body: { system: SYSTEM_NAME, matched: true, scope, metrics: hits.map(full), ...separateFigures(hits) }, note: "", target: `metric?${scrubQuestion(question)}` };
     if (!NOT_REGISTERED.test(question)) return { body: { system: SYSTEM_NAME, matched: false, scope, next: DETAIL_NEXT }, note: "", target: `metric?${scrubQuestion(question)}` };
     return {
       body: {
