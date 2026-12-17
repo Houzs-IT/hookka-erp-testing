@@ -101,7 +101,7 @@ function newestLiveInvoicePrice(link: "production_order_id" | "so_item_id", only
   return `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unitPriceSen AS si_unit_sen
                   FROM invoice_items ii
                   JOIN invoices inv ON inv.id = ii.invoiceId
-                 WHERE inv.status <> 'CANCELLED'
+                 WHERE inv.status NOT IN ('CANCELLED', 'DRAFT')
                    AND ii.${link} IS NOT NULL AND ii.${link} <> '' ${only}
                  ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoiceDate DESC NULLS LAST, inv.id DESC, ii.id DESC`;
 }

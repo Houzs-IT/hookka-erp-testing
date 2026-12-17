@@ -58,7 +58,7 @@ test("HK-0222: a billed order books its newest live invoice line's price; the SO
   for (const [link, only] of [["production_order_id", ""], ["so_item_id", " AND COALESCE(ii.production_order_id, '') = ''"]]) {
     assert.ok(
       joins.includes(
-        `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unit_price_sen AS si_unit_sen FROM invoice_items ii JOIN invoices inv ON inv.id = ii.invoice_id WHERE inv.status <> 'CANCELLED' AND ii.${link} IS NOT NULL AND ii.${link} <> ''${only} ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoice_date DESC NULLS LAST, inv.id DESC, ii.id DESC)`,
+        `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unit_price_sen AS si_unit_sen FROM invoice_items ii JOIN invoices inv ON inv.id = ii.invoice_id WHERE inv.status NOT IN ('CANCELLED', 'DRAFT') AND ii.${link} IS NOT NULL AND ii.${link} <> ''${only} ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoice_date DESC NULLS LAST, inv.id DESC, ii.id DESC)`,
       ),
       `one newest live invoice line per ${link}`,
     );
