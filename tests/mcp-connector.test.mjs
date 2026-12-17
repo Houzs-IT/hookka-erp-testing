@@ -96,7 +96,7 @@ test("an MCP token is read-only (except a confirmed, allowlisted action) and onl
 });
 
 // Round 5 (owner 2026-12-13): propose_change + the named change tools (lib/mcp-change-wrappers.ts).
-const CHANGE_TOOLS = ["propose_change", "propose_bulk_change", "approve", "reject", "approve_time_adjustment", "reject_time_adjustment", "propose_public_holiday_add", "propose_case_update", "propose_customer_price", "propose_delivery_order", "propose_po_supplier_date", "propose_production_date", "propose_sales_order", "propose_so_confirm", "propose_so_dates", "propose_so_prices"];
+const CHANGE_TOOLS = ["propose_change", "propose_bulk_change", "approve", "reject", "approve_time_adjustment", "reject_time_adjustment", "propose_public_holiday_add", "propose_case_update", "propose_customer_price", "propose_delivery_order", "propose_job_card_complete", "propose_po_supplier_date", "propose_production_date", "propose_sales_order", "propose_so_confirm", "propose_so_dates", "propose_so_prices"];
 
 test("every tool but the confirmed-action tools is read-only; every call is logged; module gate + redaction run before the reply", () => {
   const mcp = read("src/api/routes/mcp.ts");
