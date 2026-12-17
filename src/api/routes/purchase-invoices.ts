@@ -46,6 +46,7 @@ import { isPiEditable, piEditBlockedError } from "../../lib/purchase-edit-rules"
 import { loadGrnReturnedBeforeBilling } from "../lib/purchase-return-create";
 import { autoReceivePiStock, backfillAutoGrnLinks, previewPiAutoGrn } from "../lib/pi-auto-grn";
 import { resolvePiLineUoms } from "../lib/pi-line-uom";
+import { autoReceiptItemIds, resolveUomsWithAutoReceipt } from "../lib/pi-auto-grn-redo";
 import { rmUnitMap } from "../../lib/material-variants";
 import { todayYmdMY } from "../../lib/utils";
 import { buildSupplierPaymentCreate } from "./supplier-payments";
@@ -1110,7 +1111,11 @@ app.get("/:id", async (c) => {
   const [items, linkedPayments, linkedGRNs] = await Promise.all([
     loadItemsForPI(db, id)
       .then((its) => attachPoPrices(db, its))
-      .then((its) => attachMaterialUnits(db, getOrgId(c), its)),
+      .then((its) => attachMaterialUnits(db, getOrgId(c), its))
+      .then(async (its) => {
+        const auto = row.status === "CONFIRMED" ? await autoReceiptItemIds(db, id) : new Set<string>();
+        return its.map((i) => ({ ...i, autoReceived: !!i.grnItemId && auto.has(String(i.grnItemId)) }));
+      }),
     (async () => {
       // BUG-2026-12-02-695: a voided payment's row is kept (unvoid re-reads it), so
       // the page added it to "Paid to date". Return its state, drop DELETED like
@@ -2389,6 +2394,7 @@ app.put("/:id", async (c) => {
   // If items[] is given, validate and use it to recompute amountSen.
   // If items[] is omitted, leave existing items + amountSen logic untouched.
   let normalizedItems: ReturnType<typeof normalizeItems> | null = null;
+  let redoUndo: D1PreparedStatement[] | null = null;
   if (body.items !== undefined) {
     // Line-item edits are allowed while DRAFT or CONFIRMED (owner ruling
     // 2026-06-22 / re-confirmed 2026-06-29 — "editable, with stock/ledger
@@ -2460,8 +2466,15 @@ app.put("/:id", async (c) => {
         r.poQty = q == null ? null : Number(q);
       }
     });
-    const uomCheck = await resolvePiLineUoms(db, normalizedItems.rows);
-    if (!uomCheck.ok) return c.json({ success: false, error: uomCheck.error }, 400);
+    const uomCheck = await resolveUomsWithAutoReceipt(
+      db,
+      id,
+      normalizedItems.rows,
+      oldPiLines,
+      existing.status === "CONFIRMED" && (body.status ?? existing.status) === "CONFIRMED",
+    );
+    if (!uomCheck.ok) return c.json({ success: false, error: uomCheck.error }, uomCheck.status);
+    redoUndo = uomCheck.undo;
     // A GRN-sourced line with no stored PO line yet (saved before R8): take
     // the PO line its GRN line was received on.
     const grnIdsNeedingPoLine = normalizedItems.rows
@@ -2643,6 +2656,7 @@ app.put("/:id", async (c) => {
   if (normalizedItems && normalizedItems.ok) {
     const restoreOld = await buildGrnRestoreStatements(db, id);
     statements.push(...restoreOld);
+    if (redoUndo) statements.push(...redoUndo);
     statements.push(
       db.prepare("DELETE FROM purchase_invoice_items WHERE pi_id = ?").bind(id),
     );
@@ -3033,10 +3047,8 @@ app.put("/:id", async (c) => {
     ).catch(() => undefined);
   }
 
-  const stockIn =
-    merged.status === "CONFIRMED" && existing.status !== "CONFIRMED"
-      ? await autoReceivePiStock(db, id)
-      : undefined;
+  const restock = (merged.status === "CONFIRMED" && existing.status !== "CONFIRMED") || !!redoUndo;
+  const stockIn = restock ? await autoReceivePiStock(db, id) : undefined;
 
   await emitAudit(c, {
     resource: "purchase-invoices",

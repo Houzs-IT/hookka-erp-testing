@@ -105,7 +105,7 @@ test("one receipt per invoice: the GRN id is derived from the PI id", () => {
 test("both confirm paths post the receipt, and the preview route is read-only", () => {
   const route = readFileSync(resolve(process.cwd(), "src/api/routes/purchase-invoices.ts"), "utf8");
   assert.match(route, /status === "CONFIRMED" \? await autoReceivePiStock\(db, id\)/);
-  assert.match(route, /merged\.status === "CONFIRMED" && existing\.status !== "CONFIRMED"\s*\?\s*await autoReceivePiStock\(db, id\)/);
+  assert.match(route, /restock \? await autoReceivePiStock\(db, id\)/);
   const preview = route.slice(route.indexOf('app.get("/auto-grn-preview"'), route.indexOf('app.get("/:id"'));
   assert.match(preview, /requirePermission\(c, "purchase-invoices", "read"\)/);
   assert.ok(preview.indexOf('app.get("/auto-grn-preview"') >= 0);
