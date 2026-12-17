@@ -3,9 +3,9 @@
  "totals": {
   "routes": 793,
   "normal": 215,
-  "high": 251,
-  "never": 327,
-  "neverDelete": 125,
+  "high": 250,
+  "never": 328,
+  "neverDelete": 124,
   "neverDeletesRows": 9,
   "noOwnAudit": 478,
   "afterOnlyAudit": 150,
@@ -3393,13 +3393,42 @@
    "permissions": [
     "bom-master-templates:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "category",
+    "isDefault",
+    "l1Materials",
+    "l1Processes",
+    "label",
+    "moduleKey",
+    "wipItems"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/bom-master-templates/:id",
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "noClear": [
+    "category",
+    "label",
+    "l1Processes",
+    "l1Materials",
+    "wipItems"
+   ],
+   "bodyTypes": {
+    "category": [
+     "BEDFRAME",
+     "SOFA",
+     "ACCESSORY"
+    ],
+    "label": "string",
+    "moduleKey": "string",
+    "isDefault": "boolean",
+    "l1Processes": "array",
+    "l1Materials": "array",
+    "wipItems": "array"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -3409,13 +3438,43 @@
    "permissions": [
     "bom:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "effectiveFrom",
+    "effectiveTo",
+    "labourCost",
+    "materialCost",
+    "productCode",
+    "productId",
+    "status",
+    "totalCost",
+    "totalMinutes",
+    "tree",
+    "version"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/bom/:id",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "productId": "string",
+    "productCode": "string",
+    "version": "string",
+    "status": [
+     "DRAFT",
+     "ACTIVE",
+     "OBSOLETE"
+    ],
+    "effectiveFrom": "string",
+    "effectiveTo": "string",
+    "tree": "object",
+    "totalMinutes": "number",
+    "labourCost": "number",
+    "materialCost": "number",
+    "totalCost": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3725,13 +3784,36 @@
    "permissions": [
     "cnc-templates:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "displayName",
+    "fabricWidth",
+    "material",
+    "pieceLabel",
+    "pltMetres",
+    "productCode",
+    "sizeLabel",
+    "totalHeight"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/cnc-templates/:id",
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "productCode": "string",
+    "sizeLabel": "string",
+    "fabricWidth": "string",
+    "pieceLabel": "string",
+    "totalHeight": "string",
+    "material": [
+     "fabric",
+     "wood"
+    ],
+    "displayName": "string",
+    "pltMetres": "number"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5200,7 +5282,28 @@
    "permissions": [
     "delivery-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "contactPerson",
+    "contactPhone",
+    "deliveryAddress",
+    "deliveryCostSen",
+    "deliveryDate",
+    "deliveryIncomplete",
+    "driverContactPerson",
+    "driverId",
+    "driverName",
+    "driverPhone",
+    "dropPoints",
+    "items",
+    "lorryId",
+    "lorryName",
+    "providerId",
+    "remarks",
+    "status",
+    "vehicleId",
+    "vehicleNo",
+    "vehicleType"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/delivery-orders/:id",
@@ -5213,23 +5316,60 @@
     ],
     "soft": false,
     "allowed": [
+     "delivery_order_items",
      "delivery_pod_photos",
      "rack_items"
     ],
-    "unallowed": [
-     "delivery_order_items"
-    ],
+    "unallowed": [],
     "softAllowed": false,
-    "replacesOwnLines": true
+    "replacesOwnLines": false
    },
    "tier": "high",
-   "reason": "a whole delivery order edit: rewrites its own lines; POD photos used on this DO and the rack slots its stock leaves are cleared by the ERP (a call may never drop a line)",
+   "reason": "a whole delivery order edit (status, driver, vehicle, address, lines): rewrites its own lines, every line there now must be sent again (read back from the DO); POD photos used on this DO and the rack slots its stock leaves are cleared by the ERP. Proof of delivery (photos, signature, receiver IC) is captured in the driver app, never through the AI connector",
    "allowDelete": {
     "tables": [
+     "delivery_order_items",
      "delivery_pod_photos",
      "rack_items"
     ],
-    "why": "internal recompute"
+    "why": "own lines: the DO's items are deleted and inserted again from the body; POD photos used on this DO and the rack slots its stock leaves are an internal recompute",
+    "ownLines": {
+     "read": "/api/delivery-orders/:id",
+     "sub": "items",
+     "body": "items",
+     "key": [
+      "productionOrderId"
+     ]
+    }
+   },
+   "bodyTypes": {
+    "deliveryDate": "string",
+    "providerId": "string",
+    "driverId": "string",
+    "driverName": "string",
+    "driverContactPerson": "string",
+    "driverPhone": "string",
+    "vehicleId": "string",
+    "vehicleNo": "string",
+    "vehicleType": "string",
+    "deliveryAddress": "string",
+    "contactPerson": "string",
+    "contactPhone": "string",
+    "remarks": "string",
+    "dropPoints": "integer",
+    "deliveryCostSen": "integer",
+    "lorryId": "string",
+    "lorryName": "string",
+    "status": [
+     "DRAFT",
+     "LOADED",
+     "IN_TRANSIT",
+     "DELIVERED",
+     "INVOICED",
+     "CANCELLED"
+    ],
+    "deliveryIncomplete": "boolean",
+    "items": "array"
    },
    "reviewed": true
   },
@@ -8563,8 +8703,9 @@
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/assignments/:id",
    "audit": "none",
-   "tier": "high",
-   "reason": "money / payroll"
+   "tier": "never",
+   "reason": "no ERP screen calls it (the KPI library assigns through PUT /api/kpi/kpi/:kpiKey/assignees, which the AI connector can use)",
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -8574,13 +8715,30 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "done",
+    "itemIndex",
+    "note",
+    "period",
+    "userId"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/checklist/:kpiKey",
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll: a ticked checklist item counts towards a person's KPI score (Super Admin only)",
+   "bodyTypes": {
+    "userId": "string",
+    "period": "ym",
+    "itemIndex": "integer",
+    "done": "boolean",
+    "note": "string"
+   },
+   "subjectKeys": [
+    "userId"
+   ],
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -8615,13 +8773,31 @@
    "permissions": [
     "gate:requireSuperAdmin"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "amountSen",
+    "bands",
+    "mode"
+   ],
    "readsBody": true,
    "bodyPassedOn": true,
    "beforePath": "/api/kpi/payout/:id",
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll: what a person's KPI score pays",
+   "noClear": [
+    "mode",
+    "amountSen",
+    "bands"
+   ],
+   "bodyTypes": {
+    "mode": [
+     "MONTHLY_CASH",
+     "SCORE_ONLY"
+    ],
+    "amountSen": "integer",
+    "bands": "array"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -10376,13 +10552,56 @@
    "module": "meetings",
    "file": "src/api/routes/meetings.ts:258",
    "permissions": [],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "attendees",
+    "end",
+    "notes",
+    "organizer",
+    "reminders",
+    "repeat",
+    "repeatUntil",
+    "roomId",
+    "scope",
+    "start",
+    "title",
+    "videoType",
+    "videoUrl"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/meetings/meetings/:id",
    "audit": "none",
    "tier": "normal",
    "reason": "person-scoped: Meetings checks organiser / attendee itself",
+   "bodyTypes": {
+    "title": "string",
+    "start": "string",
+    "end": "string",
+    "roomId": "integer",
+    "organizer": "string",
+    "attendees": "string[]",
+    "videoType": [
+     "none",
+     "meet",
+     "zoom",
+     "link"
+    ],
+    "videoUrl": "string",
+    "notes": "string",
+    "reminders": "array",
+    "repeat": [
+     "none",
+     "daily",
+     "weekdays",
+     "weekly",
+     "monthly"
+    ],
+    "repeatUntil": "ymd",
+    "scope": [
+     "one",
+     "following"
+    ]
+   },
    "reviewed": true
   },
   {
@@ -11706,13 +11925,21 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "description",
+    "name"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/production-folders/:id",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "name": "string",
+    "description": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13542,8 +13769,9 @@
     "softAllowed": false,
     "replacesOwnLines": true
    },
-   "tier": "high",
-   "reason": "a whole-record edit that rewrites its own lines (fabric_trackings, fabrics): high, and a call may never drop a line"
+   "tier": "never",
+   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): changing a fabric's code or moving it out of the fabric group deletes its fabrics and fabric_trackings rows (the fabric's stock tracking history), which the person did not ask to remove; and balanceQty sets stock directly. Edit the material in the ERP",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -14769,13 +14997,22 @@
    "permissions": [
     "customers:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ocrPromptRules"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/scan-po/customer-rules/:customerId",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "noClear": [
+    "ocrPromptRules"
+   ],
+   "bodyTypes": {
+    "ocrPromptRules": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -14841,13 +15078,19 @@
    "permissions": [
     "purchase-orders:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "gold"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/scan-po/samples/by-po/:poIdentifier",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "gold": "boolean"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -15287,8 +15530,6 @@
     "service-orders:create"
    ],
    "bodyKeys": [
-    "adjustedBy",
-    "adjustedByName",
     "fgBatchId",
     "notes",
     "unitCostSen"
@@ -15297,8 +15538,14 @@
    "bodyPassedOn": false,
    "beforePath": "/api/service-orders/:id",
    "audit": "none",
-   "tier": "never",
-   "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+   "tier": "high",
+   "reason": "writes a returned unit off stock (stock adjustment, stock movement and cost-ledger line added; nothing removed): a stock write-off, high",
+   "bodyTypes": {
+    "fgBatchId": "string",
+    "unitCostSen": "integer",
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",

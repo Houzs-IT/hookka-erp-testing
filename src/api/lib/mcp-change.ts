@@ -113,11 +113,13 @@ export const ROWS_DELETE_REASON = "deletes rows (DELETE FROM / soft delete in th
 /**
  * Routes whose path carries a delete word but that keep the record, read from
  * the handler (mcp-gaps 2026-12-16): revoking a worker penalty puts it back to
- * DRAFT (UPDATE, no row removed). Exact method + path only; the generator
+ * DRAFT (UPDATE, no row removed); scrapping a service-order return is a
+ * stock write-off (rows added, none removed). Exact method + path only; the generator
  * holds the same list (tests/mcp-write-coverage.test.mjs checks).
  */
 export const NOT_A_DELETE: readonly { method: string; re: RegExp; why: string }[] = [
   { method: "POST", re: /^\/api\/worker-penalties\/(?::id|[A-Za-z0-9._~-]{1,120})\/revoke$/, why: "un-approves the penalty: it goes back to DRAFT and every line is kept" },
+  { method: "POST", re: /^\/api\/service-orders\/(?::id|[A-Za-z0-9._~-]{1,120})\/returns\/(?::rid|[A-Za-z0-9._~-]{1,120})\/scrap$/, why: "writes the returned unit off stock (a stock adjustment, a stock movement and a cost-ledger line are added): no row is removed" },
 ];
 
 /** A DELETE, or a path with a delete word in a literal segment (or in a param's allowed values): never callable. */
