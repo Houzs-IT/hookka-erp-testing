@@ -201,7 +201,8 @@ test("propose_attachment: PV / PO / PI go to their own upload shapes; the fence 
     assert.equal(pend.requests[0].path, path);
   }
   const up = { as: "multipart", fileName: "a.pdf", mime: "application/pdf", b64: PDF, fields: { resourceType: "SO", resourceId: "x" } };
-  assert.equal(ch.changeRequestAllowed({ method: "POST", path: "/api/files", body: {}, upload: up }).ok, false, "SO files are not an AI attachment target");
+  assert.equal(ch.changeRequestAllowed({ method: "POST", path: "/api/files", body: {}, upload: up }).ok, true, "SO files are an AI attachment target");
+  assert.equal(ch.changeRequestAllowed({ method: "POST", path: "/api/files", body: {}, upload: { ...up, fields: { resourceType: "equipment", resourceId: "x" } } }).ok, false, "a file type that is not a target");
   assert.equal(ch.changeRequestAllowed({ method: "POST", path: "/api/products/zz/image", body: {}, upload: { ...up, fields: undefined } }).ok, false);
   assert.equal(ch.changeRequestAllowed({ method: "POST", path: "/api/files", body: {}, upload: { ...up, fields: { resourceType: "PO", resourceId: "x", extra: "1" } } }).ok, false);
   // Only propose_attachment may carry a file.

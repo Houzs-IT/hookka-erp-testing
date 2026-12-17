@@ -3,18 +3,27 @@
 // attaches ONE photo or PDF the person gave it to ONE record, through that
 // record's own upload route and only after the person's Approve in Hookka.
 //
-//   pod  a delivery order's POD photo   POST /api/delivery-orders/:id/pod-photos (JSON dataUrl, images only)
-//   pv   a payment voucher attachment   POST /api/accounting/payment-vouchers/:id/attachments (multipart)
-//   po   a purchase order file          POST /api/files (multipart, resourceType PO)
-//   pi   a purchase invoice file        POST /api/files (multipart, resourceType PI)
+//   pod      a delivery order's POD photo   POST /api/delivery-orders/:id/pod-photos (JSON dataUrl, images only)
+//   pv       a payment voucher attachment   POST /api/accounting/payment-vouchers/:id/attachments (multipart)
+//   po       a purchase order file          POST /api/files (multipart, resourceType PO)
+//   pi       a purchase invoice file        POST /api/files (multipart, resourceType PI)
+//   so       a sales order file             POST /api/files (multipart, resourceType SO)
+//   invoice  an invoice file                POST /api/files (multipart, resourceType INVOICE)
+//   product  a product file                 POST /api/files (multipart, resourceType PRODUCT)
+//   case     a service case file            POST /api/files (multipart, resourceType SERVICE_CASE)
+//   jv       a journal attachment           POST /api/accounting/journals/:id/attachments (multipart)
+//   opb      an other-party bill attachment POST /api/accounting/other-party-bills/:billNo/attachments (multipart)
+//   meeting  a meeting file                 POST /api/meetings/meetings/:id/files (multipart field "files")
 //
 // The upload routes stay NEVER in the write catalog: a generic propose_change
 // can never reach them. Only a request this file built (ChangeRequest.upload,
 // server-made, never from the AI) passes the write fence, for exactly these
-// four path shapes, and the file is checked again there: allowlisted type,
+// path shapes, and the file is checked again there: allowlisted type,
 // content that matches it (magic bytes), nothing executable, at most 5 MB.
 // Tier is always high (the person's Approve in Hookka), the module's own
-// switch and the route's own permission apply, and it is audited.
+// switch and the route's own permission apply, and it is audited. The document
+// is looked up by its number as the person and must match exactly one record.
+// A stand-in never approves an attachment (mcp-delegation.ts).
 // ---------------------------------------------------------------------------
 
 import type { CatalogRoute, ChangeDeps, ChangePayload } from "./mcp-change";
@@ -37,38 +46,62 @@ export type UploadSpec = {
   b64: string;
   /** Extra multipart fields (POST /api/files: resourceType, resourceId). */
   fields?: Record<string, string>;
+  /** The multipart field the route reads the file from (meetings: "files"); default "file". */
+  field?: "files";
 };
 
+export type AttachKey = "pod" | "pv" | "po" | "pi" | "so" | "invoice" | "product" | "case" | "jv" | "opb" | "meeting";
+
 export type AttachTarget = {
-  key: "pod" | "pv" | "po" | "pi";
+  key: AttachKey;
   label: string;
-  /** Where a number is looked up, as the person. */
+  /** Where a number is looked up, as the person: a list (with ?search=) or, for meetings, the record itself. */
   list: string;
   /** Field holding the document number in that list. */
   numberKeys: string[];
   /** Module switch and audit resource. */
   module: string;
-  /** The permission the upload route itself checks. */
-  permission: string;
+  /** Every permission the upload needs: the route's own, and the document's update where the route only checks files:create. */
+  permissions: string[];
   imagesOnly?: boolean;
-  path: (id: string) => string;
+  path: (row: Obj) => string;
+  /** The path shape a request for this target must have (the write fence). */
+  pathRe: RegExp;
   as: UploadSpec["as"];
-  fields?: (id: string) => Record<string, string>;
-  page: (id: string) => string;
+  field?: UploadSpec["field"];
+  /** POST /api/files: the resourceType this target writes. */
+  resourceType?: string;
+  /** The single record, read by its number (meetings have no list to search). */
+  record?: (num: string) => string | null;
 };
 
-export const ATTACH_TARGETS: Record<AttachTarget["key"], AttachTarget> = {
+const enc = (v: unknown) => encodeURIComponent(str(v));
+const FILES = /^\/api\/files$/;
+const fileTarget = (key: AttachKey, label: string, list: string, numberKeys: string[], module: string, resourceType: string, permissions: string[]): AttachTarget => ({
+  key,
+  label,
+  list,
+  numberKeys,
+  module,
+  permissions,
+  path: () => "/api/files",
+  pathRe: FILES,
+  as: "multipart",
+  resourceType,
+});
+
+export const ATTACH_TARGETS: Record<AttachKey, AttachTarget> = {
   pod: {
     key: "pod",
     label: "POD photo on a delivery order",
     list: "/api/delivery-orders",
     numberKeys: ["doNo", "doNumber", "deliveryOrderNo", "number"],
     module: "delivery-orders",
-    permission: "delivery-orders:update",
+    permissions: ["delivery-orders:update"],
     imagesOnly: true,
-    path: (id) => `/api/delivery-orders/${encodeURIComponent(id)}/pod-photos`,
+    path: (r) => `/api/delivery-orders/${enc(r.id)}/pod-photos`,
+    pathRe: /^\/api\/delivery-orders\/[^/]+\/pod-photos$/,
     as: "dataUrl",
-    page: (id) => `/delivery/${encodeURIComponent(id)}`,
   },
   pv: {
     key: "pv",
@@ -76,34 +109,51 @@ export const ATTACH_TARGETS: Record<AttachTarget["key"], AttachTarget> = {
     list: "/api/accounting/payment-vouchers",
     numberKeys: ["pvNo", "number"],
     module: "accounting",
-    permission: "accounting:update",
-    path: (id) => `/api/accounting/payment-vouchers/${encodeURIComponent(id)}/attachments`,
+    permissions: ["accounting:update"],
+    path: (r) => `/api/accounting/payment-vouchers/${enc(r.id)}/attachments`,
+    pathRe: /^\/api\/accounting\/payment-vouchers\/[^/]+\/attachments$/,
     as: "multipart",
-    page: (id) => `/accounting/payment-vouchers/${encodeURIComponent(id)}`,
   },
-  po: {
-    key: "po",
-    label: "file on a purchase order",
-    list: "/api/purchase-orders",
-    numberKeys: ["poNo", "poNumber", "number"],
-    module: "purchase-orders",
-    permission: "purchase-orders:update",
-    path: () => "/api/files",
+  po: fileTarget("po", "file on a purchase order", "/api/purchase-orders", ["poNo", "poNumber", "number"], "purchase-orders", "PO", ["purchase-orders:update"]),
+  pi: fileTarget("pi", "file on a purchase invoice", "/api/purchase-invoices", ["piNo", "supplierInvoiceNo", "number"], "purchase-invoices", "PI", ["purchase-invoices:update"]),
+  so: fileTarget("so", "file on a sales order", "/api/sales-orders", ["companySOId", "soNo", "number"], "sales-orders", "SO", ["files:create", "sales-orders:update"]),
+  invoice: fileTarget("invoice", "file on an invoice", "/api/invoices", ["invoiceNo", "number"], "invoices", "INVOICE", ["invoices:update"]),
+  product: fileTarget("product", "file on a product", "/api/products", ["code", "productCode"], "products", "PRODUCT", ["files:create", "products:update"]),
+  case: fileTarget("case", "file on a service case", "/api/service-cases", ["caseNo", "number"], "service-cases", "SERVICE_CASE", ["files:create", "service-cases:update"]),
+  jv: {
+    key: "jv",
+    label: "attachment on a journal",
+    list: "/api/accounting/journals",
+    numberKeys: ["entryNo", "number"],
+    module: "accounting",
+    permissions: ["accounting:update"],
+    path: (r) => `/api/accounting/journals/${enc(r.id)}/attachments`,
+    pathRe: /^\/api\/accounting\/journals\/[^/]+\/attachments$/,
     as: "multipart",
-    fields: (id) => ({ resourceType: "PO", resourceId: id }),
-    page: (id) => `/procurement/${encodeURIComponent(id)}`,
   },
-  pi: {
-    key: "pi",
-    label: "file on a purchase invoice",
-    list: "/api/purchase-invoices",
-    numberKeys: ["piNo", "supplierInvoiceNo", "number"],
-    module: "purchase-invoices",
-    permission: "purchase-invoices:update",
-    path: () => "/api/files",
+  opb: {
+    key: "opb",
+    label: "attachment on an other-party bill",
+    list: "/api/accounting/other-party-bills",
+    numberKeys: ["billNo"],
+    module: "accounting",
+    permissions: ["accounting:update"],
+    path: (r) => `/api/accounting/other-party-bills/${enc(r.billNo)}/attachments`,
+    pathRe: /^\/api\/accounting\/other-party-bills\/[^/]+\/attachments$/,
     as: "multipart",
-    fields: (id) => ({ resourceType: "PI", resourceId: id }),
-    page: (id) => `/purchase-invoices/${encodeURIComponent(id)}`,
+  },
+  meeting: {
+    key: "meeting",
+    label: "file on a meeting",
+    list: "/api/meetings/meetings",
+    numberKeys: ["id"],
+    module: "meetings",
+    permissions: [],
+    path: (r) => `/api/meetings/meetings/${enc(r.id)}/files`,
+    pathRe: /^\/api\/meetings\/meetings\/\d{1,12}\/files$/,
+    as: "multipart",
+    field: "files",
+    record: (n) => (/^\d{1,12}$/.test(n) ? `/api/meetings/meetings/${n}` : null),
   },
 };
 
@@ -265,17 +315,18 @@ export function attachmentFileError(mime: unknown, b64: unknown, fileName: unkno
   return null;
 }
 
-/** The target an upload request's path belongs to (the four shapes above), or null. */
+/** The target an upload request's path belongs to (the shapes above), or null. */
 export function attachTargetOfPath(path: string, upload: UploadSpec | undefined): AttachTarget | null {
+  if (!upload) return null;
   const p = path.split("?")[0];
-  if (/^\/api\/delivery-orders\/[^/]+\/pod-photos$/.test(p) && upload?.as === "dataUrl") return ATTACH_TARGETS.pod;
-  if (/^\/api\/accounting\/payment-vouchers\/[^/]+\/attachments$/.test(p) && upload?.as === "multipart" && !upload.fields) return ATTACH_TARGETS.pv;
-  if (p === "/api/files" && upload?.as === "multipart") {
-    const t = upload.fields?.resourceType;
+  for (const t of Object.values(ATTACH_TARGETS)) {
+    if (!t.pathRe.test(p) || upload.as !== t.as || upload.field !== t.field) continue;
+    if (!t.resourceType) {
+      if (!upload.fields) return t;
+      continue;
+    }
     const keys = Object.keys(upload.fields ?? {}).sort().join(",");
-    if (keys !== "resourceId,resourceType" || !upload.fields?.resourceId) return null;
-    if (t === "PO") return ATTACH_TARGETS.po;
-    if (t === "PI") return ATTACH_TARGETS.pi;
+    if (keys === "resourceId,resourceType" && upload.fields?.resourceId && upload.fields.resourceType === t.resourceType) return t;
   }
   return null;
 }
@@ -299,7 +350,7 @@ export function uploadBody(u: UploadSpec): { json?: unknown; form?: FormData } {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   const form = new FormData();
-  form.set("file", new File([bytes], u.fileName, { type: u.mime }));
+  form.set(u.field ?? "file", new File([bytes], u.fileName, { type: u.mime }));
   for (const [k, v] of Object.entries(u.fields ?? {})) form.set(k, v);
   return { form };
 }
@@ -308,12 +359,12 @@ export const PROPOSE_ATTACHMENT_TOOL = {
   name: "propose_attachment",
   title: "Attach a photo or PDF to a record (needs the person's Approve in Hookka)",
   description:
-    "Attach ONE photo or PDF the person gave you to ONE record: a delivery order's POD photo (target pod), a payment voucher (pv), a purchase order (po) or a purchase invoice (pi). Send the file as base64 with its type: image/jpeg, image/png, image/webp or application/pdf (a POD takes photos only), at most 5 MB. Programs, archives, web pages and anything whose content does not match its type are refused. High-risk: nothing is attached until the person approves it in Hookka. Never deletes or replaces a file.",
+    "Attach ONE photo or PDF the person gave you to ONE record: a delivery order's POD photo (target pod), a payment voucher (pv), a purchase order (po), a purchase invoice (pi), a sales order (so), an invoice (invoice), a product (product, by product code), a service case (case), a journal (jv), an other-party bill (opb) or a meeting (meeting, by its id). Send the file as base64 with its type: image/jpeg, image/png, image/webp or application/pdf (a POD takes photos only), at most 5 MB. Programs, archives, web pages and anything whose content does not match its type are refused. High-risk: nothing is attached until the person approves it in Hookka. Never deletes or replaces a file.",
   inputSchema: {
     type: "object",
     properties: {
-      target: { type: "string", enum: ["pod", "pv", "po", "pi"], description: "pod = delivery order POD photo, pv = payment voucher, po = purchase order, pi = purchase invoice" },
-      number: { type: "string", description: "The document number, e.g. DO-2612-001, PV-2612-004, PO-2612-010, PI-2612-003" },
+      target: { type: "string", enum: Object.keys(ATTACH_TARGETS), description: "pod = delivery order POD photo, pv = payment voucher, po = purchase order, pi = purchase invoice, so = sales order, invoice = invoice, product = product, case = service case, jv = journal, opb = other-party bill, meeting = meeting" },
+      number: { type: "string", description: "The document number, e.g. DO-2612-001, PV-2612-004, PO-2612-010, PI-2612-003, SO-2612-020, INV-2612-005, a product code, a case number, a journal number, an other-party bill number, or a meeting's id" },
       file_name: { type: "string", description: "The file's name, e.g. pod.jpg" },
       mime_type: { type: "string", enum: [...ATTACHMENT_MIME] },
       base64: { type: "string", description: "The file's content, base64 (a data: URL prefix is accepted)" },
@@ -328,7 +379,7 @@ export const PROPOSE_ATTACHMENT_TOOL = {
 export function uploadRoute(method: string, path: string, upload: UploadSpec): CatalogRoute | null {
   const t = attachTargetOfPath(path, upload);
   if (!t || method.toUpperCase() !== "POST") return null;
-  return { method: "POST", path: path.split("?")[0], module: t.module, file: "src/api/lib/mcp-attachments.ts", permissions: [t.permission], bodyKeys: [], readsBody: true, bodyPassedOn: false, beforePath: null, audit: "route", tier: "high", reason: "", label: t.label };
+  return { method: "POST", path: path.split("?")[0], module: t.module, file: "src/api/lib/mcp-attachments.ts", permissions: [...t.permissions], bodyKeys: [], readsBody: true, bodyPassedOn: false, beforePath: null, audit: "route", tier: "high", reason: "", label: t.label };
 }
 
 /** propose_attachment: find the record as the person, check the file, build ONE high-tier upload request. */
@@ -336,7 +387,7 @@ export async function buildAttachment(deps: ChangeDeps, args: Obj): Promise<Buil
   const bad = (error: string, status = 400): Built => ({ ok: false, error, status });
   const key = str(args.target) as AttachTarget["key"];
   const t = Object.prototype.hasOwnProperty.call(ATTACH_TARGETS, key) ? ATTACH_TARGETS[key] : null;
-  if (!t) return bad("target must be pod, pv, po or pi.");
+  if (!t) return bad(`target must be one of ${Object.keys(ATTACH_TARGETS).join(", ")}.`);
   const mime = str(args.mime_type).toLowerCase();
   const b64 = str(args.base64).replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
   const fileName = safeFileName(args.file_name, mime);
@@ -344,14 +395,31 @@ export async function buildAttachment(deps: ChangeDeps, args: Obj): Promise<Buil
   if (err) return bad(err);
   const number = str(args.number).slice(0, 80);
   if (!number) return bad("Give the document number.");
-  const r = await deps.read(t.list, { search: number });
-  if (r.status === 403) return bad(`You don't have access to ${t.module}.`, 403);
-  const rows = Array.isArray(obj(r.body).data) ? (obj(r.body).data as unknown[]).map(obj) : [];
-  const hit = rows.find((x) => t.numberKeys.some((k) => str(x[k]).toLowerCase() === number.toLowerCase()) || str(x.id) === number);
-  if (!hit || !str(hit.id)) return bad(`No ${t.label.replace(/^.* on an? /, "")} ${number} that you can open.`, 404);
+  const what = t.label.replace(/^.* on an? /, "");
+  let hits: Obj[];
+  if (t.record) {
+    const path = t.record(number);
+    if (!path) return bad(`Give the ${what}'s id (digits).`);
+    const r = await deps.read(path);
+    if (r.status === 403) return bad(`You don't have access to ${t.module}.`, 403);
+    const b = obj(r.body);
+    const rec = obj(b.meeting ?? b.data ?? b);
+    hits = r.status === 200 && str(rec.id) === number ? [rec] : [];
+  } else {
+    const r = await deps.read(t.list, { search: number });
+    if (r.status === 403) return bad(`You don't have access to ${t.module}.`, 403);
+    const rows = Array.isArray(obj(r.body).data) ? (obj(r.body).data as unknown[]).map(obj) : [];
+    const same = (x: Obj) => t.numberKeys.some((k) => str(x[k]).toLowerCase() === number.toLowerCase()) || str(x.id) === number;
+    hits = rows.filter(same);
+    const ids = new Set(hits.map((x) => str(x.id)));
+    if (ids.size > 1) return bad(`${number} matches ${ids.size} ${what}s: give the exact number of one.`, 409);
+  }
+  const hit = hits[0];
+  if (!hit || !str(hit.id)) return bad(`No ${what} ${number} that you can open.`, 404);
   const id = str(hit.id);
-  if (/^(CANCELLED|VOID)$/i.test(str(hit.status))) return bad(`${number} is ${str(hit.status)}: it takes no attachments.`, 409);
-  const upload: UploadSpec = { as: t.as, fileName, mime, b64, ...(t.fields ? { fields: t.fields(id) } : {}) };
+  const state = str(hit.lifecycleState);
+  if (/^(CANCELL?ED|VOID|VOIDED|REVERSED)$/i.test(str(hit.status)) || (state && !/^ACTIVE$/i.test(state))) return bad(`${number} is ${str(hit.status) || state}: it takes no attachments.`, 409);
+  const upload: UploadSpec = { as: t.as, fileName, mime, b64, ...(t.resourceType ? { fields: { resourceType: t.resourceType, resourceId: id } } : {}), ...(t.field ? { field: t.field } : {}) };
   const kb = Math.round((Math.floor((b64.length * 3) / 4)) / 1024);
   return {
     ok: true,
@@ -359,7 +427,7 @@ export async function buildAttachment(deps: ChangeDeps, args: Obj): Promise<Buil
       name: "propose_attachment",
       module: t.module,
       tier: "high",
-      requests: [{ method: "POST", path: t.path(id), body: {}, upload }],
+      requests: [{ method: "POST", path: t.path(hit), body: {}, upload }],
       docs: [{ resource: t.module, id, number, readPath: "", fields: [{ label: "attachment added", get: "", intended: `${fileName} (${mime}, ${kb} KB)`, before: null }] }],
       title: `Attach ${fileName} (${mime}, ${kb} KB) as the ${t.label} ${number}. Nothing is replaced or removed.`,
     },

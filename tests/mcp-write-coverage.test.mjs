@@ -162,6 +162,7 @@ const EXCLUSION_REASONS = [
   /^sends the notice to the customer by email \/ WhatsApp, outside the company/,
   /^runs an agent now, and that is not only suggestions/,
   /^rewrites the note's items and invoice allocations whole/,
+  /^no ERP screen calls it/,
 ];
 
 test("exclusions: every never entry carries one of the known security reasons", () => {
@@ -556,7 +557,7 @@ test("review should-fix: secrets, hide flags and identity keys are refused at an
   assert.match(bad({ items: [{ createdBy: "boss" }] }), /set by the ERP/);
   assert.match(bad({ items: [{ removedAt: "x" }] }), /never deletes/);
   assert.equal(bad({ isActive: true, trashed: false }), null);
-  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "high"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "never"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
+  for (const [m, p, t] of [["POST", "/api/agents/kill-all", "never"], ["POST", "/api/mdm/review-queue/q1/merge", "never"], ["POST", "/api/worker-penalties/p1/revoke", "high"], ["POST", "/api/service-orders/s1/returns/r1/scrap", "high"], ["POST", "/api/planning/proposals/approve", "high"], ["POST", "/api/delivery-agent/proposals/approve", "high"]]) {
     assert.equal(ch.matchRoute(m, p).route.tier, t, `${m} ${p}`);
   }
 });

@@ -185,7 +185,9 @@ export function notDelegableReason(payload: unknown): string {
   const reqs = Array.isArray(p.requests) ? p.requests : [];
   if (!reqs.length) return "it has nothing to run";
   if (NEVER_DELEGATED_MODULES.has(String(p.module ?? ""))) return "payroll changes are never handed over";
+  if (String(p.name ?? "") === "propose_attachment") return "an attachment stays with the person who gave the file";
   for (const q of reqs) {
+    if (q && typeof q === "object" && "upload" in q && (q as { upload?: unknown }).upload) return "an attachment stays with the person who gave the file";
     const path = String(q?.path ?? "");
     if (NEVER_DELEGATED_PATH.test(path)) return /payment-vouchers/i.test(path) ? "payment vouchers are never handed over" : "payroll and salary changes are never handed over";
     const hit = matchRoute(String(q?.method ?? ""), path);
