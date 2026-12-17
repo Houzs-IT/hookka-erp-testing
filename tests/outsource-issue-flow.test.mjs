@@ -549,6 +549,20 @@ test("approval: an already-done item scanned by the worker waits; scanned by the
   assert.equal(state.issues[0].status, "COMPLETED");
 });
 
+test("delete: a pending-approval item is refused and kept; after send back it deletes", async () => {
+  const { db, state } = makeFakeDb();
+  const issued = await issue(db, ALI, divanQr(1));
+  await Issue.submitIssuesForApproval(db, { issueIds: [issued.issue.id], scan });
+  const refused = await Issue.undoIssue(db, { orgId: ORG, id: issued.issue.id });
+  assert.equal(refused.kind, "pending-approval");
+  assert.equal(state.issues.length, 1);
+  assert.ok(state.issueCards.length > 0);
+  await Issue.sendBackIssue(db, { orgId: ORG, id: issued.issue.id });
+  assert.equal((await Issue.undoIssue(db, { orgId: ORG, id: issued.issue.id })).kind, "undone");
+  assert.equal(state.issues.length, 0);
+  assert.equal(state.issueCards.length, 0);
+});
+
 test("send back: a pending item returns to Incomplete; anything else is refused", async () => {
   const { db, state } = makeFakeDb();
   const issued = await issue(db, ALI, divanQr(1));

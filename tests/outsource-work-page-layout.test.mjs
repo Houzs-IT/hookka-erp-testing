@@ -58,3 +58,11 @@ test("Approve is AA-contrast emerald and the status tabs are borderless slate", 
   assert.match(page, /aria-label="Status" className="flex max-w-full overflow-x-auto rounded-md bg-slate-100 p-1"/);
   assert.match(page, /"bg-white text-slate-900 shadow-xs"/);
 });
+
+test("Actions: an Incomplete row gets a Delete button that confirms before undoing", () => {
+  assert.match(page, /row\.status === "INCOMPLETE" && canDelete/);
+  assert.match(page, /canDelete: !isPermissionsLoading && hasPermission\("outsource-issues", "delete"\)/);
+  assert.match(page, /await confirm\(\{[\s\S]*?danger: true[\s\S]*?\}\);\s*if \(ok\) await issue\.undoIssue\(row\)/);
+  assert.match(page, /message: row\.workDone\s*\?[^:]*cannot be issued again/);
+  assert.match(page, /aria-label=\{`Delete \$\{describeIssue\(row\)\}`\}/);
+});

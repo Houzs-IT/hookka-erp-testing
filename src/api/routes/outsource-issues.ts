@@ -195,6 +195,17 @@ admin.delete("/:id", async (c) => {
       409,
     );
   }
+  if (outcome.kind === "pending-approval") {
+    return c.json(
+      {
+        success: false,
+        code: "PENDING_APPROVAL",
+        error: "This item is waiting for approval. Send it back first, then delete it.",
+        data: outcome.issue,
+      },
+      409,
+    );
+  }
   await emitAudit(c, {
     resource: RESOURCE,
     resourceId: outcome.issue.id,
