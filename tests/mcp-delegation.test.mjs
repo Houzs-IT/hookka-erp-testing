@@ -536,7 +536,7 @@ test("Super Admin can never approve another person's change", async () => {
 test("UI: Everyone toggle for Super Admin, banner, Stop, and no bulk buttons there", () => {
   const tab = readFileSync(new URL("../src/pages/settings/AiConnectorApprovals.tsx", import.meta.url), "utf8");
   assert.match(tab, /Super Admin view: every person&apos;s AI changes/);
-  assert.match(tab, /\["all", "Everyone"\]/);
+  assert.match(tab, /\["all", "Everyone", /);
   assert.match(tab, /\{admin && \(/);
   assert.match(tab, /!everyone && waitingCount > 1/);
   const src = readFileSync(new URL("../src/api/routes/mcp-admin.ts", import.meta.url), "utf8");

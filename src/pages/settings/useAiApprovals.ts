@@ -14,6 +14,8 @@ export type Approval = {
   module: string;
   title: string;
   lines: string[];
+  /** A plain-language view (a job card backfill): one sentence, facts, before -> after and what else the ERP does. No ids. */
+  plain?: { sentence: string; facts: { label: string; value: string }[]; changes: { label: string; before: string; after: string }[]; effects: string[] };
   /** Before -> after, from the before-read stored with the proposal. */
   pairs?: { doc: string; field: string; before: string; after: string }[];
   notes: string[];

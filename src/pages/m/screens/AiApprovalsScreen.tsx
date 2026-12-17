@@ -68,6 +68,16 @@ export function AiApprovalsScreen() {
                     {l}
                   </div>
                 ))}
+              {(r.plain?.effects.length ?? 0) > 0 && (
+                <div style={{ fontSize: 13, color: M.ink }}>
+                  <div style={{ fontWeight: 600, color: "#7A2E24" }}>When it is completed, the ERP also:</div>
+                  <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+                    {r.plain!.effects.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {r.blocked && <div style={{ fontSize: 13, color: "#B42318" }}>You can't approve this: Hookka requires {r.blocked}, which you don't hold.</div>}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginTop: 4 }}>
                 <button type="button" disabled={busy !== null} onClick={() => void go(r.id, "reject")} style={{ height: 48, borderRadius: 10, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 15, fontWeight: 600, cursor: "pointer" }}>

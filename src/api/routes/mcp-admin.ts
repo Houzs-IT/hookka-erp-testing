@@ -32,6 +32,7 @@ import type { ApprovalRow } from "../lib/mcp-actions";
 import { everyoneApprovals, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
+import { plainJobCard } from "../lib/mcp-job-card-plain";
 import { actionsEnabled, setActionsEnabled, setWriteActionSwitch, WRITE_ACTIONS, writeActionSwitches, type WriteAction } from "../lib/mcp-actions";
 import { catalogModules, moduleSwitches, setModuleSwitch } from "../lib/mcp-change";
 import { latestReport, reportFor } from "../lib/mcp-weekly-report";
@@ -264,6 +265,9 @@ app.get("/me/approvals", async (c) => {
   return c.json({ success: true, data: { approvals: out } });
 });
 
+/** A decided row (payload blanked): its title is the summary's first line after the HIGH-RISK note. */
+const summaryTitle = (t: string): string => t.split("\n").find((l) => l && !l.startsWith("HIGH-RISK change")) ?? "";
+
 /** One row of the Approvals list (the person's own, or a colleague's they approve for). */
 function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
   const p = (r.payload ?? {}) as Partial<ChangePayload>;
@@ -281,10 +285,14 @@ function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
       : Date.parse(r.expiresAt) <= now
         ? "expired"
         : "waiting";
+  // A tool with a plain-language view (a job card backfill): one sentence, a before / after list and the
+  // effects in plain words; no ids or field names, so "Exactly what runs" is not shown for it.
+  const plain = plainJobCard(p);
   return {
     id: r.id,
     state,
-    title: typeof p.title === "string" ? p.title : r.summary.split("\n")[0],
+    title: plain ? plain.sentence : typeof p.title === "string" ? p.title : summaryTitle(r.summary),
+    ...(plain && state === "waiting" ? { plain } : {}),
     // The full change, never shortened: the person approves exactly what runs (review 2026-12-15).
     lines: state === "waiting" && Array.isArray(p.docs) ? changeLines(p as ChangePayload, true) : [],
     // Before -> after from the before-read stored with the proposal (redesign 2026-12-16).
@@ -292,9 +300,9 @@ function approvalView(r: ApprovalRow, now: number): Record<string, unknown> {
     tier: p.tier === "high" ? "high" : "normal",
     module: typeof p.module === "string" ? p.module : "",
     notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
-    calls: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
-    requests: state === "waiting" && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
-    summary: r.summary,
+    calls: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
+    requests: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
+    summary: plain ? "" : r.summary,
     waitingSince: r.awaitingSince,
     expiresAt: r.expiresAt,
     result: state === "approved" || state === "failed" || state === "interrupted" ? r.resultNote : "",

@@ -12,6 +12,7 @@ const ch = await import("../src/api/lib/mcp-change.ts");
 const wa = await import("../src/api/lib/mcp-write-actions.ts");
 const actions = await import("../src/api/lib/mcp-actions.ts");
 const jcLib = await import("../src/api/lib/mcp-job-card.ts");
+const plainLib = await import("../src/api/lib/mcp-job-card-plain.ts");
 
 const STAGES = ["FAB_CUT", "FAB_SEW", "WOOD_CUT", "FRAMING", "WEBBING", "FOAM", "FIBRE", "UPHOLSTERY", "PACKING", "QC", "DRILLING", "SPRAY", "ASSEMBLY", "FINISHING"];
 function seedOrder() {
@@ -84,9 +85,9 @@ test("propose: one PATCH for the Webbing card only, through the production page'
   const p = await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "high");
-  assert.match(p.summary, /WIP stock/);
-  assert.match(p.summary, /Webbing status: "?WAITING"? -> "?COMPLETED"?/);
-  assert.match(p.summary, /Webbing PIC: .*ZZTEST Aung Min/);
+  assert.match(p.summary, /work-in-progress stock/);
+  assert.match(p.summary, /Status: Waiting -> Completed/);
+  assert.match(p.summary, /Person in charge: none -> ZZTEST Aung Min/);
   assert.equal(h.writes.length, 0, "nothing written at propose");
   const pl = stored(h.deps);
   assert.equal(pl.requests.length, 1);
@@ -154,4 +155,63 @@ test("the PIC: by id, employee number or full name; a card already completed onl
   assert.equal(p.ok, true, p.text);
   assert.equal(p.tier, "normal");
   assert.equal(stored(h.deps).requests[0].body.status, undefined, "a TRANSFERRED / COMPLETED card keeps its status");
+});
+
+// ── plain language for office staff (owner 2026-12-17) ──
+const LEAKS = /zz-po-|zz-jc-|zz-w-|pic1Id|pic1Name|jobCardId|completedDate|WAITING|COMPLETED|\/api\/|PATCH|PIC id|2026-12-17/;
+
+test("plain summary: one sentence, Order / Stage / Status / Completion date / Person in charge, no ids, field names or codes", async () => {
+  const h = await harness();
+  const p = await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
+  const pl = stored(h.deps);
+  assert.equal(pl.title, "Mark the Webbing job card of ZZTEST-PO-2612-001 as completed on 17 Dec 2026, done by ZZTEST Aung Min.");
+  assert.doesNotMatch(p.summary, LEAKS);
+  for (const l of ["Order: ZZTEST-PO-2612-001", "Stage: Webbing", "Status: Waiting -> Completed", "Completion date: not set -> 17 Dec 2026", "Person in charge: none -> ZZTEST Aung Min"]) assert.ok(p.summary.includes(`- ${l}`), l);
+  for (const x of plainLib.PLAIN_EFFECTS) assert.ok(p.summary.includes(x), x);
+  assert.ok(!p.summary.includes(plainLib.LAST_STAGE_EFFECT), "not the last stage: no order / SO completion line");
+  // The Approvals page and the Super Admin view: the same plain pairs, no ids.
+  const pairs = ch.changePairs(pl);
+  assert.deepEqual(pairs.map((x) => `${x.field}: ${x.before} -> ${x.after}`), ["Status: Waiting -> Completed", "Completion date: not set -> 17 Dec 2026", "Person in charge: none -> ZZTEST Aung Min"]);
+  assert.doesNotMatch(JSON.stringify([pairs, ch.changeLines(pl, true), plainLib.plainJobCard(pl)]), LEAKS);
+  // The stored payload keeps its own labels, ids and values (stale check, audit).
+  assert.deepEqual(pl.docs[0].fields.map((f) => f.label), ["Webbing status", "Webbing completion date", "Webbing PIC", "Webbing PIC id"]);
+  assert.equal(pl.requests[0].body.pic1Id, "zz-w-1");
+});
+
+test("plain summary: the last open stage also says the order and sales order complete; an already-completed card has no effects", async () => {
+  const h = await harness();
+  for (const j of h.w.orders["zz-po-1"].jobCards) if (j.id !== "zz-jc-5") j.status = "COMPLETED";
+  await wa.proposeChange(h.deps, "propose_job_card_complete", ARGS);
+  assert.ok(plainLib.plainJobCard(stored(h.deps)).effects.includes(plainLib.LAST_STAGE_EFFECT));
+  const h2 = await harness();
+  Object.assign(h2.w.orders["zz-po-1"].jobCards[4], { status: "COMPLETED", completedDate: "2026-12-16", pic1Id: "zz-w-3", pic1Name: "ZZTEST Mya" });
+  const p = await wa.proposeChange(h2.deps, "propose_job_card_complete", ARGS);
+  const v = plainLib.plainJobCard(stored(h2.deps));
+  assert.deepEqual(v.effects, []);
+  assert.deepEqual(v.changes.map((c) => `${c.label}: ${c.before} -> ${c.after}`), ["Completion date: 16 Dec 2026 -> 17 Dec 2026", "Person in charge: ZZTEST Mya -> ZZTEST Aung Min"]);
+  assert.match(v.sentence, /^Change the Webbing job card of ZZTEST-PO-2612-001 \(already completed\) to completed on 17 Dec 2026, done by ZZTEST Aung Min\.$/);
+  assert.doesNotMatch(p.summary, LEAKS);
+  assert.equal(plainLib.plainDate("2026-02-05"), "5 Feb 2026");
+  assert.equal(plainLib.plainStatus("IN_PROGRESS"), "In progress");
+});
+
+test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for the requester's own row, only Stop on others' for Super Admin", () => {
+  const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  const admin = src("src/api/routes/mcp-admin.ts");
+  assert.match(admin, /title: plain \? plain\.sentence/);
+  assert.match(admin, /requests: state === "waiting" && !plain &&/);
+  assert.match(admin, /summary: plain \? "" : r\.summary/);
+  // Only the requester's own row can be claimed for Approve; a Super Admin's Stop never touches their own and never approves.
+  assert.match(src("src/api/lib/mcp-actions.ts"), /SET used_at = \?\s+WHERE id = \? AND user_id = \? AND awaiting_since IS NOT NULL/);
+  assert.match(src("src/api/lib/mcp-approval-oversight.ts"), /WHERE id = \? AND user_id <> \? AND awaiting_since IS NOT NULL/);
+  const ui = src("src/pages/settings/AiConnectorApprovals.tsx");
+  const own = ui.slice(ui.indexOf("export function ApprovalRow("), ui.indexOf("function EveryoneRowView("));
+  const everyone = ui.slice(ui.indexOf("function EveryoneRowView("), ui.indexOf("export function AiConnectorApprovals("));
+  assert.match(own, /\{r\.plain && <PlainChange plain=\{r\.plain\} \/>\}/);
+  assert.match(own, /r\.state === "waiting" \?[\s\S]*onDecide\(r\.id, "approve"\)[\s\S]*Approve/);
+  assert.match(own, /Waiting for your Approve/);
+  assert.doesNotMatch(everyone, /approve/i, "the Everyone view has Stop only");
+  // Mine is the default and carries a count badge; non-admins see only their own list (no toggle needed).
+  assert.match(ui, /useState<"mine" \| "all">\("mine"\)/);
+  assert.match(ui, /\["mine", "Mine", waitingCount\]/);
 });
