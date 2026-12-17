@@ -7,16 +7,21 @@
 //   1. Read the wrong-answer tickets (hub GET /api/v1/sys/tickets
 //      ?source_kind=mcp_error&since=) and, when its token is set, the question
 //      log's "no guide" questions (GET /api/mcp-admin/admin/overview).
-//   2. Ask Claude to draft better tool descriptions, metric aliases and new
-//      golden-exam questions (metric_definition cases).
-//   3. Apply the drafts that pass the checks below, then run the exam.
+//   2. Ask Claude to draft metric aliases and new golden-exam questions
+//      (metric_definition cases), and tool descriptions that are only counted:
+//      a drafted description is never written into source, the PR body or a
+//      log (it would become a live tool description / a public text).
+//   3. Apply the aliases and questions that pass the checks below, then run
+//      the exam.
 //   4. Only when the exam score does not drop (and tsc + npm test pass), open a
 //      PR labelled for human review. Never auto-merge.
 //
 // The repository is PUBLIC, so nothing from a ticket is committed, logged or
 // put in the PR body as is: a new exam question must be made only of KPI
-// vocabulary (names become ZZTEST placeholders), a drafted description may not
-// carry a figure, an email or a name from a ticket, and logs print counts only.
+// vocabulary (names become the bare word ZZTEST: "ZZTEST-tan" or "ZZTestName"
+// is refused), no committed model text may carry @, #<digit>, "](", "//",
+// "www.", a figure or any CJK character, and logs print counts and error
+// classes only.
 // Claude sees only each ticket's question, metric id and the two values, never
 // who reported it.
 //
@@ -43,6 +48,8 @@ export const LABELS = ["mcp-self-improve", "needs-human-review"];
 const MAX_CASES = 15;
 const MAX_ALIASES = 20;
 const MAX_DESCRIPTIONS = 5;
+/** The only files a run may change and commit: the metric registry and the golden exam. Never source. */
+export const COMMITTED_FILES = ["mcp/metrics.json", "mcp/golden/cases.jsonl", "mcp/golden/baseline.json"];
 const ROOT = new URL("..", import.meta.url);
 const P = (rel) => new URL(rel, ROOT);
 
@@ -73,16 +80,27 @@ export function extractNoGuide(body) {
 }
 
 const BAD_TEXT = /\d{4,}|RM\s?\d|[^\s@]+@[^\s@]+\.[^\s@]+|https?:\/\//i;
+const CJK = /[\u2E80-\u2FFF\u3000-\u30FF\u3100-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]|[\uD840-\uD87F][\uDC00-\uDFFF]/;
+const UNSAFE_PUBLIC = /@|#\d|\]\(|\/\/|www\./i;
+
+/** Model text that may never be committed to the public repo: a figure, an email, a link, a mention, an issue ref, markdown link or any CJK character. */
+export const unsafePublicText = (v) => {
+  const t = String(v ?? "");
+  return BAD_TEXT.test(t) || UNSAFE_PUBLIC.test(t) || CJK.test(t);
+};
 
 /**
- * A drafted exam question is safe for a public repo when, with ZZTEST
- * placeholders taken out, it is a company-KPI question (questionScope "kpi":
- * every word is registry / KPI vocabulary). No figure, no email, no link.
+ * A drafted exam question (or alias) is safe for a public repo when it passes
+ * unsafePublicText and, with the bare word ZZTEST taken out, it is a
+ * company-KPI question (questionScope "kpi": every word is registry / KPI
+ * vocabulary). ZZTEST glued to more letters ("ZZTEST-tan-ah-kow",
+ * "ZZTestName") is refused: that is a real name with a prefix.
  */
 export function safeQuestion(q, questionScope) {
   const s = short(q, 200);
-  if (!s || BAD_TEXT.test(s)) return false;
-  const rest = s.replace(/\bZZTEST[\w-]*/g, " ").trim();
+  if (!s || unsafePublicText(s)) return false;
+  if (/ZZTEST[-\w]/i.test(s)) return false;
+  const rest = s.replace(/\bZZTEST\b/gi, " ").replace(/\s+/g, " ").trim();
   return !!rest && questionScope(rest) === "kpi";
 }
 
@@ -113,7 +131,7 @@ export function validateProposal(p, ctx) {
   const aliases = [];
   for (const a of arr(obj(p).aliases).slice(0, MAX_ALIASES * 2)) {
     const alias = short(obj(a).alias, 60).toLowerCase();
-    if (!metricIds.has(obj(a).metric_id) || !alias || BAD_TEXT.test(alias) || !safeQuestion(alias, questionScope)) { dropped.push("alias: unknown metric or not plain vocabulary"); continue; }
+    if (!metricIds.has(obj(a).metric_id) || !alias || unsafePublicText(alias) || !safeQuestion(alias, questionScope)) { dropped.push("alias: unknown metric or not plain vocabulary"); continue; }
     aliases.push({ metric_id: obj(a).metric_id, alias });
     if (aliases.length >= MAX_ALIASES) break;
   }
@@ -123,9 +141,9 @@ export function validateProposal(p, ctx) {
     const text = String(obj(d).description ?? "").trim();
     const words = (text.match(/[A-Za-z][A-Za-z0-9-]{2,}/g) ?? []).map((w) => w.toLowerCase());
     if (!tools.has(tool)) { dropped.push("description: unknown tool"); continue; }
-    if (text.length < 40 || text.length > 1500 || BAD_TEXT.test(text)) { dropped.push("description: length or a figure / email / link"); continue; }
+    if (text.length < 40 || text.length > 600 || unsafePublicText(text)) { dropped.push("description: length or a figure / email / link / mention / CJK"); continue; }
     if (words.some((w) => ticketVocab.has(w) && !knownWords.has(w))) { dropped.push("description: carries a word from a ticket"); continue; }
-    descriptions.push({ tool, description: text, why: short(obj(d).why, 200) });
+    descriptions.push({ tool });
     if (descriptions.length >= MAX_DESCRIPTIONS) break;
   }
   return { cases, aliases, descriptions, dropped };
@@ -160,14 +178,6 @@ export function applyAliases(registry, aliases) {
   return { registry: out, added };
 }
 
-/** Replace a tool's description in routes/mcp.ts when it is one plain string literal there; null = not applied (drafted in the PR body only). */
-export function applyDescription(src, oldText, newText) {
-  const lit = JSON.stringify(oldText);
-  const at = src.indexOf(`description: ${lit}`);
-  if (at < 0 || src.indexOf(`description: ${lit}`, at + 1) >= 0) return null;
-  return src.slice(0, at) + `description: ${JSON.stringify(newText)}` + src.slice(at + `description: ${lit}`.length);
-}
-
 /** The PR branch: unique per run (run id + attempt), so a same-day re-run never collides. */
 export function branchName(today, env = process.env) {
   const runId = String(env.GITHUB_RUN_ID ?? "").replace(/\D/g, "") || String(Date.now());
@@ -188,9 +198,14 @@ const summary = (line) => {
   if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`, { flag: "a" });
 };
 
+class HttpStatusError extends Error {}
+
+/** The kind of a failure, for a public log: its class only, never its message (it may carry a URL or a reply). */
+export const errorClass = (e) => (e && typeof e === "object" && typeof e.constructor?.name === "string" ? e.constructor.name : "error");
+
 async function getJson(url, token) {
   const r = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (!r.ok) throw new HttpStatusError();
   return r.json();
 }
 
@@ -219,7 +234,7 @@ export async function main(env = process.env) {
   try {
     tickets = extractTickets(await getJson(`${hub}/api/v1/sys/tickets?source_kind=mcp_error&since=${encodeURIComponent(since)}`, env.IT_HUB_API_KEY.trim()));
   } catch (e) {
-    summary(`mcp-self-improve: could not read the tickets (${e.message}). Nothing changed.`);
+    summary(`mcp-self-improve: could not read the tickets (${errorClass(e)}). Nothing changed.`);
     return 0;
   }
   let noGuide = [];
@@ -227,7 +242,7 @@ export async function main(env = process.env) {
     try {
       noGuide = extractNoGuide(await getJson(`${env.HOOKKA_API_URL.trim().replace(/\/+$/, "")}/api/mcp-admin/admin/overview`, env.HOOKKA_QUESTION_LOG_TOKEN.trim()));
     } catch (e) {
-      console.log(`mcp-self-improve: question log not read (${e.message}); tickets only.`);
+      console.log(`mcp-self-improve: question log not read (${errorClass(e)}); tickets only.`);
     }
   }
   summary(`mcp-self-improve: ${tickets.length} wrong-answer ticket(s), ${noGuide.length} no-guide question(s) since ${since.slice(0, 10)}.`);
@@ -255,7 +270,7 @@ export async function main(env = process.env) {
   const prompt = [
     "You improve the Hookka ERP MCP connector so it answers people's number questions correctly. Below are its quick-answer tools, its metric registry, how metric_definition routes a question, and this week's wrong-answer reports and unanswered questions.",
     "Draft: (1) at most 5 tool descriptions to rewrite so the AI picks the right tool; (2) at most 20 aliases (short phrases people use) for existing metric ids; (3) at most 15 new exam questions for metric_definition, each with what it must return: a metric id, erp_get (a detail question: one document, customer, product, person, or a figure no metric answers) or not_defined (a company KPI Hookka does not register).",
-    "Rules: the repository is public. Never copy a name, customer, supplier, person, document number, figure or email from a report. Write exam questions and aliases in plain company-KPI words only (English or Chinese); where a name matters write ZZTEST instead. Only use metric ids from the registry. Leave a list empty when you have nothing solid.",
+    "Rules: the repository is public. Never copy a name, customer, supplier, person, document number, figure or email from a report. Write exam questions and aliases in plain company-KPI words only, in English; where a name matters write the single word ZZTEST instead (never ZZTEST joined to anything). No @, no #, no links. Only use metric ids from the registry. Leave a list empty when you have nothing solid.",
     `TOOLS:\n${JSON.stringify(tools.map((t) => ({ name: t.name, description: t.description })))}`,
     `METRICS:\n${JSON.stringify(registry.metrics.map((m) => ({ id: m.id, label: m.label, aliases: m.aliases ?? [] })))}`,
     `ROUTING RULE:\n${M.METRIC_RULE}`,
@@ -290,8 +305,8 @@ export async function main(env = process.env) {
     ticketVocab: ticketWords(tickets),
     knownWords,
   });
-  summary(`mcp-self-improve: kept ${kept.cases.length} case(s), ${kept.aliases.length} alias(es), ${kept.descriptions.length} description(s); dropped ${kept.dropped.length}.`);
-  if (!kept.cases.length && !kept.aliases.length && !kept.descriptions.length) {
+  summary(`mcp-self-improve: kept ${kept.cases.length} case(s), ${kept.aliases.length} alias(es); ${kept.descriptions.length} tool description(s) drafted (not applied, not published); dropped ${kept.dropped.length}.`);
+  if (!kept.cases.length && !kept.aliases.length) {
     summary("mcp-self-improve: no draft passed the checks. Nothing changed.");
     return 0;
   }
@@ -300,24 +315,12 @@ export async function main(env = process.env) {
   const before = examScore();
   const { registry: reg2, added } = applyAliases(registry, kept.aliases);
   writeFileSync(P("mcp/metrics.json"), `${JSON.stringify(reg2, null, 2)}\n`);
-  let src = readFileSync(P("src/api/routes/mcp.ts"), "utf8");
-  const applied = [];
-  const draftedOnly = [];
-  for (const d of kept.descriptions) {
-    const old = tools.find((t) => t.name === d.tool)?.description ?? "";
-    const next = applyDescription(src, old, d.description);
-    if (next) {
-      src = next;
-      applied.push(d);
-    } else draftedOnly.push(d);
-  }
-  if (applied.length) writeFileSync(P("src/api/routes/mcp.ts"), src);
   const newCases = buildCases(kept.cases, cases);
   writeFileSync(P("mcp/golden/cases.jsonl"), casesText.replace(/\n?$/, "\n") + newCases.map((c) => JSON.stringify(c)).join("\n") + (newCases.length ? "\n" : ""));
   const total = cases.length + newCases.length;
   writeFileSync(P("mcp/golden/baseline.json"), `${JSON.stringify({ ...baseline, score: baseline.score, total })}\n`);
   const after = examScore();
-  const restore = () => sh("git", ["checkout", "--", "mcp/metrics.json", "mcp/golden/cases.jsonl", "mcp/golden/baseline.json", "src/api/routes/mcp.ts"]);
+  const restore = () => sh("git", ["checkout", "--", ...COMMITTED_FILES]);
   if (after < before || after < baseline.score) {
     restore();
     summary(`mcp-self-improve: the exam score would drop (${before} -> ${after}). Nothing changed, no PR.`);
@@ -325,12 +328,10 @@ export async function main(env = process.env) {
   }
   writeFileSync(P("mcp/golden/baseline.json"), `${JSON.stringify({ ...baseline, score: after, total })}\n`);
   try {
-    if (applied.length) sh("node", ["scripts/gen-mcp-write-catalog.mjs"]);
     sh("npx", ["tsc", "-p", "tsconfig.app.json", "--noEmit"]);
     sh("npm", ["test", "--silent"]);
   } catch {
     restore();
-    sh("git", ["checkout", "--", "src/api/lib/mcp-write-catalog.json"]);
     summary("mcp-self-improve: tsc or npm test failed with the drafts. Nothing changed, no PR.");
     return 0;
   }
@@ -348,8 +349,7 @@ export async function main(env = process.env) {
     ...kept.aliases.map((a) => `  - \`${a.metric_id}\`: "${a.alias}"`),
     `- New exam questions: ${newCases.length}`,
     ...newCases.map((c) => `  - ${c.id}: "${c.args.question}" (${c.note.replace("Self-improvement loop: ", "")})`),
-    `- Tool descriptions rewritten: ${applied.length}${applied.length ? ` (${applied.map((d) => `\`${d.tool}\``).join(", ")})` : ""}`,
-    ...(draftedOnly.length ? ["- Drafted, not applied (the description is not one plain string in routes/mcp.ts):", ...draftedOnly.map((d) => `  - \`${d.tool}\`: ${d.description}`)] : []),
+    `- Tool descriptions drafted: ${kept.descriptions.length} (not applied and not shown: a description is live text, so a person writes it by hand)`,
     "",
     "Nothing from a ticket is copied here: questions are plain KPI vocabulary only.",
     "",
@@ -359,7 +359,7 @@ export async function main(env = process.env) {
   // Only gh and the push see the token; checkout keeps no credential (persist-credentials: false).
   const ghEnv = minimalEnv(process.env, { GH_TOKEN: prToken, GH_REPO: env.GITHUB_REPOSITORY ?? "" });
   sh("git", ["checkout", "-b", branch]);
-  sh("git", ["add", "mcp/metrics.json", "mcp/golden/cases.jsonl", "mcp/golden/baseline.json", "src/api/routes/mcp.ts", "src/api/lib/mcp-write-catalog.json"]);
+  sh("git", ["add", ...COMMITTED_FILES]);
   sh("git", ["-c", "user.name=mcp-self-improve[bot]", "-c", "user.email=mcp-self-improve@users.noreply.github.com", "commit", "-m", `chore(mcp): self-improvement drafts ${today} (human review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`], { env: minimalEnv() });
   const auth = Buffer.from(`x-access-token:${prToken}`).toString("base64");
   sh("git", ["-c", `http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}`, "push", "-u", "origin", branch], { env: minimalEnv() });
