@@ -923,7 +923,10 @@
         "absent today",
         "not clocked in yet",
         "people absent",
-        "people not clocked in"
+        "people not clocked in",
+        "without attendance record",
+        "staff without attendance record",
+        "staff not clocked in"
       ]
     },
     {
@@ -1615,7 +1618,8 @@
       "stale_after": null,
       "version": 1,
       "aliases": [
-        "workers without department"
+        "workers without department",
+        "staff without department"
       ]
     },
     {

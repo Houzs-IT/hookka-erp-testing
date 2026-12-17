@@ -335,7 +335,7 @@ const ERP_WORDS = new Set(["so", "sos", "do", "dos", "po", "pos", "grn", "ar", "
 /** Product words: a question naming a product is a detail question (erp_get), even where a metric id mentions the product. */
 const PRODUCT_WORDS = new Set(["sofa", "bedframe", "bed", "mattress", "accessory", "fabric", "foam", "wood", "divan", "headboard", "pillow"].map(stem));
 /** KPIs Hookka does not register: a KPI question naming one of these is answered "not defined". */
-const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b|\b(stock|inventory) value\b|\bvalue of (stock|inventory)\b|\boperating (profit|income)\b|\bcash in (the )?bank\b|\bbank balance\b|\b(how many|number of) employees\b|\b(inventory|stock) worth\b/i;
+const NOT_REGISTERED = /\b(ebitda|ebit|cash ?flow|cash|satisfaction|nps|churn|conversion|attrition|liquidity|headcount|budget|forecast|roe|roi|roa|dso|dpo)\b|\b(staff|employee|inventory|stock) turnover\b|\b(current|quick) ratio\b|\b(stock|inventory) value\b|\bvalue of (stock|inventory)\b|\boperating (profit|income)\b|\bcash in (the )?bank\b|\bbank balance\b|\b(how many|number of) (employees|staff|workers|people) (do|does) (we|the company|our company|hookka) have\b|\btotal (number of )?(employees|staff|workers)\b|^\s*(the )?number of (employees|staff|workers)\s*\??\s*$|\b(inventory|stock) worth\b/i;
 
 let vocabMemo: Set<string> | null = null;
 /** Every word a company-KPI question may use: the registry's words, KPI words, time / scope words, ERP words. */
@@ -442,6 +442,7 @@ const EN_TERMS: [RegExp, string][] = [
   [/\b(are we|we are|we're|we) owed\b|\bowed to us\b/gi, " receivables "],
   [/\bowes? us\b/gi, " receivables "],
   [/\bwe owe\b/gi, " payables "],
+  [/\bemployees?\b/gi, " staff "],
   [/\b(sell|sells|selling)\b/gi, " sold "],
   [/\b(deliver|delivers|delivering)\b/gi, " delivered "],
   [/\b(shipped|shipping)\b|(?<!\bto )\bships?\b/gi, " shipped "],
