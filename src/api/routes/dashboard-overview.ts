@@ -41,8 +41,7 @@ import {
 } from "../lib/dashboard-state-snapshot";
 import { workingDaysBack, workingDaysInRange } from "../lib/working-days";
 import { outsourceMinutesByDay, punchInHeadcountByDay, type CardCredit, type HeadcountWorker, type PunchRow } from "../../lib/capacity-headcount";
-import { ensureProductionOrderSourceLine } from "../lib/production-order-line";
-import { FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
+import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
 import { deliveryBucket, sortBuckets } from "../../lib/delivery-bucket";
 import {
   allocateDocsByCategory,
@@ -314,7 +313,7 @@ app.get("/", async (c) => {
     // Sunday / public holiday counts only when production happened on it
     // (owner 2026-10-15), and that needs the job cards. See lib/working-days.
 
-    await ensureProductionOrderSourceLine(db);
+    await ensureProductionOrderPriceColumns(db);
     const [
       jcRes,
       activeJobsRes,
@@ -591,8 +590,8 @@ app.get("/", async (c) => {
       // Production revenue per month — EXACT mirror of the Employee
       // page's /production-revenue gate: a PO's revenue is recognised
       // the month its LAST upholstery job card completes (all UPH JCs
-      // COMPLETED/TRANSFERRED), priced SO line → CO line → product
-      // master, × qty. Same SQL as working-hour-entries.ts so the two
+      // COMPLETED/TRANSFERRED), priced by PRODUCTION_ORDER_UNIT_PRICE_SQL,
+      // × qty. Same SQL as working-hour-entries.ts so the two
       // screens reconcile.
       db
         .prepare(
@@ -1524,7 +1523,7 @@ app.get("/", async (c) => {
       dailyBuckets
         ? `to_char(${col}::date, 'YYYY-MM-DD')`
         : `to_char(date_trunc('week', ${col}::date), 'YYYY-MM-DD')`;
-    await ensureProductionOrderSourceLine(db);
+    await ensureProductionOrderPriceColumns(db);
     const [soWeekRes, invWeekRes, prodWeekRes] = await Promise.all([
       db
         .prepare(

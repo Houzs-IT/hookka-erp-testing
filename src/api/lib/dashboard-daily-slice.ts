@@ -24,8 +24,8 @@
 //  PRODUCTION REVENUE, per day
 //    Pre-aggregated in SQL by dashboard-prototype.ts with the main dashboard's
 //    definition (dashboard-overview.ts, Employee /production-revenue): a PO
-//    books on the day its LAST upholstery job card completes, SO line → CO
-//    line → product master price × qty, SOFA/BEDFRAME/ACCESSORY, integer sen.
+//    books on the day its LAST upholstery job card completes, priced by
+//    PRODUCTION_ORDER_UNIT_PRICE_SQL × qty, SOFA/BEDFRAME/ACCESSORY, integer sen.
 //    It is the value of what production finished, NOT invoiced or delivered
 //    revenue. Orders whose price resolves to 0 are counted in
 //    `unpricedOrders`, not hidden.

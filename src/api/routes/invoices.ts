@@ -3050,9 +3050,9 @@ app.put("/:id", async (c) => {
         }
       }
       if (touched > 0) {
-        // HK-0221 (Mr Lim, 14 Dec): the SO price is locked once invoiced, so the
-        // invoice price is written back onto the SO line (and so production
-        // revenue) on days 1-15 MYT only. From the 16th the invoice changes alone.
+        // HK-0221 (Mr Lim, 14 Dec): the invoice price is written back onto the
+        // SO line on days 1-15 MYT only. Production revenue reads the invoice
+        // price itself on any day (HK-0222).
         if (siEditFeedsRevenue(new Date())) {
           const actor =
             (c as unknown as { get: (k: string) => string | undefined }).get("userId") ?? "Invoice edit";

@@ -19,6 +19,8 @@
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
 import { timedFn } from "./step-timing";
+import { ensureInvoicePoLinkColumn } from "./invoice-po-link";
+import { ensureInvoiceSoItemLinkColumn } from "./invoice-so-item-link";
 import { ensureProductionOrderSourceLine, PRODUCTION_ORDER_LINE_SQL } from "./production-order-line";
 
 // ONE RULE (owner 2026-11-20 「帮我统一全套系统的 这类型算法」): this is
@@ -66,9 +68,12 @@ export const FINISHED_PRODUCTION_ORDERS_CTE = `per_po AS (
                              WHERE sj.productionOrderId = spo.id AND sj.departmentCode = 'UPHOLSTERY')
        )`;
 
-// CO-aware unit price: SO line item OR CO line item OR product master
-// fallback. Without the CO branch, every CO PO got 0 revenue contribution.
+// HK-0222 (Violet 2026-12-15): a billed order books its invoice price. A 0-sen
+// invoice line is a price-lookup miss (do-value.ts priceForItem ?? 0), not a
+// sale at 0, so it falls through to the SO line.
 export const PRODUCTION_ORDER_UNIT_PRICE_SQL = `COALESCE(
+                NULLIF(sip.si_unit_sen, 0),
+                NULLIF(sis.si_unit_sen, 0),
                 soi.unitPriceSen,
                 coi.unitPriceSen,
                 (SELECT COALESCE(p.basePriceSen, p.price1Sen)
@@ -84,7 +89,31 @@ export const PRODUCTION_ORDER_PRICE_JOINS_SQL = `LEFT JOIN sales_order_items soi
                AND soi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
          LEFT JOIN consignment_order_items coi
                 ON coi.consignmentOrderId = po.consignmentOrderId
-               AND coi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}`;
+               AND coi.lineNo = ${PRODUCTION_ORDER_LINE_SQL}
+         LEFT JOIN (${newestLiveInvoicePrice("production_order_id", "")}) sip
+                ON sip.link_id = po.id
+         LEFT JOIN (${newestLiveInvoicePrice("so_item_id", "AND COALESCE(ii.production_order_id, '') = ''")}) sis
+                ON sis.link_id = soi.id`;
+
+// sis only takes lines with no PO link: a line billing PO-1 also carries its SO
+// line, and must not price PO-2 of the same line before PO-2 is billed.
+function newestLiveInvoicePrice(link: "production_order_id" | "so_item_id", only: string): string {
+  return `SELECT DISTINCT ON (ii.${link}) ii.${link} AS link_id, ii.unitPriceSen AS si_unit_sen
+                  FROM invoice_items ii
+                  JOIN invoices inv ON inv.id = ii.invoiceId
+                 WHERE inv.status NOT IN ('CANCELLED', 'DRAFT')
+                   AND ii.${link} IS NOT NULL AND ii.${link} <> '' ${only}
+                 ORDER BY ii.${link}, inv.created_at DESC NULLS LAST, inv.invoiceDate DESC NULLS LAST, inv.id DESC, ii.id DESC`;
+}
+
+// The price joins read three self-applied columns; every reader awaits this.
+export async function ensureProductionOrderPriceColumns(db: D1Database): Promise<void> {
+  await Promise.all([
+    ensureProductionOrderSourceLine(db),
+    ensureInvoicePoLinkColumn(db),
+    ensureInvoiceSoItemLinkColumn(db),
+  ]);
+}
 
 export type ProductionCategory = "SOFA" | "BEDFRAME" | "ACCESSORY";
 
@@ -125,7 +154,7 @@ async function loadProductionRevenueUntimed(
   // every upholstery JC must be COMPLETED or TRANSFERRED with a non-null
   // completedDate. Recognition date is the MAX completedDate of the
   // done JCs (which equals MAX overall once they are all done).
-  await ensureProductionOrderSourceLine(db);
+  await ensureProductionOrderPriceColumns(db);
   const rowsRes = await db
     .prepare(
       `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}

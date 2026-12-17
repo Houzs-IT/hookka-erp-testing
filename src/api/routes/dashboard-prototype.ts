@@ -69,8 +69,7 @@ import { poInPlanning, poReadyForDelivery, type PipelinePO } from "../../lib/del
 import { loadPoValueMap, loadDoValueMap } from "../lib/do-value";
 import { buildDailySlice } from "../lib/dashboard-daily-slice";
 import { buildPerfDays, num, dayKey } from "../lib/workforce-perf";
-import { ensureProductionOrderSourceLine } from "../lib/production-order-line";
-import { FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
+import { ensureProductionOrderPriceColumns, FINISHED_PRODUCTION_ORDERS_CTE, PRODUCTION_ORDER_PRICE_JOINS_SQL, PRODUCTION_ORDER_UNIT_PRICE_SQL } from "../lib/production-revenue";
 import { helperWorkerIds, loadApprovedExtraTime } from "../lib/efficiency-allowance";
 import { withSnapshot } from "../lib/snapshot";
 import { ensureFeedSnapshotTable, FEED_SNAPSHOT_TABLE, pruneFeedSnapshots } from "../lib/dashboard-snapshot";
@@ -86,6 +85,8 @@ const PROTOTYPE_SOURCE_TABLES = [
   "dept_scan_events",
   "fg_batches",
   "fg_units",
+  "invoice_items",
+  "invoices",
   "job_cards",
   "packing_lists",
   "piece_pics",
@@ -1381,12 +1382,12 @@ app.get("/", async (c) => {
   // Production revenue per day for the Daily (Lim) tab — the SAME definition
   // and SQL as the main dashboard's Production line (dashboard-overview.ts
   // prodWeekRes) and the Employee page's /production-revenue: a PO books on
-  // the day its LAST upholstery job card completes, priced SO line → CO line
-  // → product master × qty, SOFA/BEDFRAME/ACCESSORY only. It used to use PO
+  // the day its LAST upholstery job card completes, priced by
+  // PRODUCTION_ORDER_UNIT_PRICE_SQL × qty, SOFA/BEDFRAME/ACCESSORY only. It used to use PO
   // status COMPLETED + PO completed_date, which lands days later (after
   // packing) and drifted ~RM 6k/day from the main dashboard.
   const prodRevSec = await section("production revenue", async () => {
-    await ensureProductionOrderSourceLine(c.var.DB);
+    await ensureProductionOrderPriceColumns(c.var.DB);
     return c.var.DB.prepare(
       `WITH ${FINISHED_PRODUCTION_ORDERS_CTE}, priced AS (
          SELECT to_char(per_po.unit_completed_at::date, 'YYYY-MM-DD') AS day,
