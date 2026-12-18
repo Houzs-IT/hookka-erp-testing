@@ -73,7 +73,8 @@ test("Requested by: name (login) on every row — Mine, a stand-in's view, Every
   const everyone = ui.slice(ui.indexOf("function EveryoneRowView("), ui.indexOf("export function AiConnectorApprovals("));
   assert.match(own, /\{by && <div className="text-xs text-\[#5A5550\]">\{by\}<\/div>\}/);
   assert.match(own, /`Expires \$\{expiresClock\(r\.expiresAt\)\} \(\$\{timeLeft\(r\.expiresAt\)\}\)`/);
-  assert.match(everyone, /requestedByText\(\{ name: r\.ownerName, login: r\.ownerLogin \}\)/);
+  assert.match(everyone, /raisedByParts\(r\.ownerName, r\.ownerLogin\)/);
+  assert.match(everyone, /Raised by: not recorded/);
   const mobile = src("src/pages/m/screens/AiApprovalsScreen.tsx");
   assert.match(mobile, /requestedByText\(r\.requestedBy\)/);
   assert.match(mobile, /`Expires \$\{expiresClock\(r\.expiresAt\)\}/);

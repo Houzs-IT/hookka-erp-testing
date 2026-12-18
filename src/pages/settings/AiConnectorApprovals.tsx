@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
-import { APPROVAL_FILTERS, approveAllText, expiresClock, inFilter, niceModule, rejectAllText, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
+import { APPROVAL_FILTERS, approveAllText, expiresClock, inFilter, niceModule, rejectAllText, raisedByParts, requestedByText, timeLeft, type ApprovalFilter } from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "./useAiApprovals";
 import { AiDelegationPanel } from "./AiDelegationPanel";
 import { forOwnerTag } from "@/lib/ai-delegation";
@@ -170,23 +170,35 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
   const high = r.tier === "high";
   const st = everyoneStatus(r);
   const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ");
+  const by = raisedByParts(r.ownerName, r.ownerLogin);
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 border-t border-[#EFEBE2] px-5 py-3">
-      <div className="w-[120px] shrink-0 font-semibold">{r.ownerName}</div>
-      <div className="flex min-w-0 flex-1 basis-[320px] flex-col gap-0.5">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 border-t border-[#EFEBE2] px-5 py-4">
+      <div className="flex min-w-0 flex-1 basis-[340px] flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
+          {by.name ? (
+            <span className="text-[13px] font-semibold text-[#2B2723]">
+              Raised by {by.name}
+              {by.login && <span className="ml-1 font-normal text-[#5A5550]">({by.login})</span>}
+            </span>
+          ) : (
+            <span className="text-[13px] font-semibold text-[#7A5410]">Raised by: not recorded</span>
+          )}
           <span className="text-xs text-[#5A5550]">{meta}</span>
         </div>
-        <div className="font-semibold">{r.title}</div>
-        <div className="text-xs text-[#5A5550]">{requestedByText({ name: r.ownerName, login: r.ownerLogin })}</div>
-        {r.pairs.map((p, i) => (
-          <div key={i} className="text-xs text-[#5A5550]">
-            {p.doc} · {p.field}: <span className="line-through">{p.before}</span> → <span className="font-semibold text-[#4D4224]">{p.after}</span>
+        <div className="font-semibold leading-snug">{r.title}</div>
+        {r.pairs.length > 0 && (
+          <div className="flex flex-col gap-0.5 rounded-md bg-[#F7F4EC] px-3 py-2">
+            {r.pairs.map((p, i) => (
+              <div key={i} className="text-xs text-[#5A5550]">
+                {p.doc} · {p.field}: <span className="line-through">{p.before}</span> → <span className="font-semibold text-[#4D4224]">{p.after}</span>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
+        {!by.name && <div className="text-xs text-[#5A5550]">The account was not saved with this change (raised before 18 Dec 2026), so it cannot be traced.</div>}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 pt-0.5">
         <span className={`text-[13px] font-semibold ${st.cls}`}>{r.mine && r.state === "waiting" ? "Waiting for your Approve" : st.text}</span>
         {/* Your own change: approved in Mine (Stop is only for other people's; the server refuses your own). */}
         {r.state === "waiting" && r.mine && (
