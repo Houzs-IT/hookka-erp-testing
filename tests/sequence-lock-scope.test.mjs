@@ -19,13 +19,14 @@ import {
   SEQUENCE_UNLOCK_ROLES,
 } from "../src/api/lib/sequence-lock-scope.ts";
 
-const card = (id, departmentCode, sequence, status, branchKey = "", wipKey = "SOFA") => ({
+const card = (id, departmentCode, sequence, status, branchKey = "", wipKey = "SOFA", wipType = "") => ({
   id,
   departmentCode,
   sequence,
   status,
   branchKey,
   wipKey,
+  wipType,
 });
 const depts = (blockers) => blockers.map((b) => b.departmentCode).sort();
 
@@ -73,6 +74,28 @@ test("a convergence step is held when an enforced branch terminal is open", () =
     card("u", "UPHOLSTERY", 3, "WAITING", ""),
   ];
   assert.deepEqual(depts(enforcedSequenceBlockers(cards[2], cards)), ["FAB_SEW"]);
+});
+
+// Owner 2026-12-18: lock bedframe Framing too. Bedframe BOM (DIVAN, HEADBOARD):
+// WOOD_CUT -> FRAMING -> WEBBING (bom-wip-breakdown.ts:275-277). Sofa BOM has the
+// same FRAMING step (bom-wip-breakdown.ts:281-284), so the edge is bedframe-only.
+test("bedframe: the step after Framing waits for Framing", () => {
+  const cards = [
+    card("w", "WOOD_CUT", 0, "COMPLETED", "W", "B", "DIVAN"),
+    card("fr", "FRAMING", 1, "IN_PROGRESS", "W", "B", "DIVAN"),
+    card("wb", "WEBBING", 2, "WAITING", "W", "B", "DIVAN"),
+  ];
+  assert.deepEqual(depts(enforcedSequenceBlockers(cards[2], cards)), ["FRAMING"]);
+  cards[1].status = "COMPLETED";
+  assert.equal(enforcedSequenceBlockers(cards[2], cards).length, 0);
+});
+
+test("sofa: Framing is not an enforced edge, so a sofa Webbing is not held by it", () => {
+  const cards = [
+    card("fr", "FRAMING", 1, "IN_PROGRESS", "W", "S", "SOFA_BASE"),
+    card("wb", "WEBBING", 2, "WAITING", "W", "S", "SOFA_BASE"),
+  ];
+  assert.equal(enforcedSequenceBlockers(cards[1], cards).length, 0);
 });
 
 test("Wood Cutting never waits for the fabric line", () => {

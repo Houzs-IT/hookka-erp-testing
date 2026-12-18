@@ -74,6 +74,8 @@ export type SequenceCard = {
   sequence?: number | null;
   wipKey?: string | null;
   branchKey?: string | null;
+  /** DIVAN | HEADBOARD | SOFA_* — read by sequence-lock-scope.ts only. */
+  wipType?: string | null;
 };
 
 export type SequenceBlocker = {

@@ -6227,7 +6227,7 @@ export async function gateJobCardSequence(
   if (!all) {
     const res = await db
       .prepare(
-        "SELECT id, departmentCode, status, sequence, wipKey, branchKey FROM job_cards WHERE productionOrderId = ?",
+        "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
       )
       .bind(productionOrderId)
       .all<SequenceCard>();
@@ -6398,7 +6398,7 @@ export async function sequenceRaceRefusal(
 ): Promise<Response> {
   const res = await db
     .prepare(
-      "SELECT id, departmentCode, status, sequence, wipKey, branchKey FROM job_cards WHERE productionOrderId = ?",
+      "SELECT id, departmentCode, status, sequence, wipKey, branchKey, wipType FROM job_cards WHERE productionOrderId = ?",
     )
     .bind(jc.productionOrderId ?? "")
     .all<SequenceCard>();

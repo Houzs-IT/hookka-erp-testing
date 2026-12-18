@@ -26,6 +26,15 @@ export const SEQUENCE_LOCK_ENFORCED_UPSTREAM: ReadonlySet<string> = new Set([
   "WOOD_CUT",
 ]);
 
+// Owner 2026-12-18: bedframe Framing is locked too. FRAMING is NOT in the set
+// above because sofas have a FRAMING step as well (bom-wip-breakdown.ts:281-284),
+// and the owner asked for bedframes only. So FRAMING is enforced only when the
+// WAITING card is a bedframe (wipType DIVAN or HEADBOARD). Edge chosen: the step
+// after Framing waits for it (WEBBING <- FRAMING, bom-wip-breakdown.ts:275-277);
+// Framing's own upstream, WOOD_CUT, was already enforced by the set above.
+export const SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM: ReadonlySet<string> = new Set(["FRAMING"]);
+const BEDFRAME_WIP_TYPES: ReadonlySet<string> = new Set(["DIVAN", "HEADBOARD"]);
+
 // ---------------------------------------------------------------------------
 // Fabric Cutting -> Fabric Sewing across the Option C merge.
 //
@@ -100,9 +109,18 @@ export function enforcedSequenceBlockers(
   card: SequenceCard,
   allCards: SequenceCard[],
 ): SequenceBlocker[] {
-  const out = sequenceBlockers(card, allCards).filter((b) =>
-    SEQUENCE_LOCK_ENFORCED_UPSTREAM.has(String(b.departmentCode ?? "").toUpperCase()),
-  );
+  // The waiting card's wipType decides the bedframe-only edges. Read it from the
+  // card, else from its row in allCards (callers that pass a narrow row).
+  const selfRow = allCards.find((c) => c.id === card.id);
+  const wipType = String(card.wipType ?? selfRow?.wipType ?? "").toUpperCase();
+  const bedframe = BEDFRAME_WIP_TYPES.has(wipType);
+  const out = sequenceBlockers(card, allCards).filter((b) => {
+    const dept = String(b.departmentCode ?? "").toUpperCase();
+    return (
+      SEQUENCE_LOCK_ENFORCED_UPSTREAM.has(dept) ||
+      (bedframe && SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM.has(dept))
+    );
+  });
   if (String(card.departmentCode ?? "").toUpperCase() === FAB_SEW) {
     const seen = new Set(out.map((b) => b.id));
     for (const fc of allCards) {
