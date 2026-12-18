@@ -395,7 +395,7 @@ export function EmployeesDashboard({ period }: { period: Period }) {
       <CardHeader className="pb-2"><CardTitle>{title}</CardTitle></CardHeader>
       <CardContent className="p-0">
         <div className="overflow-x-auto">
-          <table className="w-full text-[12.5px]">
+          <table className="w-full whitespace-nowrap text-[12.5px]">
             <thead><tr className="border-b border-[#E2DDD8] text-left text-[10.5px] uppercase tracking-wide text-[#6B7280]">
               <th className="px-3 py-1.5">#</th><th className="px-3 py-1.5">Worker</th><th className="px-3 py-1.5">Dept</th><th className="px-3 py-1.5 text-right">Days</th><th className="px-3 py-1.5 text-right">Prod / Working</th><th className="px-3 py-1.5 text-right">Efficiency</th>{canSalary && <th className="px-3 py-1.5 text-right">Labour</th>}
             </tr></thead>
