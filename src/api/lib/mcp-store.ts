@@ -353,9 +353,9 @@ export async function resolveAccessToken(db: Db, token: string): Promise<McpIden
   if (!r) return null;
   if (Number(r.isActive ?? r.isactive ?? r.is_active) !== 1) return null;
   const id: McpIdentity = {
-    tokenId: str(r, "token_id"),
-    userId: str(r, "user_id"),
-    clientId: str(r, "client_id"),
+    tokenId: str(r, "token_id", "tokenId"),
+    userId: str(r, "user_id", "userId"),
+    clientId: str(r, "client_id", "clientId"),
     role: str(r, "role").toUpperCase(),
     orgId: str(r, "orgId", "orgid", "org_id") || null,
     // Read on the same row that authenticated the token (whoami used a second
@@ -365,7 +365,7 @@ export async function resolveAccessToken(db: Db, token: string): Promise<McpIden
   };
   if (!(await hasMcpAccess(db, id.userId, id.role))) return null;
   // last-used, at most once a minute per token
-  const last = str(r, "last_used_at");
+  const last = str(r, "last_used_at", "lastUsedAt");
   if (!last || Date.now() - Date.parse(last) > 60_000) {
     try {
       await db.prepare("UPDATE mcp_tokens SET last_used_at = ? WHERE id = ?").bind(new Date().toISOString(), id.tokenId).run();
