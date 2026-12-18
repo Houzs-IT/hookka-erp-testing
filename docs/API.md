@@ -20,7 +20,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   `tenantMiddleware`, `apiRateLimit`. Route-level permissions come from
   `src/api/lib/rbac.ts` / `role-policy.ts` and are **not** shown here — a mount
   marked "gated" still enforces its own permission checks.
-- **Public surface at generation time** — PUBLIC_PATHS: `/api/auth/login`, `/api/auth/logout`, `/api/auth/accept-invite`, `/api/auth/forgot-password`, `/api/auth/reset-password`, `/api/auth/totp/login-verify`, `/api/connect/verify-login`, `/api/health`, `/api/fe-rum/event`, `/api/sheets-sync/apps-script-webhook`.
+- **Public surface at generation time** — PUBLIC_PATHS: `/api/auth/login`, `/api/auth/logout`, `/api/auth/accept-invite`, `/api/auth/forgot-password`, `/api/auth/reset-password`, `/api/auth/totp/login-verify`, `/api/connect/verify-login`, `/api/connect/users`, `/api/health`, `/api/fe-rum/event`, `/api/sheets-sync/apps-script-webhook`.
   PUBLIC_PREFIXES: `/api/worker-auth/`, `/api/worker/`, `/api/auth/invite/`, `/api/auth/oauth/`, `/api/internal/reports/`, `/api/internal/delivery-agent/`, `/api/internal/agents/`, `/api/public/do-qr/`, `/api/public/rack-qr/`, `/api/public/rack-write/`, `/api/public/survey/`.
   Plus these individual paths, opened by regex allow-lists in `isPublicPath()`
   (each handler re-checks a worker token / dept restriction itself):
@@ -31,7 +31,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   route module) and is exempt from the rate limiter.
 
 **Counts at generation time:** 168 mounts, 161 route files in
-`src/api/routes/`, 1238 top-level handler registrations discovered.
+`src/api/routes/`, 1239 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -153,7 +153,7 @@ offsets pointing past the end of their own file.
 | `/api/kpi` | `src/api/routes/kpi.ts` | `GET /me` <sub>:693</sub><br>`GET /users/:id` <sub>:702</sub><br>`GET /workers` <sub>:723</sub><br>`GET /workers/:id` <sub>:754</sub><br>`GET /payout/:id` <sub>:767</sub><br>`PUT /payout/:id` <sub>:785</sub><br>`PUT /checklist/:kpiKey` <sub>:860</sub><br>`GET /checklist/:kpiKey` <sub>:923</sub><br>`POST /survey/:kpiKey` <sub>:945</sub><br>`POST /survey/:kpiKey/link` <sub>:1002</sub><br>`PUT /rating/:kpiKey` <sub>:1069</sub><br>`GET /survey/:kpiKey` <sub>:1124</sub><br>`GET /library` <sub>:1145</sub><br>`PUT /rules/:kpiKey` <sub>:1270</sub><br>`GET /people` <sub>:1313</sub><br>`GET /people/workers` <sub>:1367</sub><br>`GET /catalog` <sub>:1423</sub><br>`GET /assignments/:id` <sub>:1437</sub><br>`PUT /assignments/:id` <sub>:1450</sub><br>`PUT /kpi/:kpiKey/assignees` <sub>:1523</sub> | gated |
 | `/api/it-support` | `src/api/routes/it-support.ts` | `GET /tickets` <sub>:131</sub><br>`GET /unread-count` <sub>:140</sub><br>`GET /tickets/:code` <sub>:147</sub><br>`POST /tickets` <sub>:156</sub><br>`POST /tickets/:code/replies` <sub>:177</sub><br>`POST /tickets/:code/confirm` <sub>:196</sub><br>`GET /attachments/:id` <sub>:205</sub> | gated |
 | `/api/meetings` | `src/api/routes/meetings.ts` | `GET /status` <sub>:191</sub><br>`GET /bootstrap` <sub>:196</sub><br>`GET /calendar` <sub>:203</sub><br>`GET /mine` <sub>:212</sub><br>`GET /unread-count` <sub>:218</sub><br>`POST /notifications/read` <sub>:229</sub><br>`POST /meet-link` <sub>:236</sub><br>`GET /meetings/:id` <sub>:242</sub><br>`POST /meetings` <sub>:250</sub><br>`PATCH /meetings/:id` <sub>:258</sub><br>`POST /meetings/:id/:act{cancel|start|end}` <sub>:268</sub><br>`POST /meetings/:id/files` <sub>:276</sub><br>`GET /meetings/:id/files/:fid` <sub>:297</sub><br>`POST /rooms` <sub>:316</sub><br>`PATCH /rooms/:id` <sub>:325</sub><br>`GET /log` <sub>:336</sub><br>`GET /links` <sub>:343</sub><br>`POST /links` <sub>:351</sub><br>`PATCH /links/:id` <sub>:359</sub> | gated |
-| `/api/connect` | `src/api/routes/connect-login.ts` | `POST /verify-login` <sub>:52</sub> | gated (some paths public) |
+| `/api/connect` | `src/api/routes/connect-login.ts` | `GET /users` <sub>:57</sub><br>`POST /verify-login` <sub>:75</sub> | gated (some paths public) |
 | `/api/mdm` | `src/api/routes/mdm.ts` | `GET /review-queue` <sub>:89</sub><br>`POST /review-queue/:id/dismiss` <sub>:198</sub><br>`POST /review-queue/:id/merge` <sub>:212</sub><br>`POST /detection/run` <sub>:232</sub> | gated |
 | `/api/files` | `src/api/routes/files.ts` | `POST /` <sub>:404</sub><br>`GET /` <sub>:438</sub><br>`GET /flow-lines` <sub>:486</sub><br>`PATCH /:id/cover` <sub>:528</sub><br>`GET /:id` <sub>:562</sub><br>`GET /:id/download` <sub>:586</sub><br>`GET /:id/stream` <sub>:629</sub><br>`DELETE /:id` <sub>:675</sub> | gated |
 | `/api/sheets-sync` | `src/api/routes/sheets-sync.ts` | `POST /apps-script-webhook` <sub>:73</sub><br>`POST /backfill` <sub>:351</sub> | gated (some paths public) |
