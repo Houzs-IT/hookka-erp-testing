@@ -253,10 +253,13 @@ export function dayList(dates: string[], max = 3): string {
  */
 export function resolvePeriod(period: Period, months: string[], today: string, openOnToday = true): Period {
   const thisMonth = today.slice(0, 7);
-  if (period.mode === "monthly" && !period.month && !period.day && months.includes(thisMonth)) {
+  // No months = the feed has not loaded (or failed). The month must not be ""
+  // then: the Command Center cards read "" as all-time and chart 12 weeks.
+  const known = (m: string) => months.length === 0 || months.includes(m);
+  if (period.mode === "monthly" && !period.month && !period.day && known(thisMonth)) {
     return openOnToday ? { mode: "monthly", month: thisMonth, day: today } : { mode: "monthly", month: thisMonth };
   }
-  const month = period.month && months.includes(period.month) ? period.month : (months[months.length - 1] ?? "");
+  const month = period.month && known(period.month) ? period.month : (months[months.length - 1] ?? thisMonth);
   return { ...period, month };
 }
 
