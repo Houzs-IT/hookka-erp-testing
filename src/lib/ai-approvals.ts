@@ -41,6 +41,13 @@ export function expiresClock(expiresAt: string): string {
   return new Date(t + 8 * 3_600_000).toISOString().slice(11, 16);
 }
 
+/** Who raised a change, as a name and a sign-in. Both empty when the change was stored without an owner (before BUG-2026-12-18-844). */
+export function raisedByParts(name?: string, login?: string): { name: string; login: string } {
+  const n = (name ?? "").trim();
+  const l = (login ?? "").trim();
+  return { name: n || l, login: n && l && l !== n ? l : "" };
+}
+
 /** "Requested by: Violet (violet@…)" — the Hookka account whose AI connection asked for it. */
 export function requestedByText(by: { name?: string; login?: string } | undefined | null): string {
   if (!by || (!by.name && !by.login)) return "";
