@@ -9,6 +9,11 @@
 //     { email, password }   → { ok: true, user } or { twoStep: true, challenge }
 //     { challenge, code }   → { ok: true, user }   (TOTP or a recovery code)
 //
+//   GET /api/connect/users
+//     → { ok: true, users: [{ email, name, role, position, department, phone, active }] }
+//     Every account, active or not, so Connect can add new people and switch off
+//     the ones who left. Same key; read-only; no passwords or secrets in it.
+//
 // The same gates as /api/auth/login + /api/auth/totp/login-verify: the login
 // throttle, disabled accounts, and the second factor for an enrolled user. The
 // challenge carries the pending-2FA token (lib/totp-pending.ts), so the code
@@ -47,6 +52,24 @@ function sameKey(a: string, b: string): boolean {
 const person = (u: UserRow) => ({
   ok: true,
   user: { email: u.email, name: u.displayName || u.email, role: u.role },
+});
+
+app.get("/users", async (c) => {
+  const key = (c.env.CONNECT_LOGIN_KEY ?? "").trim();
+  if (!key) return c.json({ success: false, error: "Not configured." }, 503);
+  const given = (c.req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!sameKey(given, key)) return c.json({ success: false, error: "Not allowed." }, 401);
+  const res = await c.var.DB.prepare("SELECT * FROM users ORDER BY createdAt").all<UserRow & { department?: string | null; position?: string | null }>();
+  const users = (res.results ?? []).map((u) => ({
+    email: u.email,
+    name: u.displayName || u.email,
+    role: u.role,
+    position: u.position ?? null,
+    department: u.department ?? null,
+    phone: null,
+    active: u.isActive === 1,
+  }));
+  return c.json({ ok: true, users });
 });
 
 app.post("/verify-login", async (c) => {

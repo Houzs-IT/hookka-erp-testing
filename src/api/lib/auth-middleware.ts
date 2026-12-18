@@ -43,6 +43,7 @@ export const PUBLIC_PATHS = [
   // Houzs Connect checking a Hookka account, server to server. The handler
   // checks Connect's own key (CONNECT_LOGIN_KEY) before anything else.
   "/api/connect/verify-login",
+  "/api/connect/users",
   // Note: /api/auth/totp/setup-start, /setup-confirm and /dismiss-prompt
   // are NOT public — they require an active dashboard session (the caller
   // is already logged in). They flow through the normal cookie/bearer
