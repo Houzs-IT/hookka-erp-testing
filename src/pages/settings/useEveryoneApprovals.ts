@@ -60,9 +60,9 @@ export function useEveryoneApprovals(enabled: boolean) {
   return { rows, busy, stop };
 }
 
-/** "✓ Approved by Ali (stand-in)" / "Stopped by Super Admin Wei" / "Waiting for them". */
+/** "✓ Approved by Ali (stand-in)" / "Stopped by Super Admin Wei" / "Waiting for Violet". */
 export function everyoneStatus(r: EveryoneRow): { text: string; cls: string } {
-  if (r.state === "waiting") return { text: "Waiting for them", cls: "text-[#7A5410]" };
+  if (r.state === "waiting") return { text: `Waiting for ${r.ownerName.trim() || "an unknown account"}`, cls: "text-[#7A5410]" };
   if (r.state === "expired") return { text: "Expired", cls: "text-[#5A5550]" };
   const by = r.decidedBy ? ` by ${r.decidedBy}${r.decidedAs === "stand-in" ? " (stand-in)" : ""}` : "";
   if (r.state === "approved") return { text: `✓ Approved${by}`, cls: "text-[#15803D]" };
