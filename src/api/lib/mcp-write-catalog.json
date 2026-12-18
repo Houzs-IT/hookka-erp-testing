@@ -3883,7 +3883,7 @@
    "method": "POST",
    "path": "/api/connect/verify-login",
    "module": "connect",
-   "file": "src/api/routes/connect-login.ts:52",
+   "file": "src/api/routes/connect-login.ts:75",
    "permissions": [],
    "bodyKeys": [
     "challenge",

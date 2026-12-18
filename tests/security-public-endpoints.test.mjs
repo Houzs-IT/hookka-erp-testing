@@ -46,6 +46,7 @@ const EXPECTED_PATHS = [
   // CONNECT_LOGIN_KEY Bearer (unset 503, wrong 401) before reading a user, and
   // keeps the login throttle. See routes/connect-login.ts.
   "/api/connect/verify-login",
+  "/api/connect/users",
   "/api/health",
   // Front-End RUM telemetry sink (2026-05-28). Beacons fire even when the
   // session is expired/unresolved, so gating produced 401 floods and dropped
