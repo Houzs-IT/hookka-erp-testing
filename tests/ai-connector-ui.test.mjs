@@ -44,8 +44,8 @@ test("tabs: Approvals · AI permissions (Super Admin only) · Connect · Activit
 });
 
 test("approvals: tag, meta, title, before → after, collapsed 'Exactly what runs', Reject / Approve", () => {
-  assert.match(approvals, /\{high \? "HIGH-RISK" : "NORMAL"\}/);
-  assert.match(approvals, /\(r\.pairs \?\? \[\]\)\.map/);
+  assert.match(approvals, /\{high && <span[^>]*>HIGH<\/span>\}/);
+  assert.match(approvals, /pairs\.map\(\(p, i\) => <PairLine/);
   assert.match(approvals, /line-through">\{p\.before\}/);
   assert.match(approvals, /<summary[^>]*>\{r\.plain \? "Technical details" : "Exactly what runs"\}<\/summary>/);
   assert.match(approvals, /onDecide\(r\.id, "reject"\)/);
@@ -54,16 +54,16 @@ test("approvals: tag, meta, title, before → after, collapsed 'Exactly what run
 });
 
 test("approvals: Approve all / Reject all only when more than one waits, each behind an inline confirm with counts", () => {
-  assert.match(approvals, /\{!everyone && waitingCount > 1 && filter === "waiting" && \(/);
-  assert.match(approvals, /`Approve all \(\$\{waitingCount\}\)`/);
+  assert.match(approvals, /\{!everyone && modWaiting\.length > 1 && filter === "waiting" && \(/);
+  assert.match(approvals, /`Approve all \(\$\{targetCount\}\)`/);
   assert.match(approvals, /role="alertdialog" aria-label="Confirm approve all"/);
   assert.match(approvals, /role="alertdialog" aria-label="Confirm reject all"/);
   assert.match(approvals, /approveAllText\(targetCount, highCount\)/);
   assert.equal(lib.approveAllText(3, 2), "Approve 3 changes at once? 2 of them are high-risk. They run straight away, one after another, and each is logged.");
   assert.match(lib.rejectAllText(2, 1), /Reject 2 changes \(1 high-risk\)/);
-  // server-side, own rows; the outcome of every row is shown
+  // server-side, own rows; the box lists the ones that did not go through (the rest are counted)
   assert.match(hook, /"\/api\/mcp-admin\/me\/approvals\/bulk", \{ method: "POST", body: JSON\.stringify\(\{ action: what, ids: part \}\) \}/);
-  assert.match(approvals, /bulk\.map\(\(b\) =>/);
+  assert.match(approvals, /\.filter\(\(b\) => !b\.ok\)\s*\.map\(\(b\) =>/);
 });
 
 test("approvals: status filter Waiting (default) / Done / Rejected / Expired", () => {
@@ -130,8 +130,8 @@ test("phone: /m/ai-approvals with before → after first and big buttons; header
   assert.match(mLayout, /<Route path="ai-approvals" element=\{<AiApprovalsScreen \/>\} \/>/);
   assert.match(phone, /Waiting for your approval/);
   assert.match(phone, /textDecoration: "line-through"/);
-  assert.match(phone, /height: 48/);
-  assert.ok(phone.indexOf("line-through") < phone.indexOf('void go(r.id, "approve")'), "before / after come before the buttons");
+  assert.match(phone, /height: 40/);
+  assert.ok(phone.indexOf("line-through") < phone.indexOf('onDecide(r.id, "approve")'), "before / after come before the buttons");
   assert.match(mHeader, /<AiApprovalsMobileBadge \/>/);
   assert.match(mBadge, /navigate\(AI_APPROVALS_MOBILE_HREF\)/);
   assert.match(mBadge, /if \(waiting <= 0\) return null;/);
@@ -155,7 +155,7 @@ test("Activity › AI changes: Undo with an inline confirm, and the row states (
 
 test("bulk change card: every row before -> after, Excel download, per-row results (PR E)", async () => {
   const preview = read("src/pages/settings/AiConnectorBulkPreview.tsx");
-  assert.match(approvals, /\{\(r\.bulkRows \?\? 0\) > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{r\.bulkRows \?\? 0\} pairs=\{r\.pairs \?\? \[\]\} results=\{r\.rowResults\} running=\{r\.state === "running"\} progress=\{r\.state === "running" \|\| r\.state === "interrupted" \? r\.bulkProgress : undefined\} onRepropose=\{r\.reproposable && onRepropose && !busy \? \(\) => onRepropose\(r\.id\) : undefined\} \/>\}/);
+  assert.match(approvals, /\{bulkRows > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{bulkRows\} pairs=\{r\.pairs \?\? \[\]\} results=\{r\.rowResults\}/);
   assert.match(preview, /data-testid="ai-bulk-running"/, "a bulk still running or stopped part way says how many rows have run");
   assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running" \|\| state === "interrupted"/);
   assert.match(preview, /Download Excel/);

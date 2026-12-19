@@ -6,12 +6,14 @@
 // sees only their own (anchor #ai-approvals: the link confirm_action gives the
 // AI and the top-bar badge open this tab).
 //
-// Per row: HIGH-RISK / NORMAL tag, meta, title, before -> after from the stored
-// before-read, a collapsed "Exactly what runs", Reject and Approve. "Approve
-// all (n)" / "Reject all" appear when more than one waits, each behind an
-// inline confirm that says how many and how many are high-risk; the server
-// decides them one by one (claim, stale re-read, run, audit) and the outcome of
-// each row is shown. Filter: Waiting (default) / Done / Rejected / Expired.
+// One line per change (owner 2026-12-19, fits hundreds): tick box, HIGH tag,
+// title, the first before -> after, time left, Reject / Approve. A click on
+// the line opens the rest (all changes, notes, who asked, exactly what runs).
+// 50 lines at a time ("Show more"), a module filter when 2+ modules, and
+// "Approve all (n)" / "Reject all" (or "... selected") behind an inline
+// confirm; the server decides them one by one (claim, stale re-read, run,
+// audit) and the box lists only the ones that did not go through.
+// Filter: Waiting (default) / Done / Rejected / Expired.
 // ---------------------------------------------------------------------------
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/toast";
@@ -22,12 +24,17 @@ import { forOwnerTag } from "@/lib/ai-delegation";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
+import { PAGE, moduleCounts, niceField, noteLine, pairDoc } from "@/lib/ai-approval-view";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
 const SECONDARY = `${BTN} border border-[#D9D4C7] bg-white text-[#1F1D1A] hover:bg-[#FAF8F3]`;
 const PRIMARY = `${BTN} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
 const DANGER = `${BTN} bg-[#9A3B2E] text-white hover:bg-[#82301F]`;
+// Row buttons: small, so hundreds of one-line rows fit.
+const BTN_SM = `inline-flex h-7 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-xs font-semibold disabled:opacity-50 ${FOCUS}`;
+const SECONDARY_SM = `${BTN_SM} border border-[#D9D4C7] bg-white text-[#1F1D1A] hover:bg-[#FAF8F3]`;
+const PRIMARY_SM = `${BTN_SM} bg-[#6B5C32] text-white hover:bg-[#574A27]`;
 
 const DONE: Record<Approval["state"], { text: string; cls: string }> = {
   waiting: { text: "", cls: "" },
@@ -85,137 +92,160 @@ export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }
   );
 }
 
-export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
-  const high = r.tier === "high";
-  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ");
-  const by = requestedByText(r.requestedBy);
+/** One before -> after line; the document is left out when the title already names it (no repeats). */
+function PairLine({ p, title }: { p: { doc: string; field: string; before: string; after: string }; title: string }) {
+  const doc = pairDoc(p.doc, title);
   return (
-    <div className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"} ${selected ? "bg-[#FBF7EC]" : ""}`}>
-      {onSelect && (
-        <input type="checkbox" checked={!!selected} disabled={busy} onChange={onSelect} aria-label={`Select: ${r.title}`} className={`h-5 w-5 shrink-0 cursor-pointer accent-[#6B5C32] ${FOCUS}`} />
-      )}
-      <div className="flex min-w-0 flex-1 basis-[420px] flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
-          {r.forOwner && <span className="rounded-full bg-[#2563EB]/10 px-2.5 py-px text-xs font-bold text-[#1E40AF]">{forOwnerTag(r.forOwner.name)}</span>}
-          <span className="text-xs text-[#5A5550]">{meta}</span>
-        </div>
-        <div className="text-[15px] font-semibold">{r.title}</div>
-        {by && <div className="text-xs text-[#5A5550]">{by}</div>}
-        {(r.bulkRows ?? 0) > 0 && <AiConnectorBulkPreview title={r.title} rows={r.bulkRows ?? 0} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} />}
-        {r.plain && <PlainChange plain={r.plain} />}
-        {!r.plain &&
-          !(r.bulkRows ?? 0) &&
-          (r.pairs ?? []).map((p, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
-              <span className="text-[#5A5550]">
-                {p.doc} · {p.field}
-              </span>
-              <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
-              <span aria-hidden="true" className="text-[#8A8580]">
-                →
-              </span>
-              <span className="sr-only">changes to</span>
-              <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
-            </div>
-          ))}
-        {!r.plain &&
-          !(r.pairs ?? []).length &&
-          !(r.bulkRows ?? 0) &&
-          r.lines.map((l, i) => (
-            <p key={i} className="text-[13px] text-[#3D3B36]">
-              {l}
-            </p>
-          ))}
-        {!r.plain &&
-          r.notes.map((n, i) => (
-            <p key={i} className="text-[13px] text-[#55534E]">
-              {n}
-            </p>
-          ))}
-        {r.state === "waiting" && (r.requests?.length ?? 0) > 0 && (
-          <details className="text-xs text-[#6B5C32]">
-            <summary className={`cursor-pointer ${FOCUS}`}>{r.plain ? "Technical details" : "Exactly what runs"}</summary>
-            {r.requests!.map((q, i) => (
-              <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
-                {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
-              </pre>
-            ))}
-          </details>
-        )}
-        {r.result && <p className="text-[13px] text-[#55534E]">{r.result}</p>}
-        {r.state === "waiting" && r.blocked && (
-          <p className="text-[13px] text-[#B42318]">
-            You can't approve this: Hookka requires {r.blocked}, which you don't hold. It waits for {r.forOwner?.name ?? "the person"}.
-          </p>
-        )}
-      </div>
-      {r.state === "waiting" ? (
-        <div className="flex shrink-0 flex-col items-end gap-1">
-          {!r.blocked && <span className="text-xs font-semibold text-[#7A2E24]">Waiting for your Approve</span>}
-          <div className="flex gap-2">
-            <button type="button" disabled={busy} className={SECONDARY} onClick={() => onDecide(r.id, "reject")}>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+      <span className="text-[#5A5550]">
+        {doc ? `${doc} · ` : ""}
+        {niceField(p.field)}
+      </span>
+      <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
+      <span aria-hidden="true" className="text-[#8A8580]">
+        →
+      </span>
+      <span className="sr-only">changes to</span>
+      <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
+    </div>
+  );
+}
+
+/**
+ * One line per change (owner 2026-12-19: "排版要能fit到几百line ... 不要那么复杂"):
+ * tick box, HIGH tag, title, the first before -> after, time left, Reject /
+ * Approve. Click the line to open everything else (all changes, notes, who
+ * asked, exactly what runs). Nothing is shown twice.
+ */
+export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const high = r.tier === "high";
+  const waitingRow = r.state === "waiting";
+  const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : (r.pairs ?? []);
+  const bulkRows = r.bulkRows ?? 0;
+  const first = pairs[0];
+  const by = requestedByText(r.requestedBy);
+  const fullLines = !r.plain && !pairs.length && !bulkRows ? r.lines : [];
+  return (
+    <div className={`border-t border-[#EFEBE2] ${waitingRow ? "" : "opacity-70"} ${selected ? "bg-[#FBF7EC]" : ""}`}>
+      <div className="flex items-center gap-2.5 px-4 py-1.5">
+        {onSelect ? <input type="checkbox" checked={!!selected} disabled={busy} onChange={onSelect} aria-label={`Select: ${r.title}`} className={`h-4 w-4 shrink-0 cursor-pointer accent-[#6B5C32] ${FOCUS}`} /> : null}
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`flex min-w-0 flex-1 items-center gap-2 text-left ${FOCUS}`}>
+          <span aria-hidden="true" className={`shrink-0 text-[10px] text-[#8A8580] transition-transform ${open ? "rotate-90" : ""}`}>
+            ▶
+          </span>
+          {high && <span className="shrink-0 rounded bg-[#FBF1EF] px-1.5 text-[11px] font-bold text-[#7A2E24]">HIGH</span>}
+          {r.forOwner && <span className="shrink-0 rounded bg-[#2563EB]/10 px-1.5 text-[11px] font-bold text-[#1E40AF]">{forOwnerTag(r.forOwner.name)}</span>}
+          <span className="line-clamp-2 min-w-0 text-[13px] font-semibold md:line-clamp-1" title={r.title}>
+            {r.title}
+          </span>
+          {first && (
+            <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">
+              <span className="line-through">{first.before}</span> → <b className="text-[#4D4224]">{first.after}</b>
+              {pairs.length > 1 ? ` +${pairs.length - 1}` : ""}
+            </span>
+          )}
+          {!first && bulkRows > 0 && <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">{bulkRows} rows</span>}
+        </button>
+        {waitingRow ? (
+          <>
+            <span className="hidden shrink-0 whitespace-nowrap text-right text-xs text-[#5A5550] sm:inline" title={`Expires ${expiresClock(r.expiresAt)}`}>
+              {timeLeft(r.expiresAt)}
+            </span>
+            <button type="button" disabled={busy} className={SECONDARY_SM} onClick={() => onDecide(r.id, "reject")}>
               Reject
             </button>
-            <button type="button" disabled={busy || !!r.blocked} className={PRIMARY} onClick={() => onDecide(r.id, "approve")}>
+            <button type="button" disabled={busy || !!r.blocked} className={PRIMARY_SM} onClick={() => onDecide(r.id, "approve")}>
               Approve
             </button>
-          </div>
+          </>
+        ) : (
+          <span className={`shrink-0 whitespace-nowrap text-xs font-semibold ${DONE[r.state].cls}`}>{DONE[r.state].text}</span>
+        )}
+      </div>
+      {waitingRow && r.blocked && (
+        <p className="px-4 pb-1.5 pl-10 text-xs text-[#B42318]">
+          You can't approve this: Hookka requires {r.blocked}, which you don't hold. It waits for {r.forOwner?.name ?? "the person"}.
+        </p>
+      )}
+      {open && (
+        <div className="flex flex-col gap-1.5 bg-[#FCFBF8] px-4 pb-3 pl-10 pt-1 text-[13px] text-[#3D3B36]">
+          <div className="text-xs text-[#5A5550]">{[r.module ? niceModule(r.module) : "", ago(r.waitingSince), waitingRow ? `Expires ${expiresClock(r.expiresAt)}` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : "", by].filter(Boolean).join(" · ")}</div>
+          {bulkRows > 0 && <AiConnectorBulkPreview title={r.title} rows={bulkRows} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} />}
+          {r.plain && <PlainChange plain={r.plain} />}
+          {!r.plain && !bulkRows && pairs.map((p, i) => <PairLine key={i} p={p} title={r.title} />)}
+          {fullLines.map((l, i) => (
+            <p key={i}>{l}</p>
+          ))}
+          {!r.plain && r.notes.length > 0 && <p className="text-[#55534E]">{noteLine(r.notes, pairs.length > 0)}</p>}
+          {r.result && <p className="text-[#55534E]">{r.result}</p>}
+          {waitingRow && (r.requests?.length ?? 0) > 0 && (
+            <details className="text-xs text-[#6B5C32]">
+              <summary className={`w-fit cursor-pointer ${FOCUS}`}>{r.plain ? "Technical details" : "Exactly what runs"}</summary>
+              {r.requests!.map((q, i) => (
+                <pre key={i} className="mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[#F7F5F0] p-2 font-mono text-[11px] text-[#3D3B36]">
+                  {`${q.method} ${q.path}\n${JSON.stringify(q.body, null, 2)}`}
+                </pre>
+              ))}
+            </details>
+          )}
         </div>
-      ) : (
-        <span className={`text-[13px] font-semibold ${DONE[r.state].cls}`}>{DONE[r.state].text}</span>
       )}
     </div>
   );
 }
 
-/** One row of the Super Admin "Everyone" view: person, tag, title, before → after, status, and Stop while it waits. */
+/** One line of the Super Admin "Everyone" view: who raised it, title, first before -> after, status, Stop. Click to open the rest. */
 function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: boolean; onStop: (id: string) => void; onMine: () => void }) {
-  const high = r.tier === "high";
+  const [open, setOpen] = useState(false);
   const st = everyoneStatus(r);
-  const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ");
   const by = raisedByParts(r.ownerName, r.ownerLogin);
+  const first = r.pairs[0];
   return (
-    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 border-t border-[#EFEBE2] px-5 py-4">
-      <div className="flex min-w-0 flex-1 basis-[340px] flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
-          {by.name ? (
-            <span className="text-[13px] font-semibold text-[#2B2723]">
-              Raised by {by.name}
-              {by.login && <span className="ml-1 font-normal text-[#5A5550]">({by.login})</span>}
+    <div className="border-t border-[#EFEBE2]">
+      <div className="flex items-center gap-2.5 px-4 py-1.5">
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className={`flex min-w-0 flex-1 items-center gap-2 text-left ${FOCUS}`}>
+          <span aria-hidden="true" className={`shrink-0 text-[10px] text-[#8A8580] transition-transform ${open ? "rotate-90" : ""}`}>
+            ▶
+          </span>
+          {r.tier === "high" && <span className="shrink-0 rounded bg-[#FBF1EF] px-1.5 text-[11px] font-bold text-[#7A2E24]">HIGH</span>}
+          <span className={`w-32 shrink-0 truncate text-xs font-semibold ${by.name ? "text-[#2B2723]" : "text-[#7A5410]"}`} title={by.name ? `Raised by ${by.name}${by.login ? ` (${by.login})` : ""}` : "Raised by: not recorded"}>
+            {by.name || "Not recorded"}
+          </span>
+          <span className="line-clamp-2 min-w-0 text-[13px] font-semibold md:line-clamp-1" title={r.title}>
+            {r.title}
+          </span>
+          {first && (
+            <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">
+              <span className="line-through">{first.before}</span> → <b className="text-[#4D4224]">{first.after}</b>
+              {r.pairs.length > 1 ? ` +${r.pairs.length - 1}` : ""}
             </span>
-          ) : (
-            <span className="text-[13px] font-semibold text-[#7A5410]">Raised by: not recorded</span>
           )}
-          <span className="text-xs text-[#5A5550]">{meta}</span>
-        </div>
-        <div className="font-semibold leading-snug">{r.title}</div>
-        {r.pairs.length > 0 && (
-          <div className="flex flex-col gap-0.5 rounded-md bg-[#F7F4EC] px-3 py-2">
-            {r.pairs.map((p, i) => (
-              <div key={i} className="text-xs text-[#5A5550]">
-                {p.doc} · {p.field}: <span className="line-through">{p.before}</span> → <span className="font-semibold text-[#4D4224]">{p.after}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {!by.name && <div className="text-xs text-[#5A5550]">The account was not saved with this change (raised before 18 Dec 2026), so it cannot be traced.</div>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2 pt-0.5">
-        <span className={`text-[13px] font-semibold ${st.cls}`}>{r.mine && r.state === "waiting" ? "Waiting for your Approve" : st.text}</span>
+        </button>
+        <span className={`shrink-0 whitespace-nowrap text-xs font-semibold ${st.cls}`}>{r.mine && r.state === "waiting" ? timeLeft(r.expiresAt) : st.text}</span>
         {/* Your own change: approved in Mine (Stop is only for other people's; the server refuses your own). */}
         {r.state === "waiting" && r.mine && (
-          <button type="button" className={PRIMARY} onClick={onMine}>
+          <button type="button" className={PRIMARY_SM} onClick={onMine}>
             Approve in Mine
           </button>
         )}
         {r.state === "waiting" && !r.mine && (
-          <button type="button" disabled={busy} className={SECONDARY} onClick={() => onStop(r.id)}>
+          <button type="button" disabled={busy} className={SECONDARY_SM} onClick={() => onStop(r.id)}>
             Stop
           </button>
         )}
       </div>
+      {open && (
+        <div className="flex flex-col gap-1.5 bg-[#FCFBF8] px-4 pb-3 pl-10 pt-1 text-[13px] text-[#3D3B36]">
+          <div className="text-xs text-[#5A5550]">
+            {[by.name ? `Raised by ${by.name}${by.login ? ` (${by.login})` : ""}` : "Raised by: not recorded", r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)}` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ")}
+          </div>
+          {r.pairs.map((p, i) => (
+            <PairLine key={i} p={p} title={r.title} />
+          ))}
+          {!by.name && <div className="text-xs text-[#5A5550]">The account was not saved with this change (raised before 18 Dec 2026), so it cannot be traced.</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -233,6 +263,10 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
   // Ticked rows (owner 2026-12-19): only the person's own waiting changes they may approve.
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  // Hundreds of rows (owner 2026-12-19): narrow to one module, and show PAGE lines at a time.
+  const [mod, setMod] = useState("");
+  const [limit, setLimit] = useState(PAGE);
+  const inMod = (r: { module: string }) => !mod || r.module === mod;
   const ref = useRef<HTMLElement>(null);
 
   const waitingCount = waiting.length;
@@ -259,12 +293,13 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
       (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
     );
   };
-  const selectable = selectableIds(waiting);
+  const modWaiting = waiting.filter(inMod);
+  const selectable = selectableIds(modWaiting);
   const sel = pruneSelection(picked, selectable);
   const multi = !everyone && filter === "waiting" && selectable.length > 1;
   const some = multi && sel.size > 0;
   // With rows ticked the buttons act on those; with none ticked, on every waiting change (as before).
-  const target = some ? waiting.filter((r) => sel.has(r.id)) : waiting;
+  const target = some ? modWaiting.filter((r) => sel.has(r.id)) : modWaiting;
   const allBox = selectAllState(sel, selectable);
   const all = (what: "approve" | "reject") => {
     setConfirm(null);
@@ -284,7 +319,15 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
 
   const highCount = target.filter((r) => r.tier === "high").length;
   const targetCount = target.length;
-  const shown = (rows ?? []).filter((r) => inFilter(r.state, filter));
+  const inView = ((everyone ? ev.rows : rows) ?? []).filter((r) => inFilter(r.state, filter));
+  const modules = moduleCounts(inView);
+  const shown = (rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
+  const evShown = (ev.rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
+  const listed = everyone ? evShown.length : shown.length;
+  const reset = () => {
+    setConfirm(null);
+    setLimit(PAGE);
+  };
   const titleOf = new Map((rows ?? []).map((r) => [r.id, r.title]));
   return (
     <section ref={ref} id="ai-approvals" aria-labelledby="ai-approvals-title" className="scroll-mt-20 overflow-hidden rounded-xl border border-[#E2DDD8] bg-white shadow-sm">
@@ -296,13 +339,13 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           </h2>
           <span className="text-[13px] text-[#5A5550]">Changes you said yes to in Claude or ChatGPT. Nothing changes until you approve. Expires after 60 min.</span>
         </div>
-        {!everyone && waitingCount > 1 && filter === "waiting" && (
+        {!everyone && modWaiting.length > 1 && filter === "waiting" && (
           <div className="flex gap-2">
             <button type="button" className={SECONDARY} disabled={busy !== null} onClick={() => setConfirm("reject")}>
               {some ? `Reject selected (${targetCount})` : "Reject all"}
             </button>
             <button type="button" className={PRIMARY} disabled={busy !== null} onClick={() => setConfirm("approve")}>
-              {some ? `Approve selected (${targetCount})` : `Approve all (${waitingCount})`}
+              {some ? `Approve selected (${targetCount})` : `Approve all (${targetCount})`}
             </button>
           </div>
         )}
@@ -345,12 +388,15 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               Hide
             </button>
           </div>
-          <ul className="space-y-0.5">
-            {bulk.map((b) => (
-              <li key={b.id} className={b.ok ? "text-[#15803D]" : "text-[#B42318]"}>
-                {b.ok ? "✓" : "✗"} {titleOf.get(b.id) ?? b.id} — {b.message}
-              </li>
-            ))}
+          {/* Only the ones that did not go through are listed; the rest are counted above. */}
+          <ul className="max-h-60 space-y-0.5 overflow-auto">
+            {bulk
+              .filter((b) => !b.ok)
+              .map((b) => (
+                <li key={b.id} className="text-[#B42318]">
+                  ✗ {titleOf.get(b.id) ?? b.id} — {b.message}
+                </li>
+              ))}
           </ul>
         </div>
       )}
@@ -366,7 +412,11 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 key={f.key}
                 type="button"
                 aria-pressed={filter === f.key}
-                onClick={() => setFilter(f.key)}
+                onClick={() => {
+                  setFilter(f.key);
+                  setMod("");
+                  reset();
+                }}
                 className={`h-8 rounded-full border px-3 text-[13px] font-semibold ${FOCUS} ${filter === f.key ? "border-[#6B5C32] bg-[#6B5C32] text-white" : "border-[#E2DDD8] bg-white text-[#4D4224] hover:bg-[#FAF8F3]"}`}
               >
                 {f.label} ({n})
@@ -388,7 +438,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                 aria-pressed={who === k}
                 onClick={() => {
                   setWho(k);
-                  setConfirm(null);
+                  setMod("");
+                  reset();
                 }}
                 className={`h-7 rounded-md px-3 text-[13px] font-semibold ${FOCUS} ${who === k ? "bg-white text-[#1F1D1A] shadow-sm" : "text-[#5A5550]"}`}
               >
@@ -404,6 +455,25 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
         )}
       </div>
 
+      {modules.length > 1 && (
+        <div role="group" aria-label="Module" className="flex flex-wrap gap-1.5 px-5 pt-2">
+          {[{ module: "", n: inView.length }, ...modules].map((m) => (
+            <button
+              key={m.module || "all"}
+              type="button"
+              aria-pressed={mod === m.module}
+              onClick={() => {
+                setMod(m.module);
+                reset();
+              }}
+              className={`h-7 rounded-md border px-2.5 text-xs font-semibold ${FOCUS} ${mod === m.module ? "border-[#6B5C32] bg-[#6B5C32]/10 text-[#4D4224]" : "border-[#E2DDD8] bg-white text-[#5A5550] hover:bg-[#FAF8F3]"}`}
+            >
+              {m.module ? niceModule(m.module) : "All"} ({m.n})
+            </button>
+          ))}
+        </div>
+      )}
+
       {everyone && (
         <div className="mt-3.5">
           <div className="mx-5 mb-3 rounded-lg bg-[#F7F5F0] px-3 py-2.5 text-[13px]">
@@ -411,8 +481,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
           </div>
           {!ev.rows && <p className="px-5 py-4 text-sm text-[#6B6B66]">Loading…</p>}
           {ev.rows && ev.rows.filter((r) => inFilter(r.state, filter)).length === 0 && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
-          {(ev.rows ?? [])
-            .filter((r) => inFilter(r.state, filter))
+          {evShown
+            .slice(0, limit)
             .map((r) => (
               <EveryoneRowView
                 key={r.id}
@@ -452,7 +522,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
             </div>
           )}
           {multi && (
-            <label className="flex cursor-pointer items-center gap-3 border-t border-[#EFEBE2] bg-[#FAF8F3] px-5 py-2.5 text-[13px] font-semibold text-[#4D4224]">
+            <label className="flex cursor-pointer items-center gap-2.5 border-t border-[#EFEBE2] bg-[#FAF8F3] px-4 py-1.5 text-xs font-semibold text-[#4D4224]">
               <input
                 type="checkbox"
                 checked={allBox === "all"}
@@ -464,14 +534,14 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
                   setConfirm(null);
                   setPicked(toggleAll(sel, selectable));
                 }}
-                className={`h-5 w-5 cursor-pointer accent-[#6B5C32] ${FOCUS}`}
+                className={`h-4 w-4 cursor-pointer accent-[#6B5C32] ${FOCUS}`}
               />
               Select all ({selectable.length})
               {sel.size > 0 && <span className="font-normal text-[#5A5550]">· {sel.size} selected</span>}
             </label>
           )}
           {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
-          {shown.map((r) => (
+          {shown.slice(0, limit).map((r) => (
             <ApprovalRow
               key={r.id}
               r={r}
@@ -489,6 +559,14 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               }
             />
           ))}
+        </div>
+      )}
+
+      {listed > limit && (
+        <div className="border-t border-[#EFEBE2] px-5 py-2.5 text-center">
+          <button type="button" className={SECONDARY_SM} onClick={() => setLimit((n) => n + PAGE)}>
+            Show {Math.min(PAGE, listed - limit)} more ({listed - limit} not shown)
+          </button>
         </div>
       )}
     </section>

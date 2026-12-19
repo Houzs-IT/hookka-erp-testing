@@ -9,14 +9,14 @@ import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
 import { approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft } from "@/lib/ai-approvals";
-import { useAiApprovals } from "@/pages/settings/useAiApprovals";
+import { useAiApprovals, type Approval } from "@/pages/settings/useAiApprovals";
+import { PAGE, niceField, noteLine, pairDoc } from "@/lib/ai-approval-view";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
 import { M } from "../theme";
 import { useBack } from "../lib/use-back";
 
 const HIGH = { bg: "#FBF1EF", fg: "#7A2E24" };
-const NORMAL = { bg: "rgba(107,92,50,.1)", fg: "#6B5C32" };
 
 export function AiApprovalsScreen() {
   const goBack = useBack("/m");
@@ -30,6 +30,7 @@ export function AiApprovalsScreen() {
   // Tick several, or Select all, then one Approve / Reject (owner 2026-12-19). Own changes only.
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [ask, setAsk] = useState<"approve" | "reject" | null>(null);
+  const [limit, setLimit] = useState(PAGE);
   const selectable = selectableIds(ownWaiting);
   const sel = pruneSelection(picked, selectable);
   const multi = selectable.length > 1;
@@ -109,69 +110,94 @@ export function AiApprovalsScreen() {
             )}
           </div>
         )}
-        {waiting.map((r) => {
-          const tone = r.tier === "high" ? HIGH : NORMAL;
-          const canTick = multi && selectable.includes(r.id);
-          return (
-            <div key={r.id} style={{ background: sel.has(r.id) ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 12, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                {canTick && (
-                  <input
-                    type="checkbox"
-                    checked={sel.has(r.id)}
-                    disabled={busy !== null}
-                    onChange={() => {
-                      setAsk(null);
-                      setPicked(toggleOne(sel, r.id));
-                    }}
-                    aria-label={`Select: ${r.title}`}
-                    style={{ width: 22, height: 22, accentColor: "#6B5C32" }}
-                  />
-                )}
-                <span style={{ padding: "1px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: tone.bg, color: tone.fg }}>{r.tier === "high" ? "HIGH-RISK" : "NORMAL"}</span>
-                {r.forOwner && <span style={{ padding: "1px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: "rgba(37,99,235,.1)", color: "#1E40AF" }}>{forOwnerTag(r.forOwner.name)}</span>}
-                <span style={{ fontSize: 12, color: M.ink }}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})`].filter(Boolean).join(" · ")}</span>
-              </div>
-              <div style={{ fontSize: 16, fontWeight: 600, color: M.raisin }}>{r.title}</div>
-              {r.requestedBy && <div style={{ fontSize: 12, color: M.ink }}>{requestedByText(r.requestedBy)}</div>}
-              {(r.pairs ?? []).map((p, i) => (
-                <div key={i} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
-                  <span style={{ fontSize: 12, color: M.ink }}>
-                    {p.doc} · {p.field}
-                  </span>
-                  <span style={{ padding: "4px 8px", borderRadius: 6, background: "#F7F5F0", color: "#5A5550", textDecoration: "line-through", wordBreak: "break-word" }}>{p.before}</span>
-                  <span style={{ padding: "4px 8px", borderRadius: 6, background: "rgba(107,92,50,.1)", color: "#4D4224", fontWeight: 600, wordBreak: "break-word" }}>{p.after}</span>
-                </div>
-              ))}
-              {!(r.pairs ?? []).length &&
-                r.lines.map((l, i) => (
-                  <div key={i} style={{ fontSize: 13, color: M.ink }}>
-                    {l}
-                  </div>
-                ))}
-              {(r.plain?.effects.length ?? 0) > 0 && (
-                <div style={{ fontSize: 13, color: M.ink }}>
-                  <div style={{ fontWeight: 600, color: "#7A2E24" }}>When it is completed, the ERP also:</div>
-                  <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
-                    {r.plain!.effects.map((x) => (
-                      <li key={x}>{x}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {r.blocked && <div style={{ fontSize: 13, color: "#B42318" }}>You can't approve this: Hookka requires {r.blocked}, which you don't hold.</div>}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, marginTop: 4 }}>
-                <button type="button" disabled={busy !== null} onClick={() => void go(r.id, "reject")} style={{ height: 48, borderRadius: 10, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
-                  Reject
-                </button>
-                <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => void go(r.id, "approve")} style={{ height: 48, borderRadius: 10, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 15, fontWeight: 600, cursor: "pointer" }}>
-                  {busy === r.id ? "Working…" : "Approve"}
-                </button>
-              </div>
-            </div>
-          );
-        })}
+        {waiting.slice(0, limit).map((r) => (
+          <PhoneRow
+            key={r.id}
+            r={r}
+            busy={busy}
+            selected={sel.has(r.id)}
+            onSelect={
+              multi && selectable.includes(r.id)
+                ? () => {
+                    setAsk(null);
+                    setPicked(toggleOne(sel, r.id));
+                  }
+                : undefined
+            }
+            onDecide={(id, what) => void go(id, what)}
+          />
+        ))}
+        {waiting.length > limit && (
+          <button type="button" onClick={() => setLimit((n) => n + PAGE)} style={{ height: 44, borderRadius: 10, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
+            Show {Math.min(PAGE, waiting.length - limit)} more ({waiting.length - limit} not shown)
+          </button>
+        )}
       </div>
     </>
+  );
+}
+
+/**
+ * One compact card (owner 2026-12-19: fits hundreds, nothing shown twice):
+ * tick box, HIGH tag, title, the first before -> after, Reject / Approve.
+ * "More" opens the other changes, notes, who asked and when it expires.
+ */
+function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy: string | null; selected: boolean; onSelect?: () => void; onDecide: (id: string, what: "approve" | "reject") => void }) {
+  const [open, setOpen] = useState(false);
+  const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : (r.pairs ?? []);
+  const first = pairs[0];
+  const small = { fontSize: 12, color: M.ink } as const;
+  return (
+    <div style={{ background: selected ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+        {onSelect && <input type="checkbox" checked={selected} disabled={busy !== null} onChange={onSelect} aria-label={`Select: ${r.title}`} style={{ width: 20, height: 20, marginTop: 1, flexShrink: 0, accentColor: "#6B5C32" }} />}
+        <div style={{ minWidth: 0, flex: 1, fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35 }}>
+          {r.tier === "high" && <span style={{ marginRight: 6, padding: "0 6px", borderRadius: 4, fontSize: 11, fontWeight: 700, background: HIGH.bg, color: HIGH.fg }}>HIGH</span>}
+          {r.forOwner && <span style={{ marginRight: 6, padding: "0 6px", borderRadius: 4, fontSize: 11, fontWeight: 700, background: "rgba(37,99,235,.1)", color: "#1E40AF" }}>{forOwnerTag(r.forOwner.name)}</span>}
+          {r.title}
+        </div>
+        <span style={{ ...small, flexShrink: 0 }}>{timeLeft(r.expiresAt)}</span>
+      </div>
+      {first && (
+        <div style={{ ...small, wordBreak: "break-word" }}>
+          {niceField(first.field)}: <span style={{ textDecoration: "line-through" }}>{first.before}</span> → <b style={{ color: "#4D4224" }}>{first.after}</b>
+          {pairs.length > 1 ? ` +${pairs.length - 1}` : ""}
+        </div>
+      )}
+      {r.blocked && <div style={{ fontSize: 12, color: "#B42318" }}>You can't approve this: Hookka requires {r.blocked}, which you don't hold.</div>}
+      {open && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, color: M.ink, wordBreak: "break-word" }}>
+          <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
+          {pairs.map((p, i) => (
+            <div key={i}>
+              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: <span style={{ textDecoration: "line-through" }}>{p.before}</span> → <b style={{ color: "#4D4224" }}>{p.after}</b>
+            </div>
+          ))}
+          {!pairs.length && r.lines.map((l, i) => <div key={i}>{l}</div>)}
+          {!r.plain && r.notes.length > 0 && <div>{noteLine(r.notes, pairs.length > 0)}</div>}
+          {(r.plain?.effects.length ?? 0) > 0 && (
+            <div>
+              <div style={{ fontWeight: 600, color: "#7A2E24" }}>When it is completed, the ERP also:</div>
+              <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+                {r.plain!.effects.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) minmax(0, 1fr)", gap: 6 }}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} style={{ height: 40, padding: "0 10px", borderRadius: 8, border: 0, background: "transparent", color: "#6B5C32", fontFamily: "inherit", fontSize: 13, fontWeight: 600 }}>
+          {open ? "Less" : "More"}
+        </button>
+        <button type="button" disabled={busy !== null} onClick={() => onDecide(r.id, "reject")} style={{ height: 40, borderRadius: 8, border: "1px solid #D9D4C7", background: "#fff", color: M.raisin, fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+          Reject
+        </button>
+        <button type="button" disabled={busy !== null || !!r.blocked} onClick={() => onDecide(r.id, "approve")} style={{ height: 40, borderRadius: 8, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+          {busy === r.id ? "Working…" : "Approve"}
+        </button>
+      </div>
+    </div>
   );
 }
