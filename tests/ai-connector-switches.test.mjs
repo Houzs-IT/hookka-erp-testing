@@ -50,7 +50,7 @@ test("current preset is detected, else custom", () => {
 
 test("switch list: known rows only, High only where there is high-risk, High implies Normal", () => {
   assert.equal(plan.validateSwitchList([{ module: "nope", normal: true, high: false }]).ok, false);
-  assert.equal(plan.validateSwitchList([{ module: "attendance", normal: true, high: true }]).ok, false);
+  assert.equal(plan.validateSwitchList([{ module: "files", normal: true, high: true }]).ok, false);
   assert.equal(plan.validateSwitchList([]).ok, false);
   assert.equal(plan.validateSwitchList([{ module: "customers", normal: true, high: false }, { module: "customers", normal: false, high: false }]).ok, false);
   const v = plan.validateSwitchList([{ module: "sales-orders", normal: false, high: true }]);
