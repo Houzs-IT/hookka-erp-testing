@@ -246,8 +246,9 @@ test("Approvals page: the plain view, no 'Exactly what runs' for it; Approve for
   const own = ui.slice(ui.indexOf("export function ApprovalRow("), ui.indexOf("function EveryoneRowView("));
   const everyone = ui.slice(ui.indexOf("function EveryoneRowView("), ui.indexOf("export function AiConnectorApprovals("));
   assert.match(own, /\{r\.plain && <PlainChange plain=\{r\.plain\} \/>\}/);
-  assert.match(own, /r\.state === "waiting" \?[\s\S]*onDecide\(r\.id, "approve"\)[\s\S]*Approve/);
-  assert.match(own, /Waiting for your Approve/);
+  assert.match(own, /waitingRow \? \([\s\S]*onDecide\(r\.id, "approve"\)[\s\S]*Approve/);
+  // The header already says "waiting for your approval"; each line shows the time left instead.
+  assert.match(own, /\{timeLeft\(r\.expiresAt\)\}/);
   assert.match(own, /<details[\s\S]{0,200}\{r\.plain \? "Technical details" : "Exactly what runs"\}/);
   // Others' rows: Stop only; the Super Admin's own row only links to Mine (tests/mcp-approval-requester.test.mjs).
   assert.doesNotMatch(everyone, /onDecide|"approve"/, "the Everyone view never approves");

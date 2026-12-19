@@ -538,7 +538,7 @@ test("UI: Everyone toggle for Super Admin, banner, Stop, and no bulk buttons the
   assert.match(tab, /Super Admin view: every person&apos;s AI changes/);
   assert.match(tab, /\["all", "Everyone", /);
   assert.match(tab, /\{admin && \(/);
-  assert.match(tab, /!everyone && waitingCount > 1/);
+  assert.match(tab, /!everyone && modWaiting\.length > 1/);
   const src = readFileSync(new URL("../src/api/routes/mcp-admin.ts", import.meta.url), "utf8");
   assert.match(src, /"\/me\/approvals\/everyone"/);
   assert.match(src, /"\/me\/approvals\/:id\/stop"/);
