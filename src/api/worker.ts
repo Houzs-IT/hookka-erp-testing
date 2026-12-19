@@ -155,6 +155,12 @@ export type Env = {
     // is HOOKKA_LOGIN_KEY on the houzs-connect Worker (`wrangler pages secret
     // put`). Unset: that endpoint answers 503.
     CONNECT_LOGIN_KEY?: string;
+    // Houzs HRMS clock-record push (lib/hrms-push.ts): HRMS_ATTENDANCE_KEY is
+    // HOOKKA_ATTENDANCE_KEY on the houzs-hrms-api Worker (`wrangler pages secret
+    // put`, 32+ characters). Unset: nothing is sent. HRMS_ATTENDANCE_URL
+    // overrides the built-in address.
+    HRMS_ATTENDANCE_KEY?: string;
+    HRMS_ATTENDANCE_URL?: string;
   };
   // Per-request variables.  DB is the Supabase-backed D1-compat adapter
   // installed by the middleware below; typed as D1Database so existing route
@@ -1239,6 +1245,8 @@ app.route("/api/mcp-proactive", mcpProactivePublic);
 // PR D (proactive alerts to the person responsible): the once-a-day run,
 // fired by the agent heartbeat (CRON_SECRET). See routes/mcp-alerts.ts.
 app.route("/api/internal/mcp-alerts", mcpAlertsInternal);
+// The clock-record push to Houzs HRMS, fired by the agent heartbeat (CRON_SECRET).
+app.route("/api/internal/hrms", hrmsInternal);
 
 // Global auth gate for /api/* — skips PUBLIC_PATHS (login/logout/health) and
 // PUBLIC_PREFIXES (worker-auth, worker, fg-units) handled inside the middleware.
@@ -1494,6 +1502,7 @@ import planningSchedule from "./routes/planning-schedule";
 import scheduleProposals from "./routes/schedule-proposals";
 import deliveryAgent, { internal as deliveryAgentInternal } from "./routes/delivery-agent";
 import agentHeartbeat from "./routes/agent-heartbeat";
+import { hrmsInternal } from "./routes/hrms-sync";
 import scanPo from "./routes/scan-po";
 import scanSupplier from "./routes/scan-supplier";
 import partyAliases from "./routes/party-aliases";

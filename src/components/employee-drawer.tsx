@@ -89,6 +89,8 @@ export type EmployeeDraft = {
   payMode: string;
   /** Rate per day worked, sen. Only used when payMode is DAILY. */
   dailyRateSen: number;
+  /** Their number in Houzs HRMS (HK0001). Empty = clock records are not sent to HRMS. */
+  hrmsEmployeeNo: string;
 };
 
 export type { DepartmentOption };
@@ -317,6 +319,14 @@ export function EmployeeDrawer({
               <Input
                 value={draft.nationality}
                 onChange={(e) => set("nationality", e.target.value)}
+                className="mt-0.5 h-8 text-xs"
+              />
+            </Field>
+            <Field label="HRMS employee no" hint="Their number in Houzs HRMS, e.g. HKFW0001. Empty = clock records are not sent to HRMS." full>
+              <Input
+                value={draft.hrmsEmployeeNo}
+                onChange={(e) => set("hrmsEmployeeNo", e.target.value.toUpperCase())}
+                placeholder="HKFW0001"
                 className="mt-0.5 h-8 text-xs"
               />
             </Field>
