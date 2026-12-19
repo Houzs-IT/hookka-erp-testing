@@ -30,8 +30,8 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
 - **Health** — `GET /api/health` is registered directly on the app (not via a
   route module) and is exempt from the rate limiter.
 
-**Counts at generation time:** 168 mounts, 161 route files in
-`src/api/routes/`, 1239 top-level handler registrations discovered.
+**Counts at generation time:** 169 mounts, 162 route files in
+`src/api/routes/`, 1240 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -64,6 +64,7 @@ offsets pointing past the end of their own file.
 | `/api/internal/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `POST /tick` <sub>:214</sub> | **public** (mounted before the gate) |
 | `/api/mcp-proactive` | `src/api/routes/mcp-proactive.ts` | `GET /unsubscribe` <sub>:269</sub><br>`POST /unsubscribe` <sub>:279</sub> | **public** (mounted before the gate) |
 | `/api/internal/mcp-alerts` | `src/api/routes/mcp-alerts.ts` | `POST /run` <sub>:142</sub> | **public** (mounted before the gate) |
+| `/api/internal/hrms` | `src/api/routes/hrms-sync.ts` | `POST /attendance-push` <sub>:12</sub> | **public** (mounted before the gate) |
 | `/api/customers` | `src/api/routes/customers.ts` | `GET /` <sub>:363</sub><br>`POST /` <sub>:401</sub><br>`GET /:id` <sub>:514</sub><br>`POST /_backfill-snapshot-names` <sub>:543</sub><br>`PUT /:id` <sub>:566</sub><br>`DELETE /:id` <sub>:850</sub> | gated |
 | `/api/mail-center` | `src/api/routes/mail-center.ts` | `GET /threads` <sub>:1088</sub><br>`GET /threads/:id` <sub>:1202</sub><br>`POST /threads/:id/messages/:mid/acknowledge` <sub>:1357</sub><br>`GET /outbox` <sub>:1457</sub><br>`GET /outbox/:id` <sub>:1553</sub><br>`GET /outbox/:id/attachments/:idx/download` <sub>:1608</sub><br>`GET /addresses` <sub>:1691</sub><br>`GET /labels` <sub>:1773</sub><br>`POST /labels` <sub>:1790</sub><br>`PATCH /labels/:id` <sub>:1845</sub><br>`DELETE /labels/:id` <sub>:1916</sub><br>`POST /test-inject` <sub>:1983</sub><br>`POST /addresses` <sub>:2019</sub><br>`PATCH /addresses/:id` <sub>:2097</sub><br>`GET /access` <sub>:2172</sub><br>`POST /access` <sub>:2198</sub><br>`DELETE /access` <sub>:2236</sub><br>`GET /directory` <sub>:2290</sub><br>`GET /visibility` <sub>:2417</sub><br>`GET /scope-levels` <sub>:2463</sub><br>`PUT /scope-level` <sub>:2492</sub><br>`POST /threads/:id/reply` <sub>:2664</sub><br>`POST /compose` <sub>:2954</sub><br>`PATCH /threads/:id` <sub>:3155</sub> | gated |
 | `/api/datagrid-layouts` | `src/api/routes/datagrid-layouts.ts` | `GET /` <sub>:171</sub><br>`PUT /` <sub>:234</sub><br>`DELETE /` <sub>:320</sub><br>`POST /shared` <sub>:395</sub><br>`PUT /shared/:id` <sub>:487</sub><br>`DELETE /shared/:id` <sub>:552</sub> | gated |
@@ -72,7 +73,7 @@ offsets pointing past the end of their own file.
 | `/api/products` | `src/api/routes/products.ts` | `GET /` <sub>:474</sub><br>`GET /new-models` <sub>:591</sub><br>`GET /setup-incomplete` <sub>:701</sub><br>`POST /` <sub>:719</sub><br>`POST /bulk-import` <sub>:856</sub><br>`GET /:id` <sub>:1067</sub><br>`PUT /:id` <sub>:1076</sub><br>`DELETE /:id` <sub>:1284</sub><br>`GET /:productId/price-history` <sub>:1407</sub><br>`POST /:productId/prices` <sub>:1433</sub><br>`DELETE /price-row/:priceRowId` <sub>:1569</sub> | gated |
 | `/api/search` | `src/api/routes/search.ts` | `GET /` <sub>:97</sub> | gated |
 | `/api/product-configs` | `src/api/routes/product-configs.ts` | `GET /` <sub>:75</sub> | gated |
-| `/api/workers` | `src/api/routes/workers.ts` | `GET /` <sub>:266</sub><br>`POST /` <sub>:292</sub><br>`GET /:id` <sub>:479</sub><br>`PUT /:id` <sub>:494</sub><br>`DELETE /:id` <sub>:943</sub><br>`POST /:id/set-pin` <sub>:1068</sub><br>`POST /bulk-generate-pins` <sub>:1144</sub><br>`GET /:id/salary-history` <sub>:1258</sub><br>`POST /:id/salary-history` <sub>:1279</sub><br>`GET /salary/effective` <sub>:1320</sub><br>`DELETE /:id/salary-history/:rowId` <sub>:1375</sub> | gated |
+| `/api/workers` | `src/api/routes/workers.ts` | `GET /` <sub>:271</sub><br>`POST /` <sub>:297</sub><br>`GET /:id` <sub>:484</sub><br>`PUT /:id` <sub>:499</sub><br>`DELETE /:id` <sub>:976</sub><br>`POST /:id/set-pin` <sub>:1101</sub><br>`POST /bulk-generate-pins` <sub>:1177</sub><br>`GET /:id/salary-history` <sub>:1291</sub><br>`POST /:id/salary-history` <sub>:1312</sub><br>`GET /salary/effective` <sub>:1353</sub><br>`DELETE /:id/salary-history/:rowId` <sub>:1408</sub> | gated |
 | `/api/worker-auth` | `src/api/routes/worker-auth.ts` | `POST /login` <sub>:127</sub><br>`POST /reset-pin` <sub>:246</sub><br>`POST /logout` <sub>:302</sub><br>`GET /me` <sub>:317</sub> | **public** (PUBLIC_PREFIXES) |
 | `/api/announcements` | `src/api/routes/announcements.ts` | `GET /` <sub>:389</sub><br>`GET /:id/acks` <sub>:435</sub><br>`GET /erp-users` <sub>:505</sub><br>`POST /` <sub>:561</sub><br>`PATCH /:id` <sub>:810</sub><br>`POST /:id/remind` <sub>:963</sub><br>`DELETE /:id` <sub>:1027</sub> | gated |
 | `/api/worker/announcements` | `src/api/routes/announcements.ts` | `GET /` <sub>:1289</sub><br>`POST /:id/ack` <sub>:1385</sub> | **public** (PUBLIC_PREFIXES) |
