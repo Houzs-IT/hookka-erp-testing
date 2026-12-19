@@ -150,6 +150,7 @@ Source of the P/D/G/O ids: `docs/plans/2026-11-10-cross-system-review.md` (what 
     - The owner's staff are checking the open end-of-May invoices behind the remaining 3+ months figures, from a CSV given in chat (names and amounts are in the handover file, not the repo).
     - Once the opening invoices are entered and the receipts knocked off, the note goes by itself.
 12. **Customer consent form (2026-11-11, WORK-TRACKER 134):** the owner wants a consent form to download when adding a customer, and the signed copy uploaded to the customer. Sample received (the CTOS / CCRIS consent letter). **Shipped #1333, verified on prod read only 2026-11-11:** blank form as PDF + Word on the new-customer card and in the customer's Onboarding / KYC panel, signed copy uploaded to the customer (type `CUSTOMER_CONSENT`, gated like customers).
+13. **Clock records to Houzs HRMS (2026-12-19):** the push is built (`src/api/lib/hrms-push.ts`, every 30 min from the agent heartbeat). It stays off until the owner sets the Pages secret `HRMS_ATTENDANCE_KEY` = the `HOOKKA_ATTENDANCE_KEY` value kept for the houzs-hrms-api Worker. Each worker also needs **HRMS employee no** (Employees › click a person › Details) — HRMS numbers are HK0001 / HKFW0001, not EMP-001; a worker without it is not sent and is listed in the run summary (agent console, `hrms-attendance-push`). The first fill is to be matched by IC / passport number, done once from the HRMS side.
 
 ## Board report inside the ERP (item 115 — merged #1252, verified on prod 2026-11-10)
 

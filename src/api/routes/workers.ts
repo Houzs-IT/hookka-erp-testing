@@ -22,6 +22,7 @@ import { effectiveSalarySenForMonth } from "../../lib/labor-engine";
 import { emitAudit } from "../lib/audit";
 import { hashPin } from "../lib/auth-utils";
 import { todayYmdMY } from "../../lib/utils";
+import { ensureHrmsColumns, normalizeHrmsEmployeeNo } from "../lib/ensure-hrms-columns";
 
 const app = new Hono<Env>();
 
@@ -105,6 +106,9 @@ type WorkerRow = {
   annual_leave_entitlement_days?: number | null;
   medicalLeaveEntitlementDays?: number | null;
   medical_leave_entitlement_days?: number | null;
+  // The worker's number in Houzs HRMS (migration 0268, lib/ensure-hrms-columns.ts).
+  hrmsEmployeeNo?: string | null;
+  hrms_employee_no?: string | null;
 };
 
 /**
@@ -253,6 +257,7 @@ function rowToWorker(row: WorkerRow) {
     isHelper: Boolean(row.isHelper ?? row.is_helper ?? false),
     payMode: String(row.payMode ?? row.pay_mode ?? "MONTHLY") || "MONTHLY",
     dailyRateSen: Number(row.dailyRateSen ?? row.daily_rate_sen ?? 0),
+    hrmsEmployeeNo: String(row.hrmsEmployeeNo ?? row.hrms_employee_no ?? ""),
   };
 }
 
@@ -501,6 +506,7 @@ app.put("/:id", async (c) => {
   // columns. Migrations are inert on deploy here; this is the only path by
   // which those columns exist in production.
   await ensureLeaveEntitlementColumns(c.var.DB);
+  await ensureHrmsColumns(c.var.DB);
   try {
     const existing = await c.var.DB.prepare(
       "SELECT * FROM workers WHERE id = ?",
@@ -511,6 +517,27 @@ app.put("/:id", async (c) => {
       return c.json({ success: false, error: "Worker not found" }, 404);
     }
     const body = await c.req.json();
+
+    // Absent from the body = keep. "" clears the link. Checked before anything is
+    // written, so a bad or taken number refuses the whole save.
+    let nextHrmsNo: string | undefined;
+    if ("hrmsEmployeeNo" in body) {
+      const n = normalizeHrmsEmployeeNo(body.hrmsEmployeeNo);
+      if (n === null) {
+        return c.json({ success: false, error: "HRMS employee no: letters, digits and dashes only, 2 to 20 characters." }, 400);
+      }
+      if (n) {
+        const taken = await c.var.DB.prepare(
+          "SELECT emp_no FROM workers WHERE upper(hrms_employee_no) = ? AND id <> ?",
+        )
+          .bind(n, id)
+          .first<{ emp_no?: string; empNo?: string }>();
+        if (taken) {
+          return c.json({ success: false, error: `HRMS employee no ${n} is already linked to ${taken.emp_no ?? taken.empNo ?? "another worker"}.` }, 409);
+        }
+      }
+      nextHrmsNo = n;
+    }
 
     // If departmentId changes, re-resolve departmentCode from the departments table.
     let nextDepartmentCode = existing.departmentCode;
@@ -798,6 +825,12 @@ app.put("/:id", async (c) => {
         id,
       )
       .run();
+
+    if (nextHrmsNo !== undefined) {
+      await c.var.DB.prepare("UPDATE workers SET hrms_employee_no = ? WHERE id = ?")
+        .bind(nextHrmsNo || null, id)
+        .run();
+    }
 
     // Resigning / deactivating a worker locks them OUT of the worker app
     // immediately: purge their login tokens so a phone already signed in is

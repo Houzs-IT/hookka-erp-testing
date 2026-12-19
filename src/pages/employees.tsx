@@ -159,6 +159,8 @@ type Worker = {
   icNumber: string;
   passportNumber: string;
   nationality: string;
+  /** Number in Houzs HRMS (migration 0268). Empty = not sent to HRMS. */
+  hrmsEmployeeNo?: string;
   /** Per-worker efficiency bonus config (migration 0151). efficiencyAllowanceSen
    *  = bonus in sen paid when efficiency over the period >= threshold. */
   efficiencyAllowanceSen?: number;
@@ -2772,6 +2774,7 @@ function EmployeeMasterTab({
           : Number(w.taxChildReliefSen),
       joinDate: w.joinDate ?? "",
       nationality: w.nationality ?? "",
+      hrmsEmployeeNo: w.hrmsEmployeeNo ?? "",
       departmentCodes:
         Array.isArray(w.departmentCodes) && w.departmentCodes.length > 0
           ? w.departmentCodes
