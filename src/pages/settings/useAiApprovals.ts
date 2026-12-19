@@ -5,6 +5,7 @@
 // and audit, one row at a time (routes/mcp-admin.ts).
 import { useCallback, useEffect, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
+import { batches } from "@/lib/ai-approval-select";
 
 export type ApprovalState = "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
 export type Approval = {
@@ -95,14 +96,19 @@ export function useAiApprovals() {
     [after, rows],
   );
 
-  /** Approve all / Reject all: the caller's own waiting rows, decided one by one on the server. */
+  /** Approve / Reject the ticked rows (or all): the caller's own waiting rows, decided one by one on the server. */
   const decideAll = useCallback(
     async (ids: string[], what: "approve" | "reject"): Promise<BulkResult[]> => {
       setBusy("*");
       try {
-        const d = await call<{ results: BulkResult[] }>("/api/mcp-admin/me/approvals/bulk", { method: "POST", body: JSON.stringify({ action: what, ids }) });
-        setBulk(d.results);
-        return d.results;
+        // The server takes 50 ids per call: more are sent in batches, one after another.
+        const results: BulkResult[] = [];
+        for (const part of batches(ids)) {
+          const d = await call<{ results: BulkResult[] }>("/api/mcp-admin/me/approvals/bulk", { method: "POST", body: JSON.stringify({ action: what, ids: part }) });
+          results.push(...d.results);
+        }
+        setBulk(results);
+        return results;
       } finally {
         await after();
       }

@@ -21,6 +21,7 @@ import { AiDelegationPanel } from "./AiDelegationPanel";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
+import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -84,12 +85,15 @@ export function PlainChange({ plain }: { plain: NonNullable<Approval["plain"]> }
   );
 }
 
-export function ApprovalRow({ r, busy, onDecide, onRepropose }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void }) {
+export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
   const high = r.tier === "high";
   const meta = [r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)} (${timeLeft(r.expiresAt)})` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ");
   const by = requestedByText(r.requestedBy);
   return (
-    <div className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"}`}>
+    <div className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[#EFEBE2] px-5 py-3.5 ${r.state === "waiting" ? "" : "opacity-70"} ${selected ? "bg-[#FBF7EC]" : ""}`}>
+      {onSelect && (
+        <input type="checkbox" checked={!!selected} disabled={busy} onChange={onSelect} aria-label={`Select: ${r.title}`} className={`h-5 w-5 shrink-0 cursor-pointer accent-[#6B5C32] ${FOCUS}`} />
+      )}
       <div className="flex min-w-0 flex-1 basis-[420px] flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full px-2.5 py-px text-xs font-bold ${high ? "bg-[#FBF1EF] text-[#7A2E24]" : "bg-[#6B5C32]/10 text-[#6B5C32]"}`}>{high ? "HIGH-RISK" : "NORMAL"}</span>
@@ -227,6 +231,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const ev = useEveryoneApprovals(everyone);
   const everyoneWaiting = (ev.rows ?? []).filter((r) => r.state === "waiting").length;
   const [confirm, setConfirm] = useState<"approve" | "reject" | null>(null);
+  // Ticked rows (owner 2026-12-19): only the person's own waiting changes they may approve.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const ref = useRef<HTMLElement>(null);
 
   const waitingCount = waiting.length;
@@ -253,10 +259,18 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
       (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
     );
   };
+  const selectable = selectableIds(waiting);
+  const sel = pruneSelection(picked, selectable);
+  const multi = !everyone && filter === "waiting" && selectable.length > 1;
+  const some = multi && sel.size > 0;
+  // With rows ticked the buttons act on those; with none ticked, on every waiting change (as before).
+  const target = some ? waiting.filter((r) => sel.has(r.id)) : waiting;
+  const allBox = selectAllState(sel, selectable);
   const all = (what: "approve" | "reject") => {
     setConfirm(null);
+    setPicked(new Set());
     decideAll(
-      waiting.map((r) => r.id),
+      target.map((r) => r.id),
       what,
     ).then(
       (res) => {
@@ -268,7 +282,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
     );
   };
 
-  const highCount = waiting.filter((r) => r.tier === "high").length;
+  const highCount = target.filter((r) => r.tier === "high").length;
+  const targetCount = target.length;
   const shown = (rows ?? []).filter((r) => inFilter(r.state, filter));
   const titleOf = new Map((rows ?? []).map((r) => [r.id, r.title]));
   return (
@@ -284,10 +299,10 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
         {!everyone && waitingCount > 1 && filter === "waiting" && (
           <div className="flex gap-2">
             <button type="button" className={SECONDARY} disabled={busy !== null} onClick={() => setConfirm("reject")}>
-              Reject all
+              {some ? `Reject selected (${targetCount})` : "Reject all"}
             </button>
             <button type="button" className={PRIMARY} disabled={busy !== null} onClick={() => setConfirm("approve")}>
-              Approve all ({waitingCount})
+              {some ? `Approve selected (${targetCount})` : `Approve all (${waitingCount})`}
             </button>
           </div>
         )}
@@ -295,26 +310,26 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
 
       {confirm === "approve" && (
         <div role="alertdialog" aria-label="Confirm approve all" className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E9C8C1] bg-[#FBF1EF] px-4 py-3.5">
-          <div className="min-w-0 flex-1 basis-[320px] text-[#7A2E24]">{approveAllText(waitingCount, highCount)}</div>
+          <div className="min-w-0 flex-1 basis-[320px] text-[#7A2E24]">{approveAllText(targetCount, highCount)}</div>
           <div className="flex gap-2">
             <button type="button" className={SECONDARY} onClick={() => setConfirm(null)}>
               Cancel
             </button>
             <button type="button" className={DANGER} onClick={() => all("approve")}>
-              Yes, approve all
+              {some ? `Yes, approve ${targetCount}` : "Yes, approve all"}
             </button>
           </div>
         </div>
       )}
       {confirm === "reject" && (
         <div role="alertdialog" aria-label="Confirm reject all" className="mx-5 mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-lg border border-[#E2DDD8] bg-[#F7F5F0] px-4 py-3.5">
-          <div className="min-w-0 flex-1 basis-[320px]">{rejectAllText(waitingCount, highCount)}</div>
+          <div className="min-w-0 flex-1 basis-[320px]">{rejectAllText(targetCount, highCount)}</div>
           <div className="flex gap-2">
             <button type="button" className={SECONDARY} onClick={() => setConfirm(null)}>
               Cancel
             </button>
             <button type="button" className={PRIMARY} onClick={() => all("reject")}>
-              Yes, reject all
+              {some ? `Yes, reject ${targetCount}` : "Yes, reject all"}
             </button>
           </div>
         </div>
@@ -436,9 +451,43 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               </div>
             </div>
           )}
+          {multi && (
+            <label className="flex cursor-pointer items-center gap-3 border-t border-[#EFEBE2] bg-[#FAF8F3] px-5 py-2.5 text-[13px] font-semibold text-[#4D4224]">
+              <input
+                type="checkbox"
+                checked={allBox === "all"}
+                ref={(el) => {
+                  if (el) el.indeterminate = allBox === "some";
+                }}
+                disabled={busy !== null}
+                onChange={() => {
+                  setConfirm(null);
+                  setPicked(toggleAll(sel, selectable));
+                }}
+                className={`h-5 w-5 cursor-pointer accent-[#6B5C32] ${FOCUS}`}
+              />
+              Select all ({selectable.length})
+              {sel.size > 0 && <span className="font-normal text-[#5A5550]">· {sel.size} selected</span>}
+            </label>
+          )}
           {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
           {shown.map((r) => (
-            <ApprovalRow key={r.id} r={r} busy={busy !== null} onDecide={one} onRepropose={again} />
+            <ApprovalRow
+              key={r.id}
+              r={r}
+              busy={busy !== null}
+              onDecide={one}
+              onRepropose={again}
+              selected={sel.has(r.id)}
+              onSelect={
+                multi && selectable.includes(r.id)
+                  ? () => {
+                      setConfirm(null);
+                      setPicked(toggleOne(sel, r.id));
+                    }
+                  : undefined
+              }
+            />
           ))}
         </div>
       )}
