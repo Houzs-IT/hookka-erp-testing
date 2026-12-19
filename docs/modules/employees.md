@@ -53,6 +53,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 - `worker_penalties` (DEV-22, runtime self-applied by `ensureWorkerPenaltyTables`, no migration file) — header: `penalty_no` (`WP-YYMM-NNN`, unique), `penalty_date`, the production-order snapshot (`production_order_id`, `po_no`, `sales_order_no`, `customer_name`, `product_code`, `product_name`, `quantity` — copied server-side from `production_orders`), `reason`, `remarks`, `status` DRAFT | PENDING_APPROVAL | APPROVED | POSTED, `created_by[_name]`, `submitted_at`, `approved_by[_name]`, `approved_at`, `rejected_reason`. `worker_penalty_lines` — one row per responsible worker: `worker_id`, `emp_no` / `worker_name` / `department_code` snapshot, `amount_sen`, `payroll_period` (set at approval), `payslip_id`, `posted_at`. `payslips.penalty_deduction_sen` snapshots what each generated payslip took. Photos live in `file_assets` with `resourceType = 'worker-penalty'`.
 - `outsource_piece_rates` / `outsource_piece_records` (HK-0130, runtime self-applied by `ensureOutsourcePieceTables`) — rate per `(worker_id, item_code)`, where `item_code` drops the LHF / RHF side; a record copies `quantity`, `rate_sen`, `amount_sen` and `payroll_period`, and is unique on `production_order_id`. `payslips.piece_wages_sen` says how much of `allowances_sen` is piece wages.
 - `workers.is_helper` (BOOLEAN, default false; self-applied by `ensurePaymentColumns`) — **Helper / 杂工** (owner 2026-11-11): clocked hours still count as Production Hours, but `computeMonthlyEfficiencyByWorker` returns `pct: null` + `isHelper: true` for them → no personal efficiency ("—"), no efficiency allowance, left out of KPI production efficiency. Tick box in `src/components/employee-drawer.tsx`; `HelperTag` (`src/components/helper-tag.tsx`) beside the name. Every efficiency screen follows (2026-11-11 #1348 + 2b): `/api/department-performance` and the leader `/api/worker/team-stats` + `/department-performance` return production efficiency (helpers out) + `overallPct` + `helperWorkingMinutes`, helper rows `isHelper`; the daily efficiency email / daily report / production brief never list a helper as low; the Employees page, Reports and the worker Team / history pages show "—" + tag for helpers and the small "Overall" line.
+- `workers.hrms_employee_no` (mig 0268, self-applied by `ensureHrmsColumns`, `src/api/lib/ensure-hrms-columns.ts`) — the worker's number in Houzs HRMS (`HK0001` / `HKFW0001`, not `EMP-001`); unique per number (case-insensitive index). Edited in the employee drawer (Details › HRMS employee no) via `PUT /api/workers/:id`, which refuses a bad number (400) or one already linked to another worker (409). Empty = the worker's clock records are not sent to HRMS.
 - `departments` — department master (`isProduction` flag gates the efficiency denominator); `leaves`, `worker_issues`, `public_holidays` (via `kv_config['public_holidays']`).
 
 ## Core flows
@@ -69,15 +70,15 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12051` | 9-tab admin host (default export, at file tail) |
+| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12059` | 9-tab admin host (default export, at file tail) |
 | `WorkingHoursTab` | `src/pages/employees.tsx:1036` | Tab 1 — flat working-hours grid |
 | `EmployeeMasterTab` | `src/pages/employees.tsx:2510` | Tab 2 — worker master + salary |
 | `EfficiencyOverviewTab` | `src/pages/employees.tsx:4006` | Tab 3 — efficiency overview |
 | `DepartmentLaborTab` | `src/pages/employees.tsx:4617` | Dept labor cost breakdown |
 | `EmployeeDetailTab` | `src/pages/employees.tsx:5522` | Tab 4 — guard-unmounted detail |
-| `PayrollTab` | `src/pages/employees.tsx:6943` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8864` | Tab 5b — labor cost + DepartmentsManager |
-| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10665 / 11810` | Leave + attendance tabs |
+| `PayrollTab` | `src/pages/employees.tsx:6951` | Tab 5 — payroll drafts |
+| `LaborCostTab` | `src/pages/employees.tsx:8872` | Tab 5b — labor cost + DepartmentsManager |
+| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10673 / 11818` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:587` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:438 / 412` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |
@@ -95,8 +96,9 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 | `buildDeptDay` | `src/api/routes/worker.ts:270` | DEV-31 "Today's departments" payload (live or saved) |
 | `computeLiveDeptDay` | `src/api/lib/punch-autofill.ts:327` | Live split: punch-out maths with now as the end |
 | `splitDayHours` / `currentStation` | `src/lib/dept-scan-split.ts:148 / 171` | Shared split (autofill + live) and where the worker is now |
-| `GET /salary/effective` | `src/api/routes/workers.ts:1316` | Day-weighted salary per period |
+| `GET /salary/effective` | `src/api/routes/workers.ts:1353` | Day-weighted salary per period |
 | `POST /auto-from-punch` / `settle-period` | `src/api/routes/payroll-hour-deductions.ts:149 / 211` | Short-hour docks |
+9. **Clock records to Houzs HRMS** — the agent heartbeat (`agent-heartbeat.ts`) fires `POST /api/internal/hrms/attendance-push` (`routes/hrms-sync.ts`, CRON_SECRET) every 30 min on its own invocation. `runHrmsAttendancePush` (`src/api/lib/hrms-push.ts`) reads the last 2 Malaysia days of `attendance_records` joined to `workers`, adds `+08:00` to the `HH:MM` text, rolls a clock-out earlier than the clock-in to the next day, and POSTs batches of 100 to HRMS `/integrations/erp/attendance` with `HRMS_ATTENDANCE_KEY` (Pages secret; unset = off, nothing read). Workers without `hrms_employee_no` are skipped and named in the `hrms-attendance-push` run summary on the agent console. HRMS only accepts Hookka Manufacturing staff with this key, and answers a resend as a duplicate.
 
 ## Gotchas
 - **A salary advance is neither an earning nor a statutory deduction.** `netPay = gross − totalDeductions − advance`, and `totalDeductionsSen` stays statutory-only — folding advances into it would inflate every YTD and statutory report. The advance is subtracted AFTER the statutory block, in both `payslips.ts POST /` and `GET /projected` (one shared helper, so the finalised slip and the estimate cannot disagree). Net pay is deliberately NOT clamped at zero: drawing more than the month earns shows a negative net pay (a debt) rather than silently writing the difference off. Approving a period settles its advances (locking edit/delete); reverting to DRAFT unlocks them.
