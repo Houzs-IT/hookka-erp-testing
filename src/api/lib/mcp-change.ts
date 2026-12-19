@@ -349,13 +349,24 @@ export function kvReadPaths(path: string): boolean {
   return !!hit && hit.route.tier !== "never" && hit.route.path !== "/api/kv-config/:key";
 }
 
-/** Modules the admin page lists: every module with at least one callable route. */
+/**
+ * Modules the admin page lists: every module with at least one callable route.
+ * `high` also counts a normal route that takes a body: callTier() raises such a
+ * call to high-risk at run time when the body carries money (a price, rate,
+ * amount), a cancel / void / reopen, a deactivate, or a list of lines, so the
+ * module needs its High-risk switch even when no route is high on its own.
+ * Without it (owner 2026-12-20) sofa-combos, supplier-materials and 35 more
+ * showed "no high-risk" and every such change in them was refused, with no way
+ * to allow it. A module whose routes take no body at all can never be raised and
+ * keeps showing none.
+ */
 export function catalogModules(): { module: string; normal: number; high: number }[] {
   const by = new Map<string, { normal: number; high: number }>();
   for (const r of CATALOG) {
     if (r.tier === "never") continue;
     const e = by.get(r.module) ?? { normal: 0, high: 0 };
     e[r.tier] += 1;
+    if (r.tier === "normal" && (r.bodyKeys ?? []).length > 0) e.high += 1;
     by.set(r.module, e);
   }
   return [...by.entries()].map(([module, n]) => ({ module, ...n })).sort((a, b) => (a.module < b.module ? -1 : 1));
