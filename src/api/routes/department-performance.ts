@@ -271,11 +271,13 @@ app.get("/", async (c) => {
     // numerator (below), so a new/edited request must invalidate this cache.
     // (Probe uses its created_at — no updated_at column; the Layer-3 nightly
     // rebuild backstops any approval that reuses an existing created_at.)
-    sourceTables: ["job_cards", "working_hour_entries", "worker_nonprod_requests", "production_orders", "workers"],
+    // attendance_records (2026-12-20): PRESENT now counts people who punched in, so a punch must invalidate this too.
+    sourceTables: ["job_cards", "working_hour_entries", "worker_nonprod_requests", "production_orders", "workers", "attendance_records"],
   };
   // v2 (2026-11-21): workerCount = employed people present (one employment rule).
   // v3 (2026-12-09): efficiencyPct became Overall — old v2 rows carry the helpers-out figure.
-  const cacheKey = `v3&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
+  // v4 (2026-12-20): workerCount (Present) also counts people who punched in.
+  const cacheKey = `v4&from=${fromStr}&to=${toStr}&dept=${departmentCode ?? ""}&cat=${category ?? ""}`;
   const _snap_check = await Promise.all([
     readSnapshot(c.var.DB, snapConfig, orgId, cacheKey),
     getSourceSignature(c.var.DB, snapConfig.sourceTables),
@@ -759,6 +761,24 @@ export async function computeDepartmentPerformance(
     } catch {
       // Table/column not present yet (cold isolate) → no extra credit; the
       // numbers fall back to the JC-only figure. Never 500 the KPI page.
+    }
+  }
+
+  // PRESENT = people who punched in, not only people with saved hours (owner 2026-12-20: the card said
+  // 4/40 while 11 had punched in, because a worker who has not punched out has no working-hour rows yet).
+  // Whole-company view only: a department / category filter cannot be answered from a punch. They join
+  // workerIds, which feeds only the name lookup and the employed-people set below (hours are unchanged).
+  if (!departmentCode && !category) {
+    try {
+      const { getOrgId } = await import("../lib/tenant");
+      const att = await c.var.DB.prepare(
+        `SELECT DISTINCT employeeId AS "employeeId" FROM attendance_records WHERE date >= ? AND date <= ? AND clockIn IS NOT NULL AND orgId = ?`,
+      )
+        .bind(fromStr, toStr, getOrgId(c))
+        .all<{ employeeId: string | null }>();
+      for (const r of att.results ?? []) if (r.employeeId) workerIds.add(r.employeeId);
+    } catch {
+      /* attendance unreadable: Present falls back to the hours-based count */
     }
   }
 
