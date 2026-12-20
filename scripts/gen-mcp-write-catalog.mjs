@@ -425,6 +425,7 @@ for (const e of entries) {
     if (Array.isArray(o.subjectKeys)) e.subjectKeys = o.subjectKeys;
     if (o.beforePick) e.beforePick = o.beforePick;
     if (o.onlyWhen) e.onlyWhen = o.onlyWhen;
+    if (o.mergeLists) e.mergeLists = o.mergeLists;
     e.reviewed = true;
   }
 }

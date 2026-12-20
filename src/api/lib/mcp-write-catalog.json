@@ -4789,7 +4789,7 @@
    "method": "POST",
    "path": "/api/customer-products",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:480",
+   "file": "src/api/routes/customer-products.ts:463",
    "permissions": [
     "customer-products:create"
    ],
@@ -4812,7 +4812,7 @@
    "method": "POST",
    "path": "/api/customer-products/:customerProductId/prices",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:598",
+   "file": "src/api/routes/customer-products.ts:581",
    "permissions": [
     "customer-products:create"
    ],
@@ -4830,13 +4830,29 @@
    "beforePath": null,
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "mergeLists": {
+    "seatHeightPrices": {
+     "mode": "seatHeightPricesMode",
+     "equals": "merge",
+     "item": {
+      "height": "string",
+      "priceSen": "integer",
+      "tier": "string"
+     },
+     "required": [
+      "height",
+      "priceSen"
+     ]
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
    "path": "/api/customer-products/:id",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:916",
+   "file": "src/api/routes/customer-products.ts:899",
    "permissions": [
     "customer-products:delete"
    ],
@@ -4852,7 +4868,7 @@
    "method": "PUT",
    "path": "/api/customer-products/:id",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:816",
+   "file": "src/api/routes/customer-products.ts:799",
    "permissions": [
     "customer-products:update"
    ],
@@ -4873,7 +4889,7 @@
    "method": "POST",
    "path": "/api/customer-products/bulk-assign",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:945",
+   "file": "src/api/routes/customer-products.ts:928",
    "permissions": [
     "customer-products:create"
    ],
@@ -4892,7 +4908,7 @@
    "method": "POST",
    "path": "/api/customer-products/copy-from-master",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:1027",
+   "file": "src/api/routes/customer-products.ts:1010",
    "permissions": [
     "customer-products:create"
    ],
@@ -4912,7 +4928,7 @@
    "method": "DELETE",
    "path": "/api/customer-products/price-row/:priceRowId",
    "module": "customer-products",
-   "file": "src/api/routes/customer-products.ts:792",
+   "file": "src/api/routes/customer-products.ts:775",
    "permissions": [
     "customer-products:delete"
    ],
@@ -12658,7 +12674,7 @@
    "method": "POST",
    "path": "/api/products",
    "module": "products",
-   "file": "src/api/routes/products.ts:719",
+   "file": "src/api/routes/products.ts:720",
    "permissions": [
     "products:create"
    ],
@@ -12695,7 +12711,7 @@
    "method": "DELETE",
    "path": "/api/products/:id",
    "module": "products",
-   "file": "src/api/routes/products.ts:1284",
+   "file": "src/api/routes/products.ts:1285",
    "permissions": [
     "products:delete"
    ],
@@ -12711,7 +12727,7 @@
    "method": "PUT",
    "path": "/api/products/:id",
    "module": "products",
-   "file": "src/api/routes/products.ts:1076",
+   "file": "src/api/routes/products.ts:1077",
    "permissions": [
     "products:update"
    ],
@@ -12763,7 +12779,7 @@
    "method": "POST",
    "path": "/api/products/:productId/prices",
    "module": "products",
-   "file": "src/api/routes/products.ts:1433",
+   "file": "src/api/routes/products.ts:1434",
    "permissions": [
     "products:update"
    ],
@@ -12773,20 +12789,37 @@
     "effectiveFrom",
     "notes",
     "price1Sen",
-    "seatHeightPrices"
+    "seatHeightPrices",
+    "seatHeightPricesMode"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "mergeLists": {
+    "seatHeightPrices": {
+     "mode": "seatHeightPricesMode",
+     "equals": "merge",
+     "item": {
+      "height": "string",
+      "priceSen": "integer",
+      "tier": "string"
+     },
+     "required": [
+      "height",
+      "priceSen"
+     ]
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
    "path": "/api/products/bulk-import",
    "module": "products",
-   "file": "src/api/routes/products.ts:856",
+   "file": "src/api/routes/products.ts:857",
    "permissions": [
     "products:create",
     "products:update"
@@ -12804,7 +12837,7 @@
    "method": "DELETE",
    "path": "/api/products/price-row/:priceRowId",
    "module": "products",
-   "file": "src/api/routes/products.ts:1569",
+   "file": "src/api/routes/products.ts:1587",
    "permissions": [
     "products:update"
    ],

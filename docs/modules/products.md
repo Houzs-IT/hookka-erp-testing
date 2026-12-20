@@ -91,7 +91,7 @@ Money is integer sen; many product columns are legacy camelCase.
 
 ## Core flows
 1. **Create/edit product** — `app.post("/")` `products.ts:589`, `app.put("/:id")` `products.ts:943`. Both replace-in-full the nested `bomComponents` and `deptWorkingTimes` sets when provided; `rowToProduct` (`:166`) re-nests children + parses JSON columns on read. Column self-apply via `ensureProductCreatedAtColumn` (`:33`). Bulk import: `app.post("/bulk-import")` `:726` upserts by `code` in one D1 transaction (rows + audit row together); shaping/validation is `shapeProductBulkRow` in `src/api/lib/product-bulk-import.ts` — a blank sheet cell never overwrites an existing value.
-2. **Master price change** — `app.post("/:productId/prices")` `products.ts:1300` appends an effective-dated row; `resolveProductPriceAsOf` (`:1211`) picks the newest `<= asOf`; history read at `app.get("/:productId/price-history")` `:1274`. Surfaced in `MasterPriceHistoryDialog`.
+2. **Master price change** — `app.post("/:productId/prices")` `products.ts:1300` appends an effective-dated row (`seatHeightPricesMode: "merge"` merges the sent seat-height cells over the price in force on `effectiveFrom` and keeps a base / price-1 left out of the body, as the customer price route does; the AI connector may send seat-height cells only in this mode, `mergeLists` in the write catalog); `resolveProductPriceAsOf` (`:1211`) picks the newest `<= asOf`; history read at `app.get("/:productId/price-history")` `:1274`. Surfaced in `MasterPriceHistoryDialog`.
 3. **Per-customer price (inherit-or-override)** — `customer-products.ts` `resolvePrices` (`:95`) returns master price when the override column is NULL, override value when non-null. List GET (`:113`) also surfaces a future master change to inherited customers as `masterPendingEffectiveFrom` (built into `masterPendingByProduct` at `:184-206`, emitted at `:262`). Append price via `app.post("/:customerProductId/prices")` `:434`.
 4. **BOM templates (bulk replace)** — `app.put("/templates")` `bom.ts:419` does DELETE-ALL + INSERT-ALL in one D1 batch; single-row upsert at `app.put("/templates/:id")` `:484`. Master presets: `bom-master-templates.ts` upsert `app.put("/:id")` `:127`, bulk replace `app.put("/")` `:217` (clears sibling `isDefault` per category).
 5. **Maintenance config (effective-dated)** — `app.post("/changes")` `maintenance-config.ts:174` appends a new full-config row; `resolveMaintenanceConfigAsOf` (`:66`) resolves newest `<= today` and reports the next pending effective date. `GET /resolved` `:120`, `GET /history` `:141`.
@@ -107,10 +107,10 @@ Money is integer sen; many product columns are legacy camelCase.
 | `ProductionConfig` / `CategoryBadge` | `src/pages/products/index.tsx:428 / 415` | Per-dept config display helpers |
 | `ProductCatalog` | `src/pages/products/catalog.tsx:138` | Model-based photo grid (inline catalog view) |
 | `rowToProduct` | `src/api/routes/products.ts:166` | Re-nests children + parses JSON columns on read |
-| `app.post("/")` / `app.put("/:id")` | `src/api/routes/products.ts:712 / 1069` | Product create / edit (full-replace children) |
-| `app.post("/bulk-import")` | `src/api/routes/products.ts:849` | Batch create/update by `code`, one D1 transaction, blank-safe merge |
-| `resolveProductPriceAsOf` | `src/api/routes/products.ts:1337` | Master price effective-dated resolver |
-| `app.post("/:productId/prices")` | `src/api/routes/products.ts:1426` | Append master price history row |
+| `app.post("/")` / `app.put("/:id")` | `src/api/routes/products.ts:720 / 1077` | Product create / edit (full-replace children) |
+| `app.post("/bulk-import")` | `src/api/routes/products.ts:857` | Batch create/update by `code`, one D1 transaction, blank-safe merge |
+| `resolveProductPriceAsOf` | `src/api/routes/products.ts:1345` | Master price effective-dated resolver |
+| `app.post("/:productId/prices")` | `src/api/routes/products.ts:1434` | Append master price history row |
 | `resolvePrices` | `src/api/routes/customer-products.ts:95` | Inherit-or-override price resolution |
 | `app.put("/templates")` | `src/api/routes/bom.ts:460` | Bulk-replace `bom_templates` (DELETE-ALL + INSERT-ALL) |
 | `app.put("/templates/:id")` | `src/api/routes/bom.ts:578` | Single-template upsert |

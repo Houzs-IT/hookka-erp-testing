@@ -50,6 +50,40 @@
    "tier": "high",
    "reason": "mints the rack QR links that let anyone with the link write rack numbers"
   },
+  "POST /api/customer-products/:customerProductId/prices": {
+   "mergeLists": {
+    "seatHeightPrices": {
+     "mode": "seatHeightPricesMode",
+     "equals": "merge",
+     "item": {
+      "height": "string",
+      "priceSen": "integer",
+      "tier": "string"
+     },
+     "required": [
+      "height",
+      "priceSen"
+     ]
+    }
+   }
+  },
+  "POST /api/products/:productId/prices": {
+   "mergeLists": {
+    "seatHeightPrices": {
+     "mode": "seatHeightPricesMode",
+     "equals": "merge",
+     "item": {
+      "height": "string",
+      "priceSen": "integer",
+      "tier": "string"
+     },
+     "required": [
+      "height",
+      "priceSen"
+     ]
+    }
+   }
+  },
   "POST /api/attendance/punch": {
    "tier": "high",
    "allowDelete": {
