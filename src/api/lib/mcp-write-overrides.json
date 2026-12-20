@@ -50,6 +50,14 @@
    "tier": "high",
    "reason": "mints the rack QR links that let anyone with the link write rack numbers"
   },
+  "PUT /api/attendance/:id/times": {
+   "tier": "high",
+   "reason": "changes the clock-in / clock-out a worker is paid for (hours, overtime and the automatic short-hour deduction are recalculated from it)",
+   "body": {
+    "clockIn": "string",
+    "clockOut": "json"
+   }
+  },
   "POST /api/mail-center/access": {
    "tier": "high",
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up)"

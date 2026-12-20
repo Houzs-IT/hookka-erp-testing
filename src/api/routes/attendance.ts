@@ -36,6 +36,11 @@ import { Hono } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
+import { emitAudit } from "../lib/audit";
+import { autofillWorkingHoursFromPunch } from "../lib/punch-autofill";
+import { hhmmToMinutes } from "../../lib/attendance-rules";
+import { AUTO_DOCK_SOURCE, ensureDeductionSourceColumn, maybeApplyAutoPunchDock } from "../lib/attendance-deduct";
+import { isPayrollLocked, PAYROLL_LOCKED_ERROR } from "../lib/remove-worker-day";
 import { runSelfApply, memoizeSelfApply } from "../lib/self-apply";
 
 const app = new Hono<Env>();
@@ -325,6 +330,116 @@ app.get("/", async (c) => {
 // DELETE /api/attendance/:id — remove one attendance record (admin cleanup,
 // e.g. test-account punches before go-live). Org-scoped; RBAC-gated.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// PUT /api/attendance/:id/times — the office corrects a day's punch times
+// (owner 2026-12-20): a phone that punched everyone at 12:00 is put back to
+// 08:00 here, and a day punched out by mistake (a double tap) is reopened by
+// sending clockOut: null, which keeps the clock-in so the worker can scan job
+// cards again and punch out at the end of the day.
+//   Body: { clockIn?: "HH:MM", clockOut?: "HH:MM" | null }   (a key left out is kept)
+// Everything the punch fed is recomputed the way a punch-out does it: the
+// record's minutes / overtime, the "Auto from punch" working-hour rows, and
+// the automatic short-hour dock. Working-hour rows the office keyed by hand
+// are never touched (the reply says how many). Refused once the month's
+// payroll is approved. The record is never deleted.
+// ---------------------------------------------------------------------------
+app.put("/:id/times", async (c) => {
+  const denied = await requirePermission(c, "attendance", "update");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const id = c.req.param("id");
+  let body: { clockIn?: unknown; clockOut?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: "Invalid request body" }, 400);
+  }
+  if (body.clockIn === undefined && body.clockOut === undefined) {
+    return c.json({ success: false, error: "Send clockIn and / or clockOut (HH:MM; clockOut null reopens the day)." }, 400);
+  }
+  const row = await c.var.DB.prepare(
+    "SELECT id, employeeId, departmentCode, date, clockIn, clockOut FROM attendance_records WHERE id = ? AND orgId = ?",
+  )
+    .bind(id, orgId)
+    .first<{ id: string; employeeId: string; departmentCode: string | null; date: string; clockIn: string | null; clockOut: string | null }>();
+  if (!row) return c.json({ success: false, error: "Attendance record not found" }, 404);
+  const hhmm = (v: unknown): string | null => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null);
+  if (body.clockIn !== undefined && !hhmm(body.clockIn)) return c.json({ success: false, error: "clockIn must be HH:MM (24-hour)." }, 400);
+  if (body.clockOut !== undefined && body.clockOut !== null && body.clockOut !== "" && !hhmm(body.clockOut)) {
+    return c.json({ success: false, error: "clockOut must be HH:MM (24-hour), or null to reopen the day." }, 400);
+  }
+  const newIn = body.clockIn !== undefined ? hhmm(body.clockIn) : row.clockIn;
+  const newOut = body.clockOut === undefined ? row.clockOut : body.clockOut === null || body.clockOut === "" ? null : hhmm(body.clockOut);
+  if (!newIn) return c.json({ success: false, error: "This record has no clock-in: send clockIn." }, 400);
+  const inMin = hhmmToMinutes(newIn);
+  const outMin = newOut ? hhmmToMinutes(newOut) : null;
+  if (newOut && (inMin == null || outMin == null || outMin <= inMin)) {
+    return c.json({ success: false, error: "Clock-out must be later than clock-in." }, 400);
+  }
+  if (await isPayrollLocked(c.var.DB, row.date)) {
+    return c.json({ success: false, error: PAYROLL_LOCKED_ERROR }, 409);
+  }
+  if (newIn === row.clockIn && newOut === row.clockOut) {
+    return c.json({ success: true, data: { id, clockIn: newIn, clockOut: newOut, changed: false } });
+  }
+  await ensureDeductionSourceColumn(c.var.DB);
+  const w = await c.var.DB.prepare("SELECT workingHoursPerDay FROM workers WHERE id = ?").bind(row.employeeId).first<{ workingHoursPerDay: number | null }>();
+  let workingMinutes = 0;
+  let overtimeMinutes = 0;
+  if (newOut && inMin != null && outMin != null) {
+    const total = outMin - inMin;
+    workingMinutes = Math.max(0, total);
+    overtimeMinutes = otMinutesAtLeastMinimum(total - (w?.workingHoursPerDay ?? 9) * 60);
+  }
+  // Same rule as a punch-out: the measured columns are cleared, never computed.
+  const clearMetrics = (await metricsNullable(c.var.DB)) ? "productionTimeMinutes = NULL, efficiencyPct = NULL," : "";
+  await c.var.DB.prepare(
+    `UPDATE attendance_records
+       SET clockIn = ?, clockOut = ?, workingMinutes = ?, ${clearMetrics}
+           overtimeMinutes = ?, deptBreakdown = '[]',
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE id = ? AND orgId = ?`,
+  )
+    .bind(newIn, newOut, workingMinutes, overtimeMinutes, id, orgId)
+    .run();
+  // The "Auto from punch" rows came from the old times: drop them and let the same autofill a punch-out runs
+  // write them again. Rows the office keyed or edited by hand (any other note) are left alone, and then
+  // nothing is regenerated beside them.
+  const entries = await c.var.DB.prepare("SELECT id, notes FROM working_hour_entries WHERE attendanceId = ?").bind(id).all<{ id: string; notes: string | null }>();
+  const rows = entries.results ?? [];
+  const auto = rows.filter((r) => String(r.notes ?? "").startsWith("Auto from punch"));
+  const handKeyed = rows.length - auto.length;
+  if (handKeyed === 0 && auto.length > 0) {
+    await c.var.DB.prepare("DELETE FROM working_hour_entries WHERE attendanceId = ? AND notes LIKE 'Auto from punch%'").bind(id).run();
+  }
+  let hoursRefreshed = false;
+  if (handKeyed === 0 && newOut) {
+    try {
+      const made = await autofillWorkingHoursFromPunch(c.var.DB, { attendanceId: id, workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, homeDeptCode: row.departmentCode });
+      hoursRefreshed = made.created > 0;
+    } catch {
+      /* best-effort, like the punch itself: the times are saved; the office can key the hours */
+    }
+  }
+  // The automatic dock came from the old punch: clear it, then let the same rule decide again.
+  await c.var.DB.prepare("DELETE FROM payroll_hour_deductions WHERE workerId = ? AND date = ? AND source = ?").bind(row.employeeId, row.date, AUTO_DOCK_SOURCE).run();
+  if (newOut) {
+    try {
+      await maybeApplyAutoPunchDock(c.var.DB, { workerId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut });
+    } catch {
+      /* "no dock" is the safe fallback */
+    }
+  }
+  await emitAudit(c, {
+    resource: "attendance",
+    resourceId: id,
+    action: newOut ? "times-edit" : "reopen",
+    before: { employeeId: row.employeeId, date: row.date, clockIn: row.clockIn, clockOut: row.clockOut },
+    after: { employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut },
+  });
+  return c.json({ success: true, data: { id, employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, changed: true, hoursRefreshed, handKeyedRows: handKeyed } });
+});
+
 app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "attendance", "delete");
   if (denied) return denied;

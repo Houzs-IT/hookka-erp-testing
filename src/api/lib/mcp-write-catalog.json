@@ -1,15 +1,15 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 794,
+  "routes": 795,
   "normal": 215,
-  "high": 250,
+  "high": 251,
   "never": 329,
   "neverDelete": 124,
   "neverDeletesRows": 9,
   "noOwnAudit": 479,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 62
+  "noBeforeReader": 63
  },
  "routes": [
   {
@@ -2992,7 +2992,7 @@
    "method": "POST",
    "path": "/api/attendance",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:401",
+   "file": "src/api/routes/attendance.ts:516",
    "permissions": [
     "attendance:create"
    ],
@@ -3013,7 +3013,7 @@
    "method": "DELETE",
    "path": "/api/attendance/:id",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:328",
+   "file": "src/api/routes/attendance.ts:443",
    "permissions": [
     "attendance:delete"
    ],
@@ -3024,6 +3024,44 @@
    "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/attendance/:id/times",
+   "module": "attendance",
+   "file": "src/api/routes/attendance.ts:346",
+   "permissions": [
+    "attendance:update"
+   ],
+   "bodyKeys": [
+    "clockIn",
+    "clockOut"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": false,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "soft": false,
+    "allowed": [],
+    "unallowed": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "softAllowed": false,
+    "replacesOwnLines": true
+   },
+   "tier": "high",
+   "reason": "changes the clock-in / clock-out a worker is paid for (hours, overtime and the automatic short-hour deduction are recalculated from it)",
+   "bodyTypes": {
+    "clockIn": "string",
+    "clockOut": "json"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",

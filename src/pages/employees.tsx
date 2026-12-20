@@ -11829,9 +11829,79 @@ function AttendanceTab({
   });
   // Full-size punch selfie shown in an overlay when a thumbnail is clicked.
   const [photoView, setPhotoView] = useState<{ src: string; title: string } | null>(null);
-  const { data } = useCachedJson<{ data?: AttPunchRow[] }>(
+  const { toast } = useToast();
+  const { confirm, confirmDialog } = useConfirm();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editIn, setEditIn] = useState("");
+  const [editOut, setEditOut] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [bulkIn, setBulkIn] = useState("");
+  const [bulkOut, setBulkOut] = useState("");
+  const { data, refresh: refreshPunches } = useCachedJson<{ data?: AttPunchRow[] }>(
     `/api/attendance?date=${date}`,
   );
+  // Correct a day's punch times from the office (owner 2026-12-20): a phone that punched everyone at
+  // 12:00 is put back to 08:00; clockOut null reopens a day punched out by a double tap (the clock-in
+  // stays, the worker can scan and punch out again). The server recomputes minutes, the "Auto from
+  // punch" hours and the short-hour dock.
+  const putTimes = async (r: AttPunchRow, patch: { clockIn?: string; clockOut?: string | null }): Promise<string | null> => {
+    const res = await fetch(`/api/attendance/${r.id}/times`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+    return res.ok && j?.success ? null : j?.error || `HTTP ${res.status}`;
+  };
+  const afterTimes = () => {
+    invalidateCachePrefix("/api/attendance");
+    invalidateCachePrefix("/api/payroll-hour-deductions");
+    invalidateCachePrefix("/api/working-hour-entries");
+    invalidateCachePrefix("/api/department-performance");
+    refreshPunches();
+  };
+  const saveOne = async (r: AttPunchRow, patch: { clockIn?: string; clockOut?: string | null }, done: string) => {
+    setBusyId(r.id);
+    const err = await putTimes(r, patch);
+    setBusyId(null);
+    if (err) {
+      toast.error(err);
+      return;
+    }
+    setEditing(null);
+    afterTimes();
+    toast.success(done);
+  };
+  const reopenDay = async (r: AttPunchRow) => {
+    const ok = await confirm({
+      title: `Reopen ${r.employeeName}'s day?`,
+      message: `This clears the clock-out (${r.clockOut ?? ""}) and keeps the clock-in (${r.clockIn ?? ""}). ${r.employeeName} can scan job cards again and punch out at the end of the day; hours and any automatic short-hour deduction are recalculated then.`,
+      confirmLabel: "Reopen day",
+    });
+    if (ok) await saveOne(r, { clockOut: null }, `${r.employeeName}'s day is open again`);
+  };
+  // One time for everyone shown (a phone that punched them all at the wrong time).
+  const applyToAll = async (field: "clockIn" | "clockOut", value: string) => {
+    const targets = rows.filter((r) => (field === "clockIn" ? !!r.clockIn : !!r.clockOut));
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value) || targets.length === 0) return;
+    const label = field === "clockIn" ? "clock-in" : "clock-out";
+    const ok = await confirm({
+      title: `Set ${label} to ${value} for ${targets.length} ${targets.length === 1 ? "person" : "people"}?`,
+      message: `Every person listed for ${date} gets ${label} ${value}. Their hours and automatic short-hour deductions are recalculated. Anyone whose other punch time would then be out of order is skipped and listed.`,
+      confirmLabel: `Set ${label}`,
+    });
+    if (!ok) return;
+    setBusyId("*");
+    const failed: string[] = [];
+    for (const r of targets) {
+      const err = await putTimes(r, { [field]: value });
+      if (err) failed.push(`${r.employeeName} (${err})`);
+    }
+    setBusyId(null);
+    afterTimes();
+    if (failed.length) toast.error(`${targets.length - failed.length} updated, ${failed.length} skipped: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? "…" : ""}`);
+    else toast.success(`${targets.length} updated`);
+  };
   const rows = (data?.data ?? []).filter((r) => r.clockIn || r.clockOut);
   const offSiteCount = rows.filter(
     (r) =>
@@ -11970,6 +12040,25 @@ function AttendanceTab({
         </p>
       </CardHeader>
       <CardContent>
+        {rows.length > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-[#F7F5F0] px-3 py-2 text-sm">
+            <span className="font-medium text-[#374151]">Fix everyone shown ({rows.length}):</span>
+            <label className="flex items-center gap-1.5">
+              Clock in
+              <input type="time" value={bulkIn} onChange={(e) => setBulkIn(e.target.value)} className="h-8 rounded border border-[#D9D4C7] px-1.5" />
+              <button type="button" disabled={busyId !== null || !bulkIn} onClick={() => void applyToAll("clockIn", bulkIn)} className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#FAF8F3] disabled:opacity-50">
+                Set for all
+              </button>
+            </label>
+            <label className="flex items-center gap-1.5">
+              Clock out
+              <input type="time" value={bulkOut} onChange={(e) => setBulkOut(e.target.value)} className="h-8 rounded border border-[#D9D4C7] px-1.5" />
+              <button type="button" disabled={busyId !== null || !bulkOut} onClick={() => void applyToAll("clockOut", bulkOut)} className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#FAF8F3] disabled:opacity-50">
+                Set for all
+              </button>
+            </label>
+          </div>
+        )}
         <div className="rounded-md border border-[#E2DDD8] overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -11979,12 +12068,13 @@ function AttendanceTab({
                 <th className="h-10 px-3 text-left font-medium">Clock Out</th>
                 <th className="h-10 px-3 text-left font-medium">Location</th>
                 <th className="h-10 px-3 text-left font-medium">Photo</th>
+                <th className="h-10 px-3 text-left font-medium">Action</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="h-20 text-center text-[#9CA3AF]">
+                  <td colSpan={6} className="h-20 text-center text-[#9CA3AF]">
                     No phone punches on {date}.
                   </td>
                 </tr>
@@ -11996,8 +12086,20 @@ function AttendanceTab({
                 return (
                   <tr key={r.id} className="border-b border-[#E2DDD8] hover:bg-[#FAF9F7]">
                     <td className="px-3 py-2 text-[#1F1D1B]">{r.employeeName}</td>
-                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">{r.clockIn ?? "—"}</td>
-                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">{r.clockOut ?? "—"}</td>
+                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">
+                      {editing === r.id ? (
+                        <input type="time" value={editIn} onChange={(e) => setEditIn(e.target.value)} aria-label={`${r.employeeName} clock in`} className="h-8 rounded border border-[#D9D4C7] px-1.5 text-sm" />
+                      ) : (
+                        (r.clockIn ?? "—")
+                      )}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums text-[#4B5563]">
+                      {editing === r.id ? (
+                        <input type="time" value={editOut} onChange={(e) => setEditOut(e.target.value)} aria-label={`${r.employeeName} clock out (empty reopens the day)`} className="h-8 rounded border border-[#D9D4C7] px-1.5 text-sm" />
+                      ) : (
+                        (r.clockOut ?? "—")
+                      )}
+                    </td>
                     <td className="px-3 py-2"><AttLocBadge status={loc} /></td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-2">
@@ -12022,6 +12124,49 @@ function AttendanceTab({
                         )}
                       </div>
                     </td>
+                    <td className="px-3 py-2">
+                      {editing === r.id ? (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId !== null || !editIn}
+                            onClick={() => void saveOne(r, { clockIn: editIn, clockOut: editOut || null }, editOut ? `${r.employeeName}'s punch times saved` : `${r.employeeName}'s day is open again`)}
+                            className="rounded bg-[#6B5C32] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#574A27] disabled:opacity-50"
+                          >
+                            {editOut ? "Save" : "Save & reopen"}
+                          </button>
+                          <button type="button" disabled={busyId !== null} onClick={() => setEditing(null)} className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold hover:bg-[#FAF8F3]">
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            onClick={() => {
+                              setEditing(r.id);
+                              setEditIn(r.clockIn ?? "");
+                              setEditOut(r.clockOut ?? "");
+                            }}
+                            className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold text-[#1F1D1B] hover:bg-[#FAF8F3] disabled:opacity-50"
+                          >
+                            Edit times
+                          </button>
+                          {r.clockIn && r.clockOut && (
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() => void reopenDay(r)}
+                              title="Clears the clock-out, keeps the clock-in. The worker can scan job cards and punch out again."
+                              className="rounded border border-[#D9D4C7] bg-white px-2.5 py-1 text-xs font-semibold text-[#1F1D1B] hover:bg-[#FAF8F3] disabled:opacity-50"
+                            >
+                              Reopen day
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -12030,6 +12175,7 @@ function AttendanceTab({
         </div>
       </CardContent>
     </Card>
+    {confirmDialog}
     {photoView && (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
