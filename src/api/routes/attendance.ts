@@ -33,6 +33,7 @@ import { otMinutesAtLeastMinimum } from "../../lib/attendance-rules";
 // (earned standard minutes ÷ clocked minutes) and is untouched by this file.
 // ---------------------------------------------------------------------------
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env } from "../worker";
 import { requirePermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
@@ -330,58 +331,22 @@ app.get("/", async (c) => {
 // DELETE /api/attendance/:id — remove one attendance record (admin cleanup,
 // e.g. test-account punches before go-live). Org-scoped; RBAC-gated.
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-// PUT /api/attendance/:id/times — the office corrects a day's punch times
-// (owner 2026-12-20): a phone that punched everyone at 12:00 is put back to
-// 08:00 here, and a day punched out by mistake (a double tap) is reopened by
-// sending clockOut: null, which keeps the clock-in so the worker can scan job
-// cards again and punch out at the end of the day.
-//   Body: { clockIn?: "HH:MM", clockOut?: "HH:MM" | null }   (a key left out is kept)
-// Everything the punch fed is recomputed the way a punch-out does it: the
-// record's minutes / overtime, the "Auto from punch" working-hour rows, and
-// the automatic short-hour dock. Working-hour rows the office keyed by hand
-// are never touched (the reply says how many). Refused once the month's
-// payroll is approved. The record is never deleted.
-// ---------------------------------------------------------------------------
-app.put("/:id/times", async (c) => {
-  const denied = await requirePermission(c, "attendance", "update");
-  if (denied) return denied;
+/**
+ * Write a day's punch times and recompute everything the punch fed (the record's minutes /
+ * overtime, the "Auto from punch" working-hour rows, the automatic short-hour dock).
+ * Shared by PUT /:id/times and POST /punch. The caller has validated the times and checked the
+ * payroll lock.
+ */
+async function applyPunchTimes(
+  c: Context<Env>,
+  row: { id: string; employeeId: string; departmentCode: string | null; date: string; clockIn: string | null; clockOut: string | null },
+  newIn: string,
+  newOut: string | null,
+) {
   const orgId = getOrgId(c);
-  const id = c.req.param("id");
-  let body: { clockIn?: unknown; clockOut?: unknown };
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ success: false, error: "Invalid request body" }, 400);
-  }
-  if (body.clockIn === undefined && body.clockOut === undefined) {
-    return c.json({ success: false, error: "Send clockIn and / or clockOut (HH:MM; clockOut null reopens the day)." }, 400);
-  }
-  const row = await c.var.DB.prepare(
-    "SELECT id, employeeId, departmentCode, date, clockIn, clockOut FROM attendance_records WHERE id = ? AND orgId = ?",
-  )
-    .bind(id, orgId)
-    .first<{ id: string; employeeId: string; departmentCode: string | null; date: string; clockIn: string | null; clockOut: string | null }>();
-  if (!row) return c.json({ success: false, error: "Attendance record not found" }, 404);
-  const hhmm = (v: unknown): string | null => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null);
-  if (body.clockIn !== undefined && !hhmm(body.clockIn)) return c.json({ success: false, error: "clockIn must be HH:MM (24-hour)." }, 400);
-  if (body.clockOut !== undefined && body.clockOut !== null && body.clockOut !== "" && !hhmm(body.clockOut)) {
-    return c.json({ success: false, error: "clockOut must be HH:MM (24-hour), or null to reopen the day." }, 400);
-  }
-  const newIn = body.clockIn !== undefined ? hhmm(body.clockIn) : row.clockIn;
-  const newOut = body.clockOut === undefined ? row.clockOut : body.clockOut === null || body.clockOut === "" ? null : hhmm(body.clockOut);
-  if (!newIn) return c.json({ success: false, error: "This record has no clock-in: send clockIn." }, 400);
+  const id = row.id;
   const inMin = hhmmToMinutes(newIn);
   const outMin = newOut ? hhmmToMinutes(newOut) : null;
-  if (newOut && (inMin == null || outMin == null || outMin <= inMin)) {
-    return c.json({ success: false, error: "Clock-out must be later than clock-in." }, 400);
-  }
-  if (await isPayrollLocked(c.var.DB, row.date)) {
-    return c.json({ success: false, error: PAYROLL_LOCKED_ERROR }, 409);
-  }
-  if (newIn === row.clockIn && newOut === row.clockOut) {
-    return c.json({ success: true, data: { id, clockIn: newIn, clockOut: newOut, changed: false } });
-  }
   await ensureDeductionSourceColumn(c.var.DB);
   const w = await c.var.DB.prepare("SELECT workingHoursPerDay FROM workers WHERE id = ?").bind(row.employeeId).first<{ workingHoursPerDay: number | null }>();
   let workingMinutes = 0;
@@ -438,6 +403,125 @@ app.put("/:id/times", async (c) => {
     after: { employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut },
   });
   return c.json({ success: true, data: { id, employeeId: row.employeeId, date: row.date, clockIn: newIn, clockOut: newOut, changed: true, hoursRefreshed, handKeyedRows: handKeyed } });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/attendance/punch — the office keys a day's punch for a worker who has
+// none (forgot to punch in, or the phone failed): { employeeId, date, clockIn,
+// clockOut? }. A day that already has a clock-in is refused (use PUT /:id/times);
+// a bare record the Working Hours grid created with no times is filled in.
+// Recomputes exactly like PUT /:id/times. Refused once the month's payroll is approved.
+// ---------------------------------------------------------------------------
+app.post("/punch", async (c) => {
+  const denied = await requirePermission(c, "attendance", "create");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  let body: { employeeId?: unknown; date?: unknown; clockIn?: unknown; clockOut?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: "Invalid request body" }, 400);
+  }
+  const hhmm = (v: unknown): string | null => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null);
+  const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim() : "";
+  const date = typeof body.date === "string" ? body.date.trim() : "";
+  const clockIn = hhmm(body.clockIn);
+  const clockOut = body.clockOut === undefined || body.clockOut === null || body.clockOut === "" ? null : hhmm(body.clockOut);
+  if (!employeeId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ success: false, error: "employeeId and date (YYYY-MM-DD) are required." }, 400);
+  if (!clockIn) return c.json({ success: false, error: "clockIn must be HH:MM (24-hour)." }, 400);
+  if (body.clockOut !== undefined && body.clockOut !== null && body.clockOut !== "" && !clockOut) {
+    return c.json({ success: false, error: "clockOut must be HH:MM (24-hour)." }, 400);
+  }
+  const inMin = hhmmToMinutes(clockIn);
+  const outMin = clockOut ? hhmmToMinutes(clockOut) : null;
+  if (clockOut && (inMin == null || outMin == null || outMin <= inMin)) {
+    return c.json({ success: false, error: "Clock-out must be later than clock-in." }, 400);
+  }
+  if (await isPayrollLocked(c.var.DB, date)) return c.json({ success: false, error: PAYROLL_LOCKED_ERROR }, 409);
+  const worker = await c.var.DB.prepare(
+    'SELECT w.id AS "id", w.name AS "name", w.departmentCode AS "departmentCode", d.shortName AS "deptShortName" FROM workers w LEFT JOIN departments d ON d.id = w.departmentId WHERE w.id = ?',
+  )
+    .bind(employeeId)
+    .first<{ id: string; name: string; departmentCode: string | null; deptShortName: string | null }>();
+  if (!worker) return c.json({ success: false, error: "Worker not found" }, 404);
+  const existing = await c.var.DB.prepare(
+    "SELECT id, employeeId, departmentCode, date, clockIn, clockOut FROM attendance_records WHERE employeeId = ? AND date = ? AND orgId = ?",
+  )
+    .bind(worker.id, date, orgId)
+    .first<{ id: string; employeeId: string; departmentCode: string | null; date: string; clockIn: string | null; clockOut: string | null }>();
+  if (existing?.clockIn) {
+    return c.json({ success: false, error: `${worker.name} already has a punch on ${date} (clock-in ${existing.clockIn}). Use Edit times.` }, 409);
+  }
+  let row = existing;
+  if (!row) {
+    const id = genId();
+    await c.var.DB.prepare(
+      `INSERT INTO attendance_records (
+         id, employeeId, employeeName, departmentCode, departmentName,
+         date, clockIn, clockOut, status, workingMinutes,
+         overtimeMinutes, deptBreakdown, notes
+       ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'PRESENT', 0, 0, '[]', '')`,
+    )
+      .bind(id, worker.id, worker.name, worker.departmentCode ?? "", worker.deptShortName ?? "", date)
+      .run();
+    row = { id, employeeId: worker.id, departmentCode: worker.departmentCode, date, clockIn: null, clockOut: null };
+  }
+  return applyPunchTimes(c, row, clockIn, clockOut);
+});
+
+// ---------------------------------------------------------------------------
+// PUT /api/attendance/:id/times — the office corrects a day's punch times
+// (owner 2026-12-20): a phone that punched everyone at 12:00 is put back to
+// 08:00 here, and a day punched out by mistake (a double tap) is reopened by
+// sending clockOut: null, which keeps the clock-in so the worker can scan job
+// cards again and punch out at the end of the day.
+//   Body: { clockIn?: "HH:MM", clockOut?: "HH:MM" | null }   (a key left out is kept)
+// Everything the punch fed is recomputed the way a punch-out does it: the
+// record's minutes / overtime, the "Auto from punch" working-hour rows, and
+// the automatic short-hour dock. Working-hour rows the office keyed by hand
+// are never touched (the reply says how many). Refused once the month's
+// payroll is approved. The record is never deleted.
+// ---------------------------------------------------------------------------
+app.put("/:id/times", async (c) => {
+  const denied = await requirePermission(c, "attendance", "update");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const id = c.req.param("id");
+  let body: { clockIn?: unknown; clockOut?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: "Invalid request body" }, 400);
+  }
+  if (body.clockIn === undefined && body.clockOut === undefined) {
+    return c.json({ success: false, error: "Send clockIn and / or clockOut (HH:MM; clockOut null reopens the day)." }, 400);
+  }
+  const row = await c.var.DB.prepare(
+    "SELECT id, employeeId, departmentCode, date, clockIn, clockOut FROM attendance_records WHERE id = ? AND orgId = ?",
+  )
+    .bind(id, orgId)
+    .first<{ id: string; employeeId: string; departmentCode: string | null; date: string; clockIn: string | null; clockOut: string | null }>();
+  if (!row) return c.json({ success: false, error: "Attendance record not found" }, 404);
+  const hhmm = (v: unknown): string | null => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v.trim()) ? v.trim() : null);
+  if (body.clockIn !== undefined && !hhmm(body.clockIn)) return c.json({ success: false, error: "clockIn must be HH:MM (24-hour)." }, 400);
+  if (body.clockOut !== undefined && body.clockOut !== null && body.clockOut !== "" && !hhmm(body.clockOut)) {
+    return c.json({ success: false, error: "clockOut must be HH:MM (24-hour), or null to reopen the day." }, 400);
+  }
+  const newIn = body.clockIn !== undefined ? hhmm(body.clockIn) : row.clockIn;
+  const newOut = body.clockOut === undefined ? row.clockOut : body.clockOut === null || body.clockOut === "" ? null : hhmm(body.clockOut);
+  if (!newIn) return c.json({ success: false, error: "This record has no clock-in: send clockIn." }, 400);
+  const inMin = hhmmToMinutes(newIn);
+  const outMin = newOut ? hhmmToMinutes(newOut) : null;
+  if (newOut && (inMin == null || outMin == null || outMin <= inMin)) {
+    return c.json({ success: false, error: "Clock-out must be later than clock-in." }, 400);
+  }
+  if (await isPayrollLocked(c.var.DB, row.date)) {
+    return c.json({ success: false, error: PAYROLL_LOCKED_ERROR }, 409);
+  }
+  if (newIn === row.clockIn && newOut === row.clockOut) {
+    return c.json({ success: true, data: { id, clockIn: newIn, clockOut: newOut, changed: false } });
+  }
+  return applyPunchTimes(c, row, newIn, newOut);
 });
 
 app.delete("/:id", async (c) => {

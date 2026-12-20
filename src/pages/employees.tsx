@@ -554,6 +554,12 @@ type EntryDraft = {
   // (not persisted): they recompute `hours`, which is what gets saved.
   clockIn?: string;
   clockOut?: string;
+  // The punch as the server has it (owner 2026-12-20): the record it lives on (none = nobody punched
+  // that day) and its times when the grid loaded. A difference with clockIn / clockOut above is an edit
+  // the office has not saved yet: "Save punch" writes it to the attendance record.
+  attId?: string;
+  origIn?: string;
+  origOut?: string;
 };
 
 // Payable hours (regular + OT) from a clock-in/out pair, rounded to 2 dp; null
@@ -1056,6 +1062,7 @@ function WorkingHoursTab({
   const allDepts = departments.length > 0 ? departments : ALL_DEPARTMENTS;
   const prodCodes = productionDeptCodes.size > 0 ? productionDeptCodes : PRODUCTION_DEPT_CODES;
   const { confirm, confirmDialog } = useConfirm();
+  const { toast: punchToast } = useToast();
   // Each worker's "home" department from the Employee Master, used to DEFAULT
   // the attendance dept when a row has none — e.g. a phone punch that didn't
   // scan a department lands here with an empty dept. Wei Siang 2026-06-24:
@@ -1128,16 +1135,17 @@ function WorkingHoursTab({
       // punch flows into this grid: it pre-fills the Punch (in/out) cell + lets
       // Hours auto-compute, and anyone who punched but has no Working Hours entry
       // yet is auto-added below. Best-effort — the grid still loads if this fails.
-      const punchByKey = new Map<string, { clockIn?: string; clockOut?: string }>();
+      const punchByKey = new Map<string, { id?: string; clockIn?: string; clockOut?: string }>();
       try {
         const aRes = await fetch(`/api/attendance?from=${lo}&to=${hi}`);
         const aj = (await aRes.json()) as {
-          data?: Array<{ employeeId?: string; date?: string; clockIn?: string | null; clockOut?: string | null }>;
+          data?: Array<{ id?: string; employeeId?: string; date?: string; clockIn?: string | null; clockOut?: string | null }>;
         };
         for (const a of aj?.data ?? []) {
           if (!a.employeeId || !a.date) continue;
           if (a.clockIn || a.clockOut) {
             punchByKey.set(`${a.employeeId}|${a.date}`, {
+              id: a.id,
               clockIn: a.clockIn ?? undefined,
               clockOut: a.clockOut ?? undefined,
             });
@@ -1212,6 +1220,9 @@ function WorkingHoursTab({
           saved: !usePunch,
           clockIn: punch?.clockIn,
           clockOut: punch?.clockOut,
+          attId: punch?.id,
+          origIn: punch?.clockIn ?? "",
+          origOut: punch?.clockOut ?? "",
         };
       });
 
@@ -1236,6 +1247,9 @@ function WorkingHoursTab({
           saved: false,
           clockIn: punch.clockIn,
           clockOut: punch.clockOut,
+          attId: punch.id,
+          origIn: punch.clockIn ?? "",
+          origOut: punch.clockOut ?? "",
         });
       }
 
@@ -1521,6 +1535,49 @@ function WorkingHoursTab({
       });
     }
   }, [rows, patchRow, refreshAttendance, prodCodes, homeDeptByWorker]);
+
+  // Write the punch times of a worker-day to the attendance record (owner 2026-12-20: a wrong or
+  // double-tapped punch is fixed here). Clock-out left empty = release the day: the worker can
+  // scan job cards again and punch out. No record yet (nobody punched) = it is created.
+  const savePunch = useCallback(
+    async (row: EntryDraft) => {
+      if (!row.clockIn) {
+        punchToast.error("Clock-in is needed (key the time the worker really started).");
+        return;
+      }
+      const releasing = !row.clockOut && !!row.origOut;
+      if (
+        releasing &&
+        !(await confirm({
+          title: "Release this day for punch-out?",
+          message: `This clears the clock-out (${row.origOut}) and keeps the clock-in (${row.clockIn}). The worker can scan job cards again and punch out at the end of the day; hours and any automatic short-hour deduction are recalculated then.`,
+          confirmLabel: "Release",
+        }))
+      )
+        return;
+      const res = await fetch(row.attId ? `/api/attendance/${row.attId}/times` : "/api/attendance/punch", {
+        method: row.attId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          row.attId
+            ? { clockIn: row.clockIn, clockOut: row.clockOut || null }
+            : { employeeId: row.workerId, date: row.date, clockIn: row.clockIn, clockOut: row.clockOut || null },
+        ),
+      });
+      const j = (await res.json().catch(() => null)) as { success?: boolean; error?: string } | null;
+      if (!res.ok || !j?.success) {
+        punchToast.error(j?.error || `Couldn't save the punch (HTTP ${res.status}).`);
+        return;
+      }
+      invalidateCachePrefix("/api/attendance");
+      invalidateCachePrefix("/api/payroll-hour-deductions");
+      invalidateCachePrefix("/api/working-hour-entries");
+      invalidateCachePrefix("/api/department-performance");
+      punchToast.success(releasing ? "Day released: the worker can punch out." : "Punch saved; hours recalculated.");
+      await refresh();
+    },
+    [confirm, punchToast, refresh],
+  );
 
   const saveAll = useCallback(async () => {
     setBulkSaving(true);
@@ -2160,6 +2217,16 @@ function WorkingHoursTab({
                             title="Clock out — Hours auto-fills for a single-department day; for multiple depts, split the hours yourself"
                           />
                         </div>
+                        {((first.row.clockIn ?? "") !== (first.row.origIn ?? "") || (first.row.clockOut ?? "") !== (first.row.origOut ?? "")) && (
+                          <button
+                            type="button"
+                            onClick={() => void savePunch(first.row)}
+                            className="mt-1 rounded bg-[#6B5C32] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#574A27]"
+                            title="Write these times to the worker's punch record. Empty clock-out releases the day so the worker can punch out."
+                          >
+                            {!first.row.clockOut && first.row.origOut ? "Save punch · release for punch-out" : "Save punch"}
+                          </button>
+                        )}
                         {group.items.length > 1 && (
                           <p className="mt-1 text-[10px] leading-tight text-[#9CA3AF]">
                             Split the day&rsquo;s hours across the departments

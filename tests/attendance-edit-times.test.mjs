@@ -30,6 +30,8 @@ function makeDb({ att, entries = [], lockedMonth = false } = {}) {
       },
       async first() {
         if (/FROM attendance_records WHERE id = \? AND orgId = \?/i.test(s)) return st.att && st.att.id === bound[0] ? { ...st.att } : null;
+        if (/FROM attendance_records WHERE employeeId = \? AND date = \? AND orgId = \?/i.test(s)) return st.att && st.att.employeeId === bound[0] && st.att.date === bound[1] ? { ...st.att } : null;
+        if (/FROM workers w LEFT JOIN departments d/i.test(s)) return bound[0] === "w1" ? { id: "w1", name: "Ko Ko", departmentCode: "UPH", deptShortName: "Upholstery" } : null;
         if (/SELECT workingHoursPerDay FROM workers/i.test(s)) return { workingHoursPerDay: 9 };
         if (/FROM payslips WHERE period = \?/i.test(s)) return { c: lockedMonth ? 1 : 0 };
         return null;
@@ -39,7 +41,10 @@ function makeDb({ att, entries = [], lockedMonth = false } = {}) {
         return { results: [] };
       },
       async run() {
-        if (/^UPDATE attendance_records SET clockIn = \?, clockOut = \?, workingMinutes = \?/i.test(s)) {
+        if (/^INSERT INTO attendance_records/i.test(s)) {
+          st.att = { id: bound[0], employeeId: bound[1], departmentCode: bound[3], date: bound[5], clockIn: null, clockOut: null, workingMinutes: 0, overtimeMinutes: 0 };
+          st.log.push("insert");
+        } else if (/^UPDATE attendance_records SET clockIn = \?, clockOut = \?, workingMinutes = \?/i.test(s)) {
           const [clockIn, clockOut, workingMinutes, overtimeMinutes] = bound;
           Object.assign(st.att, { clockIn, clockOut, workingMinutes, overtimeMinutes });
           st.log.push("update");
@@ -71,6 +76,7 @@ async function appFor(db, role = "SUPER_ADMIN") {
   parent.route("/", mod.default);
   return parent;
 }
+const post = (app, path, body) => app.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const put = (app, id, body) => app.request(`/${id}/times`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const REC = { id: "att-1", employeeId: "w1", departmentCode: "UPH", date: "2026-12-20", clockIn: "12:00", clockOut: "12:01", workingMinutes: 1, overtimeMinutes: 0 };
 
@@ -136,4 +142,34 @@ test("the Attendance tab has Edit times, Reopen day and a set-for-everyone bar",
   assert.match(src, /Reopen day/);
   assert.match(src, /Fix everyone shown/);
   assert.match(src, /clockOut: editOut \|\| null/);
+});
+
+test("POST /punch keys a day for a worker who never punched (08:00 to 17:00 = 540 min)", async () => {
+  const { st, db } = makeDb({ att: null });
+  const r = await post(await appFor(db), "/punch", { employeeId: "w1", date: "2026-12-20", clockIn: "08:00", clockOut: "17:00" });
+  assert.equal(r.status, 200);
+  assert.ok(st.log.includes("insert"));
+  assert.equal(st.att.clockIn, "08:00");
+  assert.equal(st.att.clockOut, "17:00");
+  assert.equal(st.att.workingMinutes, 540);
+});
+
+test("POST /punch fills a bare record (the grid made one with no times) and refuses a day that already has a clock-in", async () => {
+  const bare = makeDb({ att: { ...REC, clockIn: null, clockOut: null } });
+  assert.equal((await post(await appFor(bare.db), "/punch", { employeeId: "w1", date: "2026-12-20", clockIn: "08:00" })).status, 200);
+  assert.equal(bare.st.att.clockIn, "08:00");
+  assert.ok(!bare.st.log.includes("insert"), "the bare record is reused, not duplicated");
+  const has = makeDb({ att: REC });
+  assert.equal((await post(await appFor(has.db), "/punch", { employeeId: "w1", date: "2026-12-20", clockIn: "08:00" })).status, 409);
+  const none = makeDb({ att: null });
+  assert.equal((await post(await appFor(none.db), "/punch", { employeeId: "ghost", date: "2026-12-20", clockIn: "08:00" })).status, 404);
+  assert.equal((await post(await appFor(none.db), "/punch", { employeeId: "w1", date: "2026-12-20", clockIn: "17:00", clockOut: "08:00" })).status, 400);
+});
+
+test("the Working Hours grid saves punch times: Save punch, and an empty clock-out releases the day", () => {
+  const src = readFileSync(new URL("../src/pages/employees.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src, /"\/api\/attendance\/punch"/);
+  assert.match(src, /clockOut: row\.clockOut \|\| null/);
+  assert.match(src, /Save punch · release for punch-out/);
+  assert.match(src, /Release this day for punch-out\?/);
 });

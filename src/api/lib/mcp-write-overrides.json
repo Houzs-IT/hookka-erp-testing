@@ -50,8 +50,32 @@
    "tier": "high",
    "reason": "mints the rack QR links that let anyone with the link write rack numbers"
   },
+  "POST /api/attendance/punch": {
+   "tier": "high",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "why": "internal recompute: the day's auto-filled working-hour rows ('Auto from punch' only, never a hand-keyed one) and the automatic short-hour dock are rebuilt from the new punch times"
+   },
+   "reason": "keys the clock-in / clock-out a worker is paid for on a day with no punch (hours and the automatic short-hour deduction are computed from it)",
+   "body": {
+    "employeeId": "string",
+    "date": "ymd",
+    "clockIn": "string",
+    "clockOut": "json"
+   }
+  },
   "PUT /api/attendance/:id/times": {
    "tier": "high",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "why": "internal recompute: the day's auto-filled working-hour rows ('Auto from punch' only, never a hand-keyed one) and the automatic short-hour dock are rebuilt from the new punch times"
+   },
    "reason": "changes the clock-in / clock-out a worker is paid for (hours, overtime and the automatic short-hour deduction are recalculated from it)",
    "body": {
     "clockIn": "string",
