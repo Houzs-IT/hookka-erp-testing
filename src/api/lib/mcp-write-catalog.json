@@ -2992,7 +2992,7 @@
    "method": "POST",
    "path": "/api/attendance",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:600",
+   "file": "src/api/routes/attendance.ts:611",
    "permissions": [
     "attendance:create"
    ],
@@ -3013,7 +3013,7 @@
    "method": "DELETE",
    "path": "/api/attendance/:id",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:527",
+   "file": "src/api/routes/attendance.ts:538",
    "permissions": [
     "attendance:delete"
    ],
@@ -3029,7 +3029,7 @@
    "method": "PUT",
    "path": "/api/attendance/:id/times",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:485",
+   "file": "src/api/routes/attendance.ts:496",
    "permissions": [
     "attendance:update"
    ],
@@ -3074,7 +3074,7 @@
    "method": "POST",
    "path": "/api/attendance/punch",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:415",
+   "file": "src/api/routes/attendance.ts:426",
    "permissions": [
     "attendance:create"
    ],
