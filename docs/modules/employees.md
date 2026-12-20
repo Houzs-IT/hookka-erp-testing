@@ -36,7 +36,7 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
   - Salary advances → `src/api/routes/employee-advances.ts` (CRUD + `GET /payout-listing`); the maths, the runtime self-apply and the payroll hook live in `src/api/lib/employee-advances.ts`
   - Worker penalties (DEV-22) → `src/api/routes/worker-penalties.ts` (CRUD, `POST /:id/submit|approve|reject|revoke`, `GET /order-lookup[/:id]`); maths, payroll posting and runtime self-apply in `src/api/lib/worker-penalties.ts`; UI tab `src/components/worker-penalty-tab.tsx`; worker app reads `GET /api/worker/penalties`
   - Outsource piece wages (HK-0130) → `src/api/routes/outsource-piece.ts` (`/rates`, `/importable`, `/import`, `/records`, gated on `payroll`), `src/api/lib/outsource-piece.ts`, `src/lib/outsource-piece.ts`, tab `src/components/outsource-piece-tab.tsx`
-  - Admin attendance → `src/api/routes/attendance.ts` (553); departments → `src/api/routes/departments.ts` (431)
+  - Admin attendance → `src/api/routes/attendance.ts` (~671; `PUT /:id/times` corrects a day's punch times and reopens a day with `clockOut: null`, `POST /punch` keys a day for a worker who never punched (the Working Hours grid's Save punch and the Attendance tab's Edit times / Reopen day / Fix everyone shown call them), owner 2026-12-20: it recomputes the record's minutes, the "Auto from punch" working-hour rows and the automatic short-hour dock; hand-keyed rows are never touched; refused once payroll for the month is approved; Attendance tab: Edit times / Reopen day / "Fix everyone shown"); departments → `src/api/routes/departments.ts` (431)
   - Read-only aggregate → `src/api/routes/department-performance.ts` (848); leaves → `src/api/routes/leaves.ts` (354)
 - **Engine libs**
   - `src/lib/labor-engine.ts` — THE payroll + costing engine (`computeMonthlyLabor`).
@@ -69,15 +69,15 @@ Owns the whole workforce lifecycle: the **employee master** (workers + effective
 ## Key functions / sections (locate-to-function)
 | Symbol / section | file:line | Role |
 |---|---|---|
-| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12059` | 9-tab admin host (default export, at file tail) |
-| `WorkingHoursTab` | `src/pages/employees.tsx:1036` | Tab 1 — flat working-hours grid |
-| `EmployeeMasterTab` | `src/pages/employees.tsx:2510` | Tab 2 — worker master + salary |
-| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4006` | Tab 3 — efficiency overview |
-| `DepartmentLaborTab` | `src/pages/employees.tsx:4617` | Dept labor cost breakdown |
-| `EmployeeDetailTab` | `src/pages/employees.tsx:5522` | Tab 4 — guard-unmounted detail |
-| `PayrollTab` | `src/pages/employees.tsx:6951` | Tab 5 — payroll drafts |
-| `LaborCostTab` | `src/pages/employees.tsx:8872` | Tab 5b — labor cost + DepartmentsManager |
-| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10673 / 11818` | Leave + attendance tabs |
+| `EmployeesPage` (shell + tab switch) | `src/pages/employees.tsx:12272` | 9-tab admin host (default export, at file tail) |
+| `WorkingHoursTab` | `src/pages/employees.tsx:1038` | Tab 1 — flat working-hours grid |
+| `EmployeeMasterTab` | `src/pages/employees.tsx:2579` | Tab 2 — worker master + salary |
+| `EfficiencyOverviewTab` | `src/pages/employees.tsx:4076` | Tab 3 — efficiency overview |
+| `DepartmentLaborTab` | `src/pages/employees.tsx:4689` | Dept labor cost breakdown |
+| `EmployeeDetailTab` | `src/pages/employees.tsx:5594` | Tab 4 — guard-unmounted detail |
+| `PayrollTab` | `src/pages/employees.tsx:7018` | Tab 5 — payroll drafts |
+| `LaborCostTab` | `src/pages/employees.tsx:8939` | Tab 5b — labor cost + DepartmentsManager |
+| `LeaveManagementTab` / `AttendanceTab` | `src/pages/employees.tsx:10740 / 11885` | Leave + attendance tabs |
 | `computeMonthlyLabor` | `src/lib/labor-engine.ts:587` | THE payroll + cost engine (both divisors) |
 | `effectiveSalarySenForMonth` / `salaryAsOfSen` | `src/lib/labor-engine.ts:438 / 412` | Day-weighted effective salary |
 | `countElapsedWorkingDays` | `src/lib/labor-engine.ts:135` | Cost-side divisor (real Mon–Sat − holidays) |

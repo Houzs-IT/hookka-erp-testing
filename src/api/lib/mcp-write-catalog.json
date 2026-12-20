@@ -1,15 +1,15 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 794,
+  "routes": 796,
   "normal": 215,
-  "high": 250,
+  "high": 252,
   "never": 329,
   "neverDelete": 124,
   "neverDeletesRows": 9,
-  "noOwnAudit": 479,
+  "noOwnAudit": 481,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 62
+  "noBeforeReader": 63
  },
  "routes": [
   {
@@ -2992,7 +2992,7 @@
    "method": "POST",
    "path": "/api/attendance",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:401",
+   "file": "src/api/routes/attendance.ts:600",
    "permissions": [
     "attendance:create"
    ],
@@ -3013,7 +3013,7 @@
    "method": "DELETE",
    "path": "/api/attendance/:id",
    "module": "attendance",
-   "file": "src/api/routes/attendance.ts:328",
+   "file": "src/api/routes/attendance.ts:527",
    "permissions": [
     "attendance:delete"
    ],
@@ -3024,6 +3024,100 @@
    "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/attendance/:id/times",
+   "module": "attendance",
+   "file": "src/api/routes/attendance.ts:485",
+   "permissions": [
+    "attendance:update"
+   ],
+   "bodyKeys": [
+    "clockIn",
+    "clockOut"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "soft": false,
+    "allowed": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "high",
+   "reason": "changes the clock-in / clock-out a worker is paid for (hours, overtime and the automatic short-hour deduction are recalculated from it)",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "why": "internal recompute: the day's auto-filled working-hour rows ('Auto from punch' only, never a hand-keyed one) and the automatic short-hour dock are rebuilt from the new punch times"
+   },
+   "bodyTypes": {
+    "clockIn": "string",
+    "clockOut": "json"
+   },
+   "reviewed": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/attendance/punch",
+   "module": "attendance",
+   "file": "src/api/routes/attendance.ts:415",
+   "permissions": [
+    "attendance:create"
+   ],
+   "bodyKeys": [
+    "clockIn",
+    "clockOut",
+    "date",
+    "employeeId"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "deletesRows": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "soft": false,
+    "allowed": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "unallowed": [],
+    "softAllowed": false,
+    "replacesOwnLines": false
+   },
+   "tier": "high",
+   "reason": "keys the clock-in / clock-out a worker is paid for on a day with no punch (hours and the automatic short-hour deduction are computed from it)",
+   "allowDelete": {
+    "tables": [
+     "payroll_hour_deductions",
+     "working_hour_entries"
+    ],
+    "why": "internal recompute: the day's auto-filled working-hour rows ('Auto from punch' only, never a hand-keyed one) and the automatic short-hour dock are rebuilt from the new punch times"
+   },
+   "bodyTypes": {
+    "employeeId": "string",
+    "date": "ymd",
+    "clockIn": "string",
+    "clockOut": "json"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
