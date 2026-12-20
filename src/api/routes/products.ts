@@ -23,6 +23,7 @@ import {
   type ProductBulkImportInput,
 } from "../lib/product-bulk-import";
 import { todayYmdMY } from "../../lib/utils";
+import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
 import { buildNewModels, NEW_MODELS_PRICE_NOTE, type NmCombo, type NmProduct } from "../../lib/new-models-export";
 import { getFile } from "../lib/supabase-storage";
 
@@ -1506,10 +1507,27 @@ app.post("/:productId/prices", async (c) => {
     }
 
     const id = genPriceRowId();
-    const seatJson =
-      body.seatHeightPrices === undefined || body.seatHeightPrices === null
+    // `seatHeightPricesMode: "merge"` (the AI connector's only way in): the sent
+    // (height, tier) entries are merged over the price in force on effectiveFrom, so
+    // a cell can change or be added but none can be dropped, and a field left out of
+    // the body keeps the value in force (the plain call below writes NULL for it).
+    const merge =
+      body.seatHeightPricesMode === "merge" && Array.isArray(body.seatHeightPrices);
+    const inForce = merge
+      ? await resolveProductPriceAsOf(c.var.DB, productId, effectiveFrom)
+      : null;
+    const seatJson = merge
+      ? JSON.stringify(
+          mergeSeatHeightPrices(
+            inForce?.seatHeightPrices ?? [],
+            body.seatHeightPrices as SeatHeightPrice[],
+          ),
+        )
+      : body.seatHeightPrices === undefined || body.seatHeightPrices === null
         ? null
         : JSON.stringify(body.seatHeightPrices);
+    const basePriceSen = merge && body.basePriceSen === undefined ? (inForce?.basePriceSen ?? null) : (body.basePriceSen ?? null);
+    const price1Sen = merge && body.price1Sen === undefined ? (inForce?.price1Sen ?? null) : (body.price1Sen ?? null);
 
     await c.var.DB.prepare(
       `INSERT INTO product_prices
@@ -1520,8 +1538,8 @@ app.post("/:productId/prices", async (c) => {
       .bind(
         id,
         productId,
-        body.basePriceSen ?? null,
-        body.price1Sen ?? null,
+        basePriceSen,
+        price1Sen,
         seatJson,
         effectiveFrom,
         body.notes ?? null,

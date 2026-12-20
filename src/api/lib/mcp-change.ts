@@ -79,6 +79,12 @@ export type CatalogRoute = {
   beforePick?: Record<string, string>;
   /** Allowed only while the record, read now, has one of these values: see beforeStateError. */
   onlyWhen?: OnlyWhenSpec;
+  /**
+   * A list the route MERGES into what is stored, never replaces (seat-height prices): the sent entries change or
+   * add a cell and none can be dropped, so the list may be sent without a read-back, but only together with the
+   * route's merge flag (mode: "merge") and with entries of the shape `item` (mergeListsError).
+   */
+  mergeLists?: Record<string, { mode: string; equals: string; item: Record<string, BodyType>; required: string[] }>;
 };
 
 /**
@@ -640,6 +646,37 @@ export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why:
   return why.size ? { tier: "high", why: [...why] } : { tier: "normal", why: [] };
 }
 
+/**
+ * A merge list (route.mergeLists) is allowed without a read-back because the ERP merges it: refuse it unless the
+ * body also sends the merge flag, and check every entry (a typo'd height would add a cell, not change one).
+ * null = fine.
+ */
+export function mergeListsError(route: CatalogRoute, body: unknown): string | null {
+  if (!route.mergeLists || !isPlain(body)) return null;
+  for (const [key, spec] of Object.entries(route.mergeLists)) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (!Array.isArray(v)) return `"${key}" must be a list of entries (null would clear every one — change it in the ERP).`;
+    if (body[spec.mode] !== spec.equals) return `"${key}" can only be sent with "${spec.mode}": "${spec.equals}" — the ERP then merges the entries into what is stored, so none can be dropped.`;
+    for (const x of v) {
+      if (!isPlain(x)) return `"${key}" must be a list of entries (objects).`;
+      for (const k of spec.required) if (x[k] === undefined || x[k] === null || x[k] === "") return `Every "${key}" entry needs "${k}".`;
+      for (const k of Object.keys(x)) if (!(k in spec.item)) return `"${key}" entries take only ${Object.keys(spec.item).join(", ")} (got "${k}").`;
+      const bad = bodyTypeError(spec.item, x);
+      if (bad) return `"${key}" entry: ${bad}`;
+      if (typeof x.height === "string" && x.height !== x.height.trim()) return `"${key}" entry height "${x.height}" has spaces around it — it would be stored as a new cell instead of changing the real one.`;
+      if (typeof x.priceSen === "number" && x.priceSen < 0) return `"${key}" entry priceSen cannot be negative.`;
+    }
+  }
+  return null;
+}
+
+/** The body without its merge lists (they are checked by mergeListsError, not by the dropped-line check). */
+const withoutMergeLists = (route: CatalogRoute, body: unknown): unknown => {
+  const keys = Object.keys(route.mergeLists ?? {});
+  return keys.length && isPlain(body) ? Object.fromEntries(Object.entries(body).filter(([k]) => !keys.includes(k))) : body;
+};
+
 /** A list holding at least one object, at any depth (lines, not a list of plain ids). */
 export function hasObjArray(v: unknown, depth = 0): boolean {
   if (depth > 12) return false;
@@ -1056,7 +1093,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   // Any list in the body of an edit of an existing record (a create has nothing to drop).
   const editsRecord = method !== "POST" || route.path.includes(":");
   // Lines = a list of objects (a list of plain ids the read cannot show is not refused for that alone). An "own lines" route has its own check below.
-  const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(body) && Object.values(body).some((v) => hasObjArray(v));
+  const linesBody = withoutMergeLists(route, body);
+  const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(linesBody) && Object.values(linesBody).some((v) => hasObjArray(v));
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   // User management: the record before the change is what the access check and the summary compare against.
   const userAdmin = !!route.revokes || !!roleGranted(route, body) || reenablesUser(route, body, null);
@@ -1088,9 +1126,11 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const state = await beforeStateError(deps, route, hit.params);
   if (state) return { ok: false, status: 403, error: state };
   if (hasLines) {
-    const dropped = childDropError(currentDoc, body);
+    const dropped = childDropError(currentDoc, linesBody);
     if (dropped) return { ok: false, status: 403, error: dropped };
   }
+  const merged = mergeListsError(route, body);
+  if (merged) return { ok: false, status: 403, error: merged };
   if (kvKey && !shaped && current !== null && current !== undefined && !isPlain(current)) return { ok: false, status: 409, error: `${route.label ?? kvKey} is not a settings object now — change it in the ERP.` };
   // A connector re-enable hands back the mailbox access its disable archived: list it (#1764 follow-up).
   const mailNotes: string[] = [];
@@ -1223,6 +1263,8 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
     // An "own lines" route: every line there NOW must still be sent (checked again, just before the write).
     const own = await ownLinesError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {}, req.body);
     if (own) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${own}` });
+    const mergedNow = mergeListsError(fence.route, req.body);
+    if (mergedNow) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${mergedNow}` });
     const state = await beforeStateError(deps, fence.route, matchRoute(req.method, req.path)?.params ?? {});
     if (state) return finish(deps, cid, payload, done, { ok: false, status: 403, text: `Not done — ${state}` });
     if (fence.route.value?.type === "list" && fence.route.beforePath) {

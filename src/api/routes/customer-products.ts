@@ -26,6 +26,7 @@ import type { Env } from "../worker";
 import { requirePermission, hasPermission } from "../lib/rbac";
 import { getOrgId } from "../lib/tenant";
 import { resolveProductPriceAsOf } from "./products";
+import { mergeSeatHeightPrices } from "../lib/seat-height-merge";
 import { todayYmdMY } from "../../lib/utils";
 import { actorName } from "../lib/actor-name";
 
@@ -206,25 +207,7 @@ async function activeCustomerOverrideAsOf(
   };
 }
 
-// Merge seat-height entries over a base list, keyed by (height, tier).
-// Legacy entries without a tier are PRICE_2. Entries in `base` that the patch
-// does not mention (including heights no longer in Maintenance → Sizes) are
-// kept untouched.
-export function mergeSeatHeightPrices(
-  base: { height: string; priceSen: number; tier?: string }[],
-  patch: { height: string; priceSen: number; tier?: string }[],
-): { height: string; priceSen: number; tier?: string }[] {
-  const norm = (h: unknown) => String(h ?? "").replace(/"/g, "").trim();
-  const key = (e: { height: string; tier?: string }) =>
-    `${norm(e.height)}|${e.tier ?? "PRICE_2"}`;
-  const out = base.map((e) => ({ ...e }));
-  for (const p of patch) {
-    const i = out.findIndex((e) => key(e) === key(p));
-    if (i >= 0) out[i] = { ...p };
-    else out.push({ ...p });
-  }
-  return out;
-}
+export { mergeSeatHeightPrices };
 
 // ---------------------------------------------------------------------------
 // GET /api/customer-products?customerId=<id>

@@ -69,10 +69,10 @@ Owns **customers** (the debtor master) and the **platform plumbing** every other
 | `validateDebtorCode` | `src/api/routes/customers.ts:93` | Debtor-code validation on create/edit |
 | `rowToCustomer` | `src/api/routes/customers.ts:296` | Dual-key row → customer, buckets hubs. Also: GET list / `:id` net unapplied receipt advances off `outstandingSen` (`withNetOutstanding`, matches Debtor Aging "By debtor"). |
 | `app.post("/")` / `app.put("/:id")` | `src/api/routes/customers.ts:401 / 566` | Customer create / edit (+ column self-apply) |
-| `resolvePrices` | `src/api/routes/customer-products.ts:99` | Merge master + per-customer prices |
-| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1027` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
-| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:945` | Bulk-assign SKUs to a customer |
-| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1195` | Effective-dated price lookup |
+| `resolvePrices` | `src/api/routes/customer-products.ts:100` | Merge master + per-customer prices |
+| `app.post("/copy-from-master")` | `src/api/routes/customer-products.ts:1010` | Add ACTIVE own-org products the customer lacks (+ master history for those only; existing untouched) |
+| `app.post("/bulk-assign")` | `src/api/routes/customer-products.ts:928` | Bulk-assign SKUs to a customer |
+| `resolveCustomerPriceAsOf` | `src/api/routes/customer-products.ts:1178` | Effective-dated price lookup |
 | `app.post("/:customerId/copy-from-master")` | `src/api/routes/customer-maintenance.ts:30` | Copy `kv_config` master blob + mirror `maintenance_config_history` (corrupt-guard) |
 | `requireSuperAdmin`-gated mutations | `src/api/routes/users.ts:166/259/361/556/633` | backfill-org / create / edit / delete / reset-password (also `:778` invite, `:941` resend, `:996` invite-delete) |
 | `app.post("/login")` | `src/api/routes/auth.ts:149` | Office login → `user_sessions` |
