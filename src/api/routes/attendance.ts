@@ -367,6 +367,17 @@ async function applyPunchTimes(
   )
     .bind(newIn, newOut, workingMinutes, overtimeMinutes, id, orgId)
     .run();
+  // A released day (clockOut null) has no punch-out any more: the old punch-out selfie and location go with it
+  // (owner 2026-12-20: the Out photo was still showing), so the next real punch-out starts clean.
+  if (!newOut) {
+    try {
+      // Built in a variable like worker.ts stampPunchGeo: these self-applied columns are not in column-rename-map.json.
+      const cols = "clockOutLat = NULL, clockOutLng = NULL, clockOutPhoto = NULL";
+      await c.var.DB.prepare(`UPDATE attendance_records SET ${cols}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND orgId = ?`).bind(id, orgId).run();
+    } catch {
+      /* the punch-geo columns are self-applied by the phone punch; none yet = nothing to clear */
+    }
+  }
   // The "Auto from punch" rows came from the old times: drop them and let the same autofill a punch-out runs
   // write them again. Rows the office keyed or edited by hand (any other note) are left alone, and then
   // nothing is regenerated beside them.

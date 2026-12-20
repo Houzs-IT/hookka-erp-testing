@@ -48,6 +48,8 @@ function makeDb({ att, entries = [], lockedMonth = false } = {}) {
           const [clockIn, clockOut, workingMinutes, overtimeMinutes] = bound;
           Object.assign(st.att, { clockIn, clockOut, workingMinutes, overtimeMinutes });
           st.log.push("update");
+        } else if (/^UPDATE attendance_records SET clockOutLat = NULL, clockOutLng = NULL, clockOutPhoto = NULL/i.test(s)) {
+          st.log.push("clear-out-photo");
         } else if (/^DELETE FROM working_hour_entries WHERE attendanceId = \? AND notes LIKE 'Auto from punch%'/i.test(s)) {
           st.entries = st.entries.filter((e) => !String(e.notes ?? "").startsWith("Auto from punch"));
           st.log.push("delete-auto-rows");
@@ -92,6 +94,13 @@ test("clockOut null reopens the day: the clock-in stays, the clock-out and its h
   assert.equal(st.att.workingMinutes, 0);
   assert.equal(st.att.overtimeMinutes, 0);
   assert.ok(st.log.includes("delete-dock"), "the automatic dock from the old punch-out is cleared");
+  assert.ok(st.log.includes("clear-out-photo"), "the old punch-out selfie and location are cleared with it");
+});
+
+test("editing a clock-out time (not releasing) keeps the punch-out photo", async () => {
+  const { st, db } = makeDb({ att: { ...REC, clockIn: "08:00", clockOut: "17:00" } });
+  assert.equal((await put(await appFor(db), "att-1", { clockOut: "17:30" })).status, 200);
+  assert.ok(!st.log.includes("clear-out-photo"));
 });
 
 test("a wrong clock-in is put back to 08:00 and the minutes follow (out 17:00 = 540 min)", async () => {
@@ -166,10 +175,14 @@ test("POST /punch fills a bare record (the grid made one with no times) and refu
   assert.equal((await post(await appFor(none.db), "/punch", { employeeId: "w1", date: "2026-12-20", clockIn: "17:00", clockOut: "08:00" })).status, 400);
 });
 
-test("the Working Hours grid saves punch times: Save punch, and an empty clock-out releases the day", () => {
+test("the Working Hours grid: the row's own Save (and Save All) writes changed in / out times; an emptied clock-out releases the day; no extra button", () => {
   const src = readFileSync(new URL("../src/pages/employees.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(src, /"\/api\/attendance\/punch"/);
   assert.match(src, /clockOut: row\.clockOut \|\| null/);
-  assert.match(src, /Save punch · release for punch-out/);
   assert.match(src, /Release this day for punch-out\?/);
+  // saveRow: changed punch -> savePunch, before anything else
+  assert.match(src, /if \(punchChanged\(row\)\) \{\n\s+await savePunch\(row\);\n\s+return;\n\s+\}/);
+  // Save All: each worker-day's punch once, then reload
+  assert.match(src, /savePunch\(r, \{ batch: true \}\)/);
+  assert.ok(!/Save punch/.test(src.replace(/the row's Save[^\n]*/g, "")), "no separate Save punch button");
 });
