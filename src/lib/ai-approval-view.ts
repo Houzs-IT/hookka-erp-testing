@@ -32,9 +32,43 @@ export function noteLine(notes: readonly string[], hasPairs: boolean): string {
 /** Modules among the rows with how many each, most first (a filter appears only when there are 2+). */
 export function moduleCounts(rows: readonly { module: string }[]): { module: string; n: number }[] {
   const m = new Map<string, number>();
-  for (const r of rows) m.set(r.module, (m.get(r.module) ?? 0) + 1);
+  // A decided row whose details are gone may have no module: it counts under All only, not as a second "All".
+  for (const r of rows) if (r.module) m.set(r.module, (m.get(r.module) ?? 0) + 1);
   return [...m].map(([module, n]) => ({ module, n })).sort((a, b) => b.n - a.n || a.module.localeCompare(b.module));
 }
+
+const rm = (sen: number) => `RM ${(sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/**
+ * A stored value as a person reads it (owner 2026-12-22: "乱码？"): seat-height prices as 24" RM 1,050.00, any
+ * other list as how many entries. `short` = the collapsed line: the first two prices and how many more.
+ */
+export function niceValue(v: string, short = false): string {
+  const t = v.trim();
+  if (!t.startsWith("[") && !t.startsWith("{")) return v;
+  const cells = [...t.matchAll(/\{[^{}]*\}/g)].flatMap((m) => {
+    const h = /"height":"([^"]*)"/.exec(m[0]);
+    const p = /"priceSen":(\d+)/.exec(m[0]);
+    const tier = /"tier":"PRICE_(\d+)"/.exec(m[0]);
+    return h && p ? [{ text: `${h[1]}" ${rm(Number(p[1]))}`, tier: tier?.[1] ?? "" }] : [];
+  });
+  if (cells.length) {
+    const tiers = [...new Set(cells.map((c) => c.tier))];
+    const one = tiers.length === 1 && tiers[0] ? ` (price ${tiers[0]})` : "";
+    const list = cells.map((c) => c.text + (one || !c.tier ? "" : ` (price ${c.tier})`));
+    return (short && list.length > 2 ? `${list.slice(0, 2).join(", ")} +${list.length - 2}` : list.join(", ")) + one;
+  }
+  if (!short) return v;
+  try {
+    const j: unknown = JSON.parse(t);
+    if (Array.isArray(j)) return `${j.length} ${j.length === 1 ? "entry" : "entries"}`;
+  } catch {
+    /* cut short: shown as it is, shortened */
+  }
+  return t.length > 60 ? `${t.slice(0, 57)}…` : t;
+}
+
+/** Fields that only tell the ERP how to save (merge the prices): nothing a person decides on. */
+export const shownPairs = <T extends { field: string }>(pairs: readonly T[]): T[] => pairs.filter((p) => p.field !== "seatHeightPricesMode");
 
 /** What the server puts for "before" when there is none to read: a new record. */
 export const NO_BEFORE = "(not shown to you)";

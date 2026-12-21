@@ -787,6 +787,25 @@ Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
     there), then the old one is closed (status 0, "interrupted"). Uncertain
     rows are never proposed again or re-run: check them in the ERP.
 
+### Most used changes, opened 2026-12-22 (from the 90-day change log)
+
+Preview tests found that the most used changes were refused. Now open, each
+without the part that deletes (`tests/mcp-top-used-actions.test.mjs`):
+
+- **Job card** (`PATCH /api/production-orders/:id` with `jobCardId`): Sent tick,
+  due date, rack, people, minutes. Many cards of one order may go in one bulk.
+  Completing a card stays with `propose_job_card_complete`.
+- **Delivery order**: other fields without sending every line (`omitKeeps`).
+- **Raw material** details; its code, group, unit, balance and hiding stay in the ERP.
+- **Daily cash tick** and **bank month close**; untick and re-open delete a row, so they stay in the ERP.
+- **Supplier payment edit**: every invoice line there now must be sent.
+- **BOM template** (`GET /api/bom/templates/:id` is its read-back): minutes, materials, new lines; none may be dropped.
+- **Month-end stock take**, **outsource piece rates** (`upsertLists`: an entry not sent stays; 0 is refused), **stock count**, draft **payment voucher** edit.
+- `ids` / `reason` / `notes` of planning and delivery proposals, hold / cancel, MDM dismiss.
+
+Still closed: every delete, sign-in and PINs, customer notices, uploads other
+than `propose_attachment`.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

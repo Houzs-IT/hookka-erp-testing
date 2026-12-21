@@ -30,7 +30,7 @@ import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Pre
 import { approveInApp, bulkDecide, continueBulk } from "../lib/mcp-write-actions";
 import { viewForDelegate, decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
 import type { ApprovalRow } from "../lib/mcp-actions";
-import { everyoneApprovals, stopOthers } from "../lib/mcp-approval-oversight";
+import { everyoneApprovals, moduleOfSummary, stopOthers } from "../lib/mcp-approval-oversight";
 import { armApprovedWrite, MCP_APPROVED_HEADER } from "../lib/mcp-inner";
 import { changeLines, changePairs, modulesYouCanChange, type ChangePayload } from "../lib/mcp-change";
 import { plainJobCard } from "../lib/mcp-job-card-plain";
@@ -252,7 +252,6 @@ app.get("/me/approvals", async (c) => {
   const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
   // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
   for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt, requestedBy: { id: d.owner.id, name: d.owner.name, login: await userLogin(c, d.owner.id) } });
-  await nameCustomers(c, data);
   // A bulk change (PR E): once approved, each row as it ran (the person's own). The payload is blanked once
   // finished, so the row table also says it was a bulk and how many rows it had.
   const usedAt = new Map(rows.filter((r) => r.usedAt).map((r) => [r.id, r.usedAt]));
@@ -267,6 +266,8 @@ app.get("/me/approvals", async (c) => {
     const progress = bulkProgress(n, list);
     return { ...d, state, bulkRows: n, rowResults: list, bulkProgress: progress, reproposable: d.state === "running" && state === "interrupted" && progress.notRun.length > 0 };
   });
+  await nameCustomers(c, out);
+  await nameProducts(c, out);
   return c.json({ success: true, data: { approvals: out } });
 });
 
@@ -304,7 +305,7 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
     // Before -> after from the before-read stored with the proposal (redesign 2026-12-16).
     pairs: state === "waiting" && Array.isArray(p.docs) ? changePairs(p as ChangePayload) : [],
     tier: p.tier === "high" ? "high" : "normal",
-    module: typeof p.module === "string" ? p.module : "",
+    module: typeof p.module === "string" ? p.module : moduleOfSummary(r.summary),
     notes: state === "waiting" && Array.isArray(p.notes) ? p.notes : [],
     calls: state === "waiting" && !plain && Array.isArray(p.requests) ? p.requests.map((q) => `${q.method} ${q.path}`) : [],
     requests: state === "waiting" && (!plain || technical) && Array.isArray(p.requests) ? p.requests.map((q) => ({ method: q.method, path: q.path, body: q.body ?? null })) : [],
@@ -320,9 +321,9 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
 }
 
 /** Show a customer's name where a change carries its internal id ("cust-1"): a person approves names, not ids. */
-async function nameCustomers(c: Context<Env>, views: Record<string, unknown>[]): Promise<void> {
+async function nameCustomers(c: Context<Env>, views: object[]): Promise<void> {
   type Pair = { before: string; after: string };
-  const pairs = views.flatMap((v) => (Array.isArray(v.pairs) ? (v.pairs as Pair[]) : []));
+  const pairs = (views as { pairs?: Pair[] }[]).flatMap((v) => v.pairs ?? []);
   const ids = [...new Set(pairs.flatMap((p) => [p.before, p.after]).filter((x) => /^cust-[\w-]+$/.test(x)))].slice(0, 500);
   if (!ids.length) return;
   try {
@@ -336,6 +337,37 @@ async function nameCustomers(c: Context<Env>, views: Record<string, unknown>[]):
     }
   } catch {
     /* the ids stay: readable names are a nicety, never a reason to fail the list */
+  }
+}
+
+/**
+ * A product or customer-product price row by its product code, not "prod-176" (owner 2026-12-22). The row results of a
+ * bulk change name the same record, so they get the same words (the card matches them by it).
+ */
+async function nameProducts(c: Context<Env>, views: object[]): Promise<void> {
+  type Named = { module?: string; pairs?: { doc: string }[]; rowResults?: { record: string }[] };
+  const rows = (views as Named[]).filter((v) => v.module === "products" || v.module === "customer-products");
+  const idsOf = (m: string) => [...new Set(rows.filter((v) => v.module === m).flatMap((v) => [...(v.pairs ?? []).map((p) => p.doc), ...(v.rowResults ?? []).map((x) => x.record)]))].filter((x) => /^[a-z]+-[\w-]+$/.test(x)).slice(0, 1000);
+  const names = new Map<string, string>();
+  const load = async (ids: string[], sql: string, label: (r: Record<string, unknown>) => string) => {
+    if (!ids.length) return;
+    try {
+      const res = await c.var.DB.prepare(sql.replace("(?)", `(${ids.map(() => "?").join(",")})`)).bind(...ids).all<Record<string, unknown>>();
+      for (const r of res.results ?? []) if (label(r)) names.set(s(r, "id"), label(r));
+    } catch {
+      /* the ids stay: readable names are a nicety, never a reason to fail the list */
+    }
+  };
+  await load(idsOf("products"), "SELECT id, code FROM products WHERE id IN (?)", (r) => s(r, "code"));
+  await load(
+    idsOf("customer-products"),
+    "SELECT cp.id AS id, p.code AS code, cu.name AS name FROM customer_products cp INNER JOIN products p ON p.id = cp.productId INNER JOIN customers cu ON cu.id = cp.customerId WHERE cp.id IN (?)",
+    (r) => [s(r, "code"), s(r, "name")].filter(Boolean).join(" · "),
+  );
+  if (!names.size) return;
+  for (const v of rows) {
+    for (const p of v.pairs ?? []) p.doc = names.get(p.doc) ?? p.doc;
+    for (const x of v.rowResults ?? []) x.record = names.get(x.record) ?? x.record;
   }
 }
 
@@ -584,6 +616,10 @@ app.post("/me/delegation", async (c) => {
 
 app.get("/me/approvals/everyone", async (c) => {
   const r = await everyoneApprovals({ db: c.var.DB, nameOf: (id) => userName(c, id), loginOf: (id) => userLogin(c, id) }, { userId: uid(c), role: role(c), viaAiToken: viaAiToken(c) });
+  if (r.ok) {
+    await nameCustomers(c, r.rows);
+    await nameProducts(c, r.rows);
+  }
   return r.ok ? c.json({ success: true, data: { approvals: r.rows } }) : c.json({ success: false, error: r.error }, r.status as 403);
 });
 

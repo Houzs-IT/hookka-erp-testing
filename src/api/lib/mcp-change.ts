@@ -85,6 +85,11 @@ export type CatalogRoute = {
    * route's merge flag (mode: "merge") and with entries of the shape `item` (mergeListsError).
    */
   mergeLists?: Record<string, { mode: string; equals: string; item: Record<string, BodyType>; required: string[] }>;
+  /**
+   * A list the route only adds to or updates by key (INSERT ... ON CONFLICT DO UPDATE), with no flag to send: an
+   * entry left out stays as it is. positive = a field that must be > 0 (the route deletes the entry on 0).
+   */
+  upsertLists?: Record<string, { item: Record<string, BodyType>; required: string[]; positive?: string }>;
 };
 
 /**
@@ -103,9 +108,14 @@ export type OnlyWhenSpec = { read: string; rows: string; pick: Record<string, st
  * of a list reply ({field: ":param"}); sub = its lines field; body = the body
  * field that carries the lines; key = the fields that tell lines apart;
  * positive = a line the ERP skips unless Math.round(this field) > 0; upper =
- * key fields the route upper-cases before it stores them.
+ * key fields the route upper-cases before it stores them; rowKey = the same
+ * fields' names on the lines read back, when they differ from the body's;
+ * positiveAny = a line the ERP skips unless one of these is true or > 0;
+ * omitKeeps = the route leaves the lines alone when the body does not carry
+ * them (read from its handler), so an edit of other fields need not send them;
+ * mayBeNone = the reply holds null when nothing is saved yet: no lines to keep.
  */
-export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string; upper?: string[] };
+export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string; upper?: string[]; rowKey?: string[]; positiveAny?: string[]; omitKeeps?: boolean; mayBeNone?: boolean };
 
 // ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
 // Applied here at run time, on top of the generated catalog, so neither a hand
@@ -502,6 +512,8 @@ export type DocWatch = {
   resource: string;
   id: string;
   number: string;
+  /** The one part of the document this changes (a job card of a production order): a bulk may change several parts of one document. */
+  part?: string;
   /** GET that shows the document ("" = none); `{id}` is filled from the create reply. */
   readPath: string;
   /** readPath is a list: the document is the row whose fields equal these values. */
@@ -652,7 +664,20 @@ export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why:
  * null = fine.
  */
 export function mergeListsError(route: CatalogRoute, body: unknown): string | null {
-  if (!route.mergeLists || !isPlain(body)) return null;
+  if (!isPlain(body)) return null;
+  for (const [key, spec] of Object.entries(route.upsertLists ?? {})) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (!Array.isArray(v) || !v.every(isPlain)) return `"${key}" must be a list of entries (objects).`;
+    for (const x of v as Obj[]) {
+      for (const k of spec.required) if (x[k] === undefined || x[k] === null || x[k] === "") return `Every "${key}" entry needs "${k}".`;
+      for (const k of Object.keys(x)) if (!(k in spec.item)) return `"${key}" entries take only ${Object.keys(spec.item).join(", ")} (got "${k}").`;
+      const wrong = bodyTypeError(spec.item, x);
+      if (wrong) return `"${key}" entry: ${wrong}`;
+      if (spec.positive && !(Number(x[spec.positive]) > 0)) return `"${key}" entry ${spec.positive} must be more than 0: the ERP removes the stored entry on 0, and the AI connector never deletes.`;
+    }
+  }
+  if (!route.mergeLists) return null;
   for (const [key, spec] of Object.entries(route.mergeLists)) {
     const v = body[key];
     if (v === undefined) continue;
@@ -673,7 +698,7 @@ export function mergeListsError(route: CatalogRoute, body: unknown): string | nu
 
 /** The body without its merge lists (they are checked by mergeListsError, not by the dropped-line check). */
 const withoutMergeLists = (route: CatalogRoute, body: unknown): unknown => {
-  const keys = Object.keys(route.mergeLists ?? {});
+  const keys = [...Object.keys(route.mergeLists ?? {}), ...Object.keys(route.upsertLists ?? {})];
   return keys.length && isPlain(body) ? Object.fromEntries(Object.entries(body).filter(([k]) => !keys.includes(k))) : body;
 };
 
@@ -720,9 +745,11 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
     if (!rows) return `the record was not found in the ERP's read-back, so the AI cannot check that no line is dropped — do it in the ERP.`;
   }
   if (sp.sub) rows = obj(rows)[sp.sub];
+  if (sp.mayBeNone && (rows === undefined || rows === null)) rows = [];
   if (!Array.isArray(rows)) return `the lines there now could not be read, so the AI cannot check that none is dropped — do it in the ERP.`;
   for (const [k, v] of Object.entries(b)) if (k !== sp.body && hasObjArray(v)) return `"${k}" holds lines the AI cannot read back — only "${sp.body}" can be sent here.`;
   const sent = b[sp.body];
+  if (sent === undefined && sp.omitKeeps) return null;
   if (sent !== undefined && !Array.isArray(sent)) return `"${sp.body}" must be the list of lines.`;
   // Keys and amounts are read the way the route reads them (round 4): String(), never trimmed — a key with spaces
   // around it would be stored as a new line while the real one is deleted, so it is refused; an amount counts
@@ -735,12 +762,14 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
       if (v !== v.trim()) return `"${sp.body}" has ${k} "${v}" with spaces around it — the ERP would store it as a new line and drop the real one. Send it exactly as it is now.`;
     }
   }
-  const counted = (Array.isArray(sent) ? sent : []).filter((x) => isPlain(x) && (!sp.positive || Math.round(Number(x[sp.positive])) > 0)).map(keyOf);
+  const kept = (x: Obj) => (!sp.positive || Math.round(Number(x[sp.positive])) > 0) && (!sp.positiveAny || sp.positiveAny.some((k) => x[k] === true || Math.round(Number(x[k])) > 0));
+  const counted = (Array.isArray(sent) ? sent : []).filter((x) => isPlain(x) && kept(x)).map(keyOf);
   const pool = new Map<string, number>();
   for (const k of counted) pool.set(k, (pool.get(k) ?? 0) + 1);
   const gone: string[] = [];
+  const rowOf = (row: unknown): unknown => (sp.rowKey ? Object.fromEntries(sp.key.map((k, i) => [k, obj(row)[sp.rowKey![i]]])) : row);
   for (const row of rows) {
-    const k = keyOf(row);
+    const k = keyOf(rowOf(row));
     const n = pool.get(k) ?? 0;
     if (n > 0) pool.set(k, n - 1);
     else gone.push(k || "(a line)");
@@ -1060,6 +1089,36 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
  * Generic propose_change: one catalogued route, the body as given, the
  * document it changes read as the person, every body key shown before -> after.
  */
+/** The job-card fields the production page writes one card at a time (PATCH /api/production-orders/:id with jobCardId). */
+const JOB_CARD_KEYS = new Set(["distributedAt", "dueDate", "rackingNumber", "actualMinutes", "pic1Id", "pic2Id"]);
+
+/**
+ * A job-card edit (Sent tick, due date, rack, people, minutes; owner 2026-12-22: the most used change of all, and
+ * propose_change refused it): the card is found on the order, its own fields are shown before -> after and checked
+ * again when it runs. A completion has effects on stock and cost: it goes through propose_job_card_complete.
+ */
+function jobCardEdit(order: Obj | null, body: Obj): { ok: true; keys: string[]; card: string; number: string; fields: DocField[] } | { ok: false; error: string; status: number } {
+  const id = s(body.jobCardId);
+  const keys = Object.keys(body).filter((k) => k !== "jobCardId");
+  const no = (error: string, status = 400) => ({ ok: false as const, error, status });
+  if (keys.some((k) => k === "status" || k === "completedDate")) return no("Completing a job card (status, completedDate) goes through propose_job_card_complete: it shows what the ERP does to stock and cost.");
+  const other = keys.filter((k) => !JOB_CARD_KEYS.has(k));
+  if (other.length) return no(`With jobCardId only the card's own fields can be sent (${[...JOB_CARD_KEYS].join(", ")}), not "${other[0]}". Send the order's fields in another change.`);
+  if (!keys.length) return no("Nothing to change: send the job card's field with jobCardId.");
+  for (const [k, v] of Object.entries(body)) {
+    if (k === "actualMinutes" ? !(v === null || (typeof v === "number" && v >= 0)) : !(typeof v === "string" || (v === null && k !== "jobCardId"))) return no(`"${k}" has the wrong type.`);
+  }
+  const sent = body.distributedAt;
+  if (typeof sent === "string" && sent && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(sent)) return no("distributedAt (Sent) is an ISO time such as 2026-12-22T01:00:00.000Z, or null to take it off.");
+  if (typeof body.dueDate === "string" && body.dueDate && !YMD_RE.test(body.dueDate)) return no("dueDate must be a date YYYY-MM-DD.");
+  if (!order) return no("The production order could not be read now, so the change cannot be checked.", 409);
+  const cards = (Array.isArray(order.jobCards) ? order.jobCards : []).map(obj);
+  const card = cards.find((x) => s(x.id) === id);
+  if (!card) return no(`This production order has no job card ${id}. Its cards: ${cards.map((x) => `${s(x.departmentCode)} ${s(x.id)}`).join(", ") || "none"}.`, 404);
+  const name: Record<string, string> = { distributedAt: "sent", dueDate: "due date", rackingNumber: "rack", actualMinutes: "actual minutes", pic1Id: "PIC 1", pic2Id: "PIC 2" };
+  return { ok: true, keys: ["jobCardId", ...keys], card: id, number: `${s(order.poNo) || s(order.id)} ${s(card.departmentCode)}`, fields: keys.map((k) => ({ label: `${s(card.departmentCode)} ${name[k]}`, get: `jobCards[id=${id}].${k}`, intended: body[k], before: undefined })) };
+}
+
 export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{ ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number }> {
   const method = s(args.method).toUpperCase();
   let path = s(args.path).trim();
@@ -1115,6 +1174,13 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       if (!shaped && keysUnknown && currentDoc) req.extraKeys = Object.keys(currentDoc).filter((k) => !BLOCKED_KEYS.has(k) && k !== "id");
     } else if (shaped || kvKey || hasLines || route.revokes || route.beforePick) return { ok: false, status: cur.status, error: `${route.label ?? shownPath(req.path)} could not be read now (HTTP ${cur.status}), so the change cannot be checked.` };
   }
+  let card: Extract<ReturnType<typeof jobCardEdit>, { ok: true }> | null = null;
+  if (route.path === "/api/production-orders/:id" && isPlain(body) && "jobCardId" in body) {
+    const j = jobCardEdit(currentDoc, body);
+    if (!j.ok) return j;
+    card = j;
+    req.extraKeys = j.keys;
+  }
   const fence = changeRequestAllowed(req);
   if (!fence.ok) return { ok: false, status: 400, error: fence.error };
   const removal = listRemovalError(route.value, current, body);
@@ -1155,10 +1221,11 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const doc: DocWatch = {
     resource: route.module,
     id: shaped || kvKey ? route.label ?? id : id,
-    number: shaped || kvKey ? route.label ?? id : id,
+    number: card ? card.number : shaped || kvKey ? route.label ?? id : id,
+    ...(card ? { part: card.card } : {}),
     readPath,
     ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)])) } : {}),
-    fields: shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
+    fields: card ? card.fields : shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
   };
   if (method === "POST" && !route.path.includes(":")) {
     doc.createdBy = { request: 0, idAt: "id", numberAt: "id", readPath: "" };

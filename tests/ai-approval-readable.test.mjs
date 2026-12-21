@@ -24,7 +24,7 @@ test("no old value is not struck through, and the headline is money or a date be
 
 test("the list names customers and the screens use the helpers", () => {
   const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
-  assert.match(read("api/routes/mcp-admin.ts"), /await nameCustomers\(c, data\);/);
+  assert.match(read("api/routes/mcp-admin.ts"), /await nameCustomers\(c, out\);\n  await nameProducts\(c, out\);/);
   for (const f of ["pages/settings/AiConnectorApprovals.tsx", "pages/m/screens/AiApprovalsScreen.tsx"]) {
     assert.match(read(f), /headlinePair\(/);
     assert.match(read(f), /hasBefore\(/);
@@ -39,4 +39,30 @@ test("a big approval is not cut off at 30s, and a bulk sends one change per requ
   const hook = readFileSync(new URL("../src/pages/settings/useAiApprovals.ts", import.meta.url), "utf8");
   assert.match(hook, /for \(const part of batches\(ids, 1\)\)/);
   assert.match(hook, /window\.setInterval\(\(\) => void load\(\), 30_000\)/);
+});
+
+test("seat-height prices read as prices, never as code; the save mode is not shown", async () => {
+  const v = await import("../src/lib/ai-approval-view.ts");
+  const j = '[{"height":"24","priceSen":105000,"tier":"PRICE_2"},{"height":"28","priceSen":110000,"tier":"PRICE_2"},{"height":"30","priceSen":115000,"tier":"PRICE_2"}]';
+  assert.equal(v.niceValue(j), '24" RM 1,050.00, 28" RM 1,100.00, 30" RM 1,150.00 (price 2)');
+  assert.equal(v.niceValue(j, true), '24" RM 1,050.00, 28" RM 1,100.00 +1 (price 2)');
+  assert.match(v.niceValue('[{"height":"24","priceSen":100,"tier":"PRICE_1"},{"height":"24","priceSen":200,"tier":"PRICE_2"}]'), /RM 1\.00 \(price 1\), 24" RM 2\.00 \(price 2\)/);
+  assert.equal(v.niceValue("2026-12-22"), "2026-12-22");
+  assert.equal(v.niceValue('[{"a":1},{"a":2}]', true), "2 entries");
+  assert.equal(v.niceValue('[{"a":1}]'), '[{"a":1}]', "opened: nothing is hidden");
+  assert.deepEqual(v.shownPairs([{ field: "seatHeightPricesMode" }, { field: "notes" }]), [{ field: "notes" }]);
+  assert.deepEqual(v.moduleCounts([{ module: "" }, { module: "a" }]), [{ module: "a", n: 1 }], "no second All");
+});
+
+test("a stopped bulk is called stopped for the Super Admin too, not refused; titles skip the HIGH-RISK note", async () => {
+  const o = await import("../src/api/lib/mcp-approval-oversight.ts");
+  const row = (id, extra) => ({ id, user_id: "u2", summary: "HIGH-RISK bulk change — after your yes\nBulk change: 改价 in customer-products (2 rows).\n- x", payload_json: "{}", awaiting_since: "2026-12-22T01:00:00.000Z", expires_at: "2026-12-22T02:00:00.000Z", used_at: "2026-12-22T01:05:00.000Z", cancelled_at: null, result_status: null, result_note: null, ...extra });
+  const open = JSON.stringify({ title: "t", module: "products", tier: "high", bulkRows: [{}, {}], requests: [], docs: [] });
+  const db = { prepare: (q) => { const st = { bind: () => st, run: async () => ({}), first: async () => null, all: async () => ({ results: /FROM mcp_pending_actions/.test(q) ? [row("a", { payload_json: open }), row("b", { result_status: 200 })] : /mcp_bulk_row_results/.test(q) ? [{ id: "a", row_no: 1, record: "x", total: 2, started_at: "2026-12-22T01:05:01.000Z", done_at: "2026-12-22T01:05:02.000Z", row_json: JSON.stringify({ row: 1, record: "x", ok: true, status: 200, text: "" }) }] : [] }) }; return st; } };
+  const at = async (now) => (await o.everyoneApprovals({ db, nameOf: async () => "Lim", now: () => Date.parse(now) }, { userId: "u1", role: "SUPER_ADMIN", viaAiToken: false })).rows;
+  const late = await at("2026-12-22T01:30:00Z");
+  assert.deepEqual([late[0].state, late[0].bulkRows, late[0].rowsDone], ["interrupted", 2, 1]);
+  assert.equal((await at("2026-12-22T01:06:00Z"))[0].state, "running");
+  assert.equal(late[1].title, "Bulk change: 改价 in customer-products (2 rows).");
+  assert.equal(late[1].module, "customer-products");
 });

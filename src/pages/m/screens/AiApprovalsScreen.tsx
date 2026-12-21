@@ -10,7 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
 import { approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft } from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "@/pages/settings/useAiApprovals";
-import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair } from "@/lib/ai-approval-view";
+import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
 import { M } from "../theme";
@@ -184,7 +184,7 @@ function UnfinishedRow({ r, busy, onContinue, onRetry }: { r: Approval; busy: st
  */
 function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy: string | null; selected: boolean; onSelect?: () => void; onDecide: (id: string, what: "approve" | "reject") => void }) {
   const [open, setOpen] = useState(false);
-  const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : (r.pairs ?? []);
+  const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : shownPairs(r.pairs ?? []);
   const first = headlinePair(pairs);
   const small = { fontSize: 12, color: M.ink } as const;
   return (
@@ -200,7 +200,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
       </div>
       {first && (
         <div style={{ ...small, wordBreak: "break-word" }}>
-          {niceField(first.field)}: {hasBefore(first.before) && (<><span style={{ textDecoration: "line-through" }}>{first.before}</span> → </>)}<b style={{ color: "#4D4224" }}>{first.after}</b>
+          {niceField(first.field)}: {hasBefore(first.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(first.before, true)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(first.after, true)}</b>
           {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
         </div>
       )}
@@ -210,7 +210,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
           <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
           {pairs.map((p, i) => (
             <div key={i}>
-              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{p.before}</span> → </>)}<b style={{ color: "#4D4224" }}>{p.after}</b>
+              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(p.before)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(p.after)}</b>
             </div>
           ))}
           {!pairs.length && r.lines.map((l, i) => <div key={i}>{l}</div>)}

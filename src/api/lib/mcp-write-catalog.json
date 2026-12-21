@@ -3,13 +3,13 @@
  "totals": {
   "routes": 799,
   "normal": 216,
-  "high": 252,
-  "never": 331,
+  "high": 256,
+  "never": 327,
   "neverDelete": 124,
-  "neverDeletesRows": 9,
+  "neverDeletesRows": 7,
   "noOwnAudit": 482,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 63
+  "noBeforeReader": 62
  },
  "routes": [
   {
@@ -129,15 +129,33 @@
      "kv_config"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "kv_config"
     ],
+    "unallowed": [],
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+   "tier": "high",
+   "reason": "closes a month's bank reconciliation (stores its figures); re-opening removes the stored close, so that stays in the ERP",
+   "allowDelete": {
+    "tables": [
+     "kv_config"
+    ],
+    "why": "upsert: only the close can be sent (reopen must be false); the re-open, which deletes the stored close, is refused"
+   },
+   "noClear": [
+    "accountCode",
+    "month"
+   ],
+   "bodyTypes": {
+    "accountCode": "string",
+    "month": "ym",
+    "reopen": [
+     false
+    ]
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -432,15 +450,34 @@
      "bank_board_cleared"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "bank_board_cleared"
     ],
+    "unallowed": [],
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): the AI connector never deletes anything"
+   "tier": "high",
+   "reason": "ticks a pending bank line as cleared on the daily cash position (money board); taking a tick off removes its row, so that stays in the ERP",
+   "allowDelete": {
+    "tables": [
+     "bank_board_cleared"
+    ],
+    "why": "upsert: only a tick can be sent (cleared must be true); the untick, which deletes the row, is refused"
+   },
+   "noClear": [
+    "legId",
+    "accountCode"
+   ],
+   "bodyTypes": {
+    "legId": "string",
+    "accountCode": "string",
+    "cleared": [
+     true
+    ],
+    "date": "ymd"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -1786,10 +1823,17 @@
     "accounting:update"
    ],
    "bodyKeys": [
+    "accrualAccount",
+    "accrued",
     "date",
     "description",
     "lines",
+    "payFrom",
     "payee",
+    "productLine",
+    "notes",
+    "billNo",
+    "billDate",
     "reference"
    ],
    "readsBody": true,
@@ -1802,16 +1846,40 @@
      "payment_voucher_lines"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "payment_voucher_allocs",
      "payment_voucher_lines"
     ],
+    "unallowed": [],
     "softAllowed": false,
-    "replacesOwnLines": true
+    "replacesOwnLines": false
    },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll: edits a draft payment voucher; its header and lines are written again, so send every header field and every line there now (one left out is cleared)",
+   "allowDelete": {
+    "tables": [
+     "payment_voucher_lines",
+     "payment_voucher_allocs"
+    ],
+    "why": "own lines: a draft voucher's lines are deleted and inserted again from the body",
+    "ownLines": {
+     "read": "/api/accounting/payment-vouchers",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "noClear": [
+    "date",
+    "payee"
+   ],
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2238,15 +2306,45 @@
      "stock_take"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "stock_take"
     ],
+    "unallowed": [],
     "softAllowed": false,
-    "replacesOwnLines": true
+    "replacesOwnLines": false
    },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money: the month's closing stock value per item group; a group not sent keeps its value",
+   "allowDelete": {
+    "tables": [
+     "stock_take"
+    ],
+    "why": "upsert: a group's value is replaced; 0, which deletes it, is refused"
+   },
+   "upsertLists": {
+    "rows": {
+     "item": {
+      "itemGroup": "string",
+      "valueSen": "integer"
+     },
+     "required": [
+      "itemGroup",
+      "valueSen"
+     ],
+     "positive": "valueSen"
+    },
+    "newAliases": {
+     "item": {
+      "itemKey": "string",
+      "itemGroup": "string"
+     },
+     "required": [
+      "itemKey",
+      "itemGroup"
+     ]
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3528,7 +3626,7 @@
    "method": "PUT",
    "path": "/api/bom/:id",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:1561",
+   "file": "src/api/routes/bom.ts:1574",
    "permissions": [
     "bom:update"
    ],
@@ -3574,7 +3672,7 @@
    "method": "POST",
    "path": "/api/bom/audit-contamination",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:1410",
+   "file": "src/api/routes/bom.ts:1423",
    "permissions": [
     "bom:update"
    ],
@@ -3591,7 +3689,7 @@
    "method": "POST",
    "path": "/api/bom/resync-job-card-times",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:1036",
+   "file": "src/api/routes/bom.ts:1049",
    "permissions": [
     "bom:update"
    ],
@@ -3607,7 +3705,7 @@
    "method": "POST",
    "path": "/api/bom/templates",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:380",
+   "file": "src/api/routes/bom.ts:393",
    "permissions": [
     "bom:create"
    ],
@@ -3635,7 +3733,7 @@
    "method": "PUT",
    "path": "/api/bom/templates",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:467",
+   "file": "src/api/routes/bom.ts:480",
    "permissions": [
     "bom:update"
    ],
@@ -3665,7 +3763,7 @@
    "method": "PUT",
    "path": "/api/bom/templates/:id",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:585",
+   "file": "src/api/routes/bom.ts:598",
    "permissions": [
     "bom:update"
    ],
@@ -3684,7 +3782,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/bom/templates/:id",
    "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
@@ -3693,7 +3791,7 @@
    "method": "POST",
    "path": "/api/bom/templates/bulk-activate",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:943",
+   "file": "src/api/routes/bom.ts:956",
    "permissions": [
     "bom:update"
    ],
@@ -3715,7 +3813,7 @@
    "method": "POST",
    "path": "/api/bom/templates/bulk-process-edit",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:761",
+   "file": "src/api/routes/bom.ts:774",
    "permissions": [
     "bom:update"
    ],
@@ -5295,13 +5393,18 @@
    "permissions": [
     "delivery-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ids"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
    "reason": "bulk: applies a whole delivery proposal batch",
+   "bodyTypes": {
+    "ids": "string[]"
+   },
    "reviewed": true
   },
   {
@@ -5328,13 +5431,19 @@
    "permissions": [
     "delivery-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ids"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "ids": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -5447,6 +5556,7 @@
      "read": "/api/delivery-orders/:id",
      "sub": "items",
      "body": "items",
+     "omitKeeps": true,
      "key": [
       "productionOrderId"
      ]
@@ -10059,7 +10169,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/access",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:820",
+   "file": "src/api/routes/mcp-admin.ts:856",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10077,7 +10187,7 @@
    "method": "DELETE",
    "path": "/api/mcp-admin/admin/access/:userId",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:835",
+   "file": "src/api/routes/mcp-admin.ts:871",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10093,7 +10203,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:860",
+   "file": "src/api/routes/mcp-admin.ts:896",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10111,7 +10221,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/leak-check",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:935",
+   "file": "src/api/routes/mcp-admin.ts:971",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10130,7 +10240,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/module-switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:885",
+   "file": "src/api/routes/mcp-admin.ts:921",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10150,7 +10260,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/requests/:id/:decision",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:796",
+   "file": "src/api/routes/mcp-admin.ts:832",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10166,7 +10276,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:846",
+   "file": "src/api/routes/mcp-admin.ts:882",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10185,7 +10295,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:906",
+   "file": "src/api/routes/mcp-admin.ts:942",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10204,7 +10314,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/write-actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:872",
+   "file": "src/api/routes/mcp-admin.ts:908",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10253,7 +10363,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/ai-changes/:id/undo",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:486",
+   "file": "src/api/routes/mcp-admin.ts:518",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10267,7 +10377,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/approve",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:390",
+   "file": "src/api/routes/mcp-admin.ts:422",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10281,7 +10391,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/continue",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:399",
+   "file": "src/api/routes/mcp-admin.ts:431",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10295,7 +10405,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/reject",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:421",
+   "file": "src/api/routes/mcp-admin.ts:453",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10309,7 +10419,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/repropose-remaining",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:431",
+   "file": "src/api/routes/mcp-admin.ts:463",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10323,7 +10433,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/retry",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:408",
+   "file": "src/api/routes/mcp-admin.ts:440",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10337,7 +10447,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/stop",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:590",
+   "file": "src/api/routes/mcp-admin.ts:626",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10351,7 +10461,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/bulk",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:504",
+   "file": "src/api/routes/mcp-admin.ts:536",
    "permissions": [],
    "bodyKeys": [
     "action",
@@ -10368,7 +10478,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegated/:id/:decision{approve|reject}",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:619",
+   "file": "src/api/routes/mcp-admin.ts:655",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10382,7 +10492,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegation",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:561",
+   "file": "src/api/routes/mcp-admin.ts:593",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -10396,7 +10506,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegation/:id/stop",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:614",
+   "file": "src/api/routes/mcp-admin.ts:650",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10570,13 +10680,19 @@
    "permissions": [
     "users:create"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "notes"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "notes": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11258,7 +11374,21 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll: piece rates of an outsourced worker; an item not sent keeps its rate",
+   "upsertLists": {
+    "rates": {
+     "item": {
+      "itemCode": "string",
+      "rateSen": "integer"
+     },
+     "required": [
+      "itemCode",
+      "rateSen"
+     ],
+     "positive": "rateSen"
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -11831,13 +11961,18 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ids"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "high",
    "reason": "bulk: applies a whole planning proposal batch",
+   "bodyTypes": {
+    "ids": "string[]"
+   },
    "reviewed": true
   },
   {
@@ -11883,13 +12018,19 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "ids"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": null,
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "ids": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -12357,13 +12498,19 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/production-orders/:id",
    "audit": "watched (before+after)",
    "tier": "high",
-   "reason": "action: cancel"
+   "reason": "action: cancel",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -12373,13 +12520,19 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/production-orders/:id",
    "audit": "watched (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -12389,13 +12542,19 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/production-orders/:id",
    "audit": "watched (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -12470,13 +12629,19 @@
    "permissions": [
     "production-orders:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "reason"
+   ],
    "readsBody": false,
    "bodyPassedOn": true,
    "beforePath": "/api/production-orders/:id",
    "audit": "watched (before+after)",
    "tier": "high",
-   "reason": "action: uncancel"
+   "reason": "action: uncancel",
+   "bodyTypes": {
+    "reason": "string"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -13947,7 +14112,19 @@
    "permissions": [
     "raw-materials:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "description",
+    "itemType",
+    "mainSupplierCode",
+    "maxStock",
+    "minStock",
+    "notes",
+    "sheetLengthIn",
+    "sheetWidthIn",
+    "status",
+    "stockControl",
+    "uomCount"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": "/api/raw-materials/:id",
@@ -13958,16 +14135,38 @@
      "fabrics"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "fabric_trackings",
      "fabrics"
     ],
+    "unallowed": [],
     "softAllowed": false,
-    "replacesOwnLines": true
+    "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): changing a fabric's code or moving it out of the fabric group deletes its fabrics and fabric_trackings rows (the fabric's stock tracking history), which the person did not ask to remove; and balanceQty sets stock directly. Edit the material in the ERP",
+   "tier": "high",
+   "reason": "a raw material's details; its code, group, unit and balance stay in the ERP (a fabric's code or group change deletes its tracking rows, and the balance sets stock directly)",
+   "allowDelete": {
+    "tables": [
+     "fabrics",
+     "fabric_trackings"
+    ],
+    "why": "upsert: the fabric mirror rows are refreshed; they are deleted only when itemCode or itemGroup changes, and neither can be sent"
+   },
+   "bodyTypes": {
+    "description": "string",
+    "minStock": "number",
+    "maxStock": "number",
+    "status": [
+     "ACTIVE"
+    ],
+    "notes": "string",
+    "uomCount": "number",
+    "itemType": "string",
+    "stockControl": "boolean",
+    "mainSupplierCode": "string",
+    "sheetLengthIn": "number",
+    "sheetWidthIn": "number"
+   },
    "reviewed": true
   },
   {
@@ -15967,7 +16166,21 @@
    "beforePath": null,
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [],
+    "why": "own lines: the month's counted lines (one saved record, replaced by the list sent)",
+    "ownLines": {
+     "read": "/api/stock-count/count?ym={ym}",
+     "rows": "data.count.lines",
+     "body": "lines",
+     "key": [
+      "code"
+     ],
+     "mayBeNone": true
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -16187,7 +16400,12 @@
    "permissions": [
     "invoices:update"
    ],
-   "bodyKeys": [],
+   "bodyKeys": [
+    "allocations",
+    "date",
+    "payFrom",
+    "reference"
+   ],
    "readsBody": true,
    "bodyPassedOn": false,
    "beforePath": null,
@@ -16204,13 +16422,38 @@
     "softAllowed": false,
     "replacesOwnLines": false
    },
-   "tier": "never",
-   "reason": "rewrites its own lines from the body, and the ERP has no read-back to check that every line is sent again: a call could drop a line, which is a delete",
+   "tier": "high",
+   "reason": "restate a posted document: rewrites its own lines / payment rows (money; a call may never drop a line)",
    "allowDelete": {
     "tables": [
      "supplier_payments"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/supplier-payments",
+     "pick": {
+      "paymentNo": ":paymentNo"
+     },
+     "sub": "lines",
+     "body": "allocations",
+     "key": [
+      "piId"
+     ],
+     "rowKey": [
+      "purchaseInvoiceId"
+     ],
+     "positiveAny": [
+      "payMyrSen",
+      "foreignSen",
+      "full"
+     ]
+    }
+   },
+   "bodyTypes": {
+    "payFrom": "string",
+    "date": "ymd",
+    "reference": "string",
+    "allocations": "array"
    },
    "reviewed": true
   },

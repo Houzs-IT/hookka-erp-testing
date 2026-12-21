@@ -4,6 +4,7 @@
 // on its own — lib/mcp-bulk.ts).
 import { useState } from "react";
 import { useToast } from "@/components/ui/toast";
+import { hasBefore, niceValue } from "@/lib/ai-approval-view";
 import { downloadBulkExcel, type BulkPair, type BulkRowOutcome } from "@/lib/ai-approvals-excel";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32]";
@@ -106,8 +107,8 @@ export function AiConnectorBulkPreview({
                     <td className="px-3 py-1 tabular-nums text-[#8A8580]">{i + 1}</td>
                     <td className="px-3 py-1 font-semibold">{p.doc}</td>
                     <td className="px-3 py-1 text-[#5A5550]">{p.field}</td>
-                    <td className="px-3 py-1 text-[#5A5550] line-through">{p.before}</td>
-                    <td className="px-3 py-1 font-semibold text-[#4D4224]">{p.after}</td>
+                    <td className="px-3 py-1 text-[#5A5550] line-through">{hasBefore(p.before) ? niceValue(p.before) : ""}</td>
+                    <td className="px-3 py-1 font-semibold text-[#4D4224]">{niceValue(p.after)}</td>
                     {res.length > 0 && <td className={`px-3 py-1 text-xs font-semibold ${r?.ok ? "text-[#15803D]" : "text-[#B42318]"}`}>{r ? (r.ok ? "Done" : r.text) : ""}</td>}
                   </tr>
                 );

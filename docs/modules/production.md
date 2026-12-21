@@ -100,7 +100,7 @@ Owns the shop floor: a **dept-tabbed WIP board** (one production_order per confi
 | `consumeRawMaterialsForJobCard` / `consumeRawMaterialsForPO` / `postJobCardLabor` | `src/api/lib/po-cost-cascade.ts:1279 / 1302 / 1330` | RM deducted per WIP at each job-card completion (2026-11-23) / whole-PO safety net at PO completion / labour GL posting |
 | `computeRequiredLines` | `src/api/lib/po-cost-cascade.ts:934` | THE required-qty calculation shared by RM deduction and the MRP |
 | `applyPackingRack` | `src/api/lib/packing-rack-write.ts:71` | Rack set/clear + rack_items occupancy mirror |
-| `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:578 / 754` | BOM template update / batch process edit |
+| `PUT /templates/:id` / `POST /templates/bulk-process-edit` | `src/api/routes/bom.ts:598 / 754` | BOM template update / batch process edit |
 | `GET /:id/events` | `src/api/routes/job-cards.ts:430` | Job-card event timeline |
 
 ## Gotchas

@@ -37,7 +37,11 @@ function spacedKeyError(at: string, sent: unknown[], keys: string[]): string | n
 }
 
 const ID_KEYS = ["id", "lineId", "itemId", "key"];
-const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name", "invoiceId"];
+const CODE_KEYS = ["code", "productCode", "materialCode", "itemCode", "sku", "name", "invoiceId", "deptCode"];
+
+/** The same value whatever the order of its keys. */
+const canon = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(canon).join(",")}]` : isPlain(v) ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}` : JSON.stringify(v ?? null);
 
 const hasArray = (v: unknown, depth = 0): boolean => depth < 12 && (Array.isArray(v) || (isPlain(v) && Object.values(v).some((x) => hasArray(x, depth + 1))));
 
@@ -105,6 +109,8 @@ export function linesDropError(current: unknown, next: unknown, where = "", opts
       const codeKey = CODE_KEYS.find((k) => noId.every((r) => str(r[k])));
       const spacedCode = codeKey ? spacedKeyError(at, sent, [codeKey]) : null;
       if (spacedCode) return spacedCode;
+      // Nothing to tell them apart: fine only when every one of them is sent exactly as it is now (a BOM's code segments).
+      if (!codeKey && !missing(noId.map(canon), sent.map(canon)).length) return null;
       if (!codeKey) return `"${at}" has ${noId.length} line(s) with nothing to tell them apart (no id or code), so the AI cannot check that none is dropped — change it in the ERP.`;
       const newRows = idKey ? sent.filter((r) => !str(r[idKey])) : sent;
       const gone = missing(

@@ -426,6 +426,7 @@ for (const e of entries) {
     if (o.beforePick) e.beforePick = o.beforePick;
     if (o.onlyWhen) e.onlyWhen = o.onlyWhen;
     if (o.mergeLists) e.mergeLists = o.mergeLists;
+    if (o.upsertLists) e.upsertLists = o.upsertLists;
     e.reviewed = true;
   }
 }

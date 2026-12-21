@@ -37,7 +37,8 @@ export function canRetry(state: string, resultStatus: number | null, note: strin
 
 /** A list that would be sent whole, and that is not what it was when the change was prepared. Lists the ERP merges are safe. */
 function staleList(before: DocWatch, now: DocWatch, method: string, path: string): boolean {
-  const merged = new Set(Object.keys(matchRoute(method, path)?.route.mergeLists ?? {}));
+  const route = matchRoute(method, path)?.route;
+  const merged = new Set([...Object.keys(route?.mergeLists ?? {}), ...Object.keys(route?.upsertLists ?? {})]);
   return now.fields.some((f, i) => !!f.get && !f.watch && hasArray(f.intended) && !merged.has(f.label) && !same(f.before, before.fields[i]?.before));
 }
 
