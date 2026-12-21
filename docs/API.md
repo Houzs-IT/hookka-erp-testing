@@ -31,7 +31,7 @@ as a Cloudflare Pages Function via `functions/api/[[route]].ts`. There is no
   route module) and is exempt from the rate limiter.
 
 **Counts at generation time:** 169 mounts, 162 route files in
-`src/api/routes/`, 1242 top-level handler registrations discovered.
+`src/api/routes/`, 1243 top-level handler registrations discovered.
 
 ## Scope and limits of this file
 
@@ -101,7 +101,7 @@ offsets pointing past the end of their own file.
 | `/api/delivery-returns` | `src/api/routes/delivery-returns.ts` | `GET /` <sub>:177</sub><br>`GET /:id` <sub>:204</sub><br>`GET /do-items` <sub>:236</sub><br>`POST /` <sub>:257</sub><br>`POST /:id/return-to-stock` <sub>:510</sub><br>`POST /:id/set-outcome` <sub>:566</sub><br>`POST /:id/mark-redelivered` <sub>:631</sub><br>`POST /:id/cancel` <sub>:666</sub> | gated |
 | `/api/purchase-returns` | `src/api/routes/purchase-returns.ts` | `GET /` <sub>:41</sub><br>`GET /source/pi/:piId` <sub>:56</sub><br>`GET /source/grn/:grnId` <sub>:82</sub><br>`GET /:id` <sub>:108</sub><br>`POST /` <sub>:128</sub><br>`POST /:id/confirm` <sub>:226</sub><br>`POST /:id/issue-dn` <sub>:243</sub><br>`DELETE /:id` <sub>:259</sub> | gated |
 | `/api/component-boms` | `src/api/routes/component-boms.ts` | `GET /` <sub>:30</sub><br>`GET /:parentCode` <sub>:38</sub><br>`PUT /:parentCode` <sub>:51</sub><br>`DELETE /:parentCode` <sub>:75</sub> | gated |
-| `/api/packing-lists` | `src/api/routes/packing-lists.ts` | `GET /` <sub>:409</sub><br>`GET /:id/qr-token` <sub>:458</sub><br>`GET /:id` <sub>:502</sub><br>`POST /` <sub>:762</sub><br>`DELETE /:id` <sub>:792</sub> | gated |
+| `/api/packing-lists` | `src/api/routes/packing-lists.ts` | `GET /` <sub>:409</sub><br>`GET /:id/qr-token` <sub>:458</sub><br>`GET /:id` <sub>:502</sub><br>`POST /` <sub>:762</sub><br>`PUT /:id` <sub>:797</sub><br>`DELETE /:id` <sub>:873</sub> | gated |
 | `/api/public/do-qr` | `src/api/routes/public-do-qr.ts` | `GET /:token/edit` <sub>:618</sub><br>`GET /:token` <sub>:667</sub><br>`POST /:token/advance` <sub>:715</sub> | **public** (PUBLIC_PREFIXES) |
 | `/api/public/rack-qr` | `src/api/routes/public-rack-qr.ts` | `GET /:rackId` <sub>:384</sub><br>`GET /:rackId/item` <sub>:458</sub><br>`POST /:rackId/stock-in` <sub>:634</sub> | **public** (PUBLIC_PREFIXES) |
 | `/api/public/rack-write` | `src/api/routes/public-rack-write.ts` | `GET /:token` <sub>:179</sub><br>`POST /:token/rack` <sub>:228</sub> | **public** (PUBLIC_PREFIXES) |
