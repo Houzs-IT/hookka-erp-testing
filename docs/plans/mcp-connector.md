@@ -801,6 +801,8 @@ without the part that deletes (`tests/mcp-top-used-actions.test.mjs`):
 - **Supplier payment edit**: every invoice line there now must be sent.
 - **BOM template** (`GET /api/bom/templates/:id` is its read-back): minutes, materials, new lines; none may be dropped.
   Its ids carry brackets (`bom-tpl-1003-(K)`), so the path check takes `(` and `)` inside a segment; `%28` stays refused.
+- An **empty list** in an edit is refused when it would clear stored lines, or when what is there cannot be read.
+- A list edit shows **what changed inside it**, one line per value (`lib/mcp-list-diff.ts`); the exact body stays under "Exactly what runs".
 - **Month-end stock take**, **outsource piece rates** (`upsertLists`: an entry not sent stays; 0 is refused), **stock count**, draft **payment voucher** edit.
 - `ids` / `reason` / `notes` of planning and delivery proposals, hold / cancel, MDM dismiss.
 
