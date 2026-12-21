@@ -30,6 +30,7 @@
 import { type UploadSpec, uploadRequestError, uploadRoute } from "./mcp-attachments";
 import catalog from "./mcp-write-catalog.json" with { type: "json" };
 import { hasArray, linesDropError } from "./keep-lines";
+import { listChanges } from "./mcp-list-diff";
 import { accessGrantError, roleGranted, userAdminNotes } from "./mcp-user-admin";
 import { bodyTypeError, DELETE_VALUE, type BodyType } from "./mcp-body-schema";
 import { plainJobCard, plainLines } from "./mcp-job-card-plain";
@@ -709,6 +710,13 @@ export function hasObjArray(v: unknown, depth = 0): boolean {
   return isPlain(v) && Object.values(v).some((x) => hasObjArray(x, depth + 1));
 }
 
+/** An empty list, at any depth: sent in an edit it clears whatever is stored there. */
+export function hasEmptyList(v: unknown, depth = 0): boolean {
+  if (depth > 12) return false;
+  if (Array.isArray(v)) return !v.length || v.some((x) => hasEmptyList(x, depth + 1));
+  return isPlain(v) && Object.values(v).some((x) => hasEmptyList(x, depth + 1));
+}
+
 /** The route rewrites the lines of the record it is called on (allowDelete why "own lines"), :param or not. */
 export const isOwnLinesRoute = (r: CatalogRoute): boolean => /^own lines/i.test(r.allowDelete?.why ?? "");
 
@@ -810,6 +818,7 @@ export function childDropError(current: Obj | null, body: unknown): string | nul
   if (!isPlain(body)) return null;
   for (const [k, v] of Object.entries(body)) {
     if (!hasArray(v)) continue;
+    if ((!current || !(k in current)) && Array.isArray(v) && !v.length) return `"${k}" is sent empty and the AI cannot read what is there now, so it could clear it — leave "${k}" out.`;
     if ((!current || !(k in current)) && !hasObjArray(v)) continue; // a list of plain ids the read does not show (lineFgBatches): not lines
     if (!current || !(k in current)) return `"${k}" holds lines the AI cannot read back, so it cannot check that none is dropped — change it in the ERP.`;
     const e = linesDropError(current[k], v, k);
@@ -919,6 +928,11 @@ export function changeLines(p: ChangePayload, full = false): string[] {
     }
     for (const f of d.fields) {
       const label = escCtl(f.label);
+      const inside = f.watch ? null : listChanges(f.label, f.before, f.intended);
+      if (inside?.length) {
+        for (const c of inside) out.push(`${head} · ${escCtl(c.field)}: ${show(c.key, c.before, full)} -> ${show(c.key, c.after, full)}`);
+        continue;
+      }
       out.push(f.watch ? `${head} · ${label} now ${show(f.label, f.before, full)} (checked again before it runs)` : `${head} · ${label}: ${show(f.label, f.before, full)} -> ${show(f.label, f.intended, full)}`);
     }
   }
@@ -938,6 +952,11 @@ export function changePairs(p: ChangePayload): { doc: string; field: string; bef
     const doc = escCtl(d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id || d.resource}`);
     for (const f of d.fields ?? []) {
       if (f.watch) continue;
+      const inside = listChanges(f.label, f.before, f.intended);
+      if (inside?.length) {
+        for (const c of inside) out.push({ doc, field: escCtl(c.field), before: show(c.key, c.before, true), after: show(c.key, c.after, true) });
+        continue;
+      }
       out.push({ doc, field: escCtl(f.label), before: show(f.label, f.before, true), after: show(f.label, f.intended, true) });
     }
   }
@@ -1153,7 +1172,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const editsRecord = method !== "POST" || route.path.includes(":");
   // Lines = a list of objects (a list of plain ids the read cannot show is not refused for that alone). An "own lines" route has its own check below.
   const linesBody = withoutMergeLists(route, body);
-  const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(linesBody) && Object.values(linesBody).some((v) => hasObjArray(v));
+  // An empty list counts too (2026-12-22: "wipComponents": [] was offered as a normal change). An access list (revokes) may be emptied: it is listed.
+  const hasLines = !isOwnLinesRoute(route) && editsRecord && isPlain(linesBody) && Object.entries(linesBody).some(([k, v]) => hasObjArray(v) || (hasEmptyList(v) && !route.revokes?.keys.includes(k)));
   const keysUnknown = !shaped && !!body && !route.bodyKeys.length && (method === "PUT" || method === "PATCH");
   // User management: the record before the change is what the access check and the summary compare against.
   const userAdmin = !!route.revokes || !!roleGranted(route, body) || reenablesUser(route, body, null);
@@ -1192,7 +1212,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const state = await beforeStateError(deps, route, hit.params);
   if (state) return { ok: false, status: 403, error: state };
   if (hasLines) {
-    const dropped = childDropError(currentDoc, linesBody);
+    const revocableKeys = new Set(route.revokes?.keys ?? []);
+    const dropped = childDropError(currentDoc, isPlain(linesBody) ? Object.fromEntries(Object.entries(linesBody).filter(([k]) => !revocableKeys.has(k))) : linesBody);
     if (dropped) return { ok: false, status: 403, error: dropped };
   }
   const merged = mergeListsError(route, body);

@@ -174,3 +174,28 @@ test("a BOM template whose id has brackets (every bedframe size, every sofa side
   assert.equal(ch.fillPath(hit.route.beforePath, hit.params), "/api/bom/templates/bom-tpl-1003-(K)");
   assert.equal(ch.matchRoute("PUT", "/api/bom/templates/a%28K%29"), null, "one spelling only");
 });
+
+test("an empty list never clears stored lines, whether or not they can be read back; an access list still may", async () => {
+  const w = await world();
+  const read = w.deps.read;
+  w.deps.read = async (p) => (p === "/api/bom/templates/t1" ? { status: 200, body: { success: true, data: { id: "t1", wipComponents: WIP(), l1Materials: [] } } } : read(p));
+  for (const h of [true, false]) w.db.kv.set(ch.moduleSwitchKey("bom", h), JSON.stringify({ enabled: true }));
+  assert.match((await w.propose("PUT", "/api/bom/templates/t1", { wipComponents: [] })).text, /would drop w1/);
+  assert.match((await w.propose("PUT", "/api/bom/templates/t1", { l1Processes: [] })).text, /sent empty/);
+  assert.equal((await w.propose("PUT", "/api/bom/templates/t1", { l1Materials: [] })).ok, true, "empty already: nothing to lose");
+  assert.match((await w.propose("PUT", "/api/accounting/other-party-bills/B1", { billDate: "2026-12-22", items: [] })).text, /sent empty/);
+});
+
+test("a list edit shows what changed inside it, one line per value, and never hides a difference", async () => {
+  const { listChanges } = await import("../src/api/lib/mcp-list-diff.ts");
+  const edit = (f) => { const n = WIP(); f(n[0]); return listChanges("wipComponents", WIP(), n).map((c) => [c.field, c.before, c.after]); };
+  assert.deepEqual(edit((w) => { w.processes[0].minutes = 20; }), [["wipComponents › w1 › processes › PACKING › minutes", 18, 20]]);
+  assert.deepEqual(edit((w) => { w.materials[0].scaling[0].baseValue = 9; }), [["wipComponents › w1 › materials › Fabric › scaling › line 1 › baseValue", 8, 9]]);
+  assert.deepEqual(edit((w) => { w.children[0].processes.push({ deptCode: "FIBRE", minutes: 3 }); })[0].slice(0, 2), ["wipComponents › w1 › children › w2 › processes › FIBRE", "(none)"]);
+  assert.equal(edit((w) => { w.processes.pop(); })[0][2], "(removed)");
+  assert.deepEqual(edit((w) => { w.processes.reverse(); }), [["wipComponents › w1 › processes › order of the lines", "as now", "changed"]]);
+  assert.deepEqual(edit((w) => { delete w.processes[0].dept; }), [["wipComponents › fields not sent", "dept", "(left to the ERP)"]]);
+  assert.equal(listChanges("items", undefined, [{ a: 1 }]), null, "never read: the value itself is shown");
+  const p = { docs: [{ resource: "bom", id: "t1", number: "t1", readPath: "/x", fields: [{ label: "wipComponents", get: "wipComponents", before: WIP(), intended: WIP().map((x) => ({ ...x, quantity: 2 })) }] }], requests: [] };
+  assert.deepEqual(ch.changePairs(p).map((x) => [x.field, x.after]), [["wipComponents › w1 › quantity", "2"]]);
+});
