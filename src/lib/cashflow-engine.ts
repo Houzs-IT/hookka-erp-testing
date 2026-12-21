@@ -115,6 +115,17 @@ export type ForecastLeg = {
  *  default, key "fc:YYYY-MM") is built from documents; "pnl" (key
  *  "fp:YYYY-MM") is the owner's Forecast P&L turned into cash. */
 export type ForecastKind = "docs" | "pnl";
+/** Money expected in the current month with no document behind it, in full
+ *  (sen the statement's way round). `salary`: weighed against all salaries
+ *  paid, whichever line they were paid on. */
+export type ForecastEstimate = { sen: number; accountCode: string; label?: string; salary?: boolean; item: ForecastItem };
+/** The current month shown as Actual / Upcoming / Total (owner 2026-12-21):
+ *  `legs` sit in the column "up:YYYY-MM"; the month's Docs column becomes
+ *  Actual + Upcoming, and its c/f is what every next month starts from. */
+export type ForecastCurrent = { ym: string; legs: ForecastLeg[]; estimates: ForecastEstimate[] };
+// Salaries, EPF, SOCSO and EIS outside Direct Labour: paid out of the accrual
+// accounts, forecast on the expense accounts.
+const OFFICE_SALARY_RE = /SALAR|WAGES|BONUS|\bEPF\b|\bSOCSO\b|\bEIS\b/i;
 export type ForecastColumn = { ym: string; future: boolean; blank: boolean; kind?: ForecastKind };
 
 export function displaySign(section: CfSection): 1 | -1 {
@@ -350,7 +361,7 @@ export type CfMap = Record<string, CfMapEntry>;
 // forecast: each month's Actual column carries its `ym`, its Forecast column
 // sits right after it (key "fc:YYYY-MM"); future months are Forecast only;
 // a blank Forecast column (at or before the opening month) is null throughout.
-export type CfColumn = { key: string; label: string; accum?: boolean; ym?: string; forecast?: boolean; forecastKind?: ForecastKind; future?: boolean; blank?: boolean };
+export type CfColumn = { key: string; label: string; accum?: boolean; ym?: string; forecast?: boolean; forecastKind?: ForecastKind | "upcoming"; total?: boolean; future?: boolean; blank?: boolean };
 export type CfRow = {
   kind: "section" | "group" | "line" | "subtotal" | "result" | "total" | "bf" | "cf" | "gap";
   label: string;
@@ -450,13 +461,18 @@ export function buildStatement(opts: {
   // The Cash Flow forecast (src/lib/cashflow-forecast.ts): forecast columns
   // and the pseudo-legs that fill them. Absent = today's statement, unchanged.
   // `rmSplit` holds the material weights the legs' `splitKey`s name.
-  forecast?: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit?: RmSplit };
+  forecast?: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit?: RmSplit; current?: ForecastCurrent };
 }): CfStatement {
   const { classified, bankLegs, coa, map, rmSplit, deptSplit = {}, stockGroupOverride, supplierCategory = {}, fyeMonth, fyStartYm, period, editable, trace, forecast } = opts;
   const months = fyMonths(period, fyeMonth, fyStartYm);        // newest first
   const fyStart = months[months.length - 1];        // FY start ym
   const fcKey = (ym: string) => `fc:${ym}`;
   const fpKey = (ym: string) => `fp:${ym}`;
+  const current = forecast?.current && months.includes(forecast.current.ym) ? forecast.current : undefined;
+  const upKey = current ? `up:${current.ym}` : "";
+  const totalKey = current ? fcKey(current.ym) : "";
+  // The current month's Docs column is Actual + Upcoming: its legs as at the 1st stay out.
+  const fcLegs: ForecastLeg[] = [...(forecast?.legs ?? []).filter((l) => !current || l.col !== totalKey), ...(current?.legs ?? [])];
   let columns: CfColumn[];
   if (!forecast) {
     columns = [
@@ -475,10 +491,14 @@ export function buildStatement(opts: {
       (["docs", "pnl"] as const).flatMap((k): CfColumn[] => {
         const c = byKindYm.get(`${k}|${ym}`);
         if (!c || c.future !== future) return [];
-        return [{
-          key: k === "pnl" ? fpKey(ym) : fcKey(ym), label: monthLabel(ym), ym, forecast: true, forecastKind: k,
-          ...(future ? { future: true } : {}), ...(c.blank ? { blank: true } : {}),
-        }];
+        const isTotal = k === "docs" && ym === current?.ym;
+        return [
+          ...(isTotal ? [{ key: upKey, label: monthLabel(ym), ym, forecast: true, forecastKind: "upcoming" as const }] : []),
+          {
+            key: k === "pnl" ? fpKey(ym) : fcKey(ym), label: monthLabel(ym), ym, forecast: true, forecastKind: k,
+            ...(isTotal ? { total: true } : {}), ...(future ? { future: true } : {}), ...(c.blank ? { blank: true } : {}),
+          },
+        ];
       });
     const futureYms = [...new Set(forecast.columns.filter((c) => c.future).map((c) => c.ym))].sort().reverse();
     columns = [
@@ -579,7 +599,7 @@ export function buildStatement(opts: {
     a.vals[ci] += sen;
     ((forecastSources[`${section}|${label}`] ??= {})[colKey] ??= []).push({ ...item, sen, ...(ofSen !== undefined ? { ofSen } : {}) });
   };
-  for (const fl of forecast?.legs ?? []) {
+  for (const fl of fcLegs) {
     if (fl.section) {
       addFc(fl.section, fl.label ?? SECTION_LABELS[fl.section], fl.order ?? 10, fl.col, fl.sen, undefined, fl.item);
       continue;
@@ -615,6 +635,50 @@ export function buildStatement(opts: {
     }
   }
 
+  // Upcoming's estimates: each line's estimate less what the line has really
+  // paid this month and the bills already in Upcoming, never past zero.
+  // Salaries are weighed together (Direct Labour; the office), because they
+  // are paid on other lines than they are forecast on.
+  let estimatedSen = 0;
+  if (current) {
+    const ai = colIndex.get(current.ym)!;
+    const ui = colIndex.get(upKey)!;
+    const at = current.estimates.map((e) => {
+      const a = coa.get(e.accountCode);
+      const place = placement(e.accountCode, a);
+      return { e, section: place.section, label: e.label ?? place.name, order: place.order, code: e.label ? undefined : e.accountCode };
+    });
+    type Placed = (typeof at)[number];
+    const doneOn = (sign: number, on: (a: Agg) => boolean): number =>
+      [...lines.values()].filter(on).reduce((s, a) => s + Math.max(0, sign * a.vals[ai]) + Math.max(0, sign * a.vals[ui]), 0);
+    const pools = new Map<string, Placed[]>();
+    for (const p of at) {
+      const k = p.e.salary ? (p.section === "DIRECT_LABOUR" ? "salary:labour" : "salary:office") : `${p.section}|${p.label}`;
+      pools.set(k, [...(pools.get(k) ?? []), p]);
+    }
+    const left: { p: Placed; sen: number }[] = [];
+    for (const [k, ps] of pools) {
+      const whole = ps.reduce((s, p) => s + p.e.sen, 0);
+      if (!whole) continue;
+      const sign = whole < 0 ? -1 : 1;
+      const own = new Set(ps.map((p) => `${p.section}|${p.label}`));
+      const done = doneOn(sign, (a) =>
+        k === "salary:labour" ? a.section === "DIRECT_LABOUR"
+          : own.has(`${a.section}|${a.label}`) || (k === "salary:office" && a.section !== "DIRECT_LABOUR" && OFFICE_SALARY_RE.test(a.label)));
+      const rest = Math.abs(whole) - done;
+      if (rest <= 0) continue;
+      const parts = splitByLargestRemainder(rest, ps.map((p, i) => ({ key: String(i), weight: Math.abs(p.e.sen) })));
+      ps.forEach((p, i) => { if (parts[String(i)]) left.push({ p, sen: sign * parts[String(i)] }); });
+    }
+    for (const { p, sen } of left) {
+      const lowered = Math.abs(sen) < Math.abs(p.e.sen);
+      addFc(p.section, p.label, p.order, upKey, sen, p.code, lowered ? { ...p.e.item, note: [p.e.item.note, "less what is paid or billed"].filter(Boolean).join(" · ") } : p.e.item);
+      estimatedSen += sen;
+    }
+    const ti = colIndex.get(totalKey)!;
+    for (const a of lines.values()) a.vals[ti] = a.vals[ai] + a.vals[ui];
+  }
+
   const surplusByCol = columns.map(() => 0); // = bank movement (authoritative)
   for (const bl of bankLegs) {
     const d = bl.debitSen - bl.creditSen; // + = balance up
@@ -623,9 +687,13 @@ export function buildStatement(opts: {
     if (ci !== undefined) surplusByCol[ci] += d;
   }
   // A forecast column's surplus is what its legs bring in less what they pay.
-  for (const fl of forecast?.legs ?? []) {
+  for (const fl of fcLegs) {
     const ci = colIndex.get(fl.col);
     if (ci !== undefined && columns[ci].forecast) surplusByCol[ci] += fl.sen;
+  }
+  if (current) {
+    surplusByCol[colIndex.get(upKey)!] += estimatedSen;
+    surplusByCol[colIndex.get(totalKey)!] = surplusByCol[colIndex.get(current.ym)!] + surplusByCol[colIndex.get(upKey)!];
   }
   const balBefore = (ym: string): number => {
     let s = 0;
@@ -636,10 +704,18 @@ export function buildStatement(opts: {
     col.accum ? balBefore(fyStart) : col.forecast ? (col.future ? 0 : balBefore(col.ym!)) : balBefore(col.key),
   );
   const cfVals = columns.map((col, i) => bfVals[i] + surplusByCol[i]);
+  // Upcoming starts from the bank as it is now, so its c/f is the Total's.
+  if (current) {
+    const ui = colIndex.get(upKey)!;
+    bfVals[ui] = cfVals[colIndex.get(current.ym)!];
+    cfVals[ui] = bfVals[ui] + surplusByCol[ui];
+  }
   // Bank c/f forecast (spec 8): a month's forecast starts from its ACTUAL b/f
   // (above); a future month from the forecast c/f of the nearest earlier
   // month OF THE SAME KIND (Docs and P&L never borrow each other's chain),
-  // chained oldest first so each one sees the last.
+  // chained oldest first so each one sees the last. With the current month
+  // as Actual / Upcoming / Total, BOTH kinds start next month from its Total
+  // (owner 2026-12-21 「用这个月的 Total，不是用 P&L forecast」).
   if (forecast) {
     for (const kind of ["docs", "pnl"] as const) {
       const ofKind = columns
@@ -648,7 +724,8 @@ export function buildStatement(opts: {
         .sort((x, y) => x.c.ym!.localeCompare(y.c.ym!));
       ofKind.forEach(({ c, i }, n) => {
         if (!c.future) return;
-        bfVals[i] = n > 0 ? cfVals[ofKind[n - 1].i] : 0;
+        const prev = ofKind[n - 1];
+        bfVals[i] = current && !prev?.c.future ? cfVals[colIndex.get(totalKey)!] : prev ? cfVals[prev.i] : 0;
         cfVals[i] = bfVals[i] + surplusByCol[i];
       });
     }

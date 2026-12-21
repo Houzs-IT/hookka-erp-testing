@@ -18,7 +18,9 @@ const tab = slice("function CashFlowTab(", "\nfunction ");
 test("the toggle is off on every load, never in Edit, and fetches the forecast only when on", () => {
   assert.match(tab, /const \[forecast, setForecast\] = useState\(false\);/);
   assert.match(tab, /const fcOn = forecast && !edit;/);
-  assert.match(tab, /fcOn \? `\/api\/accounting\/cashflow-forecast\?period=\$\{period\}` : null/);
+  // Since 2026-12-21 this month's Actual Cash Flow view asks for it too (Upcoming).
+  assert.match(tab, /const fcWanted = fcOn \|\| \(!edit && period === today\.slice\(0, 7\)\);/);
+  assert.match(tab, /fcWanted \? `\/api\/accounting\/cashflow-forecast\?period=\$\{period\}` : null/);
   assert.match(tab, /\{!edit && <ForecastToggle on=\{forecast\} onToggle=\{\(\) => \{ setForecast\(\(v\) => !v\); setHidePast\(false\); \}\} \/>\}/);
   assert.match(tab, /setCollapsed\(new Set\(\)\); setForecast\(false\);/, "Edit Layout turns the forecast off");
   // Toggle off: the statement request is exactly as before.
@@ -72,7 +74,7 @@ test("Capex & financing: one scrollbar — the popup body makes room and the tab
 });
 
 test("three columns a month: Actual, Docs forecast, P&L forecast — in the headings, the export and the drill (spec 2026-11-09 section 2)", () => {
-  assert.match(ui, /const cfColWord = \(c: CfApiCol\): string => \(!c\.forecast \? "Actual" : c\.forecastKind === "pnl" \? "P&L forecast" : "Docs forecast"\);/);
+  assert.match(ui, /const cfColWord = \(c: CfApiCol\): string => \(!c\.forecast \? "Actual" : c\.total \? "Total" : c\.forecastKind === "upcoming" \? "Upcoming" : c\.forecastKind === "pnl" \? "P&L forecast" : "Docs forecast"\);/);
   assert.match(tab, /`\$\{c\.label\} \$\{cfColWord\(c\)\}`/, "the export says which column is which");
   const drill = slice("function CfForecastDrillRows(", "\nfunction ");
   assert.match(drill, /word: cfColWord\(c\)/);
@@ -121,7 +123,7 @@ test("forecast colours: no red (owner 2026-11-09 「红色对我来说是 negati
   assert.ok(fcHead > css.indexOf('> thead > tr[data-row="h1"] > th {'), "after the h1 rule");
   assert.ok(fcHead > css.indexOf('> thead > tr[data-row="h2"] > th {'), "after the h2 rule");
   assert.ok(css.indexOf('> thead > tr > th[data-cell~="fp"] {') > fcHead, "the P&L heading after the Docs one");
-  assert.match(ui, /const cfColTok = \(c: \{ forecast\?: boolean; forecastKind\?: string \} \| undefined\): string => \(!c\?\.forecast \? "" : c\.forecastKind === "pnl" \? " fc fp" : " fc"\);/);
+  assert.match(ui, /const cfColTok = \(c: \{ forecast\?: boolean; forecastKind\?: string; total\?: boolean \} \| undefined\): string => \(!c\?\.forecast \|\| c\.total \? "" : c\.forecastKind === "pnl" \? " fc fp" : " fc"\);/);
 });
 
 test("forecast colours run down to the totals: a subtotal or result row keeps its kind's colour, a shade deeper (prod 2026-11-09: Cash Surplus / (Deficit) printed both forecasts on the row's beige)", () => {
@@ -148,8 +150,8 @@ test("Hide past months (owner 2026-11-10 「先按 forecasting，然后再按不
   // Which columns go: a forecast column of a month before the statement's
   // own. Never an Actual column, never Accumulated.
   assert.match(ui, /const pastForecastCol = \(c: CfApiCol, period: string\): boolean => !c\.accum && !!c\.forecast && !!c\.ym && c\.ym < period;/);
-  assert.match(tab, /const pastMonths = !!fcData && fcData\.columns\.some\(\(c\) => pastForecastCol\(c, period\)\);/);
-  assert.match(tab, /if \(pastForecastCol\(c, period\)\) s\.add\(i\);/);
+  assert.match(tab, /const pastMonths = fcOn && !!fcData && fcData\.columns\.some\(\(c\) => pastForecastCol\(c, period\)\);/);
+  assert.match(tab, /if \(cfColHidden\(c, period, fcOn \? "forecast" : "actual", hidePast\)\) s\.add\(i\);/);
   assert.doesNotMatch(tab, /if \(!c\.accum && c\.ym && c\.ym < period\) s\.add\(i\);/, "the first build hid the whole month, Actual too");
   assert.match(tab, /const cols: CfApiCol\[\] = hiddenIdx \? allCols\.filter\(\(_, i\) => !hiddenIdx\.has\(i\)\) : allCols;/);
   assert.match(tab, /hiddenIdx \? allRows\.map\(\(r\) => \(\{ \.\.\.r, values: r\.values\.filter\(\(_, i\) => !hiddenIdx\.has\(i\)\) \}\)\) : allRows/, "every row loses the same columns");
@@ -170,4 +172,33 @@ test("Daily Cash Position: Mark paid, and the Planned payments hint", () => {
   assert.match(daily, /body: JSON\.stringify\(\{ paid: true \}\)/);
   assert.match(daily, /money with no bill and not in Forecast P&amp;L/);
   assert.match(daily, /onClick=\{\(\) => void markPlannedPaid\(p\)\}/);
+});
+
+test("two views (owner 2026-12-21): Actual Cash Flow stops at this month's Actual / Upcoming / Total; Forecast drops the past Docs forecast", () => {
+  const src = ui.slice(ui.indexOf("const cfColHidden = "), ui.indexOf("\n};\n", ui.indexOf("const cfColHidden = ")) + 3);
+  const js = src.replace(/\(c: CfApiCol, period: string, view: "actual" \| "forecast", hidePast: boolean\): boolean/, "(c, period, view, hidePast)");
+  const pastForecastCol = (c, period) => !c.accum && !!c.forecast && !!c.ym && c.ym < period;
+  const hidden = new Function("pastForecastCol", `${js}\nreturn cfColHidden;`)(pastForecastCol);
+  const cols = [
+    { key: "__accum__", accum: true },
+    { key: "fc:2027-01", ym: "2027-01", forecast: true, forecastKind: "docs", future: true },
+    { key: "fp:2027-01", ym: "2027-01", forecast: true, forecastKind: "pnl", future: true },
+    { key: "2026-12", ym: "2026-12" },
+    { key: "up:2026-12", ym: "2026-12", forecast: true, forecastKind: "upcoming" },
+    { key: "fc:2026-12", ym: "2026-12", forecast: true, forecastKind: "docs", total: true },
+    { key: "fp:2026-12", ym: "2026-12", forecast: true, forecastKind: "pnl" },
+    { key: "2026-11", ym: "2026-11" },
+    { key: "fc:2026-11", ym: "2026-11", forecast: true, forecastKind: "docs" },
+    { key: "fp:2026-11", ym: "2026-11", forecast: true, forecastKind: "pnl" },
+  ];
+  const shown = (view, hidePast = false) => cols.filter((c) => !hidden(c, "2026-12", view, hidePast)).map((c) => c.key);
+  assert.deepEqual(shown("actual"), ["__accum__", "2026-12", "up:2026-12", "fc:2026-12", "2026-11"]);
+  assert.deepEqual(shown("forecast"), ["__accum__", "fc:2027-01", "fp:2027-01", "2026-12", "up:2026-12", "fc:2026-12", "fp:2026-12", "2026-11", "fp:2026-11"]);
+  assert.deepEqual(shown("forecast", true), ["__accum__", "fc:2027-01", "fp:2027-01", "2026-12", "up:2026-12", "fc:2026-12", "fp:2026-12", "2026-11"]);
+});
+
+test("an older stored copy is named on the page, and Upcoming's estimates say Estimate", () => {
+  assert.match(tab, /Figures as of \$\{formatDateTime\(fcStale\.builtFrom\)\} · updating…/);
+  const drill = slice("function CfForecastDrillRows(", "\nfunction ");
+  assert.match(drill, /c\.forecastKind === "upcoming" && \(it\.kind === "pnl" \|\| it\.kind === "input" \|\| it\.kind === "tfplan"\)/);
 });

@@ -610,7 +610,7 @@ function shapeCashFlow(d: DashPayload, month: string, running: string, cash: CfP
 export function cashForecastMonths(cf: CfPayload, month: string, max = 3): CashMonth[] {
   const byYm = new Map<string, { pnl?: number; docs?: number }>();
   cf.columns.forEach((c, i) => {
-    if (!c.forecast || c.accum || c.blank) return;
+    if (!c.forecast || c.accum || c.blank || c.forecastKind === "upcoming") return;
     const ym = c.ym ?? c.key.replace(/^f[cp]:/, "");
     if (!YM_RE.test(ym) || ym <= month) return;
     const e = byYm.get(ym) ?? {};
@@ -638,7 +638,8 @@ export function shapeCashForecast(cf: CfPayload, month: string): BoardReport["ca
     return e;
   };
   cf.columns.forEach((c, i) => {
-    if (c.accum || c.blank) return;
+    // Upcoming is part of the month's Total (its Docs column), not a balance of its own.
+    if (c.accum || c.blank || c.forecastKind === "upcoming") return;
     const ym = c.ym ?? c.key.replace(/^f[cp]:/, "");
     if (!YM_RE.test(ym)) return;
     const v = row.values[i];

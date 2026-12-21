@@ -16,7 +16,7 @@
    "method": "POST",
    "path": "/api/accounting/aging",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:961",
+   "file": "src/api/routes/accounting.ts:962",
    "permissions": [
     "accounting:create"
    ],
@@ -36,7 +36,7 @@
    "method": "POST",
    "path": "/api/accounting/ap-control/rebuild-counter",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:3927",
+   "file": "src/api/routes/accounting.ts:3928",
    "permissions": [
     "accounting:update"
    ],
@@ -53,7 +53,7 @@
    "method": "POST",
    "path": "/api/accounting/ar-control/rebuild-counter",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:3904",
+   "file": "src/api/routes/accounting.ts:3905",
    "permissions": [
     "accounting:update"
    ],
@@ -70,7 +70,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/automatch",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19392",
+   "file": "src/api/routes/accounting.ts:19401",
    "permissions": [
     "accounting:update"
    ],
@@ -90,7 +90,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/book-line",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19654",
+   "file": "src/api/routes/accounting.ts:19663",
    "permissions": [
     "accounting:create"
    ],
@@ -111,7 +111,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/finalize",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:20542",
+   "file": "src/api/routes/accounting.ts:20551",
    "permissions": [
     "accounting:update"
    ],
@@ -143,7 +143,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/ignore",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19623",
+   "file": "src/api/routes/accounting.ts:19632",
    "permissions": [
     "accounting:update"
    ],
@@ -162,7 +162,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/import",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19043",
+   "file": "src/api/routes/accounting.ts:19052",
    "permissions": [
     "accounting:create"
    ],
@@ -181,7 +181,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/import-session",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19537",
+   "file": "src/api/routes/accounting.ts:19546",
    "permissions": [
     "accounting:create"
    ],
@@ -215,7 +215,7 @@
    "method": "DELETE",
    "path": "/api/accounting/bank-reco/line/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19506",
+   "file": "src/api/routes/accounting.ts:19515",
    "permissions": [
     "accounting:delete"
    ],
@@ -231,7 +231,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/match",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19084",
+   "file": "src/api/routes/accounting.ts:19093",
    "permissions": [
     "accounting:update"
    ],
@@ -250,7 +250,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/match-group",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19210",
+   "file": "src/api/routes/accounting.ts:19219",
    "permissions": [
     "accounting:update"
    ],
@@ -269,7 +269,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/match-split",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19300",
+   "file": "src/api/routes/accounting.ts:19309",
    "permissions": [
     "accounting:update"
    ],
@@ -288,7 +288,7 @@
    "method": "PUT",
    "path": "/api/accounting/bank-reco/strict-lock",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:20615",
+   "file": "src/api/routes/accounting.ts:20624",
    "permissions": [
     "accounting:update"
    ],
@@ -306,7 +306,7 @@
    "method": "POST",
    "path": "/api/accounting/bank-reco/unmatch",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:19153",
+   "file": "src/api/routes/accounting.ts:19162",
    "permissions": [
     "accounting:update"
    ],
@@ -336,7 +336,7 @@
    "method": "PUT",
    "path": "/api/accounting/bs/section-map",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16549",
+   "file": "src/api/routes/accounting.ts:16558",
    "permissions": [
     "accounting:update"
    ],
@@ -358,7 +358,7 @@
    "method": "POST",
    "path": "/api/accounting/cash-position/planned",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:20143",
+   "file": "src/api/routes/accounting.ts:20152",
    "permissions": [
     "accounting:update"
    ],
@@ -379,7 +379,7 @@
    "method": "DELETE",
    "path": "/api/accounting/cash-position/planned/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:20190",
+   "file": "src/api/routes/accounting.ts:20199",
    "permissions": [
     "accounting:delete"
    ],
@@ -395,7 +395,7 @@
    "method": "POST",
    "path": "/api/accounting/cash-position/planned/:id/paid",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:20169",
+   "file": "src/api/routes/accounting.ts:20178",
    "permissions": [
     "accounting:update"
    ],
@@ -413,7 +413,7 @@
    "method": "POST",
    "path": "/api/accounting/cash-position/tick",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:20117",
+   "file": "src/api/routes/accounting.ts:20126",
    "permissions": [
     "accounting:update"
    ],
@@ -446,7 +446,7 @@
    "method": "PUT",
    "path": "/api/accounting/cashflow-forecast-inputs",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:12397",
+   "file": "src/api/routes/accounting.ts:12406",
    "permissions": [
     "accounting:update"
    ],
@@ -470,7 +470,7 @@
    "method": "PUT",
    "path": "/api/accounting/cashflow/map",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16375",
+   "file": "src/api/routes/accounting.ts:16384",
    "permissions": [
     "accounting:update"
    ],
@@ -489,7 +489,7 @@
    "method": "POST",
    "path": "/api/accounting/coa",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1075",
+   "file": "src/api/routes/accounting.ts:1076",
    "permissions": [
     "accounting:create"
    ],
@@ -514,7 +514,7 @@
    "method": "PUT",
    "path": "/api/accounting/coa",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1156",
+   "file": "src/api/routes/accounting.ts:1157",
    "permissions": [
     "accounting:update"
    ],
@@ -540,7 +540,7 @@
    "method": "POST",
    "path": "/api/accounting/coa/rename",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1309",
+   "file": "src/api/routes/accounting.ts:1310",
    "permissions": [
     "accounting:update"
    ],
@@ -578,7 +578,7 @@
    "method": "POST",
    "path": "/api/accounting/contra",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15522",
+   "file": "src/api/routes/accounting.ts:15531",
    "permissions": [
     "accounting:create"
    ],
@@ -597,7 +597,7 @@
    "method": "PUT",
    "path": "/api/accounting/doc-number-prefixes",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16455",
+   "file": "src/api/routes/accounting.ts:16464",
    "permissions": [
     "accounting:update"
    ],
@@ -615,7 +615,7 @@
    "method": "PUT",
    "path": "/api/accounting/fg-valuation-mode",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21680",
+   "file": "src/api/routes/accounting.ts:21689",
    "permissions": [
     "accounting:update"
    ],
@@ -633,7 +633,7 @@
    "method": "POST",
    "path": "/api/accounting/fiscal-years/close",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:6985",
+   "file": "src/api/routes/accounting.ts:6986",
    "permissions": [
     "accounting:create"
    ],
@@ -651,7 +651,7 @@
    "method": "POST",
    "path": "/api/accounting/fiscal-years/reopen",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:7022",
+   "file": "src/api/routes/accounting.ts:7023",
    "permissions": [
     "accounting:update"
    ],
@@ -669,7 +669,7 @@
    "method": "PUT",
    "path": "/api/accounting/fiscal-years/year-end",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:6815",
+   "file": "src/api/routes/accounting.ts:6816",
    "permissions": [
     "accounting:update"
    ],
@@ -688,7 +688,7 @@
    "method": "POST",
    "path": "/api/accounting/fixed-assets",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18519",
+   "file": "src/api/routes/accounting.ts:18528",
    "permissions": [
     "accounting:create"
    ],
@@ -715,7 +715,7 @@
    "method": "DELETE",
    "path": "/api/accounting/fixed-assets/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18621",
+   "file": "src/api/routes/accounting.ts:18630",
    "permissions": [
     "accounting:delete"
    ],
@@ -731,7 +731,7 @@
    "method": "PUT",
    "path": "/api/accounting/fixed-assets/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18571",
+   "file": "src/api/routes/accounting.ts:18580",
    "permissions": [
     "accounting:update"
    ],
@@ -754,7 +754,7 @@
    "method": "POST",
    "path": "/api/accounting/fixed-assets/depreciation-run",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18798",
+   "file": "src/api/routes/accounting.ts:18807",
    "permissions": [
     "accounting:create"
    ],
@@ -772,7 +772,7 @@
    "method": "POST",
    "path": "/api/accounting/fixed-assets/depreciation-undo",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18719",
+   "file": "src/api/routes/accounting.ts:18728",
    "permissions": [
     "accounting:create"
    ],
@@ -800,7 +800,7 @@
    "method": "PUT",
    "path": "/api/accounting/forecast",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18078",
+   "file": "src/api/routes/accounting.ts:18087",
    "permissions": [
     "accounting:update"
    ],
@@ -818,7 +818,7 @@
    "method": "POST",
    "path": "/api/accounting/fund-transfers",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15206",
+   "file": "src/api/routes/accounting.ts:15215",
    "permissions": [
     "accounting:update"
    ],
@@ -840,7 +840,7 @@
    "method": "PUT",
    "path": "/api/accounting/fund-transfers/:no/description",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15451",
+   "file": "src/api/routes/accounting.ts:15460",
    "permissions": [
     "accounting:update"
    ],
@@ -865,7 +865,7 @@
    "method": "POST",
    "path": "/api/accounting/fund-transfers/:no/lifecycle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15416",
+   "file": "src/api/routes/accounting.ts:15425",
    "permissions": [
     "accounting:update"
    ],
@@ -893,7 +893,7 @@
    "method": "POST",
    "path": "/api/accounting/journals",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1497",
+   "file": "src/api/routes/accounting.ts:1498",
    "permissions": [
     "accounting:create"
    ],
@@ -915,7 +915,7 @@
    "method": "DELETE",
    "path": "/api/accounting/journals/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1970",
+   "file": "src/api/routes/accounting.ts:1971",
    "permissions": [
     "accounting:delete"
    ],
@@ -931,7 +931,7 @@
    "method": "PUT",
    "path": "/api/accounting/journals/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1614",
+   "file": "src/api/routes/accounting.ts:1615",
    "permissions": [
     "accounting:update"
    ],
@@ -965,7 +965,7 @@
    "method": "POST",
    "path": "/api/accounting/journals/:id/attachments",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:2035",
+   "file": "src/api/routes/accounting.ts:2036",
    "permissions": [
     "accounting:update"
    ],
@@ -981,7 +981,7 @@
    "method": "DELETE",
    "path": "/api/accounting/journals/:id/attachments/:fileId",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:2051",
+   "file": "src/api/routes/accounting.ts:2052",
    "permissions": [
     "accounting:update"
    ],
@@ -997,7 +997,7 @@
    "method": "POST",
    "path": "/api/accounting/journals/:id/lifecycle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:1914",
+   "file": "src/api/routes/accounting.ts:1915",
    "permissions": [
     "accounting:update"
    ],
@@ -1022,7 +1022,7 @@
    "method": "PUT",
    "path": "/api/accounting/labor/map",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16318",
+   "file": "src/api/routes/accounting.ts:16327",
    "permissions": [
     "accounting:update"
    ],
@@ -1041,7 +1041,7 @@
    "method": "POST",
    "path": "/api/accounting/labor/post",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16170",
+   "file": "src/api/routes/accounting.ts:16179",
    "permissions": [
     "accounting:create"
    ],
@@ -1059,7 +1059,7 @@
    "method": "POST",
    "path": "/api/accounting/labor/unpost",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16259",
+   "file": "src/api/routes/accounting.ts:16268",
    "permissions": [
     "accounting:create"
    ],
@@ -1077,7 +1077,7 @@
    "method": "POST",
    "path": "/api/accounting/landed-cost",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:18241",
+   "file": "src/api/routes/accounting.ts:18250",
    "permissions": [
     "accounting:update"
    ],
@@ -1098,7 +1098,7 @@
    "method": "PUT",
    "path": "/api/accounting/material-opening-stock",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:22184",
+   "file": "src/api/routes/accounting.ts:22193",
    "permissions": [
     "accounting:update"
    ],
@@ -1116,7 +1116,7 @@
    "method": "POST",
    "path": "/api/accounting/official-receipts",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15027",
+   "file": "src/api/routes/accounting.ts:15036",
    "permissions": [
     "accounting:create"
    ],
@@ -1146,7 +1146,7 @@
    "method": "POST",
    "path": "/api/accounting/official-receipts/:id/lifecycle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15159",
+   "file": "src/api/routes/accounting.ts:15168",
    "permissions": [
     "accounting:update"
    ],
@@ -1174,7 +1174,7 @@
    "method": "POST",
    "path": "/api/accounting/official-receipts/:id/restate",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:15089",
+   "file": "src/api/routes/accounting.ts:15098",
    "permissions": [
     "accounting:update"
    ],
@@ -1234,7 +1234,7 @@
    "method": "POST",
    "path": "/api/accounting/opening-balance/ap",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21397",
+   "file": "src/api/routes/accounting.ts:21406",
    "permissions": [
     "accounting:create"
    ],
@@ -1256,7 +1256,7 @@
    "method": "POST",
    "path": "/api/accounting/opening-balance/ap-exclude",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21092",
+   "file": "src/api/routes/accounting.ts:21101",
    "permissions": [
     "accounting:create"
    ],
@@ -1287,7 +1287,7 @@
    "method": "DELETE",
    "path": "/api/accounting/opening-balance/ap/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21450",
+   "file": "src/api/routes/accounting.ts:21459",
    "permissions": [
     "accounting:delete"
    ],
@@ -1303,7 +1303,7 @@
    "method": "POST",
    "path": "/api/accounting/opening-balance/ar",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21299",
+   "file": "src/api/routes/accounting.ts:21308",
    "permissions": [
     "accounting:create"
    ],
@@ -1325,7 +1325,7 @@
    "method": "POST",
    "path": "/api/accounting/opening-balance/ar-include",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21162",
+   "file": "src/api/routes/accounting.ts:21171",
    "permissions": [
     "accounting:create"
    ],
@@ -1344,7 +1344,7 @@
    "method": "DELETE",
    "path": "/api/accounting/opening-balance/ar/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21353",
+   "file": "src/api/routes/accounting.ts:21362",
    "permissions": [
     "accounting:delete"
    ],
@@ -1360,7 +1360,7 @@
    "method": "PUT",
    "path": "/api/accounting/opening-balance/pnl-prior-cum",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21223",
+   "file": "src/api/routes/accounting.ts:21232",
    "permissions": [
     "accounting:update"
    ],
@@ -1378,7 +1378,7 @@
    "method": "POST",
    "path": "/api/accounting/opening-balance/post",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21482",
+   "file": "src/api/routes/accounting.ts:21491",
    "permissions": [
     "accounting:create"
    ],
@@ -1397,7 +1397,7 @@
    "method": "PUT",
    "path": "/api/accounting/opening-date",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21270",
+   "file": "src/api/routes/accounting.ts:21279",
    "permissions": [
     "accounting:update"
    ],
@@ -1415,7 +1415,7 @@
    "method": "POST",
    "path": "/api/accounting/other-parties",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4309",
+   "file": "src/api/routes/accounting.ts:4310",
    "permissions": [
     "accounting:create"
    ],
@@ -1443,7 +1443,7 @@
    "method": "DELETE",
    "path": "/api/accounting/other-parties/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4470",
+   "file": "src/api/routes/accounting.ts:4471",
    "permissions": [
     "accounting:delete"
    ],
@@ -1459,7 +1459,7 @@
    "method": "PUT",
    "path": "/api/accounting/other-parties/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4377",
+   "file": "src/api/routes/accounting.ts:4378",
    "permissions": [
     "accounting:update"
    ],
@@ -1488,7 +1488,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-bills",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4496",
+   "file": "src/api/routes/accounting.ts:4497",
    "permissions": [
     "accounting:create"
    ],
@@ -1512,7 +1512,7 @@
    "method": "DELETE",
    "path": "/api/accounting/other-party-bills/:billNo",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:5262",
+   "file": "src/api/routes/accounting.ts:5263",
    "permissions": [
     "accounting:delete"
    ],
@@ -1528,7 +1528,7 @@
    "method": "PUT",
    "path": "/api/accounting/other-party-bills/:billNo",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4636",
+   "file": "src/api/routes/accounting.ts:4637",
    "permissions": [
     "accounting:update"
    ],
@@ -1563,7 +1563,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-bills/:billNo/attachments",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4994",
+   "file": "src/api/routes/accounting.ts:4995",
    "permissions": [
     "accounting:update"
    ],
@@ -1579,7 +1579,7 @@
    "method": "DELETE",
    "path": "/api/accounting/other-party-bills/:billNo/attachments/:fileId",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:5010",
+   "file": "src/api/routes/accounting.ts:5011",
    "permissions": [
     "accounting:update"
    ],
@@ -1595,7 +1595,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-bills/:billNo/lifecycle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:5317",
+   "file": "src/api/routes/accounting.ts:5318",
    "permissions": [
     "accounting:update"
    ],
@@ -1623,7 +1623,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-bills/backfill-gl",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:4865",
+   "file": "src/api/routes/accounting.ts:4866",
    "permissions": [
     "accounting:update"
    ],
@@ -1639,7 +1639,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-payments",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:5426",
+   "file": "src/api/routes/accounting.ts:5427",
    "permissions": [
     "accounting:create"
    ],
@@ -1661,7 +1661,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-payments/:paymentNo/lifecycle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:6179",
+   "file": "src/api/routes/accounting.ts:6180",
    "permissions": [
     "accounting:update"
    ],
@@ -1689,7 +1689,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-payments/:paymentNo/restate",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:6202",
+   "file": "src/api/routes/accounting.ts:6203",
    "permissions": [
     "accounting:update"
    ],
@@ -1740,7 +1740,7 @@
    "method": "POST",
    "path": "/api/accounting/other-party-payments/:paymentNo/void",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:6157",
+   "file": "src/api/routes/accounting.ts:6158",
    "permissions": [
     "accounting:update"
    ],
@@ -1756,7 +1756,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14025",
+   "file": "src/api/routes/accounting.ts:14034",
    "permissions": [
     "accounting:create"
    ],
@@ -1781,7 +1781,7 @@
    "method": "PUT",
    "path": "/api/accounting/payment-vouchers/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14184",
+   "file": "src/api/routes/accounting.ts:14193",
    "permissions": [
     "accounting:update"
    ],
@@ -1817,7 +1817,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/approval",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14411",
+   "file": "src/api/routes/accounting.ts:14420",
    "permissions": [],
    "bodyKeys": [
     "action",
@@ -1834,7 +1834,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/attachments",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:13845",
+   "file": "src/api/routes/accounting.ts:13854",
    "permissions": [
     "accounting:update"
    ],
@@ -1850,7 +1850,7 @@
    "method": "DELETE",
    "path": "/api/accounting/payment-vouchers/:id/attachments/:fileId",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:13863",
+   "file": "src/api/routes/accounting.ts:13872",
    "permissions": [
     "accounting:update"
    ],
@@ -1866,7 +1866,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/confirm-bank",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14729",
+   "file": "src/api/routes/accounting.ts:14738",
    "permissions": [
     "accounting:update"
    ],
@@ -1909,7 +1909,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/lifecycle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14614",
+   "file": "src/api/routes/accounting.ts:14623",
    "permissions": [
     "accounting:update"
    ],
@@ -1955,7 +1955,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/remind",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14470",
+   "file": "src/api/routes/accounting.ts:14479",
    "permissions": [
     "accounting:update"
    ],
@@ -1971,7 +1971,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/restate",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14751",
+   "file": "src/api/routes/accounting.ts:14760",
    "permissions": [
     "accounting:update"
    ],
@@ -2027,7 +2027,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/:id/settle",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14535",
+   "file": "src/api/routes/accounting.ts:14544",
    "permissions": [
     "accounting:update"
    ],
@@ -2045,7 +2045,7 @@
    "method": "POST",
    "path": "/api/accounting/payment-vouchers/approval-batch",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:14434",
+   "file": "src/api/routes/accounting.ts:14443",
    "permissions": [],
    "bodyKeys": [
     "action",
@@ -2063,7 +2063,7 @@
    "method": "PUT",
    "path": "/api/accounting/pnl/section-map",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16521",
+   "file": "src/api/routes/accounting.ts:16530",
    "permissions": [
     "accounting:update"
    ],
@@ -2085,7 +2085,7 @@
    "method": "POST",
    "path": "/api/accounting/purchase-credit-notes",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:2439",
+   "file": "src/api/routes/accounting.ts:2440",
    "permissions": [
     "accounting:create"
    ],
@@ -2108,7 +2108,7 @@
    "method": "PUT",
    "path": "/api/accounting/purchase-credit-notes/:id",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:2563",
+   "file": "src/api/routes/accounting.ts:2564",
    "permissions": [
     "accounting:update"
    ],
@@ -2127,7 +2127,7 @@
    "method": "POST",
    "path": "/api/accounting/purchase-credit-notes/:id/restate",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:2797",
+   "file": "src/api/routes/accounting.ts:2798",
    "permissions": [
     "accounting:update"
    ],
@@ -2148,7 +2148,7 @@
    "method": "POST",
    "path": "/api/accounting/purchase-credit-notes/:id/restore",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:3139",
+   "file": "src/api/routes/accounting.ts:3140",
    "permissions": [
     "accounting:update"
    ],
@@ -2164,7 +2164,7 @@
    "method": "POST",
    "path": "/api/accounting/purchase-credit-notes/:id/void",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:3010",
+   "file": "src/api/routes/accounting.ts:3011",
    "permissions": [
     "accounting:update"
    ],
@@ -2199,7 +2199,7 @@
    "method": "PUT",
    "path": "/api/accounting/rm-valuation-mode",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21717",
+   "file": "src/api/routes/accounting.ts:21726",
    "permissions": [
     "accounting:update"
    ],
@@ -2217,7 +2217,7 @@
    "method": "PUT",
    "path": "/api/accounting/stock-take",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21922",
+   "file": "src/api/routes/accounting.ts:21931",
    "permissions": [
     "accounting:update"
    ],
@@ -2252,7 +2252,7 @@
    "method": "POST",
    "path": "/api/accounting/stock-take-item-alias-seed",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:22035",
+   "file": "src/api/routes/accounting.ts:22044",
    "permissions": [
     "accounting:update"
    ],
@@ -2268,7 +2268,7 @@
    "method": "POST",
    "path": "/api/accounting/stock/close-post",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:7391",
+   "file": "src/api/routes/accounting.ts:7392",
    "permissions": [
     "accounting:create"
    ],
@@ -2286,7 +2286,7 @@
    "method": "PUT",
    "path": "/api/accounting/trade-finance/draw-bank-charge",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16908",
+   "file": "src/api/routes/accounting.ts:16917",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -2306,7 +2306,7 @@
    "method": "PUT",
    "path": "/api/accounting/trade-finance/draw-due",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16970",
+   "file": "src/api/routes/accounting.ts:16979",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -2325,7 +2325,7 @@
    "method": "PUT",
    "path": "/api/accounting/trade-finance/draw-interest",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16841",
+   "file": "src/api/routes/accounting.ts:16850",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -2345,7 +2345,7 @@
    "method": "POST",
    "path": "/api/accounting/trade-finance/interest-account-repoint",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16812",
+   "file": "src/api/routes/accounting.ts:16821",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -2361,7 +2361,7 @@
    "method": "PUT",
    "path": "/api/accounting/trade-finance/line",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16652",
+   "file": "src/api/routes/accounting.ts:16661",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -2381,7 +2381,7 @@
    "method": "POST",
    "path": "/api/accounting/trade-finance/setup",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:16599",
+   "file": "src/api/routes/accounting.ts:16608",
    "permissions": [
     "gate:requireFinance"
    ],
@@ -2402,7 +2402,7 @@
    "method": "POST",
    "path": "/api/accounting/year-close",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:6912",
+   "file": "src/api/routes/accounting.ts:6913",
    "permissions": [
     "accounting:create"
    ],
