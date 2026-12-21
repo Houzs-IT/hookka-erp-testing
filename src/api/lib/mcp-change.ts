@@ -85,6 +85,11 @@ export type CatalogRoute = {
    * route's merge flag (mode: "merge") and with entries of the shape `item` (mergeListsError).
    */
   mergeLists?: Record<string, { mode: string; equals: string; item: Record<string, BodyType>; required: string[] }>;
+  /**
+   * A list the route only adds to or updates by key (INSERT ... ON CONFLICT DO UPDATE), with no flag to send: an
+   * entry left out stays as it is. positive = a field that must be > 0 (the route deletes the entry on 0).
+   */
+  upsertLists?: Record<string, { item: Record<string, BodyType>; required: string[]; positive?: string }>;
 };
 
 /**
@@ -107,9 +112,10 @@ export type OnlyWhenSpec = { read: string; rows: string; pick: Record<string, st
  * fields' names on the lines read back, when they differ from the body's;
  * positiveAny = a line the ERP skips unless one of these is true or > 0;
  * omitKeeps = the route leaves the lines alone when the body does not carry
- * them (read from its handler), so an edit of other fields need not send them.
+ * them (read from its handler), so an edit of other fields need not send them;
+ * mayBeNone = the reply holds null when nothing is saved yet: no lines to keep.
  */
-export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string; upper?: string[]; rowKey?: string[]; positiveAny?: string[]; omitKeeps?: boolean };
+export type OwnLinesSpec = { read: string; rows?: string; pick?: Record<string, string>; sub?: string; body: string; key: string[]; positive?: string; upper?: string[]; rowKey?: string[]; positiveAny?: string[]; omitKeeps?: boolean; mayBeNone?: boolean };
 
 // ── NO DELETE, EVER (owner 2026-12-15) ──────────────────────────────────────
 // Applied here at run time, on top of the generated catalog, so neither a hand
@@ -658,7 +664,20 @@ export function callTier(route: CatalogRoute, body: unknown): { tier: Tier; why:
  * null = fine.
  */
 export function mergeListsError(route: CatalogRoute, body: unknown): string | null {
-  if (!route.mergeLists || !isPlain(body)) return null;
+  if (!isPlain(body)) return null;
+  for (const [key, spec] of Object.entries(route.upsertLists ?? {})) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (!Array.isArray(v) || !v.every(isPlain)) return `"${key}" must be a list of entries (objects).`;
+    for (const x of v as Obj[]) {
+      for (const k of spec.required) if (x[k] === undefined || x[k] === null || x[k] === "") return `Every "${key}" entry needs "${k}".`;
+      for (const k of Object.keys(x)) if (!(k in spec.item)) return `"${key}" entries take only ${Object.keys(spec.item).join(", ")} (got "${k}").`;
+      const wrong = bodyTypeError(spec.item, x);
+      if (wrong) return `"${key}" entry: ${wrong}`;
+      if (spec.positive && !(Number(x[spec.positive]) > 0)) return `"${key}" entry ${spec.positive} must be more than 0: the ERP removes the stored entry on 0, and the AI connector never deletes.`;
+    }
+  }
+  if (!route.mergeLists) return null;
   for (const [key, spec] of Object.entries(route.mergeLists)) {
     const v = body[key];
     if (v === undefined) continue;
@@ -679,7 +698,7 @@ export function mergeListsError(route: CatalogRoute, body: unknown): string | nu
 
 /** The body without its merge lists (they are checked by mergeListsError, not by the dropped-line check). */
 const withoutMergeLists = (route: CatalogRoute, body: unknown): unknown => {
-  const keys = Object.keys(route.mergeLists ?? {});
+  const keys = [...Object.keys(route.mergeLists ?? {}), ...Object.keys(route.upsertLists ?? {})];
   return keys.length && isPlain(body) ? Object.fromEntries(Object.entries(body).filter(([k]) => !keys.includes(k))) : body;
 };
 
@@ -726,6 +745,7 @@ export async function ownLinesError(deps: { read: ChangeDeps["read"] }, route: C
     if (!rows) return `the record was not found in the ERP's read-back, so the AI cannot check that no line is dropped — do it in the ERP.`;
   }
   if (sp.sub) rows = obj(rows)[sp.sub];
+  if (sp.mayBeNone && (rows === undefined || rows === null)) rows = [];
   if (!Array.isArray(rows)) return `the lines there now could not be read, so the AI cannot check that none is dropped — do it in the ERP.`;
   for (const [k, v] of Object.entries(b)) if (k !== sp.body && hasObjArray(v)) return `"${k}" holds lines the AI cannot read back — only "${sp.body}" can be sent here.`;
   const sent = b[sp.body];

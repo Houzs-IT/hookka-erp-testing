@@ -899,6 +899,112 @@
     "notes": "string"
    }
   },
+  "PUT /api/accounting/payment-vouchers/:id": {
+   "tier": "high",
+   "reason": "money / payroll: edits a draft payment voucher; its header and lines are written again, so send every header field and every line there now (one left out is cleared)",
+   "noClear": [
+    "date",
+    "payee"
+   ],
+   "allowDelete": {
+    "tables": [
+     "payment_voucher_lines",
+     "payment_voucher_allocs"
+    ],
+    "why": "own lines: a draft voucher's lines are deleted and inserted again from the body",
+    "ownLines": {
+     "read": "/api/accounting/payment-vouchers",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "bodyKeys": [
+    "accrualAccount",
+    "accrued",
+    "date",
+    "description",
+    "lines",
+    "payFrom",
+    "payee",
+    "productLine",
+    "notes",
+    "billNo",
+    "billDate",
+    "reference"
+   ]
+  },
+  "PUT /api/accounting/stock-take": {
+   "tier": "high",
+   "reason": "money: the month's closing stock value per item group; a group not sent keeps its value",
+   "allowDelete": {
+    "tables": [
+     "stock_take"
+    ],
+    "why": "upsert: a group's value is replaced; 0, which deletes it, is refused"
+   },
+   "upsertLists": {
+    "rows": {
+     "item": {
+      "itemGroup": "string",
+      "valueSen": "integer"
+     },
+     "required": [
+      "itemGroup",
+      "valueSen"
+     ],
+     "positive": "valueSen"
+    },
+    "newAliases": {
+     "item": {
+      "itemKey": "string",
+      "itemGroup": "string"
+     },
+     "required": [
+      "itemKey",
+      "itemGroup"
+     ]
+    }
+   }
+  },
+  "PUT /api/outsource-piece/rates": {
+   "tier": "high",
+   "reason": "money / payroll: piece rates of an outsourced worker; an item not sent keeps its rate",
+   "upsertLists": {
+    "rates": {
+     "item": {
+      "itemCode": "string",
+      "rateSen": "integer"
+     },
+     "required": [
+      "itemCode",
+      "rateSen"
+     ],
+     "positive": "rateSen"
+    }
+   }
+  },
+  "PUT /api/stock-count/count": {
+   "allowDelete": {
+    "tables": [],
+    "why": "own lines: the month's counted lines (one saved record, replaced by the list sent)",
+    "ownLines": {
+     "read": "/api/stock-count/count?ym={ym}",
+     "rows": "data.count.lines",
+     "body": "lines",
+     "key": [
+      "code"
+     ],
+     "mayBeNone": true
+    }
+   }
+  },
   "PATCH /api/production-orders/:id": {
    "allowDelete": {
     "tables": [

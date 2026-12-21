@@ -127,3 +127,43 @@ test("no open route is left that takes a body but refuses every field", () => {
   for (const p of ["/api/planning/proposals/approve", "/api/planning/proposals/reject", "/api/delivery-agent/proposals/approve", "/api/delivery-agent/proposals/reject"]) assert.equal(take("POST", p, { ids: ["a"] }), true, p);
   for (const a of ["cancel", "hold", "resume", "uncancel"]) assert.equal(take("POST", `/api/production-orders/pr-1/${a}`, { reason: "x" }), true, a);
 });
+
+const keep = await import("../src/api/lib/keep-lines.ts");
+const WIP = () => [{ id: "w1", codeSegments: [{ type: "variant", value: "", variantCategory: "SIZE" }, { type: "word", value: "Divan-" }], processes: [{ dept: "Packing", deptCode: "PACKING", minutes: 18 }, { dept: "Upholstery", deptCode: "UPHOLSTERY", minutes: 15 }], materials: [{ code: "", name: "Fabric", qty: 4, scaling: [{ dimension: "divan", baseValue: 8 }] }], children: [{ id: "w2", codeSegments: [], processes: [{ deptCode: "FOAM", minutes: 4 }], materials: [], children: [] }] }];
+
+test("BOM template: minutes and material quantity can be changed; a dropped process, material, WIP or segment is refused", () => {
+  const edit = (f) => { const n = WIP(); f(n[0]); return keep.linesDropError(WIP(), n, "wipComponents"); };
+  assert.equal(edit((w) => { w.processes[0].minutes = 20; }), null);
+  assert.equal(edit((w) => { w.materials[0].qty = 5; }), null);
+  assert.equal(edit((w) => { w.children[0].processes.push({ deptCode: "FIBRE", minutes: 3 }); }), null);
+  assert.match(edit((w) => { w.processes.pop(); }), /UPHOLSTERY/);
+  assert.match(edit((w) => { w.children = []; }), /w2/);
+  assert.match(edit((w) => { w.materials = []; }), /Fabric/);
+  assert.match(edit((w) => { w.codeSegments.pop(); }), /nothing to tell them apart/);
+  const r = ch.matchRoute("PUT", "/api/bom/templates/x").route;
+  assert.equal(r.beforePath, "/api/bom/templates/:id", "read back one template");
+});
+
+test("lists the ERP only adds to or updates: an entry left out stays, 0 (a delete) is refused, wrong fields too", async () => {
+  const w = await world();
+  for (const h of [true, false]) w.db.kv.set(ch.moduleSwitchKey("outsource-piece", h), JSON.stringify({ enabled: true }));
+  const st = (rows) => w.propose("PUT", "/api/accounting/stock-take", { ym: "2026-11", rows });
+  assert.equal((await st([{ itemGroup: "FOAM", valueSen: 100 }])).ok, true);
+  assert.match((await st([{ itemGroup: "FOAM", valueSen: 0 }])).text, /more than 0/);
+  assert.match((await w.propose("PUT", "/api/accounting/stock-take", { ym: "2026-11", rows: [], lines: [{ code: "a" }] })).text, /cannot read back/);
+  const rate = (rates) => w.propose("PUT", "/api/outsource-piece/rates", { workerId: "w1", rates });
+  const okRate = await rate([{ itemCode: "A", rateSen: 100 }]);
+  assert.equal(okRate.ok, true, okRate.text);
+  assert.match((await rate([{ itemCode: "A", rateSen: 100, x: 1 }])).text, /entries take only/);
+  // the handlers really are upserts
+  assert.match(readFileSync("src/api/routes/outsource-piece.ts", "utf8"), /ON CONFLICT \(worker_id, item_code\)\s+DO UPDATE/);
+  assert.match(readFileSync("src/api/routes/accounting.ts", "utf8"), /ON CONFLICT \(org_id, item_group, ym\)\s+DO UPDATE/);
+});
+
+test("stock count: the first count of a month needs nothing there; later every counted code must be sent", async () => {
+  const route = ch.matchRoute("PUT", "/api/stock-count/count").route;
+  const go = (count, lines) => ch.ownLinesError({ read: async () => ({ status: 200, body: { success: true, data: { count, finance: null } } }) }, route, {}, { ym: "2026-12", lines });
+  assert.equal(await go(null, [{ code: "A", qty: 1 }]), null);
+  assert.equal(await go({ lines: [{ code: "A", qty: 1 }] }, [{ code: "A", qty: 0 }, { code: "B", qty: 2 }]), null);
+  assert.match(await go({ lines: [{ code: "A", qty: 1 }, { code: "B", qty: 1 }] }, [{ code: "A", qty: 1 }]), /would drop B/);
+});

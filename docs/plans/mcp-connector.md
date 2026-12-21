@@ -799,6 +799,8 @@ without the part that deletes (`tests/mcp-top-used-actions.test.mjs`):
 - **Raw material** details; its code, group, unit, balance and hiding stay in the ERP.
 - **Daily cash tick** and **bank month close**; untick and re-open delete a row, so they stay in the ERP.
 - **Supplier payment edit**: every invoice line there now must be sent.
+- **BOM template** (`GET /api/bom/templates/:id` is its read-back): minutes, materials, new lines; none may be dropped.
+- **Month-end stock take**, **outsource piece rates** (`upsertLists`: an entry not sent stays; 0 is refused), **stock count**, draft **payment voucher** edit.
 - `ids` / `reason` / `notes` of planning and delivery proposals, hold / cancel, MDM dismiss.
 
 Still closed: every delete, sign-in and PINs, customer notices, uploads other

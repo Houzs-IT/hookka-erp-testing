@@ -376,6 +376,19 @@ app.get("/templates", async (c) => {
   return c.json({ success: true, data });
 });
 
+// GET /api/bom/templates/:id — one template, in full. The AI connector reads it before and after an edit,
+// so every WIP, process and material there now can be checked (owner 2026-12-22).
+app.get("/templates/:id", async (c) => {
+  const row = await c.var.DB.prepare(
+    `WITH _hd_now AS (SELECT NOW() AS _hd_uncached)
+       SELECT bom_templates.* FROM bom_templates, _hd_now WHERE id = ?`,
+  )
+    .bind(c.req.param("id"))
+    .first<BOMTemplateRow>();
+  if (!row) return c.json({ success: false, error: "BOM template not found" }, 404);
+  return c.json({ success: true, data: rowToTemplate(row) });
+});
+
 // POST /api/bom/templates — create single template
 app.post("/templates", async (c) => {
   const denied = await requirePermission(c, "bom", "create");

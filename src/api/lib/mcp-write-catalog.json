@@ -9,7 +9,7 @@
   "neverDeletesRows": 7,
   "noOwnAudit": 482,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 63
+  "noBeforeReader": 62
  },
  "routes": [
   {
@@ -1823,10 +1823,17 @@
     "accounting:update"
    ],
    "bodyKeys": [
+    "accrualAccount",
+    "accrued",
     "date",
     "description",
     "lines",
+    "payFrom",
     "payee",
+    "productLine",
+    "notes",
+    "billNo",
+    "billDate",
     "reference"
    ],
    "readsBody": true,
@@ -1839,16 +1846,40 @@
      "payment_voucher_lines"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "payment_voucher_allocs",
      "payment_voucher_lines"
     ],
+    "unallowed": [],
     "softAllowed": false,
-    "replacesOwnLines": true
+    "replacesOwnLines": false
    },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll: edits a draft payment voucher; its header and lines are written again, so send every header field and every line there now (one left out is cleared)",
+   "allowDelete": {
+    "tables": [
+     "payment_voucher_lines",
+     "payment_voucher_allocs"
+    ],
+    "why": "own lines: a draft voucher's lines are deleted and inserted again from the body",
+    "ownLines": {
+     "read": "/api/accounting/payment-vouchers",
+     "pick": {
+      "id": ":id"
+     },
+     "sub": "lines",
+     "body": "lines",
+     "key": [
+      "accountCode"
+     ],
+     "positive": "amountSen"
+    }
+   },
+   "noClear": [
+    "date",
+    "payee"
+   ],
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2275,15 +2306,45 @@
      "stock_take"
     ],
     "soft": false,
-    "allowed": [],
-    "unallowed": [
+    "allowed": [
      "stock_take"
     ],
+    "unallowed": [],
     "softAllowed": false,
-    "replacesOwnLines": true
+    "replacesOwnLines": false
    },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money: the month's closing stock value per item group; a group not sent keeps its value",
+   "allowDelete": {
+    "tables": [
+     "stock_take"
+    ],
+    "why": "upsert: a group's value is replaced; 0, which deletes it, is refused"
+   },
+   "upsertLists": {
+    "rows": {
+     "item": {
+      "itemGroup": "string",
+      "valueSen": "integer"
+     },
+     "required": [
+      "itemGroup",
+      "valueSen"
+     ],
+     "positive": "valueSen"
+    },
+    "newAliases": {
+     "item": {
+      "itemKey": "string",
+      "itemGroup": "string"
+     },
+     "required": [
+      "itemKey",
+      "itemGroup"
+     ]
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3565,7 +3626,7 @@
    "method": "PUT",
    "path": "/api/bom/:id",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:1561",
+   "file": "src/api/routes/bom.ts:1574",
    "permissions": [
     "bom:update"
    ],
@@ -3611,7 +3672,7 @@
    "method": "POST",
    "path": "/api/bom/audit-contamination",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:1410",
+   "file": "src/api/routes/bom.ts:1423",
    "permissions": [
     "bom:update"
    ],
@@ -3628,7 +3689,7 @@
    "method": "POST",
    "path": "/api/bom/resync-job-card-times",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:1036",
+   "file": "src/api/routes/bom.ts:1049",
    "permissions": [
     "bom:update"
    ],
@@ -3644,7 +3705,7 @@
    "method": "POST",
    "path": "/api/bom/templates",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:380",
+   "file": "src/api/routes/bom.ts:393",
    "permissions": [
     "bom:create"
    ],
@@ -3672,7 +3733,7 @@
    "method": "PUT",
    "path": "/api/bom/templates",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:467",
+   "file": "src/api/routes/bom.ts:480",
    "permissions": [
     "bom:update"
    ],
@@ -3702,7 +3763,7 @@
    "method": "PUT",
    "path": "/api/bom/templates/:id",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:585",
+   "file": "src/api/routes/bom.ts:598",
    "permissions": [
     "bom:update"
    ],
@@ -3721,7 +3782,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/bom/templates/:id",
    "audit": "route (before+after)",
    "tier": "normal",
    "reason": ""
@@ -3730,7 +3791,7 @@
    "method": "POST",
    "path": "/api/bom/templates/bulk-activate",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:943",
+   "file": "src/api/routes/bom.ts:956",
    "permissions": [
     "bom:update"
    ],
@@ -3752,7 +3813,7 @@
    "method": "POST",
    "path": "/api/bom/templates/bulk-process-edit",
    "module": "bom",
-   "file": "src/api/routes/bom.ts:761",
+   "file": "src/api/routes/bom.ts:774",
    "permissions": [
     "bom:update"
    ],
@@ -11313,7 +11374,21 @@
    "beforePath": null,
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll: piece rates of an outsourced worker; an item not sent keeps its rate",
+   "upsertLists": {
+    "rates": {
+     "item": {
+      "itemCode": "string",
+      "rateSen": "integer"
+     },
+     "required": [
+      "itemCode",
+      "rateSen"
+     ],
+     "positive": "rateSen"
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -16091,7 +16166,21 @@
    "beforePath": null,
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "allowDelete": {
+    "tables": [],
+    "why": "own lines: the month's counted lines (one saved record, replaced by the list sent)",
+    "ownLines": {
+     "read": "/api/stock-count/count?ym={ym}",
+     "rows": "data.count.lines",
+     "body": "lines",
+     "key": [
+      "code"
+     ],
+     "mayBeNone": true
+    }
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
