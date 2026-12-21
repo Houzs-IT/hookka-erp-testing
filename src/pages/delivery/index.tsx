@@ -1018,6 +1018,11 @@ export default function DeliveryPage() {
   // HK-0153: why a ticked row did not count (its set is incomplete).
   const [setHint, setSetHint] = useState("");
   const [creatingDOFromPO, setCreatingDOFromPO] = useState(false);
+  const justConvertedRef = useRef<Set<string>>(new Set());
+  const dropConverted = (ids: string[]) => {
+    for (const id of ids) justConvertedRef.current.add(id);
+    setReadyPOs((prev) => prev.filter((p) => !justConvertedRef.current.has(p.id)));
+  };
   // T-006 R10 — the DO create route is wrapped in withIdempotency server-side;
   // without this header that wrapper is a no-op. A create that times out at
   // fetchJson's 15s mark may already have shipped the goods on paper.
@@ -1044,6 +1049,10 @@ export default function DeliveryPage() {
   const [editSaving, setEditSaving] = useState(false);
   const [addItemSearch, setAddItemSearch] = useState("");
   const [showAddItemPanel, setShowAddItemPanel] = useState(false);
+  // Tick many, act once (owner 2026-12-21: line by line is too slow): POs ticked in the Add Items panel,
+  // and lines ticked in the DO's table for removal.
+  const [pickedAdd, setPickedAdd] = useState<ReadonlySet<string>>(() => new Set());
+  const [pickedRemove, setPickedRemove] = useState<ReadonlySet<string>>(() => new Set());
 
   // ----- Print state -----
   const [printData, setPrintData] = useState<{ data: PrintDOData; mode: PrintMode } | null>(null);
@@ -1588,7 +1597,10 @@ export default function DeliveryPage() {
           // (/api/delivery-orders/linked-po-ids) instead of buildLinkedPOIds
           // over the capped 200-row browse page — older off-page DOs were
           // missed, so already-delivered POs wrongly resurfaced as pending.
-          const linkedPOIds = new Set(linkedRaw?.poIds ?? []);
+          // Plus the POs converted a moment ago (owner 2026-12-21: they stayed on Pending Delivery until every
+          // list had been fetched again). An id leaves the ref once the server's own list carries it.
+          for (const id of linkedRaw?.poIds ?? []) justConvertedRef.current.delete(id);
+          const linkedPOIds = new Set([...(linkedRaw?.poIds ?? []), ...justConvertedRef.current]);
 
           const allPOs = poRes.data as ProductionOrderApiShape[];
 
@@ -2608,14 +2620,21 @@ export default function DeliveryPage() {
         }),
       );
       if (!data.success) {
+        // Keep the dialog and the ticks, so the user can fix the problem and press Create again.
         toast.error(data.error || "Failed to create delivery order");
+        setCreatingDOFromPO(false);
+        return;
       }
+      toast.success(`${(data as { data?: { doNo?: string } }).data?.doNo ?? "Delivery order"} created`);
+      dropConverted((body as { productionOrderIds?: string[] }).productionOrderIds ?? []);
     } catch (e) {
       if (e instanceof FetchJsonError) {
         toast.error((e.body as { error?: string } | undefined)?.error || e.message);
       } else {
         toast.error("Failed to create delivery order");
       }
+      setCreatingDOFromPO(false);
+      return;
     }
     setCreatingDOFromPO(false);
     setCreateDODialog(null);
@@ -2710,6 +2729,7 @@ export default function DeliveryPage() {
       );
       setPlFirstDialogOpen(false);
       setSelectedReadyPOs(new Set());
+      dropConverted(poIds);
       fetchData();
       goTab("packing_list");
     } catch (e) {
@@ -2960,24 +2980,43 @@ export default function DeliveryPage() {
     }
     setPlCreating(true);
     try {
+      // Which DOs are on the list first (owner 2026-12-21: add / remove them here). The server refuses a DO
+      // that already left, one that is on another list, or an empty list.
+      const ids = dos.map((d) => d.id);
+      const before = pl.doIds ?? [];
+      if (ids.length !== before.length || ids.some((x) => !before.includes(x))) {
+        const lr = await fetch(`/api/packing-lists/${pl.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doIds: ids }),
+        });
+        const lj = (await lr.json().catch(() => ({}))) as { success?: boolean; error?: string };
+        if (!lr.ok || !lj.success) {
+          toast.error(lj.error || "Couldn't change the delivery orders on this list");
+          return;
+        }
+      }
       const truckBody = {
         providerId: plProviderId || null,
         vehicleId: plVehicleId || null,
         driverId: plDriverPersonId || null,
       };
       const failed: string[] = [];
-      for (const d of dos) {
-        try {
-          const tr = await fetch(`/api/delivery-orders/${d.id}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(truckBody),
-          });
-          if (!tr.ok) failed.push(d.doNo);
-        } catch {
-          failed.push(d.doNo);
-        }
-      }
+      // All at once: one after another made "Saving..." sit for as long as the list is long.
+      await Promise.all(
+        dos.map(async (d) => {
+          try {
+            const tr = await fetch(`/api/delivery-orders/${d.id}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(truckBody),
+            });
+            if (!tr.ok) failed.push(d.doNo);
+          } catch {
+            failed.push(d.doNo);
+          }
+        }),
+      );
       if (failed.length) {
         toast.error(
           `Saved, but driver/lorry didn't update on ${failed.length} DO(s): ${failed.slice(0, 3).join(", ")}`,
@@ -3506,10 +3545,32 @@ export default function DeliveryPage() {
       deliveryDate: row.deliveryDate ? row.deliveryDate.split("T")[0] : "",
     });
     setEditItems([...row.items]);
+    setPickedAdd(new Set());
+    setPickedRemove(new Set());
     setEditMode(true);
     setShowAddItemPanel(false);
     setAddItemSearch("");
   };
+
+  // "Edit DO" on the full DO page lands here as /delivery?editDO=<id>: open that DO's editor.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("editDO");
+    if (!id) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    void (async () => {
+      const r = await fetch(`/api/delivery-orders/${encodeURIComponent(id)}?_v=${Date.now()}`, { cache: "no-store" });
+      const j = (await r.json().catch(() => null)) as { data?: DeliveryOrder } | null;
+      if (!j?.data) {
+        toast.error("Couldn't open that delivery order");
+        return;
+      }
+      const row = mapDOToRow(j.data);
+      setDetailDO(row);
+      if (row.status === "DRAFT") enterEditMode(row);
+    })();
+    // Runs once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const cancelEditMode = () => {
     setEditMode(false);
@@ -5988,19 +6049,38 @@ export default function DeliveryPage() {
               </h2>
               <p className="text-xs text-[#6B7280]">
                 {editingPL
-                  ? `Re-assign the driver, lorry & 3PL provider for these ${printDialog.length} delivery order${printDialog.length === 1 ? "" : "s"}. The change is saved onto every DO in the list.`
+                  ? `Add or remove delivery orders, or change the driver, lorry & 3PL provider, for these ${printDialog.length} delivery order${printDialog.length === 1 ? "" : "s"}. The change is saved onto every DO in the list.`
                   : `Groups these ${printDialog.length} delivery order${printDialog.length === 1 ? "" : "s"} into one saved packing list. Print it from the Packing List tab.`}
               </p>
             </div>
             <div className="px-6 py-5 space-y-3">
               <div className="space-y-1 max-h-40 overflow-y-auto">
                 {printDialog.map((d) => (
-                  <div key={d.id} className="flex items-center justify-between text-sm bg-[#FAF9F7] rounded-lg px-3 py-2">
+                  <div key={d.id} className="flex items-center justify-between gap-2 text-sm bg-[#FAF9F7] rounded-lg px-3 py-2">
                     <span className="font-mono font-medium text-[#1F1D1B]">{d.doNo}</span>
-                    <span className="text-[#6B7280]">{d.customerName}{d.hubName ? ` · ${d.hubName}` : ""}</span>
+                    <span className="ml-auto text-right text-[#6B7280]">{d.customerName}{d.hubName ? ` · ${d.hubName}` : ""}</span>
+                    {editingPL && (
+                      <button
+                        type="button"
+                        disabled={plCreating || printDialog.length === 1}
+                        onClick={() => setPrintDialog(printDialog.filter((x) => x.id !== d.id))}
+                        title={printDialog.length === 1 ? "A list needs one DO; delete the list to remove it" : "Take this DO off the list"}
+                        aria-label={`Remove ${d.doNo} from the list`}
+                        className="shrink-0 rounded px-1.5 text-base leading-none text-[#9A3A2D] hover:bg-[#F0ECE9] disabled:opacity-30"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
+              {editingPL && (
+                <AddDosPicker
+                  disabled={plCreating}
+                  options={deliveryOrders.filter((x) => x.status === "DRAFT" && !printDialog.some((p) => p.id === x.id) && (!doPackingMap.has(x.id) || doPackingMap.get(x.id) === editingPL.packingNo))}
+                  onAdd={(ids) => setPrintDialog([...printDialog, ...deliveryOrders.filter((x) => ids.includes(x.id))])}
+                />
+              )}
 
               {/* Assign the truck for this run — written onto every DO above. */}
               <div className="border-t border-[#E2DDD8] pt-3 space-y-3">
@@ -6040,7 +6120,7 @@ export default function DeliveryPage() {
                       disabled={!plProviderId}
                       className="mt-1 w-full h-9 px-3 rounded-md border border-[#E2DDD8] text-sm focus:outline-none focus:border-[#6B5C32] disabled:bg-[#F9F7F5] disabled:text-[#999]"
                     >
-                      <option value="">{plProviderId ? "— Select —" : "Pick provider first"}</option>
+                      <option value="">{plProviderId ? (plDialogVehicles.some((v) => v.status === "ACTIVE") ? "— Select —" : "No lorry set up for this 3PL") : "Pick provider first"}</option>
                       {plDialogVehicles
                         .filter((v) => v.status === "ACTIVE")
                         .map((v) => (
@@ -6836,7 +6916,31 @@ export default function DeliveryPage() {
                         />
                       </div>
                     </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1">
+                    {addablePOs.length > 0 && (
+                      <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                        <label className="flex cursor-pointer items-center gap-2 text-[#3E6570]">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 accent-[#6B5C32]"
+                            checked={addablePOs.every((p) => pickedAdd.has(p.id))}
+                            onChange={(e) => setPickedAdd(e.target.checked ? new Set(addablePOs.map((p) => p.id)) : new Set())}
+                          />
+                          Select all ({addablePOs.length})
+                        </label>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!addablePOs.some((p) => pickedAdd.has(p.id))}
+                          onClick={() => {
+                            addablePOs.filter((p) => pickedAdd.has(p.id)).forEach(addReadyPOToEdit);
+                            setPickedAdd(new Set());
+                          }}
+                        >
+                          Add selected ({addablePOs.filter((p) => pickedAdd.has(p.id)).length})
+                        </Button>
+                      </div>
+                    )}
+                    <div className="max-h-72 overflow-y-auto space-y-1">
                       {addablePOs.length === 0 ? (
                         <p className="text-xs text-[#6B7280] text-center py-3">No available production orders</p>
                       ) : (
@@ -6844,9 +6948,17 @@ export default function DeliveryPage() {
                           <div
                             key={po.id}
                             className="flex items-center justify-between text-xs bg-white rounded px-2 py-1.5 border border-[#A8CAD2] hover:border-[#A8CAD2] cursor-pointer"
-                            onClick={() => addReadyPOToEdit(po)}
+                            onClick={() =>
+                              setPickedAdd((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(po.id)) next.delete(po.id);
+                                else next.add(po.id);
+                                return next;
+                              })
+                            }
                           >
                             <div className="flex items-center gap-3 flex-wrap">
+                              <input type="checkbox" readOnly checked={pickedAdd.has(po.id)} aria-label={`Select ${po.poNo}`} className="h-4 w-4 accent-[#6B5C32]" />
                               <span className="text-[#3E6570]">{po.poNo}</span>
                               <span className="text-[#6B7280]">{po.salesOrderNo}</span>
                               {/* Customer-side refs so the packer can match the
@@ -6894,7 +7006,30 @@ export default function DeliveryPage() {
                         <th className="text-right px-2.5 py-1.5 font-medium text-xs">Qty</th>
                         <th className="text-right px-2.5 py-1.5 font-medium text-xs">M³</th>
                         <th className="text-left px-2.5 py-1.5 font-medium text-xs">Rack</th>
-                        {editMode && <th className="text-center px-2.5 py-1.5 font-medium text-xs w-[40px]"></th>}
+                        {editMode && (
+                          <th className="text-center px-2.5 py-1.5 font-medium text-xs w-[80px] whitespace-nowrap">
+                            {pickedRemove.size > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  pickedRemove.forEach(removeEditItem);
+                                  setPickedRemove(new Set());
+                                }}
+                                className="rounded bg-[#9A3A2D] px-1.5 py-0.5 text-[11px] font-semibold text-white"
+                              >
+                                Remove {pickedRemove.size}
+                              </button>
+                            ) : (
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 accent-[#6B5C32]"
+                                aria-label="Select all lines"
+                                checked={false}
+                                onChange={() => setPickedRemove(new Set(editItems.map((i) => i.id)))}
+                              />
+                            )}
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -6934,7 +7069,21 @@ export default function DeliveryPage() {
                           <td className="px-2.5 py-1 text-right tabular-nums">{(item.itemM3 * item.quantity).toFixed(2)}</td>
                           <td className="px-2.5 py-1 text-xs text-[#6B7280]">{item.rackingNumber || "—"}</td>
                           {editMode && (
-                            <td className="px-2.5 py-1 text-center">
+                            <td className="px-2.5 py-1 text-center whitespace-nowrap">
+                              <input
+                                type="checkbox"
+                                className="mr-1 h-4 w-4 align-middle accent-[#6B5C32]"
+                                aria-label={`Select line ${item.poNo}`}
+                                checked={pickedRemove.has(item.id)}
+                                onChange={() =>
+                                  setPickedRemove((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(item.id)) next.delete(item.id);
+                                    else next.add(item.id);
+                                    return next;
+                                  })
+                                }
+                              />
                               <button
                                 onClick={() => removeEditItem(item.id)}
                                 className="p-1 rounded hover:bg-[#F9E1DA] text-[#9CA3AF] hover:text-[#7A2E24] transition-colors"
@@ -7768,6 +7917,72 @@ function PagerFooter({
           Next →
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** Tick several delivery orders and add them to a packing list in one go (owner 2026-12-21). */
+function AddDosPicker({ options, onAdd, disabled }: { options: DeliveryOrderRow[]; onAdd: (ids: string[]) => void; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const chosen = options.filter((o) => picked.has(o.id));
+  if (!open) {
+    return (
+      <button type="button" disabled={disabled} onClick={() => setOpen(true)} className="w-full h-9 rounded-md border border-dashed border-[#6B5C32] text-sm text-[#6B5C32]">
+        + Add delivery orders…
+      </button>
+    );
+  }
+  return (
+    <div className="rounded-md border border-[#A8CAD2] p-2 text-sm">
+      {options.length === 0 ? (
+        <p className="py-2 text-center text-xs text-[#6B7280]">No other delivery order is waiting to be put on a list.</p>
+      ) : (
+        <>
+          <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-[#6B5C32]" checked={chosen.length === options.length} onChange={(e) => setPicked(e.target.checked ? new Set(options.map((o) => o.id)) : new Set())} />
+              Select all ({options.length})
+            </label>
+            <button
+              type="button"
+              disabled={disabled || chosen.length === 0}
+              onClick={() => {
+                onAdd(chosen.map((c) => c.id));
+                setPicked(new Set());
+                setOpen(false);
+              }}
+              className="rounded bg-[#6B5C32] px-2.5 py-1 font-semibold text-white disabled:opacity-40"
+            >
+              Add selected ({chosen.length})
+            </button>
+          </div>
+          <div className="max-h-40 space-y-1 overflow-y-auto">
+            {options.map((o) => (
+              <label key={o.id} className="flex cursor-pointer items-center gap-2 rounded bg-[#FAF9F7] px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[#6B5C32]"
+                  checked={picked.has(o.id)}
+                  onChange={() =>
+                    setPicked((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(o.id)) next.delete(o.id);
+                      else next.add(o.id);
+                      return next;
+                    })
+                  }
+                />
+                <span className="font-mono">{o.doNo}</span>
+                <span className="ml-auto text-right text-xs text-[#6B7280]">
+                  {o.customerName}
+                  {o.hubName ? ` · ${o.hubName}` : ""}
+                </span>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
