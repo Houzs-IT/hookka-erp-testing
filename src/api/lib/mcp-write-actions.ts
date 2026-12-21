@@ -330,11 +330,14 @@ export type ActionDeps = {
   role?: string;
   /** The ERP's own address, for links in answers. */
   origin?: string;
+  /** Run a bulk change in parts of about this long (lib/mcp-bulk.ts BULK_SLICE_MS); not set = to the end. */
+  sliceMs?: number;
   /** The app's own address for the in-app Approve link (env APP_URL, else the request origin). */
   appOrigin?: string;
   now?: () => number;
 };
-export type Outcome = { ok: boolean; text: string; status: number; target: string };
+/** more: a bulk change ran one part and has rows left (continueBulk runs the next). */
+export type Outcome = { ok: boolean; text: string; status: number; target: string; more?: boolean };
 
 const myToday = (now: number) => new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 const rand6 = () => Math.random().toString(36).slice(2, 8).padEnd(6, "0");
@@ -594,9 +597,7 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   const cdeps = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) };
   if (cp.bulkRows) {
     // Every row on its own: stale check, write, audit, result; each row that ran can be undone on its own.
-    const b = await runBulkChange({ ...cdeps, userId: deps.userId, now: deps.now }, id, cp, (rowCid, row) => recordAiChange(deps, rowCid, row));
-    await finishPendingAction(deps.db, id, b.status, b.text);
-    return { ok: b.ok, text: b.text, status: b.status, target: `${target} ${s(cp.name)}` };
+    return runBulkPart(deps, id, cp, target);
   }
   const o = await runChange(cdeps, id, cp);
   await finishPendingAction(deps.db, id, o.status, o.text);
@@ -604,7 +605,42 @@ export async function approveInApp(deps: Omit<ActionDeps, "tokenId">, id: string
   return { ok: o.ok, text: o.text, status: o.status, target: `${target} ${s(cp.name)}` };
 }
 
-export type BulkRowResult = { id: string; ok: boolean; status: number; message: string };
+/** Run a claimed bulk change (or its next part); closed only when every row is accounted for. */
+async function runBulkPart(deps: Omit<ActionDeps, "tokenId">, id: string, cp: ChangePayload, target: string): Promise<Outcome> {
+  const cdeps = { db: deps.db, read: deps.read, write: deps.write, can: deps.can, role: deps.role ?? "", audit: deps.auditEntry ?? (async () => undefined) };
+  const b = await runBulkChange({ ...cdeps, userId: deps.userId, now: deps.now }, id, cp, (rowCid, row) => recordAiChange(deps, rowCid, row), deps.sliceMs);
+  if (!b.more) await finishPendingAction(deps.db, id, b.status, b.text);
+  return { ok: b.ok, text: b.text, status: b.status, target: `${target} ${s(cp.name)}`, ...(b.more ? { more: true } : {}) };
+}
+
+/**
+ * The next part of a bulk change its owner already approved, or the rest of one
+ * that stopped part way (owner 2026-12-22). No second claim and no second count
+ * against the daily cap: it is the same change. A row that started is never run
+ * again (its mark in mcp_bulk_row_results), so pressing it twice is safe; every
+ * row is still read again, checked and audited as it runs.
+ */
+export async function continueBulk(deps: Omit<ActionDeps, "tokenId">, id: string): Promise<Outcome> {
+  const target = `continue:${id}`;
+  const fail = (text: string, status: number): Outcome => ({ ok: false, text, status, target });
+  if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return fail("Unknown approval.", 400);
+  const mainOff = await kindAllowed(deps.db, "change");
+  if (mainOff) return fail(mainOff, 403);
+  const row = await deps.db.prepare("SELECT user_id, payload_json, used_at, result_status FROM mcp_pending_actions WHERE id = ?").bind(id).first<Obj>();
+  if (!row || s(row.user_id ?? row.userId) !== deps.userId) return fail("Unknown approval.", 404);
+  if (!s(row.used_at ?? row.usedAt)) return fail("This change is not approved yet.", 409);
+  if ((row.result_status ?? row.resultStatus ?? null) !== null) return fail("This change has already finished.", 409);
+  let cp: ChangePayload;
+  try {
+    cp = JSON.parse(s(row.payload_json ?? row.payloadJson) || "{}") as ChangePayload;
+  } catch {
+    return fail("This change can no longer be read. Ask the AI to prepare it again.", 409);
+  }
+  if (!cp.bulkRows?.length) return fail("Only a bulk change can be continued.", 409);
+  return runBulkPart(deps, id, cp, target);
+}
+
+export type BulkRowResult = { id: string; ok: boolean; status: number; message: string; more?: boolean };
 
 /**
  * "Approve all" / "Reject all" (owner 2026-12-16): only the caller's own rows
@@ -633,7 +669,7 @@ export async function bulkDecide(
       continue;
     }
     const o = await approve(id);
-    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300) });
+    out.push({ id, ok: o.ok, status: o.status, message: o.text.split("\n")[0].slice(0, 300), ...(o.more ? { more: true } : {}) });
   }
   return out;
 }

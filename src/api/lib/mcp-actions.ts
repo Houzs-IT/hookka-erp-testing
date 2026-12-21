@@ -32,7 +32,7 @@ type Db = D1Database;
 export const ACTION_TTL_MS = 10 * 60 * 1000;
 /** How long a high-risk change waits for the person's Approve in Hookka (Settings › AI Connector). */
 export const APPROVAL_TTL_MS = 60 * 60 * 1000;
-export const ACTIONS_PER_DAY = 30;
+export const ACTIONS_PER_DAY = 200;
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
 /**
@@ -219,10 +219,14 @@ export async function createPendingAction(
   now = Date.now(),
 ): Promise<{ id: string; expiresAt: string }> {
   await ensureActionTables(db);
-  // Housekeeping: nothing waits past its 10 minutes, so no expired body is kept.
+  // Housekeeping: an unconfirmed body goes after its 10 minutes. One that waited for an Approve and expired, or
+  // failed, is kept RETRY_KEEP_MS so the person can press Retry (owner 2026-12-22, lib/mcp-retry.ts).
   await db
-    .prepare("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <= ? AND payload_json <> '{}'")
-    .bind(new Date(now).toISOString())
+    .prepare(
+      `UPDATE mcp_pending_actions SET payload_json = '{}' WHERE used_at IS NULL AND expires_at <= ? AND payload_json <> '{}' AND (awaiting_since IS NULL OR expires_at <= ?)
+          OR (result_status IS NOT NULL AND used_at <= ? AND payload_json <> '{}')`,
+    )
+    .bind(new Date(now).toISOString(), new Date(now - RETRY_KEEP_MS).toISOString(), new Date(now - RETRY_KEEP_MS).toISOString())
     .run();
   const id = newId();
   const expiresAt = new Date(now + ACTION_TTL_MS).toISOString();
@@ -494,9 +498,23 @@ export async function rejectApproval(db: Db, id: string, userId: string, now = D
   return !!r;
 }
 
-/** After the action ran: keep the outcome, drop the payload (the email body). */
+/** How long the body of an expired or failed approval is kept for Retry (the list shows 7 days too). */
+export const RETRY_KEEP_MS = 7 * 86_400_000;
+
+/** An outcome that can be retried keeps its body: a failure, or a bulk with rows not done (207). 0 = closed, its rows went to a new change. */
+export function approvalOutcomeKept(status: number): boolean {
+  return status !== 0 && (status === 207 || status < 200 || status >= 300);
+}
+
+/** After the action ran: keep the outcome, drop the payload (the email body) — except an approval that can be retried. */
 export async function finishPendingAction(db: Db, id: string, status: number, note: string): Promise<void> {
   try {
+    if (approvalOutcomeKept(status)) {
+      await db
+        .prepare("UPDATE mcp_pending_actions SET result_status = ?, result_note = ? WHERE id = ? AND result_status IS NULL AND kind = 'change' AND awaiting_since IS NOT NULL")
+        .bind(status, note.slice(0, 300), id)
+        .run();
+    }
     await db
       // Only once (review 2026-12-17): a late original bulk run cannot overwrite an interrupted / re-proposed close.
       .prepare("UPDATE mcp_pending_actions SET result_status = ?, result_note = ?, payload_json = '{}' WHERE id = ? AND result_status IS NULL")

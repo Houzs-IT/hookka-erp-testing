@@ -19,6 +19,7 @@ export function AiConnectorBulkPreview({
   running = false,
   progress,
   onRepropose,
+  onContinue,
 }: {
   title: string;
   rows: number;
@@ -27,6 +28,7 @@ export function AiConnectorBulkPreview({
   running?: boolean;
   progress?: Progress;
   onRepropose?: () => void;
+  onContinue?: () => void;
 }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -60,13 +62,18 @@ export function AiConnectorBulkPreview({
       )}
       {!running && progress && (
         <div className="flex flex-col gap-1 rounded-lg border border-[#F1D3CF] bg-[#FDF6F5] px-3 py-2 text-[13px] text-[#3D3B36]" data-testid="ai-bulk-interrupted">
-          <p className="font-semibold text-[#B42318]">The run stopped part way. Nothing more will run for this change.</p>
+          <p className="font-semibold text-[#B42318]">The run stopped part way. {onContinue ? "Nothing more runs until you press Continue." : "Nothing more will run for this change."}</p>
           <p>Ran: {progress.ran.length ? `rows ${listRows(progress.ran)}` : "none"}.</p>
           {progress.uncertain.length > 0 && <p>Uncertain (started, no result saved — check these in the ERP; they are never run again): rows {listRows(progress.uncertain)}.</p>}
           {progress.notRun.length > 0 && <p>Did not run: rows {listRows(progress.notRun)}.</p>}
           {progress.reproposed.length > 0 && <p>Proposed again as a new change: rows {listRows(progress.reproposed)}.</p>}
           {onRepropose && progress.notRun.length > 0 && (
             <div>
+              {onContinue && (
+                <button type="button" onClick={onContinue} className={`mr-2 mt-1 h-8 rounded-lg bg-[#6B5C32] px-3 text-[13px] font-semibold text-white hover:bg-[#4D4224] ${FOCUS}`}>
+                  Continue: run the remaining {progress.notRun.length} rows
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onRepropose}
@@ -74,7 +81,7 @@ export function AiConnectorBulkPreview({
               >
                 Propose the remaining {progress.notRun.length} rows again
               </button>
-              <p className="mt-1 text-xs text-[#5A5550]">A new change with only the rows that did not run, checked again now. It waits for your Approve.</p>
+              <p className="mt-1 text-xs text-[#5A5550]">Continue runs the rows you already approved. Propose again makes a new change with only those rows, to look at first. Rows that ran are never run twice.</p>
             </div>
           )}
         </div>

@@ -55,5 +55,5 @@ test("desktop and phone pages wire Select all and per-row ticks; the hook batche
   assert.match(phone, /Select all \(\{selectable\.length\}\)/);
   assert.match(phone, /selectableIds\(ownWaiting\)/);
   const hook = readFileSync(new URL("../src/pages/settings/useAiApprovals.ts", import.meta.url), "utf8");
-  assert.match(hook, /for \(const part of batches\(ids\)\)/);
+  assert.match(hook, /for \(const part of batches\(ids, 1\)\)/);
 });

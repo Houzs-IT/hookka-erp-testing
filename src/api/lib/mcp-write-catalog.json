@@ -1,13 +1,13 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 797,
+  "routes": 799,
   "normal": 216,
   "high": 252,
-  "never": 329,
+  "never": 331,
   "neverDelete": 124,
   "neverDeletesRows": 9,
-  "noOwnAudit": 481,
+  "noOwnAudit": 482,
   "afterOnlyAudit": 150,
   "noBeforeReader": 63
  },
@@ -10059,7 +10059,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/access",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:767",
+   "file": "src/api/routes/mcp-admin.ts:820",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10077,7 +10077,7 @@
    "method": "DELETE",
    "path": "/api/mcp-admin/admin/access/:userId",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:782",
+   "file": "src/api/routes/mcp-admin.ts:835",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10093,7 +10093,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:807",
+   "file": "src/api/routes/mcp-admin.ts:860",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10111,7 +10111,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/leak-check",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:882",
+   "file": "src/api/routes/mcp-admin.ts:935",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10130,7 +10130,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/module-switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:832",
+   "file": "src/api/routes/mcp-admin.ts:885",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10150,7 +10150,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/requests/:id/:decision",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:743",
+   "file": "src/api/routes/mcp-admin.ts:796",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10166,7 +10166,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:793",
+   "file": "src/api/routes/mcp-admin.ts:846",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10185,7 +10185,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:853",
+   "file": "src/api/routes/mcp-admin.ts:906",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10204,7 +10204,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/write-actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:819",
+   "file": "src/api/routes/mcp-admin.ts:872",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10253,7 +10253,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/ai-changes/:id/undo",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:433",
+   "file": "src/api/routes/mcp-admin.ts:486",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10267,7 +10267,21 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/approve",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:361",
+   "file": "src/api/routes/mcp-admin.ts:390",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "none",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mcp-admin/me/approvals/:id/continue",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts:399",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10281,7 +10295,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/reject",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:368",
+   "file": "src/api/routes/mcp-admin.ts:421",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10295,7 +10309,21 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/repropose-remaining",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:378",
+   "file": "src/api/routes/mcp-admin.ts:431",
+   "permissions": [],
+   "bodyKeys": [],
+   "readsBody": false,
+   "bodyPassedOn": true,
+   "beforePath": null,
+   "audit": "route (before+after)",
+   "tier": "never",
+   "reason": "the AI connector's own settings and sign-in — the AI may never change its own access"
+  },
+  {
+   "method": "POST",
+   "path": "/api/mcp-admin/me/approvals/:id/retry",
+   "module": "mcp-admin",
+   "file": "src/api/routes/mcp-admin.ts:408",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10309,7 +10337,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/stop",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:537",
+   "file": "src/api/routes/mcp-admin.ts:590",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10323,7 +10351,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/bulk",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:451",
+   "file": "src/api/routes/mcp-admin.ts:504",
    "permissions": [],
    "bodyKeys": [
     "action",
@@ -10340,7 +10368,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegated/:id/:decision{approve|reject}",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:566",
+   "file": "src/api/routes/mcp-admin.ts:619",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10354,7 +10382,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegation",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:508",
+   "file": "src/api/routes/mcp-admin.ts:561",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -10368,7 +10396,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegation/:id/stop",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:561",
+   "file": "src/api/routes/mcp-admin.ts:614",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10382,7 +10410,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/request",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:127",
+   "file": "src/api/routes/mcp-admin.ts:128",
    "permissions": [],
    "bodyKeys": [
     "reason"
@@ -10398,7 +10426,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:164",
+   "file": "src/api/routes/mcp-admin.ts:165",
    "permissions": [],
    "bodyKeys": [
     "tokenId"

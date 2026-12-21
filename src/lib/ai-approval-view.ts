@@ -35,3 +35,21 @@ export function moduleCounts(rows: readonly { module: string }[]): { module: str
   for (const r of rows) m.set(r.module, (m.get(r.module) ?? 0) + 1);
   return [...m].map(([module, n]) => ({ module, n })).sort((a, b) => b.n - a.n || a.module.localeCompare(b.module));
 }
+
+/** What the server puts for "before" when there is none to read: a new record. */
+export const NO_BEFORE = "(not shown to you)";
+/** There is an old value to strike through. */
+export const hasBefore = (before: string): boolean => before !== NO_BEFORE;
+
+const ID_LIKE = /^[a-z]{2,6}-[0-9a-f-]{1,}$/i;
+/**
+ * The one before -> after shown on the collapsed line: money, a date, a quantity or a status says more than an
+ * internal id, so those come first; otherwise the first value that is not an id.
+ */
+export function headlinePair<T extends { field: string; after: string }>(pairs: readonly T[]): T | undefined {
+  return (
+    pairs.find((p) => /price|amount|sen$|date|qty|quantity|status/i.test(p.field) && !ID_LIKE.test(p.after)) ??
+    pairs.find((p) => !ID_LIKE.test(p.after)) ??
+    pairs[0]
+  );
+}

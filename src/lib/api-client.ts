@@ -50,8 +50,10 @@ const API_TIMEOUT_MS = 30_000;
 // the server, so only a first build waits that long (owner 「看没有forecast了？」).
 // An in-app Approve of an AI change runs the ERP's own write (a PO, a sales
 // order with its production orders) — cutting it off at 30 s would leave the
-// person unsure whether it ran (review 2026-12-15).
-export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/approvals\/[^/]+\/approve)$/;
+// person unsure whether it ran (review 2026-12-15). The same for Approve all /
+// selected and for a stand-in's Approve (owner 2026-12-22: a large batch import
+// showed "signal is aborted without reason").
+export const NO_TIMEOUT_PATH = /^\/api\/(scan-queue\/batch\/[^/]+\/work|scan-po\/extract|scan-supplier\/extract|reports\/board|accounting\/cashflow-forecast|accounting\/bs-forecast|mcp-admin\/me\/(approvals\/bulk|approvals\/[^/]+\/(approve|continue|retry|repropose-remaining)|delegated\/[^/]+\/approve))$/;
 
 function pathOf(url: string): string {
   try {
