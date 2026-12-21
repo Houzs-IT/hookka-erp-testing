@@ -10,7 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
 import { approveAllText, expiresClock, niceModule, rejectAllText, requestedByText, timeLeft } from "@/lib/ai-approvals";
 import { useAiApprovals, type Approval } from "@/pages/settings/useAiApprovals";
-import { PAGE, niceField, noteLine, pairDoc } from "@/lib/ai-approval-view";
+import { PAGE, niceField, noteLine, pairDoc, hasBefore, headlinePair } from "@/lib/ai-approval-view";
 import { forOwnerTag } from "@/lib/ai-delegation";
 import { MobileHeader } from "../components/MobileHeader";
 import { M } from "../theme";
@@ -21,7 +21,9 @@ const HIGH = { bg: "#FBF1EF", fg: "#7A2E24" };
 export function AiApprovalsScreen() {
   const goBack = useBack("/m");
   const { toast } = useToast();
-  const { rows, waiting, ownWaiting, busy, decide, decideAll } = useAiApprovals();
+  const { rows, waiting, ownWaiting, busy, decide, decideAll, resume, retry } = useAiApprovals();
+  // Stopped, expired or failed, and still possible to finish (owner 2026-12-22).
+  const unfinished = (rows ?? []).filter((r) => r.reproposable || r.retryable);
   const go = (id: string, what: "approve" | "reject") =>
     decide(id, what).then(
       (m) => toast.success(m),
@@ -132,8 +134,46 @@ export function AiApprovalsScreen() {
             Show {Math.min(PAGE, waiting.length - limit)} more ({waiting.length - limit} not shown)
           </button>
         )}
+        {unfinished.length > 0 && (
+          <section aria-label="Not finished" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <h2 style={{ margin: "8px 0 0", fontSize: 16, fontWeight: 700, color: M.raisin }}>Not finished ({unfinished.length})</h2>
+            {unfinished.slice(0, PAGE).map((r) => (
+              <UnfinishedRow
+                key={r.id}
+                r={r}
+                busy={busy}
+                onContinue={() =>
+                  void resume(r.id).then(
+                    (m) => toast.success(m),
+                    (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+                  )
+                }
+                onRetry={() => void retry([r.id]).then((o) => (o.done ? toast.success(o.message) : toast.error(o.errors[0])))}
+              />
+            ))}
+          </section>
+        )}
       </div>
     </>
+  );
+}
+
+/** A change that stopped part way (Continue) or expired / failed (Retry → it waits for Approve again). */
+function UnfinishedRow({ r, busy, onContinue, onRetry }: { r: Approval; busy: string | null; onContinue: () => void; onRetry: () => void }) {
+  const ok = (r.rowResults ?? []).filter((x) => x.ok).length;
+  const why = r.reproposable ? "Stopped part way" : r.state === "expired" ? "Expired, nothing changed" : r.state === "approved" ? "Partly done" : "Not done";
+  return (
+    <div style={{ background: M.card, border: `1px solid ${M.border}`, borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ fontSize: 14, fontWeight: 600, color: M.raisin, lineHeight: 1.35, wordBreak: "break-word" }}>{r.title}</div>
+      <div style={{ fontSize: 12, color: "#B42318", wordBreak: "break-word" }}>
+        {why}
+        {r.bulkRows && r.rowResults ? ` — ${ok} of ${r.bulkRows} rows done` : ""}
+      </div>
+      {r.result && <div style={{ fontSize: 12, color: M.ink, wordBreak: "break-word" }}>{r.result}</div>}
+      <button type="button" disabled={busy !== null} onClick={r.reproposable ? onContinue : onRetry} style={{ height: 44, borderRadius: 8, border: 0, background: "#6B5C32", color: "#fff", fontFamily: "inherit", fontSize: 14, fontWeight: 600 }}>
+        {busy === r.id ? "Working…" : r.reproposable ? "Continue" : "Retry"}
+      </button>
+    </div>
   );
 }
 
@@ -145,7 +185,7 @@ export function AiApprovalsScreen() {
 function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy: string | null; selected: boolean; onSelect?: () => void; onDecide: (id: string, what: "approve" | "reject") => void }) {
   const [open, setOpen] = useState(false);
   const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : (r.pairs ?? []);
-  const first = pairs[0];
+  const first = headlinePair(pairs);
   const small = { fontSize: 12, color: M.ink } as const;
   return (
     <div style={{ background: selected ? "#FBF7EC" : M.card, border: "1px solid #EADFC2", borderRadius: 10, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }}>
@@ -160,8 +200,8 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
       </div>
       {first && (
         <div style={{ ...small, wordBreak: "break-word" }}>
-          {niceField(first.field)}: <span style={{ textDecoration: "line-through" }}>{first.before}</span> → <b style={{ color: "#4D4224" }}>{first.after}</b>
-          {pairs.length > 1 ? ` +${pairs.length - 1}` : ""}
+          {niceField(first.field)}: {hasBefore(first.before) && (<><span style={{ textDecoration: "line-through" }}>{first.before}</span> → </>)}<b style={{ color: "#4D4224" }}>{first.after}</b>
+          {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
         </div>
       )}
       {r.blocked && <div style={{ fontSize: 12, color: "#B42318" }}>You can't approve this: Hookka requires {r.blocked}, which you don't hold.</div>}
@@ -170,7 +210,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
           <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
           {pairs.map((p, i) => (
             <div key={i}>
-              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: <span style={{ textDecoration: "line-through" }}>{p.before}</span> → <b style={{ color: "#4D4224" }}>{p.after}</b>
+              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{p.before}</span> → </>)}<b style={{ color: "#4D4224" }}>{p.after}</b>
             </div>
           ))}
           {!pairs.length && r.lines.map((l, i) => <div key={i}>{l}</div>)}

@@ -758,11 +758,22 @@ Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
   - One row per **document**, not per path (the record's read-back path and
     module + id: `/x/so-1/dates` and `/x/so-1` are the same record).
   - **Daily cap:** a bulk counts `ceil(rows / 10)` actions against
-    `ACTIONS_PER_DAY` (30): a 200-row bulk is 20. Stored as
+    `ACTIONS_PER_DAY` (200 since 2026-12-22, was 30): a 200-row bulk is 20. Stored as
     `mcp_pending_actions.weight` (set at propose; `confirmedSince` counts each
     used row `weight` times); an Approve over the cap is refused (429) and the
     change keeps waiting.
-  - **No chunking, no resume** (the Approve claim is one-shot). A row gets a
+  - **Runs in parts, can be continued** (owner 2026-12-22; before that a bulk ran
+    in one request and was cut off part way). A part runs about `BULK_SLICE_MS`
+    (18 s), then answers `more` and the page asks for the next
+    (`POST /me/approvals/:id/continue`, owner only, never an AI token). The same
+    route is the **Continue** button on one that stopped. It is the same approval:
+    no second claim, not counted again. A stand-in's Approve runs to the end.
+  - **Retry** (`POST /me/approvals/:id/retry`, `lib/mcp-retry.ts`) on an expired or
+    failed change makes a NEW change, read and checked again, waiting for a new
+    Approve. Its body is kept 7 days for this (rejected and done ones are blanked
+    at once). Refused for an Undo, for a multi-step change that partly ran, and
+    when a whole list changed in the ERP meanwhile.
+  - A row gets a
     "started" mark BEFORE it runs and its result right after; if either cannot
     be written the batch stops there (500, nothing after it runs). A row with a
     started mark is never run again; started with no result = **uncertain**.

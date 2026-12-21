@@ -825,20 +825,20 @@ test("#1782 review 2: a bulk change counts one action per 10 rows against the da
   const p = await bulkWaiting(erp, db);
   // the stored weight is what the cap reads (2 rows → 1); a 200-row one would be 20
   db.rows.get(p.confirmationId).weight = 20;
-  // 11 actions used today (one of them a 10-weight bulk): 11 + 20 > 30
-  db.rows.set("mcpa_used1", { id: "mcpa_used1", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:00:00.000Z", weight: 10 });
+  // used today: 181 (one of them a 180-weight bulk): 181 + 20 > 200
+  db.rows.set("mcpa_used1", { id: "mcpa_used1", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:00:00.000Z", weight: 180 });
   db.rows.set("mcpa_used2", { id: "mcpa_used2", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:05:00.000Z" });
-  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 11, "a used bulk counts its weight");
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 181, "a used bulk counts its weight");
   const a = await approveInApp(erp, db, p.confirmationId);
   assert.equal(a.status, 429);
-  assert.match(a.text, /counts as 20 of your 30 AI actions a day \(one per 10 rows\)/);
+  assert.match(a.text, /counts as 20 of your 200 AI actions a day \(one per 10 rows\)/);
   assert.equal(erp.writes.length, 0);
   assert.equal(db.rows.get(p.confirmationId).used_at, null, "not used up: it can still be approved another day");
   // under the cap it runs, and then counts its weight
   db.rows.get(p.confirmationId).weight = 5;
   const ok = await approveInApp(erp, db, p.confirmationId);
   assert.equal(ok.ok, true, ok.text);
-  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 16);
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 186);
   // the weight is set when the proposal is made
   const made = await actions.createPendingAction(db, { tokenId: "t1", userId: "u1", kind: "change", payload: {}, summary: "x", weight: 7 });
   assert.equal(db.rows.get(made.id).weight, 7);
@@ -1002,4 +1002,128 @@ test("bulk: the tool is offered like propose_change, and the AI is told it waits
   assert.match(mcp, /maxItems: 200/);
   assert.match(mcp, /if \(name === "propose_change" \|\| name === "propose_bulk_change"\) return main && anyModule;/);
   assert.match(mcp, /const CHANGE_TOOLS = new Set\(\["propose_change", "propose_bulk_change"/);
+});
+
+// ── Continue + Retry (owner 2026-12-22: "stopped part way ... refresh了继续跑", "expire的要有retry") ──
+const retry = await import("../src/api/lib/mcp-retry.ts");
+const noToken = (erp, db, extra = {}) => {
+  const { tokenId: _t, ...d } = erp.deps(db);
+  return { ...d, ...extra };
+};
+const retryDeps = (erp, db, at) => {
+  const { tokenId: _t, auditEntry, ...d } = erp.deps(db);
+  return { ...d, audit: auditEntry, write: async () => { throw new Error("a retry never writes"); }, now: () => Date.parse(at) };
+};
+
+test("bulk runs in parts: a part answers more, Continue runs the rest, no row twice, counted once", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  const a = await wa.approveInApp(noToken(erp, db, { sliceMs: 0 }), p.confirmationId);
+  assert.equal(a.ok, true, a.text);
+  assert.equal(a.more, true);
+  assert.match(a.text, /1 of 2 rows have run so far/);
+  assert.equal(erp.writes.length, 1);
+  assert.equal(db.rows.get(p.confirmationId).result_status ?? null, null, "still open");
+  assert.equal((await wa.continueBulk({ ...noToken(erp, db), userId: "u2" }, p.confirmationId)).status, 404, "the owner only");
+  const b = await wa.continueBulk(noToken(erp, db, { sliceMs: 0 }), p.confirmationId);
+  assert.equal(b.ok, true, b.text);
+  assert.equal(b.more, undefined);
+  assert.equal(b.status, 200, "rows of the first part count too");
+  assert.match(b.text, /Done: 2 of 2 rows changed/);
+  assert.deepEqual(erp.writes.map((w) => w.path), ["/api/sales-orders/so-1/dates", "/api/service-cases/sc-1/status"]);
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 1, "one change, counted once");
+  assert.equal((await wa.continueBulk(noToken(erp, db), p.confirmationId)).status, 409, "finished: nothing to continue");
+  assert.equal(erp.writes.length, 2);
+});
+
+test("Continue on a killed run: the uncertain row is never run again; while it is fresh the change stays open", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  const stored = claimBulk(db, p.confirmationId);
+  db.failBulkFinishAt = 1;
+  await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+  db.failBulkFinishAt = 0;
+  const early = await wa.continueBulk(noToken(erp, db), p.confirmationId);
+  assert.equal(early.more, true, "row 1 may still be running elsewhere");
+  assert.equal(db.rows.get(p.confirmationId).result_status ?? null, null);
+  const late = await wa.continueBulk(noToken(erp, db, { now: () => Date.parse("2026-12-13T02:10:00Z") }), p.confirmationId);
+  assert.equal(late.more, undefined);
+  assert.equal(late.status, 207);
+  assert.deepEqual(erp.writes.map((w) => w.path), ["/api/sales-orders/so-1/dates", "/api/service-cases/sc-1/status"], "each row once");
+});
+
+test("Retry an expired change: a NEW waiting change from what the record holds now, nothing written, only once", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  assert.equal((await retry.retryChange(retryDeps(erp, db, "2026-12-13T02:05:00Z"), p.confirmationId)).status, 409, "still waiting: approve it instead");
+  erp.st.so.customerDeliveryDate = "2026-12-22";
+  const later = retryDeps(erp, db, "2026-12-13T05:00:00Z");
+  assert.equal((await retry.retryChange({ ...later, userId: "u2" }, p.confirmationId)).status, 404, "the owner only");
+  const r = await retry.retryChange(later, p.confirmationId);
+  assert.equal(r.ok, true, r.text);
+  const fresh = db.rows.get(r.id);
+  assert.equal(fresh.token_id, "in-app", "no AI token can confirm it");
+  assert.ok(fresh.awaiting_since && !fresh.used_at);
+  assert.equal(ch.changePairs(JSON.parse(fresh.payload_json))[0].before, "2026-12-22", "the before is read again");
+  assert.equal(erp.writes.length, 0);
+  assert.equal((await retry.retryChange(later, p.confirmationId)).ok, false, "never two changes from one");
+});
+
+test("Retry a bulk with failed rows: only those rows; a finished or rejected change has nothing to retry", async () => {
+  const db = fakeDb();
+  const erp = fakeErp();
+  const p = await bulkWaiting(erp, db);
+  erp.st.kase.status = "ON_HOLD";
+  assert.equal((await approveInApp(erp, db, p.confirmationId)).status, 207);
+  const r = await retry.retryChange(retryDeps(erp, db, "2026-12-13T02:05:00Z"), p.confirmationId);
+  assert.equal(r.ok, true, r.text);
+  assert.deepEqual(JSON.parse(db.rows.get(r.id).payload_json).requests.map((q) => q.path), ["/api/service-cases/sc-1/status"]);
+  const ok = await approveInApp(erp, db, r.id);
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(db.rows.get(r.id).payload_json, "{}", "done: its body is not kept");
+  assert.equal((await retry.retryChange(retryDeps(erp, db, "2026-12-13T02:06:00Z"), r.id)).ok, false);
+  const q = await bulkWaiting(fakeErp(), db);
+  await actions.rejectApproval(db, q.confirmationId, "u1", Date.parse("2026-12-13T02:05:00Z"));
+  assert.match((await retry.retryChange(retryDeps(erp, db, "2026-12-13T05:00:00Z"), q.confirmationId)).text, /rejected/);
+});
+
+test("Retry never sends an old whole list over a newer one, nor a multi-step change that partly ran", async () => {
+  const { canRetry } = retry;
+  const p = { requests: [{ method: "PUT", path: "/x", body: {} }] };
+  assert.equal(canRetry("expired", null, "", p), true);
+  assert.equal(canRetry("failed", 409, "Not done — x", p), true);
+  assert.equal(canRetry("approved", 207, "", p), true);
+  assert.equal(canRetry("approved", 200, "", p), false);
+  assert.equal(canRetry("rejected", null, "", p), false);
+  assert.equal(canRetry("failed", 500, "Stopped at step 2 of 3 — x", p), false);
+  assert.equal(canRetry("expired", null, "", { ...p, undoOf: "mcpa_1" }), false);
+  assert.equal(canRetry("expired", null, "", {}), false, "details no longer kept");
+  // a named tool built its lines from the record: refused once the record moved
+  const db = fakeDb();
+  const erp = fakeErp();
+  const o = await bulkWaiting(erp, db);
+  const one = { name: "propose_so_dates", module: "sales-orders", tier: "normal", title: "x", requests: [TWO[0]], docs: [JSON.parse(db.rows.get(o.confirmationId).payload_json).docs[0]] };
+  Object.assign(db.rows.get(o.confirmationId), { payload_json: JSON.stringify(one) });
+  erp.st.so.customerDeliveryDate = "2026-12-25";
+  const r = await retry.retryChange(retryDeps(erp, db, "2026-12-13T05:00:00Z"), o.confirmationId);
+  assert.equal(r.ok, false);
+  assert.match(r.text, /record changed in the ERP since/);
+});
+
+test("Continue / Retry routes: never an AI token; the screens offer them", () => {
+  const admin = readFileSync("src/api/routes/mcp-admin.ts", "utf8");
+  for (const r of ["continue", "retry"]) {
+    const at = admin.indexOf(`app.post("/me/approvals/:id/${r}"`);
+    assert.ok(at > 0, r);
+    assert.match(admin.slice(at, at + 200), /if \(viaAiToken\(c\)\) return c\.json/);
+  }
+  for (const f of ["src/pages/settings/AiConnectorApprovals.tsx", "src/pages/m/screens/AiApprovalsScreen.tsx"]) {
+    const src = readFileSync(f, "utf8");
+    assert.match(src, /Continue/);
+    assert.match(src, /Retry/);
+  }
+  assert.ok(bulk.BULK_SLICE_MS < 30_000, "shorter than the browser's own limit");
 });

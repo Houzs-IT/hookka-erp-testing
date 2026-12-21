@@ -24,7 +24,7 @@ import { forOwnerTag } from "@/lib/ai-delegation";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
-import { PAGE, moduleCounts, niceField, noteLine, pairDoc } from "@/lib/ai-approval-view";
+import { PAGE, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair } from "@/lib/ai-approval-view";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -45,6 +45,16 @@ const DONE: Record<Approval["state"], { text: string; cls: string }> = {
   running: { text: "Approved — running", cls: "text-[#8A6A1F]" },
   interrupted: { text: "Stopped part way", cls: "text-[#B42318]" },
 };
+/** A bulk whose rows did not all go through says how many are done, never just "done". */
+function doneLabel(r: Approval): { text: string; cls: string } {
+  const n = r.bulkRows ?? 0;
+  const ok = (r.rowResults ?? []).filter((x) => x.ok).length;
+  if (n > 0 && r.rowResults && ok < n && (r.state === "approved" || r.state === "running" || r.state === "interrupted")) {
+    if (r.state === "approved") return { text: `${ok} of ${n} rows done`, cls: "text-[#8A6A1F]" };
+    return { ...DONE[r.state], text: `${DONE[r.state].text} — ${ok} of ${n}` };
+  }
+  return DONE[r.state];
+}
 
 function ago(iso: string): string {
   const t = Date.parse(iso);
@@ -101,11 +111,17 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
         {doc ? `${doc} · ` : ""}
         {niceField(p.field)}
       </span>
-      <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
-      <span aria-hidden="true" className="text-[#8A8580]">
-        →
-      </span>
-      <span className="sr-only">changes to</span>
+      {hasBefore(p.before) ? (
+        <>
+          <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
+          <span aria-hidden="true" className="text-[#8A8580]">
+            →
+          </span>
+          <span className="sr-only">changes to</span>
+        </>
+      ) : (
+        <span className="text-[11px] font-bold uppercase text-[#8A8580]">new</span>
+      )}
       <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
     </div>
   );
@@ -117,13 +133,13 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
  * Approve. Click the line to open everything else (all changes, notes, who
  * asked, exactly what runs). Nothing is shown twice.
  */
-export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
+export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetry, selected, onSelect }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; onContinue?: (id: string) => void; onRetry?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
   const [open, setOpen] = useState(false);
   const high = r.tier === "high";
   const waitingRow = r.state === "waiting";
   const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : (r.pairs ?? []);
   const bulkRows = r.bulkRows ?? 0;
-  const first = pairs[0];
+  const first = headlinePair(pairs);
   const by = requestedByText(r.requestedBy);
   const fullLines = !r.plain && !pairs.length && !bulkRows ? r.lines : [];
   return (
@@ -141,8 +157,15 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect
           </span>
           {first && (
             <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">
-              <span className="line-through">{first.before}</span> → <b className="text-[#4D4224]">{first.after}</b>
-              {pairs.length > 1 ? ` +${pairs.length - 1}` : ""}
+              {hasBefore(first.before) ? (
+                <>
+                  <span className="line-through">{first.before}</span> →{" "}
+                </>
+              ) : (
+                `${niceField(first.field)}: `
+              )}
+              <b className="text-[#4D4224]">{first.after}</b>
+              {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
             </span>
           )}
           {!first && bulkRows > 0 && <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">{bulkRows} rows</span>}
@@ -160,7 +183,19 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect
             </button>
           </>
         ) : (
-          <span className={`shrink-0 whitespace-nowrap text-xs font-semibold ${DONE[r.state].cls}`}>{DONE[r.state].text}</span>
+          <>
+            <span className={`shrink-0 whitespace-nowrap text-xs font-semibold ${doneLabel(r).cls}`}>{doneLabel(r).text}</span>
+            {r.reproposable && onContinue && (
+              <button type="button" disabled={busy} className={PRIMARY_SM} onClick={() => onContinue(r.id)}>
+                Continue
+              </button>
+            )}
+            {r.retryable && onRetry && (
+              <button type="button" disabled={busy} className={SECONDARY_SM} onClick={() => onRetry(r.id)}>
+                Retry
+              </button>
+            )}
+          </>
         )}
       </div>
       {waitingRow && r.blocked && (
@@ -171,7 +206,7 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, selected, onSelect
       {open && (
         <div className="flex flex-col gap-1.5 bg-[#FCFBF8] px-4 pb-3 pl-10 pt-1 text-[13px] text-[#3D3B36]">
           <div className="text-xs text-[#5A5550]">{[r.module ? niceModule(r.module) : "", ago(r.waitingSince), waitingRow ? `Expires ${expiresClock(r.expiresAt)}` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : "", by].filter(Boolean).join(" · ")}</div>
-          {bulkRows > 0 && <AiConnectorBulkPreview title={r.title} rows={bulkRows} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} />}
+          {bulkRows > 0 && <AiConnectorBulkPreview title={r.title} rows={bulkRows} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} onContinue={r.reproposable && onContinue && !busy ? () => onContinue(r.id) : undefined} />}
           {r.plain && <PlainChange plain={r.plain} />}
           {!r.plain && !bulkRows && pairs.map((p, i) => <PairLine key={i} p={p} title={r.title} />)}
           {fullLines.map((l, i) => (
@@ -200,7 +235,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
   const [open, setOpen] = useState(false);
   const st = everyoneStatus(r);
   const by = raisedByParts(r.ownerName, r.ownerLogin);
-  const first = r.pairs[0];
+  const first = headlinePair(r.pairs);
   return (
     <div className="border-t border-[#EFEBE2]">
       <div className="flex items-center gap-2.5 px-4 py-1.5">
@@ -217,8 +252,15 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
           </span>
           {first && (
             <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">
-              <span className="line-through">{first.before}</span> → <b className="text-[#4D4224]">{first.after}</b>
-              {r.pairs.length > 1 ? ` +${r.pairs.length - 1}` : ""}
+              {hasBefore(first.before) ? (
+                <>
+                  <span className="line-through">{first.before}</span> →{" "}
+                </>
+              ) : (
+                `${niceField(first.field)}: `
+              )}
+              <b className="text-[#4D4224]">{first.after}</b>
+              {r.pairs.length > 1 ? ` +${r.pairs.length - 1} more` : ""}
             </span>
           )}
         </button>
@@ -253,7 +295,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
 export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n: number) => void; admin?: boolean }) {
   const { toast } = useToast();
   // "Approve all" / "Reject all" and their counts cover only the person's own changes, never a colleague's (PR C).
-  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll, repropose } = useAiApprovals();
+  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll, repropose, resume, retry } = useAiApprovals();
   const [filter, setFilter] = useState<ApprovalFilter>("waiting");
   // Super Admin only (owner 2026-12-17): Mine | Everyone. The server refuses anyone else.
   const [who, setWho] = useState<"mine" | "all">("mine");
@@ -293,6 +335,25 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
       (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
     );
   };
+  const goOn = (id: string) => {
+    clearBulk();
+    resume(id).then(
+      (m) => toast.success(m),
+      (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    );
+  };
+  // Retry makes a new waiting change, so the list moves to Waiting where it is approved.
+  const sendAgain = (ids: string[]) => {
+    clearBulk();
+    void retry(ids).then((o) => {
+      for (const m of [...new Set(o.errors)].slice(0, 3)) toast.error(m);
+      if (!o.done) return;
+      toast.success(o.message);
+      setFilter("waiting");
+      setMod("");
+      reset();
+    });
+  };
   const modWaiting = waiting.filter(inMod);
   const selectable = selectableIds(modWaiting);
   const sel = pruneSelection(picked, selectable);
@@ -323,6 +384,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
   const modules = moduleCounts(inView);
   const shown = (rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
   const evShown = (ev.rows ?? []).filter((r) => inFilter(r.state, filter) && inMod(r));
+  const retryIds = everyone || filter === "waiting" ? [] : shown.filter((r) => r.retryable).map((r) => r.id);
   const listed = everyone ? evShown.length : shown.length;
   const reset = () => {
     setConfirm(null);
@@ -540,6 +602,14 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               {sel.size > 0 && <span className="font-normal text-[#5A5550]">· {sel.size} selected</span>}
             </label>
           )}
+          {retryIds.length > 1 && (
+            <div className="flex flex-wrap items-center gap-3 border-t border-[#EFEBE2] bg-[#FAF8F3] px-4 py-1.5 text-xs text-[#5A5550]">
+              <button type="button" disabled={busy !== null} className={SECONDARY_SM} onClick={() => sendAgain(retryIds)}>
+                Retry all ({retryIds.length})
+              </button>
+              Each one is checked again and waits for your Approve. Nothing changes yet.
+            </div>
+          )}
           {rows && shown.length === 0 && filter !== "waiting" && <p className="border-t border-[#EFEBE2] px-5 py-4 text-sm text-[#6B6B66]">Nothing here in the last 7 days.</p>}
           {shown.slice(0, limit).map((r) => (
             <ApprovalRow
@@ -548,6 +618,8 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               busy={busy !== null}
               onDecide={one}
               onRepropose={again}
+              onContinue={goOn}
+              onRetry={(id) => sendAgain([id])}
               selected={sel.has(r.id)}
               onSelect={
                 multi && selectable.includes(r.id)

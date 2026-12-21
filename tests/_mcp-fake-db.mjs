@@ -75,7 +75,8 @@ export function fakeDb() {
           if (q.startsWith("UPDATE mcp_pending_actions SET result_status")) {
             const r = rows.get(args[2]);
             if (r && q.includes("AND result_status IS NULL") && r.result_status !== undefined && r.result_status !== null) return {};
-            if (r) Object.assign(r, { result_status: args[0], result_note: args[1], payload_json: "{}" });
+            if (r && q.includes("awaiting_since IS NOT NULL") && (!r.awaiting_since || r.kind !== "change")) return {};
+            if (r) Object.assign(r, { result_status: args[0], result_note: args[1] }, q.includes("payload_json = '{}'") ? { payload_json: "{}" } : {});
             return {};
           }
           if (q.startsWith("INSERT INTO kv_config")) {
@@ -128,6 +129,16 @@ export function fakeDb() {
           if (q.startsWith("SELECT user_id, payload_json, used_at, result_status FROM mcp_pending_actions WHERE id = ?")) {
             const r = rows.get(args[0]);
             return r ? { user_id: r.user_id, payload_json: r.payload_json, used_at: r.used_at, result_status: r.result_status ?? null } : null;
+          }
+          if (q.startsWith("SELECT user_id, kind, payload_json, awaiting_since, expires_at, used_at, cancelled_at, result_status, result_note FROM mcp_pending_actions WHERE id = ?")) {
+            const r = rows.get(args[0]);
+            return r ? { ...r } : null;
+          }
+          if (q.startsWith("UPDATE mcp_pending_actions SET payload_json = '{}' WHERE id = ? AND user_id = ?")) {
+            const r = rows.get(args[0]);
+            if (!r || r.user_id !== args[1] || r.payload_json === "{}") return null;
+            r.payload_json = "{}";
+            return { id: r.id };
           }
           if (q.startsWith("SELECT kind FROM mcp_pending_actions")) {
             const [id, tok, user, now] = args;

@@ -66,6 +66,12 @@ export function _resetBulkStoreForTests(): void {
   _ready = null;
 }
 
+/**
+ * One request runs a bulk for about this long, then answers "more" and the page asks for the next part
+ * (owner 2026-12-22: 40 rows in one request were cut off part way). Shorter than the browser's 30 s.
+ */
+export const BULK_SLICE_MS = 18_000;
+
 const s = (v: unknown): string => (v === undefined || v === null ? "" : String(v));
 const isPlain = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -138,13 +144,25 @@ export async function runBulkChange(
   cid: string,
   p: ChangePayload,
   record?: (rowCid: string, row: ChangePayload) => Promise<void>,
-): Promise<ChangeOutcome & { rows: BulkChangeRowResult[] }> {
+  /** Stop after this long and answer more: true (the rest runs on the next call). Not set = run to the end. */
+  sliceMs?: number,
+): Promise<ChangeOutcome & { rows: BulkChangeRowResult[]; more?: boolean }> {
   const n = p.bulkRows?.length ?? 0;
   const iso = () => new Date(deps.now?.() ?? Date.now()).toISOString();
   await ensureBulkTables(deps.db);
-  const rows: BulkChangeRowResult[] = [];
+  let rows: BulkChangeRowResult[] = [];
   let stop = "";
+  let skipped = 0;
+  const clock = () => deps.now?.() ?? Date.now();
+  const t0 = clock();
+  // Rows of an earlier part: known up front, so a late part does not ask the database about each of them again.
+  const seen = new Set(((await bulkResultsFor(deps.db, deps.userId, [cid]))[cid] ?? []).map((r) => r.row));
   for (let i = 0; i < n; i++) {
+    if (sliceMs !== undefined && rows.length > 0 && clock() - t0 >= sliceMs) return partDone(deps, cid, n, rows);
+    if (i > 0 && seen.has(i + 1)) {
+      skipped++;
+      continue;
+    }
     const row = bulkRow(p, i);
     const rowCid = `${cid}.r${i + 1}`;
     const rec = row.docs[0]?.number || row.docs[0]?.id || row.requests[0].path;
@@ -161,7 +179,10 @@ export async function runBulkChange(
       stop = `Stopped before row ${i + 1}: it could not be marked as started (${e instanceof Error ? e.message : String(e)}). Rows ${i + 1}–${n} did not run.`;
       break;
     }
-    if (!started) continue; // already started or proposed again: never twice
+    if (!started) {
+      skipped++; // already started or proposed again: never twice
+      continue;
+    }
     let o: ChangeOutcome;
     try {
       o = await runChange(deps, rowCid, row);
@@ -179,6 +200,12 @@ export async function runBulkChange(
     }
     if (o.ok && record) await record(rowCid, row);
   }
+  if (skipped && !stop) {
+    // Rows of an earlier part count too. One that started moments ago may still be running in another request: not the end yet.
+    const all = (await bulkResultsFor(deps.db, deps.userId, [cid]))[cid] ?? [];
+    if (all.some((r) => r.state === "uncertain" && clock() - Date.parse(r.at ?? "") < BULK_STALL_MS)) return partDone(deps, cid, n, rows);
+    rows = all;
+  }
   const done = rows.filter((r) => r.ok).length;
   const failed = rows.filter((r) => !r.ok);
   const text =
@@ -189,6 +216,12 @@ export async function runBulkChange(
   if (stop) return { ok: false, status: 500, text, rows };
   // Partly done is still a decision that ran: 207 keeps it apart from a clean 200.
   return { ok: done > 0, status: done === n ? 200 : done ? 207 : failed[0]?.status ?? 409, text, rows };
+}
+
+/** A part has run and rows are left: the change stays open (no finish), the page asks for the next part. */
+async function partDone(deps: ChangeDeps & { userId: string }, cid: string, n: number, rows: BulkChangeRowResult[]): Promise<ChangeOutcome & { rows: BulkChangeRowResult[]; more: boolean }> {
+  const all = (await bulkResultsFor(deps.db, deps.userId, [cid]))[cid] ?? [];
+  return { ok: true, status: 202, more: true, rows, text: `${all.filter((r) => r.state !== "uncertain").length} of ${n} rows have run so far.` };
 }
 
 async function batchOpen(db: Db, id: string): Promise<boolean> {

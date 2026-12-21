@@ -20,13 +20,14 @@ import { DEFAULT_ORG_ID } from "../lib/tenant";
 import { ensureNotificationsUserColumn } from "./it-support";
 import { appLabel, ensureMcpTables, hasMcpAccess, listWrongAnswers, issueTokens, randomToken, revokeToken, revokeUserTokens } from "../lib/mcp-store";
 import { listAiChanges, proposeUndo } from "../lib/mcp-undo";
-import { BULK_CLOSED_STATUS, bulkProgress, bulkResultsFor, bulkRunState, reproposeRemaining, type BulkChangeRowResult } from "../lib/mcp-bulk";
+import { canRetry, retryChange } from "../lib/mcp-retry";
+import { BULK_CLOSED_STATUS, BULK_SLICE_MS, bulkProgress, bulkResultsFor, bulkRunState, reproposeRemaining, type BulkChangeRowResult } from "../lib/mcp-bulk";
 import { analyseToolText, leakCheckTargets, LEAK_CHECK_TOOLS, type LeakRow } from "../lib/mcp-leak-check";
 import { mcpAppFetch, mcpAppRoutes, runToolAs } from "./mcp";
 import { hasPermission } from "../lib/rbac";
 import { approvalsFor, rejectApproval, waitingApprovalCount } from "../lib/mcp-actions";
 import { applySwitchList, presetSwitches, readPlan, validateSwitchList, type Preset, type SwitchSet } from "../lib/mcp-switch-plan";
-import { approveInApp, bulkDecide } from "../lib/mcp-write-actions";
+import { approveInApp, bulkDecide, continueBulk } from "../lib/mcp-write-actions";
 import { viewForDelegate, decideAsDelegate, decisionsForOwner, delegatedWaiting, delegatedWaitingCount, activeDelegationOf, delegationsToMe, startDelegation, stopDelegation, type AuditFn } from "../lib/mcp-delegation";
 import type { ApprovalRow } from "../lib/mcp-actions";
 import { everyoneApprovals, stopOthers } from "../lib/mcp-approval-oversight";
@@ -251,6 +252,7 @@ app.get("/me/approvals", async (c) => {
   const forOthers = await delegatedWaiting({ db: c.var.DB, can: (r, a) => hasPermission(c, r, a), role: role(c), nameOf: (id) => userName(c, id) }, { userId: uid(c), viaAiToken: false });
   // What the delegate sees goes through THEIR access, never the owner's (review 2026-12-17).
   for (const d of forOthers) data.push({ ...(await viewForDelegate(approvalView(d.row, now), d.blocked, (r, a) => hasPermission(c, r, a))), forOwner: d.owner, delegationEndsAt: d.endsAt, requestedBy: { id: d.owner.id, name: d.owner.name, login: await userLogin(c, d.owner.id) } });
+  await nameCustomers(c, data);
   // A bulk change (PR E): once approved, each row as it ran (the person's own). The payload is blanked once
   // finished, so the row table also says it was a bulk and how many rows it had.
   const usedAt = new Map(rows.filter((r) => r.usedAt).map((r) => [r.id, r.usedAt]));
@@ -269,7 +271,7 @@ app.get("/me/approvals", async (c) => {
 });
 
 /** A decided row (payload blanked): its title is the summary's first line after the HIGH-RISK note. */
-const summaryTitle = (t: string): string => t.split("\n").find((l) => l && !l.startsWith("HIGH-RISK change")) ?? "";
+const summaryTitle = (t: string): string => t.split("\n").find((l) => l && !/^HIGH-RISK (bulk )?change/.test(l)) ?? "";
 
 /** One row of the Approvals list (the person's own, or a colleague's they approve for). */
 function approvalView(r: ApprovalRow, now: number, technical = false): Record<string, unknown> {
@@ -312,7 +314,29 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
     result: state === "approved" || state === "failed" || state === "interrupted" ? r.resultNote : "",
     // A bulk change (PR E): how many rows; the result of each row is added for the person's own.
     bulkRows: Array.isArray(p.bulkRows) ? p.bulkRows.length : 0,
+    // Expired or failed, body still kept: it can be sent again as a new change (lib/mcp-retry.ts).
+    retryable: canRetry(state, r.resultStatus, r.resultNote, p),
   };
+}
+
+/** Show a customer's name where a change carries its internal id ("cust-1"): a person approves names, not ids. */
+async function nameCustomers(c: Context<Env>, views: Record<string, unknown>[]): Promise<void> {
+  type Pair = { before: string; after: string };
+  const pairs = views.flatMap((v) => (Array.isArray(v.pairs) ? (v.pairs as Pair[]) : []));
+  const ids = [...new Set(pairs.flatMap((p) => [p.before, p.after]).filter((x) => /^cust-[\w-]+$/.test(x)))].slice(0, 500);
+  if (!ids.length) return;
+  try {
+    const res = await c.var.DB.prepare(`SELECT id, name FROM customers WHERE id IN (${ids.map(() => "?").join(",")})`)
+      .bind(...ids)
+      .all<{ id: string; name: string | null }>();
+    const names = new Map((res.results ?? []).map((r) => [r.id, r.name ?? ""]));
+    for (const p of pairs) {
+      p.before = names.get(p.before) || p.before;
+      p.after = names.get(p.after) || p.after;
+    }
+  } catch {
+    /* the ids stay: readable names are a nicety, never a reason to fail the list */
+  }
 }
 
 /** The sign-in of a user (their login email), shown as "Requested by: name (login)". */
@@ -335,14 +359,19 @@ function sessionRead(c: Context<Env>) {
   };
 }
 
-/** The person's own Approve in Hookka, for one row: claim, the same stale re-read, run and audit (approveInApp). */
-async function approveOne(c: Context<Env>, id: string, forOwner?: string) {
+/**
+ * The person's own Approve in Hookka, for one row: claim, the same stale re-read, run and audit (approveInApp).
+ * `run` = continueBulk for the next part of a bulk already approved. A bulk runs in parts; a stand-in's runs
+ * to the end (only the owner may continue it).
+ */
+async function approveOne(c: Context<Env>, id: string, forOwner?: string, run: typeof approveInApp = approveInApp) {
   const db = c.var.DB;
   const me = uid(c);
   const who = await db.prepare("SELECT displayName, email FROM users WHERE id = ?").bind(me).first<Record<string, unknown>>().catch(() => null);
-  return approveInApp(
+  return run(
     {
       db,
+      ...(forOwner ? {} : { sliceMs: BULK_SLICE_MS }),
       // A delegate's Approve claims the OWNER's row; reads, writes and permission checks stay the delegate's own (PR C).
       userId: forOwner ?? me,
       userName: who ? s(who, "display_name", "displayName", "displayname", "email") : me,
@@ -362,7 +391,31 @@ app.post("/me/approvals/:id/approve", async (c) => {
   if (viaAiToken(c)) return c.json({ success: false, error: "Only you can approve this, in Hookka itself." }, 403);
   const o = await approveOne(c, c.req.param("id"));
   if (o.status >= 500) console.error("[mcp-admin] in-app approval failed:", o.text.slice(0, 300));
-  return o.ok ? c.json({ success: true, data: { message: o.text } }) : c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
+  return o.ok ? c.json({ success: true, data: { message: o.text, more: !!o.more } }) : c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
+});
+
+// The next part of a bulk change the person already approved, or the rest of one that stopped part way
+// (owner 2026-12-22). Owner only, never an AI token; a row that started is never run again.
+app.post("/me/approvals/:id/continue", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can do this, in Hookka itself." }, 403);
+  const o = await approveOne(c, c.req.param("id"), undefined, continueBulk);
+  if (o.status >= 500) console.error("[mcp-admin] continue bulk failed:", o.text.slice(0, 300));
+  return o.ok ? c.json({ success: true, data: { message: o.text, more: !!o.more } }) : c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 400) as 400);
+});
+
+// Retry an expired or failed change (owner 2026-12-22): a NEW change, read and checked again as the person,
+// waiting for a new Approve. Nothing is written here.
+app.post("/me/approvals/:id/retry", async (c) => {
+  if (viaAiToken(c)) return c.json({ success: false, error: "Only you can do this, in Hookka itself." }, 403);
+  const id = c.req.param("id");
+  if (!/^mcpa_[a-f0-9]{24}$/.test(id)) return c.json({ success: false, error: "Unknown approval." }, 400);
+  const o = await retryChange(
+    { db: c.var.DB, userId: uid(c), read: sessionRead(c), write: async () => ({ status: 405, body: { error: "nothing is written here" } }), can: (r, a) => hasPermission(c, r, a), role: role(c), audit: async () => undefined },
+    id,
+  );
+  if (!o.ok) return c.json({ success: false, error: o.text }, (o.status >= 400 && o.status < 600 ? o.status : 409) as 409);
+  await emitAudit(c, { resource: "ai-connector", resourceId: `approval:${id}`, action: "retried", before: null, after: { newApproval: o.id }, source: "ai-connector" });
+  return c.json({ success: true, data: { message: o.text, id: o.id } });
 });
 
 app.post("/me/approvals/:id/reject", async (c) => {
