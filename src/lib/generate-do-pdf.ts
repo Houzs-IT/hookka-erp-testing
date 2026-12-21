@@ -234,6 +234,29 @@ const catLabel = (cat?: string | null): string => {
   if (c === "SERVICE") return "SERVICE";
   return "ITEMS";
 };
+/**
+ * The one print order of a DO's lines, used by the DO and by the packing list (owner 2026-12-21: "packing
+ * list 没有跟着DO 和跟着category... 很难上货"): category first (BEDFRAME / SOFA / ACCESSORY / SERVICE, the
+ * loader's stacking order), then customer PO (blanks last), then our SO, so one PO's lines sit together
+ * inside its category. Display order only; the source array is untouched.
+ */
+export function orderDoLines<T extends { id?: string }>(items: readonly T[], extras?: DOPrintExtras): T[] {
+  return items
+    .map((it, i) => ({ it, i }))
+    .sort((a, b) => {
+      const exA = extras?.items?.[a.it.id ?? ""];
+      const exB = extras?.items?.[b.it.id ?? ""];
+      const cr = catRank(exA?.itemCategory) - catRank(exB?.itemCategory);
+      if (cr !== 0) return cr;
+      const pc = compareDoLinesByCustomerPO(
+        { customerPOId: exA?.customerPOId, salesOrderNo: exA?.salesOrderNo },
+        { customerPOId: exB?.customerPOId, salesOrderNo: exB?.salesOrderNo },
+      );
+      return pc !== 0 ? pc : a.i - b.i;
+    })
+    .map((x) => x.it);
+}
+
 const uomOf = (cat?: string | null) =>
   (cat || "").toUpperCase() === "ACCESSORY" ? "UNIT" : "SET";
 
@@ -466,27 +489,7 @@ export function renderDoInto(
       .map((lab) => `${grand.get(lab)} ${lab}`)
       .join("  +  ") || "-";
 
-  // Keep the deliberate category banding (BEDFRAME / SOFA / ACCESSORY /
-  // SERVICE — the loader's physical-stacking order) as the OUTERMOST key,
-  // then sort WITHIN each band by customer PO ascending (blanks last), then
-  // our SO, so identical Customer PO / SO group together on the printed DO.
-  // (Display order only — order.items itself is untouched.)
-  const ordered = order.items
-    .map((it, i) => ({ it, i }))
-    .sort((a, b) => {
-      const cr =
-        catRank(extras?.items?.[a.it.id]?.itemCategory) -
-        catRank(extras?.items?.[b.it.id]?.itemCategory);
-      if (cr !== 0) return cr;
-      const exA = extras?.items?.[a.it.id];
-      const exB = extras?.items?.[b.it.id];
-      const pc = compareDoLinesByCustomerPO(
-        { customerPOId: exA?.customerPOId, salesOrderNo: exA?.salesOrderNo },
-        { customerPOId: exB?.customerPOId, salesOrderNo: exB?.salesOrderNo },
-      );
-      return pc !== 0 ? pc : a.i - b.i;
-    })
-    .map((x) => x.it);
+  const ordered = orderDoLines(order.items, extras);
 
   const body: RowInput[] = [];
   let lastCat: string | null = null;
@@ -799,7 +802,7 @@ export function generateDoPdfBase64(
 // loader sees the whole run at a glance — how many DOs, which hubs +
 // customers, how many drop points, and the DO numbers (with line/unit
 // counts). The per-DO details follow on their own pages.
-function renderPackingSummary(
+export function renderPackingSummary(
   doc: jsPDF,
   orders: DeliveryOrder[],
   packingNo?: string,
@@ -807,6 +810,8 @@ function renderPackingSummary(
   // Delivery-status QR for the WHOLE run (the PL's public scan token) —
   // one scan marks every member DO Dispatched / Delivered. Print-only.
   qrDataUrl?: string,
+  // Only then does the "full DO follows" note hold: the packing list is normally printed on its own.
+  doPagesFollow = false,
 ) {
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -1012,15 +1017,19 @@ function renderPackingSummary(
     // Each DO at this drop, with its own deliver-to address.
     g.dos.forEach((o) => {
       const exDo = extrasById?.[o.id];
-      // Sort a COPY by customer PO ascending (blanks last), then SO, so the
-      // manifest lines match the printed DO order. Source array untouched.
-      const items = [...(o.items || [])].sort((ia, ib) => {
-        const exA = exDo?.items?.[ia.id ?? ""];
-        const exB = exDo?.items?.[ib.id ?? ""];
-        return compareDoLinesByCustomerPO(
-          { customerPOId: exA?.customerPOId, salesOrderNo: exA?.salesOrderNo },
-          { customerPOId: exB?.customerPOId, salesOrderNo: exB?.salesOrderNo },
-        );
+      // Same order as the printed DO: category, then customer PO.
+      const items = orderDoLines(o.items || [], exDo);
+      // Table rows: a category band where the category changes, then its lines. Parallel to `items` by
+      // `rowItem` (null = a band row), so the rack sub-line below still finds its line.
+      const rowItem: (number | null)[] = [];
+      let lastCat: string | null = null;
+      items.forEach((it, k) => {
+        const cat = (exDo?.items?.[it.id ?? ""]?.itemCategory || "").toUpperCase();
+        if (exDo?.items && cat !== lastCat) {
+          rowItem.push(null);
+          lastCat = cat;
+        }
+        rowItem.push(k);
       });
 
       if (y > pageH - 34) {
@@ -1087,7 +1096,18 @@ function renderPackingSummary(
             { content: "Total", styles: { halign: "right" } },
           ],
         ],
-        body: items.map((it, k) => {
+        body: rowItem.map((k, r) => {
+          if (k === null) {
+            const next = items[rowItem[r + 1] as number];
+            return [
+              {
+                content: catLabel(exDo?.items?.[next?.id ?? ""]?.itemCategory),
+                colSpan: 6,
+                styles: { fontStyle: "bold", fontSize: 8, fillColor: BAND, textColor: INK, halign: "left" },
+              },
+            ];
+          }
+          const it = items[k];
           const ex = exDo?.items?.[it.id];
           const ourSO = (ex?.salesOrderNo || "").trim();
           const po = (ex?.customerPOId || "").trim();
@@ -1149,7 +1169,8 @@ function renderPackingSummary(
         didParseCell: (data) => {
           // Reserve room under the pieces text for the small rack line.
           if (data.section !== "body" || data.column.index !== 3) return;
-          const rx = rowExtras[data.row.index];
+          const k = rowItem[data.row.index];
+          const rx = k === null || k === undefined ? null : rowExtras[k];
           if (rx) {
             data.cell.styles.minCellHeight = Math.max(
               data.cell.styles.minCellHeight || 0,
@@ -1161,7 +1182,8 @@ function renderPackingSummary(
           // Rack location line, small + grey, bottom-anchored in the
           // Quantity cell so it never collides with the pieces text above.
           if (data.section !== "body" || data.column.index !== 3) return;
-          const rx = rowExtras[data.row.index];
+          const k = rowItem[data.row.index];
+          const rx = k === null || k === undefined ? null : rowExtras[k];
           if (!rx || rx.rackLines.length === 0) return;
           const x = data.cell.x + 1.8;
           const yLast = data.cell.y + data.cell.height - 1.8;
@@ -1220,7 +1242,7 @@ function renderPackingSummary(
     y += qrSize + 8;
   }
 
-  if (y < pageH - 12) {
+  if (doPagesFollow && y < pageH - 12) {
     doc.setFont("helvetica", "italic");
     doc.setFontSize(7);
     doc.setTextColor(...FAINT);
@@ -1253,7 +1275,7 @@ export function generateConsolidatedDoPdf(
 ) {
   if (!orders || orders.length === 0) return;
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
-  renderPackingSummary(doc, orders, packingNo, extrasById, plQrDataUrl);
+  renderPackingSummary(doc, orders, packingNo, extrasById, plQrDataUrl, includeDoPages);
   // First page of each document in the file: the manifest, then every DO —
   // so each DO numbers its own pages "Page 1 of 2" (review H3-10). The owner's
   // ask (84109429d) was every DO in one file, split STOP 1, 2, 3 — kept.
