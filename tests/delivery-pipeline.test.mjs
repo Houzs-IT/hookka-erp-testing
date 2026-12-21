@@ -982,3 +982,33 @@ test("HK-0153: incompleteSetHint names each waiting SO once", () => {
     "Waiting for the full set: SO-A (3/7 ready), SO-B (4/5 ready). Create DO appears when every piece is ready.",
   );
 });
+
+// Owner 2026-12-21: the sofa rows said 7/7 while the pillows counted in it showed a dash.
+test("pillow of a ready sofa set shows the set's count too", () => {
+  const { ready } = dp.buildReadyPlanning(
+    setInputs([sofaPiece("a"), sofaPiece("b"), sofaPiece("c"), pillowPO("COMPLETED", "COMPLETED")]),
+  );
+  const pillow = ready.find((r) => r.itemCategory === "ACCESSORY");
+  assert.equal(pillow.setTotalSiblings, 4);
+  assert.equal(pillow.setReadySiblings, 4);
+  assert.equal(pillow.setComplete, true);
+});
+
+test("pillow of an unfinished sofa set keeps its own row (never locked by another model's set)", () => {
+  const unfinished = { ...sofaPiece("c"), jobCards: UPH_OPEN };
+  const { ready } = dp.buildReadyPlanning(setInputs([sofaPiece("a"), sofaPiece("b"), unfinished, pillowPO("COMPLETED", "COMPLETED")]));
+  const pillow = ready.find((r) => r.itemCategory === "ACCESSORY");
+  assert.equal(pillow.setTotalSiblings, 1);
+  assert.equal(pillow.setComplete, true);
+});
+
+test("an incomplete set says what it is waiting for (owner 2026-12-21)", () => {
+  const { ready } = dp.buildReadyPlanning(
+    setInputs([sofaPiece("a"), sofaPiece("b"), sofaPiece("c"), pillowPO("IN_PROGRESS", "IN_PROGRESS")]),
+  );
+  const sofa = ready.find((r) => r.id === "a");
+  assert.equal(sofa.setPendingItems.length, 1);
+  assert.match(sofa.setPendingItems[0], /pillow/i);
+  const done = dp.buildReadyPlanning(setInputs([sofaPiece("a"), pillowPO("COMPLETED", "COMPLETED")])).ready.find((r) => r.id === "a");
+  assert.deepEqual(done.setPendingItems, []);
+});

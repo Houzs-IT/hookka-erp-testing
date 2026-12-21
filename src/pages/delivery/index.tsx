@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { splitSoDos, type SoDo } from "@/lib/so-sent-dos";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
 import { pageSlice } from "@/lib/delivery-list-filters";
@@ -623,6 +624,7 @@ const TAB_FOR_STATUS: Partial<Record<DOStatus, string>> = (() => {
 // Production order row (used for Planning + Pending Delivery tabs)
 // ---------------------------------------------------------------------------
 type ReadyPORow = {
+  soDos?: { doNo: string; status: string }[];
   id: string;
   poNo: string;
   salesOrderId: string;
@@ -672,6 +674,7 @@ type ReadyPORow = {
   // default to total=1, ready=1, complete=true.
   setTotalSiblings: number;
   setReadySiblings: number;
+  setPendingItems?: string[];
   setComplete: boolean;
 };
 
@@ -1391,7 +1394,7 @@ export default function DeliveryPage() {
   // current 200-row browse page. The paginated doRaw missed POs delivered on
   // older off-page DOs, so they wrongly resurfaced as Pending Delivery
   // (BUG-2026-06-27, e.g. SO-2603-157 delivered on March DOs).
-  const { data: linkedRaw } = useCachedJson<{ success?: boolean; poIds?: string[] }>("/api/delivery-orders/linked-po-ids");
+  const { data: linkedRaw } = useCachedJson<{ success?: boolean; poIds?: string[]; soDos?: Record<string, SoDo[]> }>("/api/delivery-orders/linked-po-ids");
   const { data: custRaw, refresh: refreshCustomers } = useCachedJson<{ success?: boolean; data?: Customer[] }>("/api/customers");
   // Pull product master data so each Planning / Pending Delivery row can
   // surface its per-unit m³ next to the qty. Source-of-truth is the
@@ -1474,7 +1477,17 @@ export default function DeliveryPage() {
     // buildReadyPlanning was extracted from, left as a reference for one release.
     if (rpRaw?.success) {
       setPlanningPOs(rpRaw.planning ?? []);
-      setReadyPOs(rpRaw.ready ?? []);
+      // The server list is served from a snapshot that can be a moment old (stale-while-revalidate), so a PO
+      // just put on a DO came back onto Pending Delivery. linked-po-ids is read live, and justConvertedRef
+      // covers the seconds before it is refetched. Each row also carries the DOs that already took other
+      // lines of its sales order (owner 2026-12-21), shown under Set Status.
+      for (const id of linkedRaw?.poIds ?? []) justConvertedRef.current.delete(id);
+      const gone = new Set([...(linkedRaw?.poIds ?? []), ...justConvertedRef.current]);
+      setReadyPOs(
+        (rpRaw.ready ?? [])
+          .filter((r) => !gone.has(r.id))
+          .map((r) => ({ ...r, soDos: linkedRaw?.soDos?.[r.salesOrderNo] })),
+      );
     }
     const poRes: { success?: boolean; data?: ProductionOrderApiShape[] } = {
       success: false,
@@ -3994,6 +4007,8 @@ export default function DeliveryPage() {
           </span>
         ),
       },
+      // Filter by SOFA / BEDFRAME / ACCESSORY with the funnel on this header (owner 2026-12-21).
+      { key: "itemCategory", label: "Category", type: "text", width: "110px", sortable: true },
       { key: "sizeLabel", label: "Size", type: "text", width: "80px", sortable: true },
       { key: "fabricCode", label: "Fabric", type: "text", width: "80px", sortable: true },
       { key: "customerName", label: "Customer", type: "text", width: "120px", sortable: true },
@@ -4122,6 +4137,8 @@ export default function DeliveryPage() {
           </span>
         ),
       },
+      // Filter by SOFA / BEDFRAME / ACCESSORY with the funnel on this header (owner 2026-12-21).
+      { key: "itemCategory", label: "Category", type: "text", width: "110px", sortable: true },
       { key: "sizeLabel", label: "Size", type: "text", width: "80px", sortable: true },
       { key: "fabricCode", label: "Fabric", type: "text", width: "80px", sortable: true },
       { key: "customerName", label: "Customer", type: "text", width: "120px", sortable: true },
@@ -4187,13 +4204,22 @@ export default function DeliveryPage() {
         key: "setStatus" as keyof ReadyPORow,
         label: "Set Status",
         type: "text",
-        width: "160px",
+        width: "190px",
         align: "left",
         sortable: false,
         render: (_v, row) => {
+          // The DOs that already took other lines of this sales order (owner 2026-12-21), under the set badge.
+          const { sent, draft } = splitSoDos(row.soDos);
+          const dos = (sent.length > 0 || draft.length > 0) && (
+            <span className="flex flex-col text-xs leading-tight">
+              {sent.length > 0 && <span className="text-[#3E6570]" title={`Other items of ${row.salesOrderNo} left on ${sent.join(", ")}`}>Sent: {sent.join(", ")}</span>}
+              {draft.length > 0 && <span className="text-[#9CA3AF]" title={`Other items of ${row.salesOrderNo} are on a DO that has not left yet`}>On DO (not sent): {draft.join(", ")}</span>}
+            </span>
+          );
+          const badge = (() => {
           // HK-0153: an accessory of a sofa SO carries the sofa's set (total > 1).
           if ((row.itemCategory || "").toUpperCase() !== "SOFA" && row.setTotalSiblings <= 1) {
-            return <span className="text-[#9CA3AF]">{"\u2014"}</span>;
+            return dos ? null : <span className="text-[#9CA3AF]">{"\u2014"}</span>;
           }
           if (row.setComplete) {
             return (
@@ -4206,9 +4232,16 @@ export default function DeliveryPage() {
           return (
             <span
               className="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200 tabular-nums"
-              title={`Set incomplete \u2014 ${remaining} sibling PO${remaining === 1 ? "" : "s"} still in production. Selection disabled.`}
+              title={`Set incomplete \u2014 ${remaining} still in production. Selection disabled.${(row.setPendingItems ?? []).length ? `\nWaiting for:\n${row.setPendingItems!.join("\n")}` : ""}`}
             >
               {row.setReadySiblings}/{row.setTotalSiblings} {"\u2014"} {remaining} pending
+            </span>
+          );
+          })();
+          return (
+            <span className="flex flex-col items-start gap-0.5">
+              {badge}
+              {dos}
             </span>
           );
         },
