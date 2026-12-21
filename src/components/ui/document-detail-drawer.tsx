@@ -40,6 +40,8 @@ export type DocumentDetailDrawerProps = {
    * Clicking the scrim. Defaults to `onClose`; pass a guarded handler when the
    * body has unsaved state (the DO drawer refuses to close mid-edit).
    */
+  /** Use the whole screen: an editor with a wide line table is unreadable in the narrow panel. */
+  wide?: boolean;
   onScrimClick?: () => void;
   children: ReactNode;
 };
@@ -53,6 +55,7 @@ export function DocumentDetailDrawer({
   footer,
   onClose,
   onScrimClick,
+  wide,
   children,
 }: DocumentDetailDrawerProps) {
   return (
@@ -67,7 +70,7 @@ export function DocumentDetailDrawer({
         onClick={onScrimClick ?? onClose}
         aria-hidden
       />
-      <div className="flex h-full w-full max-w-5xl flex-col border-l border-[#E2DDD8] bg-white shadow-2xl">
+      <div className={`flex h-full w-full ${wide ? "max-w-none" : "max-w-5xl"} flex-col border-l border-[#E2DDD8] bg-white shadow-2xl`}>
         {/* Header */}
         <div className="flex shrink-0 items-center gap-3 border-b border-[#E2DDD8] px-6 py-4 max-sm:px-3">
           <div className="min-w-0 flex-1">
