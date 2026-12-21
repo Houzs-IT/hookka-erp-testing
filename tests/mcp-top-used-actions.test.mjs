@@ -167,3 +167,10 @@ test("stock count: the first count of a month needs nothing there; later every c
   assert.equal(await go({ lines: [{ code: "A", qty: 1 }] }, [{ code: "A", qty: 0 }, { code: "B", qty: 2 }]), null);
   assert.match(await go({ lines: [{ code: "A", qty: 1 }, { code: "B", qty: 1 }] }, [{ code: "A", qty: 1 }]), /would drop B/);
 });
+
+test("a BOM template whose id has brackets (every bedframe size, every sofa side) is matched and read back", () => {
+  const hit = ch.matchRoute("PUT", "/api/bom/templates/bom-tpl-1003-(K)");
+  assert.equal(hit?.route.path, "/api/bom/templates/:id");
+  assert.equal(ch.fillPath(hit.route.beforePath, hit.params), "/api/bom/templates/bom-tpl-1003-(K)");
+  assert.equal(ch.matchRoute("PUT", "/api/bom/templates/a%28K%29"), null, "one spelling only");
+});
