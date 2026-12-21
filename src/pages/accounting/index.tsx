@@ -19216,7 +19216,7 @@ function CfForecastDrillRows({ sources, cols, depth }: {
   // In Upcoming, money with no document says so (owner 2026-12-21 「加预估」).
   const estimate = (c: CfApiCol, it: CfForecastSource) => c.forecastKind === "upcoming" && (it.kind === "pnl" || it.kind === "input" || it.kind === "tfplan");
   const rows = cols.filter((c) => c.forecast).flatMap((c) => (sources?.[c.key] ?? []).map((it, i) => ({
-    col: c.key, word: cfColWord(c), est: estimate(c, it), wordCls: c.forecastKind === "pnl" ? "text-[#7A5B00]" : "text-[#2F5F9E]", it, i,
+    col: c.key, word: cfColWord(c), est: estimate(c, it), wordCls: c.forecastKind === "pnl" ? "text-[#6B4FA0]" : "text-[#2F5F9E]", it, i,
   })));
   if (!rows.length) return null;
   const amt = (sen: number) => (sen < 0 ? `(${plDrillAmt(-sen)})` : plDrillAmt(sen));
@@ -19730,10 +19730,10 @@ type CfApiCol = { key: string; label: string; accum?: boolean; ym?: string; fore
 const cfColWord = (c: CfApiCol): string => (!c.forecast ? "Actual" : c.total ? "Total" : c.forecastKind === "upcoming" ? "Upcoming" : c.forecastKind === "pnl" ? "P&L forecast" : "Docs forecast");
 // Its cell token (finance-v2.css), owner 2026-12-21 「颜色会让人confuse吗？」 →
 // 「好，照这个表改」: white = Actual, fc = blue (Upcoming, Docs forecast),
-// fc plan = yellow (P&L forecast), tot = grey and bold (this month's Total,
-// part estimate, so not Actual's white). Yellow is this page's alone: on
-// Monthly P&L it already marks an estimate, so the forecast there stays purple.
-const cfColTok = (c: { forecast?: boolean; forecastKind?: string; total?: boolean } | undefined): string => (!c?.forecast ? "" : c.total ? " tot" : c.forecastKind === "pnl" ? " fc plan" : " fc");
+// fc fp = purple (P&L forecast, as on Monthly P&L; 「P&L forecast 可以保持紫色
+// 吗？」), tot = grey and bold (this month's Total, part estimate, so not
+// Actual's white).
+const cfColTok = (c: { forecast?: boolean; forecastKind?: string; total?: boolean } | undefined): string => (!c?.forecast ? "" : c.total ? " tot" : c.forecastKind === "pnl" ? " fc fp" : " fc");
 // What Hide past months takes away (owner 2026-11-10 「是把 docs forecast 和
 // P&L forecast hide 起来，actual 要 remain」): a forecast column of a month
 // before the statement's own. Never an Actual column, never Accumulated.
@@ -20664,7 +20664,7 @@ function CashFlowTab() {
             Future months run as far as documents or keyed amounts reach.
           </p>
           <p>
-            <span className="text-[#7A5B00]">P&amp;L forecast (yellow)</span>: your Forecast P&amp;L as cash. Sales arrive after each customer&apos;s term
+            <span className="text-[#6B4FA0]">P&amp;L forecast (purple)</span>: your Forecast P&amp;L as cash. Sales arrive after each customer&apos;s term
             (a month keyed as one total: by the terms of the last three months&apos; invoices); materials are paid after their suppliers&apos; terms;
             salaries the month after; carriage, SST, overhead and expenses in their month. Trade finance, planned payments and capex &amp; financing as in the Docs forecast.
             Next month starts from this month&apos;s Total in both forecasts; after that each runs on from its own previous month.

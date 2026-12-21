@@ -158,10 +158,9 @@ Column widths and labels within the finance v2 look, the drill's wording, how th
 
 ## 10. Colours on Cash Flow (2026-12-21) [owner: 「颜色会让人confuse吗？」 → 「好，照这个表改」]
 
-One meaning per colour, replacing the Cash Flow part of the colours above:
+One meaning per colour:
 
-- White: Actual. Blue: Upcoming and Docs forecast. Yellow (token `plan`): P&L forecast.
+- White: Actual. Blue: Upcoming and Docs forecast. Purple: P&L forecast, unchanged (yellow was
+  proposed; owner: 「P&L forecast 可以保持紫色吗？」).
 - Grey and bold (token `tot`): this month's Total. It read as Actual on white, though part of it is an estimate.
 - Red figures: only Net operation surplus, Cash Surplus and the bank balances when negative. Money out is black in brackets.
-
-Monthly P&L and Monthly Balance Sheet keep the purple forecast (`fc fp`): yellow already marks an estimate on Monthly P&L.

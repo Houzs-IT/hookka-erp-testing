@@ -283,7 +283,7 @@ body:has([data-fin-ui]) [data-dg="menu"] {
 /* Forecast columns (owner 2026-11-09 「forecast 的 background 可以不要红色吗？
    红色对我来说是 negative」「docs forecast 和 P&L forecast background colour
    要不一样」): a tint, never red. The Docs forecast (token fc) on blue; the
-   P&L forecast (fc fp — the Forecast P&L, on Monthly P&L and Balance Sheet) on
+   P&L forecast (fc fp — the Forecast P&L, on Cash Flow, Monthly P&L and Balance Sheet) on
    lavender, after the blue so it wins. The figures read like any other: a
    negative keeps the report's own negative colour, a zero stays pale. Their
    headings' rules sit after the two-row header rules, which would otherwise
@@ -296,13 +296,8 @@ body:has([data-fin-ui]) [data-dg="menu"] {
   background-color: #F3EFFA;
 }
 
-/* Cash Flow (owner 2026-12-21): its P&L forecast (fc plan) on yellow, after
-   the blue so it wins; this month's Total (tot) on grey and bold, as part of
-   it is still an estimate. */
-[data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="plan"] {
-  background-color: #FEF9E1;
-}
-
+/* Cash Flow (owner 2026-12-21): this month's Total (tot) on grey and bold, as
+   part of it is still an estimate. */
 [data-fin-ui] table[data-fin-report] > tbody > tr > td[data-cell~="tot"] {
   background-color: #F0F1F3;
 }
@@ -403,14 +398,6 @@ body:has([data-fin-ui]) [data-dg="menu"] {
   background-color: #E1D8F1;
 }
 
-[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="sub"] > td[data-cell~="plan"] {
-  background-color: #FBF0C4;
-}
-
-[data-fin-ui] table[data-fin-report] > tbody > tr[data-row="res"] > td[data-cell~="plan"] {
-  background-color: #F7E6A6;
-}
-
 [data-fin-ui] table[data-fin-report] > tbody > tr[data-row="sub"] > td[data-cell~="tot"] {
   background-color: #E3E5E9;
 }
@@ -495,11 +482,6 @@ body:has([data-fin-ui]) [data-dg="menu"] {
 [data-fin-ui] table[data-fin-report] > thead > tr > th[data-cell~="fp"] {
   color: #6B4FA0;
   border-bottom: 1.5px dashed #6B4FA0;
-}
-
-[data-fin-ui] table[data-fin-report] > thead > tr > th[data-cell~="plan"] {
-  color: #7A5B00;
-  border-bottom: 1.5px dashed #7A5B00;
 }
 
 [data-fin-ui] table[data-fin-report] > thead > tr > th[data-cell~="tot"] {

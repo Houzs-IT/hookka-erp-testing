@@ -79,7 +79,7 @@ test("three columns a month: Actual, Docs forecast, P&L forecast — in the head
   const drill = slice("function CfForecastDrillRows(", "\nfunction ");
   assert.match(drill, /word: cfColWord\(c\)/);
   assert.match(drill, /<span className=\{wordCls\}>\{word\}<\/span>/);
-  assert.match(tab, /P&amp;L forecast \(yellow\)<\/span>: your Forecast P&amp;L as cash\./, "the footnote says what the P&L forecast is");
+  assert.match(tab, /P&amp;L forecast \(purple\)<\/span>: your Forecast P&amp;L as cash\./, "the footnote says what the P&L forecast is");
   assert.match(tab, /Docs forecast \(blue\)<\/span>/);
 });
 
@@ -123,7 +123,7 @@ test("forecast colours: no red (owner 2026-11-09 「红色对我来说是 negati
   assert.ok(fcHead > css.indexOf('> thead > tr[data-row="h1"] > th {'), "after the h1 rule");
   assert.ok(fcHead > css.indexOf('> thead > tr[data-row="h2"] > th {'), "after the h2 rule");
   assert.ok(css.indexOf('> thead > tr > th[data-cell~="fp"] {') > fcHead, "the P&L heading after the Docs one");
-  assert.match(ui, /=> \(!c\?\.forecast \? "" : c\.total \? " tot" : c\.forecastKind === "pnl" \? " fc plan" : " fc"\);/);
+  assert.match(ui, /=> \(!c\?\.forecast \? "" : c\.total \? " tot" : c\.forecastKind === "pnl" \? " fc fp" : " fc"\);/);
 });
 
 test("forecast colours run down to the totals: a subtotal or result row keeps its kind's colour, a shade deeper (prod 2026-11-09: Cash Surplus / (Deficit) printed both forecasts on the row's beige)", () => {
@@ -203,12 +203,10 @@ test("an older stored copy is named on the page, and Upcoming's estimates say Es
   assert.match(drill, /c\.forecastKind === "upcoming" && \(it\.kind === "pnl" \|\| it\.kind === "input" \|\| it\.kind === "tfplan"\)/);
 });
 
-test("Cash Flow's colours say one thing each (owner 2026-12-21 「好，照这个表改」): Total grey and bold, P&L forecast yellow, red only for a deficit or an overdrawn bank", () => {
+test("Cash Flow's colours say one thing each (owner 2026-12-21 「好，照这个表改」): Total grey and bold, P&L forecast still purple, red only for a deficit or an overdrawn bank", () => {
   const rule = (sel, bg) => new RegExp(`${sel.replace(/[[\]"~=]/g, "\\$&")} \\{\\n  background-color: ${bg};\\n\\}`);
-  for (const [row, plan, tot] of [["", "#FEF9E1", "#F0F1F3"], ['[data-row="sub"]', "#FBF0C4", "#E3E5E9"], ['[data-row="res"]', "#F7E6A6", "#D6D9DF"]]) {
-    assert.match(css, rule(`tbody > tr${row} > td[data-cell~="plan"]`, plan));
+  for (const [row, tot] of [["", "#F0F1F3"], ['[data-row="sub"]', "#E3E5E9"], ['[data-row="res"]', "#D6D9DF"]]) {
     assert.match(css, rule(`tbody > tr${row} > td[data-cell~="tot"]`, tot));
-    assert.ok(css.indexOf(`tr${row} > td[data-cell~="plan"]`) > css.indexOf(`tr${row} > td[data-cell~="fc"]`), "yellow after blue, so it wins");
   }
   assert.match(css, /td\[data-cell~="num"\]\[data-cell~="tot"\] \{\n  font-weight: 700;/);
   assert.match(tab, /const warns = look === "res" \|\| look === "fin" \|\| look === "bf";/);
