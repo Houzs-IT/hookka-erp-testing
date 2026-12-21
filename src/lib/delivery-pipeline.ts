@@ -281,6 +281,8 @@ export type ReadyPlanningPO = PipelinePO & {
 };
 
 export type ReadyPORow = {
+  /** DOs already carrying other lines of this sales order (filled by the Delivery page, not by the pipeline). */
+  soDos?: { doNo: string; status: string }[];
   id: string;
   poNo: string;
   salesOrderId: string;
@@ -309,6 +311,7 @@ export type ReadyPORow = {
   progress: number;
   setTotalSiblings: number;
   setReadySiblings: number;
+  setPendingItems?: string[];
   setComplete: boolean;
 };
 
@@ -349,7 +352,7 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
       (j) => j.status === "COMPLETED" || j.status === "TRANSFERRED",
     );
   };
-  const siblingsBySo = new Map<string, { total: number; ready: number }>();
+  const siblingsBySo = new Map<string, { total: number; ready: number; pending: string[] }>();
   // HK-0153: in an SO with an 8211 / 8210 sofa, every piece counted in the set
   // (armrests, sandbacks, cushions with an UPHOLSTERY card) waits for the whole
   // set, so 1 SO = 1 DO. Other sofa models: only the sofa rows wait (Violet named
@@ -357,6 +360,8 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
   const BOUND_SOFA_MODEL = /^821[01](?!\d)/;
   const setMemberIds = new Set<string>();
   const boundSofaSoIds = new Set<string>();
+  const sofaSoIds = new Set<string>();
+  const setPillowIds = new Set<string>();
   for (const po of allPOs) {
     if (po.status === "CANCELLED") continue;
     if (po.consignmentOrderId) continue;
@@ -372,10 +377,12 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
       /pillow/i.test(`${po.productName ?? ""} ${po.productCode ?? ""}`);
     if (uphCards.length === 0 && !pillow) continue;
     const soId = po.salesOrderId || "";
-    if (!siblingsBySo.has(soId)) siblingsBySo.set(soId, { total: 0, ready: 0 });
+    if (!siblingsBySo.has(soId)) siblingsBySo.set(soId, { total: 0, ready: 0, pending: [] });
     const slot = siblingsBySo.get(soId)!;
     slot.total += 1;
     setMemberIds.add(po.id);
+    if (pillow) setPillowIds.add(po.id);
+    if (soId && (po.itemCategory || "").toUpperCase() === "SOFA") sofaSoIds.add(soId);
     if (
       soId &&
       (po.itemCategory || "").toUpperCase() === "SOFA" &&
@@ -383,16 +390,23 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
     )
       boundSofaSoIds.add(soId);
     if (pillow ? poReadyForDelivery(po, linkedPOIds) : allUphDone(po)) slot.ready += 1;
+    else slot.pending.push([po.poNo, po.productCode, po.productName].filter(Boolean).join(" · "));
   }
 
   const mapPO = (po: ReadyPlanningPO): ReadyPORow => {
     const soInfo = soMap.get(po.salesOrderId || "");
     const isSofa = (po.itemCategory || "").toUpperCase() === "SOFA";
+    // A sofa's pillows show the set's count too once the whole set is ready (owner 2026-12-21: the sofa
+    // rows said 7/7 while the four pillows counted in it showed nothing). Only when complete: an incomplete
+    // set still does not lock a pillow row (only sofa rows wait, outside the 8210 / 8211 models).
+    const soSet = siblingsBySo.get(po.salesOrderId || "");
+    const pillowOfReadySet =
+      setPillowIds.has(po.id) && sofaSoIds.has(po.salesOrderId || "") && !!soSet && soSet.ready === soSet.total;
     const inSofaSet =
-      isSofa || (setMemberIds.has(po.id) && boundSofaSoIds.has(po.salesOrderId || ""));
+      isSofa || (setMemberIds.has(po.id) && boundSofaSoIds.has(po.salesOrderId || "")) || pillowOfReadySet;
     const sib = inSofaSet
-      ? siblingsBySo.get(po.salesOrderId || "") ?? { total: 1, ready: 1 }
-      : { total: 1, ready: 1 };
+      ? siblingsBySo.get(po.salesOrderId || "") ?? { total: 1, ready: 1, pending: [] }
+      : { total: 1, ready: 1, pending: [] };
     const hbOnlyPacking =
       (po.itemCategory || "").toUpperCase() === "BEDFRAME" &&
       isHbOnlySpecial(po.specialOrder);
@@ -450,6 +464,8 @@ export function buildReadyPlanning(inputs: ReadyPlanningInputs): {
       hookkaExpectedDD: soInfo?.hookkaExpectedDD || po.targetEndDate || "",
       currentDepartment: po.currentDepartment || "",
       progress: po.progress || 0,
+      // What the set is still waiting for, shown when the badge is pointed at (owner 2026-12-21).
+      setPendingItems: sib.pending,
       setTotalSiblings: sib.total,
       setReadySiblings: sib.ready,
       setComplete: sib.ready === sib.total,

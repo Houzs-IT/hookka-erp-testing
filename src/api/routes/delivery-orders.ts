@@ -12,6 +12,7 @@
 // fg_units when the operator reopens the DO. The header used to flag
 // these as deferred but the work landed; only the comment was stale.
 // ---------------------------------------------------------------------------
+import { groupSoDos } from "../../lib/so-sent-dos";
 import { loadUnappliedCustomerAdvancesUntimed } from "../lib/customer-advances";
 import { loadOverdueLocks, overdueLockBody } from "../lib/overdue-lock";
 import { Hono } from "hono";
@@ -550,7 +551,26 @@ app.get("/linked-po-ids", async (c) => {
   const poIds = (res.results ?? [])
     .map((r) => r.poId)
     .filter((x): x is string => !!x);
-  return c.json({ success: true, poIds });
+  // Which DOs already carry part of each sales order (owner 2026-12-21): Pending Delivery shows them on the
+  // lines still waiting. A failed read only loses that hint, never the list above.
+  let soDos = {};
+  try {
+    const rows = await c.var.DB.prepare(
+      `SELECT DISTINCT doi.salesOrderNo AS "salesOrderNo", d.doNo AS "doNo", d.status AS "status"
+         FROM delivery_order_items doi
+         JOIN delivery_orders d ON d.id = doi.deliveryOrderId
+        WHERE doi.orgId = ?
+          AND doi.salesOrderNo IS NOT NULL
+          AND doi.salesOrderNo <> ''
+          AND d.status <> 'CANCELLED'`,
+    )
+      .bind(orgId)
+      .all<{ salesOrderNo: string | null; doNo: string | null; status: string | null }>();
+    soDos = groupSoDos(rows.results ?? []);
+  } catch {
+    /* the hint is optional */
+  }
+  return c.json({ success: true, poIds, soDos });
 });
 
 // ---------------------------------------------------------------------------
@@ -744,7 +764,7 @@ async function loadDeliveryReadyPlanning(
     },
     orgId,
     compute,
-    "",
+    "v2", // 2026-12-21: pillow rows carry the set count; rows cached under the old key lack it
     c,
     { staleWhileRevalidate: true },
   );
