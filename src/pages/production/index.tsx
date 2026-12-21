@@ -48,6 +48,7 @@ import {
   type FgSticker,
   type FgUnitMini,
 } from "@/lib/fg-stickers";
+import { labelPrintCss } from "@/lib/label-print-css";
 import { type SequenceCard, type SequenceBlocker } from "@/api/lib/sequence-lock";
 import { coveringFabCut, enforcedSequenceBlockers, isMergedFabCut, SEQUENCE_UNLOCK_ROLES } from "@/api/lib/sequence-lock-scope";
 import { asSequenceLockRefusal, type SequenceLockRefusal } from "@/lib/sequence-unlock";
@@ -9031,20 +9032,7 @@ export default function ProductionPage({
           <style>{`
             @media print {
               @page { size: ${useLargeSticker ? "100mm 150mm" : "50mm 75mm"}; margin: 0; }
-              /* visibility: hidden on ancestors still lets visible:visible
-                 descendants render. display:none would clip the whole chain,
-                 which is why the old body>* selector produced a blank page
-                 when the container was nested inside layout wrappers. */
-              html, body { background: #fff !important; }
-              body * { visibility: hidden !important; }
-              #batch-jobcard-print,
-              #batch-jobcard-print * { visibility: visible !important; }
-              #batch-jobcard-print {
-                position: absolute !important;
-                left: 0 !important; top: 0 !important;
-                width: ${useLargeSticker ? "100mm" : "50mm"} !important;
-                margin: 0 !important; padding: 0 !important;
-              }
+              ${labelPrintCss("batch-jobcard-print", useLargeSticker ? "100mm" : "50mm")}
               .sticker-jc-page {
                 width: ${useLargeSticker ? "100mm" : "50mm"} !important;
                 height: ${useLargeSticker ? "150mm" : "75mm"} !important;
@@ -9304,18 +9292,7 @@ export default function ProductionPage({
           <style>{`
             @media print {
               @page { size: 100mm 150mm; margin: 0; }
-              /* See jobcard block — visibility trick works through any
-                 layout nesting, display: none would hide the whole chain. */
-              html, body { background: #fff !important; }
-              body * { visibility: hidden !important; }
-              #batch-fg-print,
-              #batch-fg-print * { visibility: visible !important; }
-              #batch-fg-print {
-                position: absolute !important;
-                left: 0 !important; top: 0 !important;
-                width: 100mm !important;
-                margin: 0 !important; padding: 0 !important;
-              }
+              ${labelPrintCss("batch-fg-print", "100mm")}
               .sticker-fg-page {
                 width: 100mm !important; height: 150mm !important;
                 page-break-after: always;
