@@ -224,6 +224,7 @@ test("confirm: one write through the app's own route, exactly the body proposed 
 test("tiers: money, payroll, company details and outside sends are high; the excluded ones never with a reason", () => {
   for (const [m, p] of [
     ["POST", "/api/accounting/official-receipts/:id/restate"],
+    ["POST", "/api/supplier-payments/:paymentNo/restate"],
     ["POST", "/api/organisations"],
     ["PATCH", "/api/organisations/:id"],
     ["POST", "/api/meetings/links"],
@@ -242,8 +243,6 @@ test("tiers: money, payroll, company details and outside sends are high; the exc
     ["POST", "/api/presence", /typing-presence/],
     ["POST", "/api/agents/gate", /agent console control/],
     ["POST", "/api/admin/fix-ready-to-ship", /repair script/],
-    ["POST", "/api/accounting/cash-position/tick", /deletes rows/],
-    ["POST", "/api/supplier-payments/:paymentNo/restate", /read-back/],
     ["POST", "/api/production-orders/bulk-patch", /outside the connector's checks/],
     ["POST", "/api/delivery-orders/:id/notify-customer", /outside the company/],
     ["POST", "/api/delivery-orders/:id/resend-notice", /outside the company/],

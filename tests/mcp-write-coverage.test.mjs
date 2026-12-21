@@ -747,7 +747,7 @@ test("round 3 must-fix 2: the bank statement import is never; an 'own lines' rou
     if (!r.allowDelete.ownLines) assert.equal(r.tier, "never", `${r.method} ${r.path}`);
     else assert.ok(r.allowDelete.ownLines.read && r.allowDelete.ownLines.body && r.allowDelete.ownLines.key.length, `${r.method} ${r.path}`);
   }
-  assert.equal(by("POST", "/api/supplier-payments/:paymentNo/restate").tier, "never");
+  assert.equal(by("POST", "/api/supplier-payments/:paymentNo/restate").tier, "high", "reads its lines back from the payments list (owner 2026-12-22)");
   // An official receipt now reads its lines back from the receipts list (mcp-gaps 2026-12-16), like a payment voucher.
   assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").tier, "high");
   assert.equal(by("POST", "/api/accounting/official-receipts/:id/restate").allowDelete.ownLines.read, "/api/accounting/official-receipts");

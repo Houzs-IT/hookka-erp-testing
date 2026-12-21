@@ -86,7 +86,9 @@ export function bulkWeight(rows: number): number {
  * are the same record (review 2026-12-17). The keys of a row: its read-back path
  * (the record as the ERP shows it) and its module + record id.
  */
-export function bulkDocKeys(doc: { resource?: string; id?: string; readPath?: string }, path: string): string[] {
+export function bulkDocKeys(doc: { resource?: string; id?: string; readPath?: string; part?: string }, path: string): string[] {
+  // One job card of a production order: its own record here, so many cards of one order go in one bulk.
+  if (doc.part) return [`part:${s(doc.resource)}|${s(doc.id)}|${doc.part}`];
   const keys = [`doc:${s(doc.resource)}|${s(doc.id) || path}`];
   if (doc.readPath) keys.push(`read:${doc.readPath.replace(/\/+$/, "")}`);
   return keys;

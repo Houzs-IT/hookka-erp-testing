@@ -319,10 +319,16 @@
    "reason": "agent console control (stops every background agent at once): run it in the ERP"
   },
   "POST /api/planning/proposals/approve": {
+   "body": {
+    "ids": "string[]"
+   },
    "tier": "high",
    "reason": "bulk: applies a whole planning proposal batch"
   },
   "POST /api/delivery-agent/proposals/approve": {
+   "body": {
+    "ids": "string[]"
+   },
    "tier": "high",
    "reason": "bulk: applies a whole delivery proposal batch"
   },
@@ -364,6 +370,7 @@
      "read": "/api/delivery-orders/:id",
      "sub": "items",
      "body": "items",
+     "omitKeeps": true,
      "key": [
       "productionOrderId"
      ]
@@ -518,7 +525,75 @@
     "tables": [
      "supplier_payments"
     ],
-    "why": "own lines"
+    "why": "own lines",
+    "ownLines": {
+     "read": "/api/supplier-payments",
+     "pick": {
+      "paymentNo": ":paymentNo"
+     },
+     "sub": "lines",
+     "body": "allocations",
+     "key": [
+      "piId"
+     ],
+     "rowKey": [
+      "purchaseInvoiceId"
+     ],
+     "positiveAny": [
+      "payMyrSen",
+      "foreignSen",
+      "full"
+     ]
+    }
+   },
+   "body": {
+    "payFrom": "string",
+    "date": "ymd",
+    "reference": "string",
+    "allocations": "array"
+   }
+  },
+  "POST /api/accounting/cash-position/tick": {
+   "tier": "high",
+   "reason": "ticks a pending bank line as cleared on the daily cash position (money board); taking a tick off removes its row, so that stays in the ERP",
+   "noClear": [
+    "legId",
+    "accountCode"
+   ],
+   "allowDelete": {
+    "tables": [
+     "bank_board_cleared"
+    ],
+    "why": "upsert: only a tick can be sent (cleared must be true); the untick, which deletes the row, is refused"
+   },
+   "body": {
+    "legId": "string",
+    "accountCode": "string",
+    "cleared": [
+     true
+    ],
+    "date": "ymd"
+   }
+  },
+  "POST /api/accounting/bank-reco/finalize": {
+   "tier": "high",
+   "reason": "closes a month's bank reconciliation (stores its figures); re-opening removes the stored close, so that stays in the ERP",
+   "noClear": [
+    "accountCode",
+    "month"
+   ],
+   "allowDelete": {
+    "tables": [
+     "kv_config"
+    ],
+    "why": "upsert: only the close can be sent (reopen must be false); the re-open, which deletes the stored close, is refused"
+   },
+   "body": {
+    "accountCode": "string",
+    "month": "ym",
+    "reopen": [
+     false
+    ]
    }
   },
   "POST /api/supplier-payments/:paymentNo/void": {
@@ -787,6 +862,41 @@
      "goods_in_transit"
     ],
     "why": "internal recompute: the in-transit projection of open PO lines, cleared when the goods arrive (grn.ts)"
+   }
+  },
+  "POST /api/planning/proposals/reject": {
+   "body": {
+    "ids": "string[]"
+   }
+  },
+  "POST /api/delivery-agent/proposals/reject": {
+   "body": {
+    "ids": "string[]"
+   }
+  },
+  "POST /api/production-orders/:id/cancel": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/production-orders/:id/hold": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/production-orders/:id/resume": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/production-orders/:id/uncancel": {
+   "body": {
+    "reason": "string"
+   }
+  },
+  "POST /api/mdm/review-queue/:id/dismiss": {
+   "body": {
+    "notes": "string"
    }
   },
   "PATCH /api/production-orders/:id": {
@@ -1772,8 +1882,30 @@
    }
   },
   "PUT /api/raw-materials/:id": {
-   "tier": "never",
-   "reason": "deletes rows (DELETE FROM / soft delete in the handler or a helper it calls): changing a fabric's code or moving it out of the fabric group deletes its fabrics and fabric_trackings rows (the fabric's stock tracking history), which the person did not ask to remove; and balanceQty sets stock directly. Edit the material in the ERP"
+   "tier": "high",
+   "reason": "a raw material's details; its code, group, unit and balance stay in the ERP (a fabric's code or group change deletes its tracking rows, and the balance sets stock directly)",
+   "allowDelete": {
+    "tables": [
+     "fabrics",
+     "fabric_trackings"
+    ],
+    "why": "upsert: the fabric mirror rows are refreshed; they are deleted only when itemCode or itemGroup changes, and neither can be sent"
+   },
+   "body": {
+    "description": "string",
+    "minStock": "number",
+    "maxStock": "number",
+    "status": [
+     "ACTIVE"
+    ],
+    "notes": "string",
+    "uomCount": "number",
+    "itemType": "string",
+    "stockControl": "boolean",
+    "mainSupplierCode": "string",
+    "sheetLengthIn": "number",
+    "sheetWidthIn": "number"
+   }
   },
   "PUT /api/kpi/payout/:id": {
    "tier": "high",

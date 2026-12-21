@@ -43,7 +43,9 @@ test("the 12 audited routes: a realistic body passes the fence, each at its tier
   assert.equal(tier("PUT", "/api/kpi/checklist/zz_checklist"), "high");
   assert.equal(tier("PATCH", "/api/meetings/meetings/123"), "normal");
   // Never, with the reason: the raw-material edit deletes fabric tracking rows; no screen calls the per-person assignments PUT.
-  assert.match(allowed("PUT", "/api/raw-materials/zz-rm-1", { description: "ZZTEST foam" }).error, /fabric_trackings/);
+  // Opened without the fields whose change deletes the fabric rows (owner 2026-12-22; tests/mcp-top-used-actions.test.mjs).
+  assert.equal(allowed("PUT", "/api/raw-materials/zz-rm-1", { description: "ZZTEST foam" }).ok, true);
+  assert.equal(allowed("PUT", "/api/raw-materials/zz-rm-1", { itemCode: "X" }).ok, false);
   assert.match(allowed("PUT", "/api/kpi/assignments/zz-u-1", { assignments: [] }).error, /no ERP screen calls it/);
 });
 
