@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { ColumnResizer } from "@/components/ui/resizable-columns";
+import { useColumnWidths } from "@/lib/use-column-widths";
 import { splitSoDos, type SoDo } from "@/lib/so-sent-dos";
 import { cancelledDocNoClass, cancelledRowClass } from "@/lib/cancelled-doc";
 import { useUrlState, useUrlStateNumber, useUrlBatch } from "@/lib/use-url-state";
@@ -398,6 +400,9 @@ function withAutoCap<
 // ---------------------------------------------------------------------------
 // Map real DeliveryOrder from API to one row per DO
 // ---------------------------------------------------------------------------
+
+// Starting widths (px) of the DO line table's columns, in order.
+const DO_LINE_WIDTHS: Record<string, number> = { no: 36, soId: 110, custPo: 140, custSo: 100, custRef: 130, code: 110, name: 280, spec: 320, qty: 56, m3: 64, rack: 90, action: 96 };
 
 function mapDOToRow(
   d: DeliveryOrder,
@@ -1056,6 +1061,8 @@ export default function DeliveryPage() {
   // and lines ticked in the DO's table for removal.
   const [pickedAdd, setPickedAdd] = useState<ReadonlySet<string>>(() => new Set());
   const [pickedRemove, setPickedRemove] = useState<ReadonlySet<string>>(() => new Set());
+  // The DO's line table: every column can be dragged wider or narrower, and stays that way.
+  const lineWidths = useColumnWidths("hookka.do-lines.widths", DO_LINE_WIDTHS);
 
   // ----- Print state -----
   const [printData, setPrintData] = useState<{ data: PrintDOData; mode: PrintMode } | null>(null);
@@ -3565,6 +3572,18 @@ export default function DeliveryPage() {
     setAddItemSearch("");
   };
 
+  // Set when the editor was opened from the full DO page: Save and Cancel go back there.
+  const returnToDoRef = useRef<string>("");
+  const leaveEditorToPage = () => {
+    const came = returnToDoRef.current;
+    returnToDoRef.current = "";
+    // Back to where Edit DO was pressed: that DO's full page.
+    if (came) navigate(-1);
+  };
+
+  const lineCols = [...Object.keys(DO_LINE_WIDTHS)].filter((k) => editMode || k !== "action");
+  const resizer = (column: string) => <ColumnResizer column={column} onStart={lineWidths.startResize} onReset={lineWidths.resetColumn} />;
+
   // "Edit DO" on the full DO page lands here as /delivery?editDO=<id>: open that DO's editor.
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("editDO");
@@ -3579,13 +3598,17 @@ export default function DeliveryPage() {
       }
       const row = mapDOToRow(j.data);
       setDetailDO(row);
-      if (row.status === "DRAFT") enterEditMode(row);
+      if (row.status === "DRAFT") {
+        returnToDoRef.current = row.id;
+        enterEditMode(row);
+      }
     })();
     // Runs once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const cancelEditMode = () => {
+    leaveEditorToPage();
     setEditMode(false);
     setShowAddItemPanel(false);
     setAddItemSearch("");
@@ -3733,6 +3756,7 @@ export default function DeliveryPage() {
         const updated = mapDOToRow(result.data);
         setDetailDO(updated);
         fetchData();
+        leaveEditorToPage();
       } else if (result.reason === "mismatch") {
         toast.error(formatMismatchError(result.diffs));
       } else if (result.reason === "http") {
@@ -6405,6 +6429,7 @@ export default function DeliveryPage() {
       {detailDO && (
         <DocumentDetailDrawer
           docNo={detailDO.doNo}
+          wide={editMode}
           docType={editMode ? "Edit Delivery Order" : drawerDocLabel("DELIVERY_ORDER")}
           status={
             <Badge variant="status" status={(detailLive ?? detailDO).status}>
@@ -7019,28 +7044,33 @@ export default function DeliveryPage() {
                 )}
 
                 <div className="overflow-x-auto border border-[#E2DDD8] rounded-lg">
-                  <table className="w-full text-sm">
+                  <table className="table-fixed text-sm" style={{ width: lineCols.reduce((w, k) => w + lineWidths.widths[k], 0) }}>
+                    <colgroup>
+                      {lineCols.map((k) => (
+                        <col key={k} style={{ width: lineWidths.widths[k] }} />
+                      ))}
+                    </colgroup>
                     <thead className="bg-[#FAF9F7] text-[#6B7280]">
                       <tr>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs">#</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">SO ID</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer PO</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer SO</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer Ref</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Code</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Name</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs">#{resizer("no")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">SO ID{resizer("soId")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer PO{resizer("custPo")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer SO{resizer("custSo")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Customer Ref{resizer("custRef")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Code{resizer("code")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">Product Name{resizer("name")}</th>
                         {/* ONE spec line — fabric / DIVAN + LEG / GAP /
                             T.Heights / special order — replacing the separate
                             Size + Fabric columns and the old "Variant" column,
                             which sliced the product code at the first dash and
                             was not the variant at all. Built by the shared
                             formatter the printed DO uses (see lineSpec). */}
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs">Spec</th>
-                        <th className="text-right px-2.5 py-1.5 font-medium text-xs">Qty</th>
-                        <th className="text-right px-2.5 py-1.5 font-medium text-xs">M³</th>
-                        <th className="text-left px-2.5 py-1.5 font-medium text-xs">Rack</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs">Spec{resizer("spec")}</th>
+                        <th className="relative text-right px-2.5 py-1.5 font-medium text-xs">Qty{resizer("qty")}</th>
+                        <th className="relative text-right px-2.5 py-1.5 font-medium text-xs">M³{resizer("m3")}</th>
+                        <th className="relative text-left px-2.5 py-1.5 font-medium text-xs">Rack{resizer("rack")}</th>
                         {editMode && (
-                          <th className="text-center px-2.5 py-1.5 font-medium text-xs w-[80px] whitespace-nowrap">
+                          <th className="text-center px-2.5 py-1.5 font-medium text-xs whitespace-nowrap">
                             {pickedRemove.size > 0 ? (
                               <button
                                 type="button"
@@ -7085,19 +7115,19 @@ export default function DeliveryPage() {
                         const refs = lineRefs(item);
                         return (
                         <tr key={item.id} className="border-t border-[#E2DDD8]">
-                          <td className="px-2.5 py-1 text-[#9CA3AF] text-xs whitespace-nowrap">{idx + 1}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B7280] whitespace-nowrap">{refs.salesOrderNo || item.poNo || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] whitespace-nowrap">{refs.customerPOId || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] whitespace-nowrap">{refs.customerSO || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B7280] whitespace-nowrap">{refs.customerRef || "—"}</td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B5C32] whitespace-nowrap">{item.productCode}</td>
-                          <td className="px-2.5 py-1 whitespace-nowrap">
+                          <td className="px-2.5 py-1 text-[#9CA3AF] text-xs overflow-hidden text-ellipsis whitespace-nowrap">{idx + 1}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B7280] overflow-hidden text-ellipsis whitespace-nowrap">{refs.salesOrderNo || item.poNo || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] overflow-hidden text-ellipsis whitespace-nowrap">{refs.customerPOId || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#1F1D1B] overflow-hidden text-ellipsis whitespace-nowrap">{refs.customerSO || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B7280] overflow-hidden text-ellipsis whitespace-nowrap">{refs.customerRef || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B5C32] overflow-hidden text-ellipsis whitespace-nowrap">{item.productCode}</td>
+                          <td className="px-2.5 py-1 break-words">
                             <span className="inline-flex flex-col items-start gap-0.5">
                               <span>{item.productName}</span>
                               <RepairPartsBadge repairScope={item.repairScope} productCode={item.productCode} />
                             </span>
                           </td>
-                          <td className="px-2.5 py-1 text-xs text-[#6B7280]">{lineSpec(item) || "—"}</td>
+                          <td className="px-2.5 py-1 text-xs text-[#6B7280] whitespace-normal break-words">{lineSpec(item) || "—"}</td>
                           <td className="px-2.5 py-1 text-right tabular-nums">{item.quantity}</td>
                           <td className="px-2.5 py-1 text-right tabular-nums">{(item.itemM3 * item.quantity).toFixed(2)}</td>
                           <td className="px-2.5 py-1 text-xs text-[#6B7280]">{item.rackingNumber || "—"}</td>
