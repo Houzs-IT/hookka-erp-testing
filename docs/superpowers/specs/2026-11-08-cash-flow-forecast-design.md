@@ -321,3 +321,15 @@ The owner's words: 「capex 和 financing 我可以就是随便输入，像 fore
   keys.
 - Foreign-currency bills: use the RM outstanding the aging already uses.
 - How to ship it: a likely split is the engine and endpoint, then the UI.
+
+## 12. One read per table (2026-12-21, owner 「改快」)
+
+Measured on prod that day: `?period=2026-11` took 79 s over 263 queries, and `?period=2026-12` was
+cut off (503) after 63 s and 102 s, so its stored copy stayed at the evening before and Upcoming /
+Total never showed. Which platform limit cut it off is UNMEASURED.
+
+Every month's aging read the same tables again. The forecast and the Forecast Balance Sheet now run
+on `sharedReads` (`src/api/lib/shared-reads.ts`): the same SELECT with the same parameters runs once
+per computation. The as-at helpers (`src/api/lib/aging-as-at.ts`) and the other-party bills keep the
+rows of the date in code instead of in the SQL, so the months ask the same question; trade finance
+reads the suppliers its draws paid in one read instead of one per draw. No figure changes.
