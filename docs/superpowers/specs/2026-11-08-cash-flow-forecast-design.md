@@ -333,3 +333,10 @@ on `sharedReads` (`src/api/lib/shared-reads.ts`): the same SELECT with the same 
 per computation. The as-at helpers (`src/api/lib/aging-as-at.ts`) and the other-party bills keep the
 rows of the date in code instead of in the SQL, so the months ask the same question; trade finance
 reads the suppliers its draws paid in one read instead of one per draw. No figure changes.
+
+### 12.1 The Financial Dashboard too (2026-12-21)
+
+The page's Actual figures (`/dashboard`) had the same trouble: 205 queries / 69 s live, and the
+stored copy stood at 18 Dec although each open asked for a rebuild. It now runs on `sharedReads`,
+works out its months together, and loads the cash flow and production revenue cards beside the P&L.
+No figure changes. What stopped the background rebuild is UNMEASURED; the live time was.
