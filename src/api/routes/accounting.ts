@@ -36,6 +36,7 @@ import { requestMemo, timed, timedFn } from "../lib/step-timing";
 import { parseDebtorCode } from "../../lib/debtor";
 import { depreciationUndoBlock, depreciationUndoLegs } from "../../lib/fixed-asset-undo";
 import { invoiceIssuedSen, splitOutstandingByNotes, sumIssuedNotesByInvoice } from "../../lib/invoice-notes";
+import { sharedReads } from "../lib/shared-reads";
 import { asAtNow, notesAfter, otherPartyPaymentsAfter, owedAt, receiptsAfter, receiptsAheadOf, supplierPaymentsAfter, supplierPaymentsAheadOf } from "../lib/aging-as-at";
 import { defaultPnlBucket, pnlBucketFor } from "../../lib/pnl-bucket";
 import { bsSectionFor, bsSectionClass } from "../../lib/bs-section";
@@ -854,19 +855,20 @@ async function computeAgingData(
       // then (loadTfDrawsAt).
       const derived = asOf ? await loadTfDrawsAt(db, s, asOf) : await loadTfDraws(db, s);
       const drawsAt = derived.draws;
-      const tfDraws = [];
-      for (const d of drawsAt) {
-        let paidSupplier = "";
-        try {
-          const rs = await db.prepare(
-            "SELECT DISTINCT supplierName FROM supplier_payments WHERE paymentNo = ?",
-          ).bind(d.drawSourceId).all<{ supplierName: string | null; supplier_name: string | null }>();
-          paidSupplier = [...new Set(
-            (rs.results ?? []).map((r) => String(r.supplierName ?? r.supplier_name ?? "").trim()).filter(Boolean),
-          )].join(", ");
-        } catch { /* leave blank */ }
-        tfDraws.push({ ...d, paidSupplier });
-      }
+      // Who each draw paid, in one read (was one per draw).
+      const paidNames = new Map<string, string[]>();
+      try {
+        const rs = await db.prepare(
+          "SELECT DISTINCT paymentNo, supplierName FROM supplier_payments ORDER BY paymentNo, supplierName",
+        ).all<Record<string, unknown>>();
+        for (const r of rs.results ?? []) {
+          const no = String(r.paymentNo ?? r.payment_no ?? "");
+          const name = String(r.supplierName ?? r.supplier_name ?? "").trim();
+          const names = paidNames.get(no) ?? [];
+          if (name && !names.includes(name)) paidNames.set(no, [...names, name]);
+        }
+      } catch { /* leave blank */ }
+      const tfDraws = drawsAt.map((d) => ({ ...d, paidSupplier: (paidNames.get(d.drawSourceId) ?? []).join(", ") }));
       tfSection.push({
         lender: s.lenderName,
         lenderSupplierId: s.lenderSupplierId,
@@ -5902,15 +5904,18 @@ async function computeOtherPartyAging(
            FROM other_party_bills b
            LEFT JOIN document_lifecycle dl
              ON dl.orgId = b.orgId AND dl.sourceType = 'other_party_bill' AND dl.sourceId = b.billNo
-          WHERE b.orgId = ? AND b.partyType = ? AND (${asOf ? "b.billDate <= ?" : "(b.totalSen - b.paidAmountSen) > 0"})
+          WHERE b.orgId = ? AND b.partyType = ? AND ${asOf ? "b.billDate IS NOT NULL" : "(b.totalSen - b.paidAmountSen) > 0"}
             AND (dl.state IS NULL OR dl.state NOT IN ('DELETED','VOID'))
           ORDER BY b.billDate ASC`,
       )
-        .bind(orgId, type, ...(asOf ? [asOf] : []))
+        .bind(orgId, type)
         .all<{ id: string; partyId: string; partyName: string; billNo: string; billDate: string; amt: number; is_opening?: number | null; isOpening?: number | null }>()
     ).results ?? [];
   const obDateOpa = await getOpeningDate(db);
   return rows
+    // As at a past date, the bills dated by then: kept here, not in the SQL,
+    // so the forecast's months share one read (shared-reads.ts).
+    .filter((r) => !asOf || r.billDate <= asOf)
     // opening bills (is_opening=1) bypass the floor — owner rule 2026-07-01.
     // As at a past date a pre-opening bill still counts for what was paid on
     // it AFTER the date: the opening balance held that much then (what it owes
@@ -11467,7 +11472,8 @@ async function computeCashflowStatement(
   opts?: { traceKey?: string; forecast?: { today: string } },
 ) {
   // Local alias so the extracted body reads exactly as it did in the route.
-  const c: { var: { DB: Env["Variables"]["DB"] } } = { var: { DB: db } };
+  // The forecast's agings, month after month, read the same tables: one read each.
+  const c: { var: { DB: Env["Variables"]["DB"] } } = { var: { DB: opts?.forecast ? sharedReads(db) : db } };
   const resolveAcct = await loadAccountResolver(c.var.DB);
   const cfFy = /^\d{4}-\d{2}$/.test(period) ? fyWindowAt(period, await getFySchedule(c.var.DB)) : null;
   const fyeMonth = cfFy ? Number(cfFy.endIso.slice(5, 7)) : 12;
@@ -12261,7 +12267,7 @@ app.get("/bs-forecast", (c) => reportSnapshot(c, "bs-forecast", bsForecastRespon
 async function bsForecastResponse(c: AccountingCtx) {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const db = c.var.DB;
+  const db = sharedReads(c.var.DB);
   const orgId = getOrgId(c);
   // ?start=YYYY-MM, a month before this one (owner 2026-11-24 「要补」 — the
   // dashboard's past months beside a forecast): that one month worked out as

@@ -18,6 +18,15 @@ import { CN_PER_INVOICE_SQL, ensureCnAllocations } from "./cn-allocations";
 
 type Db = Env["Variables"]["DB"];
 
+// Every read below takes the whole table and keeps the rows of the date here,
+// not in the SQL: the Cash Flow forecast asks for a month-end after another,
+// and through sharedReads (shared-reads.ts) they then share ONE read. The
+// dates are text (YYYY-MM-DD…), compared as the SQL compared them; a row with
+// no date is on neither side.
+const dated = (r: { date?: unknown }): string => String(r.date ?? "");
+const isAfter = (r: { date?: unknown }, asOf: string): boolean => dated(r) > asOf;
+const isBy = (r: { date?: unknown }, asOf: string): boolean => dated(r) !== "" && dated(r) <= asOf;
+
 const add = (m: Map<string, number>, k: string, v: number) => {
   if (!k || !v) return;
   m.set(k, (m.get(k) ?? 0) + v);
@@ -42,17 +51,16 @@ export async function receiptsAfter(db: Db, asOf: string): Promise<Map<string, n
   const out = new Map<string, number>();
   const res = await db
     .prepare(
-      `SELECT p.allocations AS allocations, p.status AS status
+      `SELECT p.allocations AS allocations, p.status AS status, p.date AS date
          FROM payment_records p
-        WHERE p.date > ?
-          AND NOT EXISTS (
+        WHERE NOT EXISTS (
             SELECT 1 FROM document_lifecycle dl
              WHERE dl.source_type = 'payment' AND dl.source_id = p.id AND dl.state <> 'ACTIVE'
           )`,
     )
-    .bind(asOf)
-    .all<{ allocations?: string | null; status?: string | null }>();
+    .all<{ allocations?: string | null; status?: string | null; date?: string | null }>();
   for (const r of res.results ?? []) {
+    if (!isAfter(r, asOf)) continue;
     if (r.status === "BOUNCED") continue;
     try {
       const parsed = JSON.parse(String(r.allocations ?? "[]")) as { invoiceId?: string; amount?: number }[];
@@ -71,13 +79,13 @@ export async function notesAfter(db: Db, asOf: string): Promise<Map<string, numb
   const out = new Map<string, number>();
   await ensureCnAllocations(db as unknown as Parameters<typeof ensureCnAllocations>[0]);
   const [cn, dn] = await Promise.all([
-    db.prepare(`SELECT invoiceId, totalAmount FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED') AND date > ?`)
-      .bind(asOf).all<Record<string, unknown>>(),
-    db.prepare("SELECT invoiceId, totalAmount FROM debit_notes WHERE status = 'POSTED' AND date > ?")
-      .bind(asOf).all<Record<string, unknown>>(),
+    db.prepare(`SELECT invoiceId, totalAmount, date FROM ${CN_PER_INVOICE_SQL} credit_notes WHERE status IN ('APPROVED','POSTED')`)
+      .all<Record<string, unknown>>(),
+    db.prepare("SELECT invoiceId, totalAmount, date FROM debit_notes WHERE status = 'POSTED'")
+      .all<Record<string, unknown>>(),
   ]);
-  for (const r of cn.results ?? []) add(out, String(r.invoiceId ?? r.invoice_id ?? ""), Math.round(Number(r.totalAmount ?? r.total_amount) || 0));
-  for (const r of dn.results ?? []) add(out, String(r.invoiceId ?? r.invoice_id ?? ""), -Math.round(Number(r.totalAmount ?? r.total_amount) || 0));
+  for (const r of cn.results ?? []) if (isAfter(r, asOf)) add(out, String(r.invoiceId ?? r.invoice_id ?? ""), Math.round(Number(r.totalAmount ?? r.total_amount) || 0));
+  for (const r of dn.results ?? []) if (isAfter(r, asOf)) add(out, String(r.invoiceId ?? r.invoice_id ?? ""), -Math.round(Number(r.totalAmount ?? r.total_amount) || 0));
   return out;
 }
 
@@ -89,18 +97,20 @@ export async function supplierPaymentsAfter(db: Db, orgId: string, asOf: string)
   const out = new Map<string, number>();
   const res = await db
     .prepare(
-      `SELECT sp.purchase_invoice_id AS purchase_invoice_id, sp.booked_sen AS booked_sen, sp.amount_sen AS amount_sen
+      `SELECT sp.purchase_invoice_id AS purchase_invoice_id, sp.booked_sen AS booked_sen, sp.amount_sen AS amount_sen,
+              COALESCE(pcn.date, sp.date) AS date
          FROM supplier_payments sp
          LEFT JOIN purchase_credit_notes pcn ON sp.method = 'CREDIT_NOTE' AND pcn.note_number = sp.payment_no
-        WHERE sp.org_id = ? AND sp.purchase_invoice_id IS NOT NULL AND COALESCE(pcn.date, sp.date) > ?
+        WHERE sp.org_id = ? AND sp.purchase_invoice_id IS NOT NULL
           AND NOT EXISTS (
             SELECT 1 FROM document_lifecycle dl
              WHERE dl.source_type = 'supplier_payment' AND dl.source_id = sp.payment_no AND dl.state <> 'ACTIVE'
           )`,
     )
-    .bind(orgId, asOf)
+    .bind(orgId)
     .all<Record<string, unknown>>();
   for (const r of res.results ?? []) {
+    if (!isAfter(r, asOf)) continue;
     const booked = Math.round(Number(r.bookedSen ?? r.booked_sen) || 0);
     const amount = Math.round(Number(r.amountSen ?? r.amount_sen) || 0);
     add(out, String(r.purchaseInvoiceId ?? r.purchase_invoice_id ?? ""), booked > 0 ? booked : amount);
@@ -113,17 +123,17 @@ export async function otherPartyPaymentsAfter(db: Db, orgId: string, asOf: strin
   const out = new Map<string, number>();
   const res = await db
     .prepare(
-      `SELECT pp.billId AS bill_id, pp.amountSen AS amount_sen
+      `SELECT pp.billId AS bill_id, pp.amountSen AS amount_sen, pp.date AS date
          FROM other_party_payments pp
-        WHERE pp.orgId = ? AND pp.date > ?
+        WHERE pp.orgId = ?
           AND NOT EXISTS (
             SELECT 1 FROM document_lifecycle dl
              WHERE dl.sourceType = 'other_party_payment' AND dl.sourceId = pp.paymentNo AND dl.state <> 'ACTIVE'
           )`,
     )
-    .bind(orgId, asOf)
+    .bind(orgId)
     .all<Record<string, unknown>>();
-  for (const r of res.results ?? []) add(out, String(r.billId ?? r.bill_id ?? ""), Math.round(Number(r.amountSen ?? r.amount_sen) || 0));
+  for (const r of res.results ?? []) if (isAfter(r, asOf)) add(out, String(r.billId ?? r.bill_id ?? ""), Math.round(Number(r.amountSen ?? r.amount_sen) || 0));
   return out;
 }
 
@@ -144,15 +154,14 @@ export async function receiptsAheadOf(
       `SELECT p.customerId AS customer_id, p.customerName AS customer_name, p.receiptNumber AS receipt_number,
               p.date AS date, p.allocations AS allocations, p.status AS status
          FROM payment_records p
-        WHERE p.date <= ?
-          AND NOT EXISTS (
+        WHERE NOT EXISTS (
             SELECT 1 FROM document_lifecycle dl
              WHERE dl.source_type = 'payment' AND dl.source_id = p.id AND dl.state <> 'ACTIVE'
           )`,
     )
-    .bind(asOf)
     .all<Record<string, unknown>>();
   for (const r of res.results ?? []) {
+    if (!isBy(r, asOf)) continue;
     if (r.status === "BOUNCED") continue;
     let sen = 0;
     try {
@@ -192,15 +201,16 @@ export async function supplierPaymentsAheadOf(
               sp.purchase_invoice_id AS purchase_invoice_id, sp.booked_sen AS booked_sen, sp.amount_sen AS amount_sen
          FROM supplier_payments sp
          LEFT JOIN purchase_credit_notes pcn ON sp.method = 'CREDIT_NOTE' AND pcn.note_number = sp.payment_no
-        WHERE sp.org_id = ? AND sp.purchase_invoice_id IS NOT NULL AND COALESCE(pcn.date, sp.date) <= ?
+        WHERE sp.org_id = ? AND sp.purchase_invoice_id IS NOT NULL
           AND NOT EXISTS (
             SELECT 1 FROM document_lifecycle dl
              WHERE dl.source_type = 'supplier_payment' AND dl.source_id = sp.payment_no AND dl.state <> 'ACTIVE'
           )`,
     )
-    .bind(orgId, asOf)
+    .bind(orgId)
     .all<Record<string, unknown>>();
   for (const r of res.results ?? []) {
+    if (!isBy(r, asOf)) continue;
     const d = billDate.get(String(r.purchaseInvoiceId ?? r.purchase_invoice_id ?? ""));
     if (!d || d <= asOf) continue;
     const booked = Math.round(Number(r.bookedSen ?? r.booked_sen) || 0);
