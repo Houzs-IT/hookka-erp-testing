@@ -17016,7 +17016,10 @@ app.put("/trade-finance/draw-due", async (c) => {
 app.get("/dashboard", async (c) => {
   const denied = await requirePermission(c, "accounting", "read");
   if (denied) return denied;
-  const db = c.var.DB;
+  // Each table is read once for the whole card set (owner 2026-12-21 「改快」):
+  // 205 queries / 69 s on prod, so the background rebuild never landed and the
+  // Actual figures stood at 18 Dec.
+  const db = sharedReads(c.var.DB);
   const quarterly = (c.req.query("granularity") ?? "month") === "quarter";
   const wanted = Math.min(24, Math.max(2, parseInt(c.req.query("periods") ?? "12", 10) || 12));
   const nowYm = new Date().toISOString().slice(0, 7);
@@ -17165,6 +17168,31 @@ app.get("/dashboard", async (c) => {
   await ensurePnlHistorical(db);
   const orgIdDash = getOrgId(c);
   const overrideDash = await getPnlSectionMap(db);
+  // The cash flow and production revenue cards need nothing from the P&L, so
+  // they load beside it; each is awaited (and its failure handled) at its card.
+  const cfStatementsDash = (async () => {
+    const fyKeys = new Map<string, string>(); // fy label → an anchor month
+    const fySchedD = await getFySchedule(db);
+    for (const ym of allMonths) {
+      if (ym > nowYm) continue;
+      const w = fyWindowAt(ym, fySchedD);
+      fyKeys.set(w.startIso, ym);
+    }
+    return Promise.all([...fyKeys.values()].map((anchor) => computeCashflowStatement(db, anchor, false, orgIdDash)));
+  })();
+  cfStatementsDash.catch(() => { /* thrown where it is awaited */ });
+  const prodRevMonths = allMonths.filter((ym) => ym <= nowYm);
+  const prodRevDash = (async (): Promise<Map<string, ProductionRevenueSplit> | null> => {
+    if (!prodRevMonths.length) return null;
+    const lastYm = prodRevMonths[prodRevMonths.length - 1];
+    const [ly, lm] = lastYm.split("-").map((n) => parseInt(n, 10));
+    const lastDay = String(new Date(Date.UTC(ly, lm, 0)).getUTCDate()).padStart(2, "0");
+    try {
+      return productionRevenueByMonth(await loadProductionRevenue(db, `${prodRevMonths[0]}-01`, `${lastYm}-${lastDay}`, orgIdDash));
+    } catch {
+      return null; // job cards unreadable → Production Revenue reads "-"
+    }
+  })();
   const matDataDash = await loadMaterialCostData(db, orgIdDash, allMonths[allMonths.length - 1]);
   const dcDash = await loadDocDateResolver(db);
   const [historicalDash, openingRawDash] = await Promise.all([
@@ -17360,10 +17388,18 @@ app.get("/dashboard", async (c) => {
     const stripped = name.replace(/^PURCHASE\s*-\s*/i, "").trim();
     return stripped.replace(/^(B\.M|S\.M|B|S)[.\s-]+/i, "").trim() || stripped;
   };
+  // Every month at once: they share the reads above, so they no longer queue.
+  const windowsDash = new Map(await Promise.all(
+    allMonths.filter((ym) => ym <= nowYm).map(async (ym) => [
+      ym,
+      selectHistoricalWindow(historicalDash, openingMonthDash, ym, "all")
+        ?? (await computePnlWindow(db, orgIdDash, ym, ym, "all", matDataDash, dcDash, overrideDash)),
+    ] as const),
+  ));
   for (const ym of allMonths) {
     if (ym > nowYm) continue;
-    const hist = selectHistoricalWindow(historicalDash, openingMonthDash, ym, "all");
-    const w = hist ?? (await computePnlWindow(db, orgIdDash, ym, ym, "all", matDataDash, dcDash, overrideDash));
+    const w = windowsDash.get(ym);
+    if (!w) continue;
     {
       // Keyed by category AND line: "PURCHASE - B.M FABRIC" and
       // "PURCHASE - S FABRIC" are both FABRIC but belong to different lines —
@@ -17501,15 +17537,7 @@ app.get("/dashboard", async (c) => {
     { operating: number; investing: number; financing: number; net: number; inflow: number; outflow: number; lines: CfLine[] }
   >();
   {
-    const fyKeys = new Map<string, string>(); // fy label → an anchor month
-    const fySchedD = await getFySchedule(db);
-    for (const ym of allMonths) {
-      if (ym > nowYm) continue;
-      const w = fyWindowAt(ym, fySchedD);
-      fyKeys.set(w.startIso, ym);
-    }
-    for (const anchor of fyKeys.values()) {
-      const st = await computeCashflowStatement(db, anchor, false, orgIdDash);
+    for (const st of await cfStatementsDash) {
       const cols = (st.columns ?? []) as { key: string; accum?: boolean }[];
       const rowsCf = (st.rows ?? []) as { kind: string; label: string; section?: string; values: (number | null)[] }[];
       cols.forEach((col, i) => {
@@ -17640,18 +17668,7 @@ app.get("/dashboard", async (c) => {
   // page's Total Revenue, from the same loader. One window over every month
   // that has happened, bucketed by recognition month. null when it cannot be
   // read, so every period shows "-" rather than a zero that looks measured.
-  let prodRevByMonth: Map<string, ProductionRevenueSplit> | null = null;
-  const prodRevMonths = allMonths.filter((ym) => ym <= nowYm);
-  if (prodRevMonths.length) {
-    const lastYm = prodRevMonths[prodRevMonths.length - 1];
-    const [ly, lm] = lastYm.split("-").map((n) => parseInt(n, 10));
-    const lastDay = String(new Date(Date.UTC(ly, lm, 0)).getUTCDate()).padStart(2, "0");
-    try {
-      prodRevByMonth = productionRevenueByMonth(await loadProductionRevenue(db, `${prodRevMonths[0]}-01`, `${lastYm}-${lastDay}`, getOrgId(c)));
-    } catch {
-      /* job cards unreadable → Production Revenue reads "-" */
-    }
-  }
+  const prodRevByMonth = await prodRevDash;
 
   // --- assemble per bucket -------------------------------------------------
   const sumSlices = (src: Map<string, PnlSlice>, months: string[]): PnlSlice | null => {

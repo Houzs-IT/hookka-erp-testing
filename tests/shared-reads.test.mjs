@@ -88,3 +88,18 @@ test("both forecasts run on shared reads, the plain statement does not; no read 
   assert.doesNotMatch(ag, /supplier_payments WHERE paymentNo = \?/);
   assert.match(ag, /SELECT DISTINCT paymentNo, supplierName FROM supplier_payments/);
 });
+
+// The Financial Dashboard's stored copy stood at 18 Dec 2026: 205 queries / 69 s
+// live, longer than the background rebuild is given (owner 2026-12-21 「改快」).
+test("the Financial Dashboard runs on shared reads, its months and cards side by side", () => {
+  const api = read("src/api/routes/accounting.ts");
+  const at = api.indexOf('app.get("/dashboard"');
+  const body = api.slice(at, api.indexOf("\n});", at));
+  assert.match(body, /const db = sharedReads\(c\.var\.DB\);/);
+  assert.match(body, /const windowsDash = new Map\(await Promise\.all\(/);
+  assert.equal(body.match(/computePnlWindow\(/g).length, 1);
+  assert.ok(body.indexOf("const cfStatementsDash =") < body.indexOf("await loadMaterialCostData("), "cash flow starts before the material replay");
+  assert.ok(body.indexOf("const prodRevDash =") < body.indexOf("await loadMaterialCostData("), "production revenue too");
+  assert.match(body, /cfStatementsDash\.catch\(/, "an early failure is not left unhandled");
+  assert.match(body, /for \(const st of await cfStatementsDash\)/, "and still fails the request where it is used");
+});
