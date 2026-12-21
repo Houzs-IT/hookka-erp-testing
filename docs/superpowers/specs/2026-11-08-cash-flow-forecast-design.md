@@ -76,6 +76,21 @@ existing features look similar but are not this one:
 
 ## 4. "As at" and months
 
+> **Changed 2026-12-21 [owner].** The running month is no longer fixed as at the 1st. On its own
+> statement it reads Actual / Upcoming / Total (columns `YYYY-MM`, `up:YYYY-MM`, `fc:YYYY-MM`):
+>
+> - **Upcoming**: as at today, documents still open and due by month end (past term included),
+>   planned payments not paid, planned trade finance not drawn, and estimates where there is no
+>   document (Forecast P&L salaries and expenses, keyed capex / financing) less what is really
+>   paid, never past zero. Salaries are weighed together: Direct Labour, and the office.
+> - **Total** = Actual + Upcoming. It replaces the month's Docs forecast, and its c/f is next
+>   month's b/f in both the Docs and the P&L forecast (this replaces section 8 for that step).
+> - Two views on the Forecast button. Off: Actual up to this month, with Upcoming and Total.
+>   On: past months show Actual and P&L forecast; months ahead show Docs and P&L forecast.
+>
+> The points below about the current month describe the design before this change. The Forecast
+> Balance Sheet still starts from the documents open at the 1st.
+
 - **Past and current months:** the forecast is what was expected as at the 1st of that month. It
   is rebuilt from the as-at aging (`GET /aging?asOf=`, `accounting.ts` around lines 562 and 663,
   `src/api/lib/aging-as-at.ts`), not from stored snapshots. [my call; the owner was told and did not object]
