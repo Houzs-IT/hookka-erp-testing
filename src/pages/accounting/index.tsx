@@ -19161,7 +19161,7 @@ function CfMonthlyDrillRows({ period, lineKey, cols, depth, accountCode }: {
             </td>
             {cols.map((c) => {
               const on = !c.forecast && (c.accum || c.key === it.ym);
-              return <td key={c.key} data-cell={`num split${acc(c)}`} data-neg={on && it.sen < 0 ? "" : undefined}>{on ? amt(it.sen) : ""}</td>;
+              return <td key={c.key} data-cell={`num split${acc(c)}`}>{on ? amt(it.sen) : ""}</td>;
             })}
           </tr>
         );
@@ -19175,7 +19175,7 @@ function CfMonthlyDrillRows({ period, lineKey, cols, depth, accountCode }: {
         {cols.map((c) => {
           if (c.forecast) return <td key={c.key} data-cell={`num split${acc(c)}`} />;
           const sen = c.accum ? total : (perMonth.get(c.key) ?? 0);
-          return <td key={c.key} data-cell={`num split${acc(c)}`} data-neg={sen < 0 ? "" : undefined}>{amt(sen)}</td>;
+          return <td key={c.key} data-cell={`num split${acc(c)}`}>{amt(sen)}</td>;
         })}
       </tr>
     </>
@@ -19216,7 +19216,7 @@ function CfForecastDrillRows({ sources, cols, depth }: {
   // In Upcoming, money with no document says so (owner 2026-12-21 「加预估」).
   const estimate = (c: CfApiCol, it: CfForecastSource) => c.forecastKind === "upcoming" && (it.kind === "pnl" || it.kind === "input" || it.kind === "tfplan");
   const rows = cols.filter((c) => c.forecast).flatMap((c) => (sources?.[c.key] ?? []).map((it, i) => ({
-    col: c.key, word: cfColWord(c), est: estimate(c, it), wordCls: c.forecastKind === "pnl" ? "text-[#6B4FA0]" : "text-[#2F5F9E]", it, i,
+    col: c.key, word: cfColWord(c), est: estimate(c, it), wordCls: c.forecastKind === "pnl" ? "text-[#7A5B00]" : "text-[#2F5F9E]", it, i,
   })));
   if (!rows.length) return null;
   const amt = (sen: number) => (sen < 0 ? `(${plDrillAmt(-sen)})` : plDrillAmt(sen));
@@ -19234,7 +19234,7 @@ function CfForecastDrillRows({ sources, cols, depth }: {
               <div className="truncate max-w-[34rem]"><span className={wordCls}>{word}</span>{est ? <span className="text-[#9A3412]"> · Estimate</span> : null} · {text}{it.ofSen ? <span className="text-[#9CA3AF]"> · share</span> : null}</div>
             </td>
             {cols.map((c) => (
-              <td key={c.key} data-cell={`num split${c.accum ? " acc" : ""}${cfColTok(c)}`} data-neg={c.key === col && it.sen < 0 ? "" : undefined}>
+              <td key={c.key} data-cell={`num split${c.accum ? " acc" : ""}${cfColTok(c)}`}>
                 {c.key === col ? amt(it.sen) : ""}
               </td>
             ))}
@@ -19728,9 +19728,12 @@ type CfApiCol = { key: string; label: string; accum?: boolean; ym?: string; fore
 // A month's column, in words (owner 2026-11-09 「每个月要有三个 column」).
 // The current month reads Actual / Upcoming / Total (owner 2026-12-21).
 const cfColWord = (c: CfApiCol): string => (!c.forecast ? "Actual" : c.total ? "Total" : c.forecastKind === "upcoming" ? "Upcoming" : c.forecastKind === "pnl" ? "P&L forecast" : "Docs forecast");
-// Its cell token (finance-v2.css): fc = Docs forecast (blue), fc fp = P&L
-// forecast (lavender) — never red (owner 2026-11-09 「红色对我来说是 negative」).
-const cfColTok = (c: { forecast?: boolean; forecastKind?: string; total?: boolean } | undefined): string => (!c?.forecast || c.total ? "" : c.forecastKind === "pnl" ? " fc fp" : " fc");
+// Its cell token (finance-v2.css), owner 2026-12-21 「颜色会让人confuse吗？」 →
+// 「好，照这个表改」: white = Actual, fc = blue (Upcoming, Docs forecast),
+// fc plan = yellow (P&L forecast), tot = grey and bold (this month's Total,
+// part estimate, so not Actual's white). Yellow is this page's alone: on
+// Monthly P&L it already marks an estimate, so the forecast there stays purple.
+const cfColTok = (c: { forecast?: boolean; forecastKind?: string; total?: boolean } | undefined): string => (!c?.forecast ? "" : c.total ? " tot" : c.forecastKind === "pnl" ? " fc plan" : " fc");
 // What Hide past months takes away (owner 2026-11-10 「是把 docs forecast 和
 // P&L forecast hide 起来，actual 要 remain」): a forecast column of a month
 // before the statement's own. Never an Actual column, never Accumulated.
@@ -20580,6 +20583,9 @@ function CashFlowTab() {
                   r.kind === "subtotal" ? "sub" :
                   r.kind === "section" ? "sec" :
                   isGroup ? "grp" : "line";
+                // Red is for what needs attention: a deficit or an overdrawn
+                // bank. Money out is ordinary, its brackets say so.
+                const warns = look === "res" || look === "fin" || look === "bf";
                 const canDrill = !edit && r.kind === "line" && !!r.lineKey;
                 const drillKey = canDrill ? `${period}|${r.lineKey}` : "";
                 const drilled = canDrill && cfDrillOpen.has(drillKey);
@@ -20623,7 +20629,7 @@ function CashFlowTab() {
                       // no forecast at all: "-" in every row.
                       const blank = !!cols[j]?.blank;
                       return (
-                        <td key={j} data-cell={`num split${cols[j]?.accum ? " acc" : ""}${cfColTok(cols[j])}`} className={cols[j]?.total ? "font-semibold" : undefined} data-neg={!blank && typeof v === "number" && v < 0 ? "" : undefined} data-zero={blank || v === 0 ? "" : undefined}>{blank ? "-" : fmt(v)}</td>
+                        <td key={j} data-cell={`num split${cols[j]?.accum ? " acc" : ""}${cfColTok(cols[j])}`} data-neg={warns && !blank && typeof v === "number" && v < 0 ? "" : undefined} data-zero={blank || v === 0 ? "" : undefined}>{blank ? "-" : fmt(v)}</td>
                       );
                     })}
                   </tr>
@@ -20639,7 +20645,7 @@ function CashFlowTab() {
         )}
       </ReportFrame>
       <p className="text-[11px] text-[#9CA3AF]">Cash basis · classified from bank/cash ledger movements · Raw Materials traced to PI stock groups · Bank c/f = b/f + Cash Surplus.</p>
-      <p className="text-[11px] text-[#9CA3AF]">Signs: every line reads the bank's way — amount = money in, (amount) = money out.</p>
+      <p className="text-[11px] text-[#9CA3AF]">Signs: every line reads the bank's way — amount = money in, (amount) = money out. Red = a deficit or an overdrawn bank balance.</p>
       {fcData?.columns.some((c) => c.total) && (
         <p className="text-[11px] text-[#9CA3AF]">
           <span className="text-[#2F5F9E]">Upcoming</span>: what this month still has to come in or go out, as of today — documents still open and due by month end (past term included), planned payments not paid yet,
@@ -20658,7 +20664,7 @@ function CashFlowTab() {
             Future months run as far as documents or keyed amounts reach.
           </p>
           <p>
-            <span className="text-[#6B4FA0]">P&amp;L forecast (purple)</span>: your Forecast P&amp;L as cash. Sales arrive after each customer&apos;s term
+            <span className="text-[#7A5B00]">P&amp;L forecast (yellow)</span>: your Forecast P&amp;L as cash. Sales arrive after each customer&apos;s term
             (a month keyed as one total: by the terms of the last three months&apos; invoices); materials are paid after their suppliers&apos; terms;
             salaries the month after; carriage, SST, overhead and expenses in their month. Trade finance, planned payments and capex &amp; financing as in the Docs forecast.
             Next month starts from this month&apos;s Total in both forecasts; after that each runs on from its own previous month.

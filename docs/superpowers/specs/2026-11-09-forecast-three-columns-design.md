@@ -155,3 +155,13 @@ Each batch ships on its own and is verified on production on the read side. Prod
 ## 9. Left to the builder
 
 Column widths and labels within the finance v2 look, the drill's wording, how the term mixes and the Forecast P&L figures are computed once per request, and the tests for each batch (including a pin that every toggle-off view is unchanged).
+
+## 10. Colours on Cash Flow (2026-12-21) [owner: 「颜色会让人confuse吗？」 → 「好，照这个表改」]
+
+One meaning per colour, replacing the Cash Flow part of the colours above:
+
+- White: Actual. Blue: Upcoming and Docs forecast. Yellow (token `plan`): P&L forecast.
+- Grey and bold (token `tot`): this month's Total. It read as Actual on white, though part of it is an estimate.
+- Red figures: only Net operation surplus, Cash Surplus and the bank balances when negative. Money out is black in brackets.
+
+Monthly P&L and Monthly Balance Sheet keep the purple forecast (`fc fp`): yellow already marks an estimate on Monthly P&L.
