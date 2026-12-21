@@ -231,7 +231,9 @@ export type PathDecision =
  * the URL parser must give back exactly the same pathname. Anything else is
  * refused, never "cleaned up" (Houzs ERP's MCP erp_get guard does the same).
  */
-const CANONICAL_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
+// ( and ) inside a segment: BOM template ids carry the product code, e.g. bom-tpl-1003-(K). Neither the URL
+// parser nor Hono rewrites them, so the path checked is still the path routed.
+const CANONICAL_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9_.()-]*$/;
 export function isCanonicalApiPath(path: string): boolean {
   if (typeof path !== "string" || !path.startsWith("/api/") || path.length > 512) return false;
   if (/[%\\;#?\s]/.test(path) || path.includes("//")) return false;

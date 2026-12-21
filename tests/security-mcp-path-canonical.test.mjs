@@ -57,6 +57,9 @@ const ATTACKS = [
   "/api/sales-orders/ zz",
   "/api/sales-orders?x=1",
   "/api/sales-orders#x",
+  "/api/(users)",
+  "/api/sales-orders/(../users",
+  "/api/sales-orders/%28K%29",
 ];
 
 test("encoded, dotted, doubled, backslashed, cased and ;-param paths are refused", () => {
@@ -73,7 +76,7 @@ test("denied modules stay denied in their plain spelling", () => {
 });
 
 test("normal paths still work", () => {
-  for (const p of ["/api/sales-orders", "/api/sales-orders/zz-so-1", "sales-orders", "/api/customers", "/api/delivery-orders/ZZ-DO-2412-001"]) {
+  for (const p of ["/api/sales-orders", "/api/sales-orders/zz-so-1", "sales-orders", "/api/customers", "/api/delivery-orders/ZZ-DO-2412-001", "/api/bom/templates/bom-tpl-1003-(K)", "/api/bom/templates/bom-tpl-5530-2A(LHF)"]) {
     const d = classifyPath(p);
     assert.equal(d.ok, true, `must allow: ${p} (${d.reason ?? ""})`);
   }
@@ -82,7 +85,7 @@ test("normal paths still work", () => {
 test("every accepted path routes to exactly the path that was checked", async () => {
   const app = new Hono();
   app.all("*", (c) => c.text(c.req.path));
-  const candidates = [...ATTACKS, "/api/sales-orders", "/api/sales-orders/zz-so-1", "/api/customers/zz-c.1"];
+  const candidates = [...ATTACKS, "/api/sales-orders", "/api/sales-orders/zz-so-1", "/api/customers/zz-c.1", "/api/bom/templates/bom-tpl-1003-(K)"];
   for (const p of candidates) {
     const full = p.startsWith("/api/") ? p : `/api/${p}`;
     if (!isCanonicalApiPath(full)) continue;
