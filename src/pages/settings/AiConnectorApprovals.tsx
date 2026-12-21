@@ -24,7 +24,7 @@ import { forOwnerTag } from "@/lib/ai-delegation";
 import { everyoneStatus, useEveryoneApprovals, type EveryoneRow } from "./useEveryoneApprovals";
 import { AiConnectorBulkPreview } from "./AiConnectorBulkPreview";
 import { pruneSelection, selectAllState, selectableIds, toggleAll, toggleOne } from "@/lib/ai-approval-select";
-import { PAGE, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair } from "@/lib/ai-approval-view";
+import { PAGE, moduleCounts, niceField, noteLine, pairDoc, hasBefore, headlinePair, niceValue, shownPairs } from "@/lib/ai-approval-view";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6B5C32] focus-visible:ring-offset-1";
 const BTN = `inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg px-4 text-sm font-semibold disabled:opacity-50 ${FOCUS}`;
@@ -113,7 +113,7 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
       </span>
       {hasBefore(p.before) ? (
         <>
-          <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{p.before}</span>
+          <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{niceValue(p.before)}</span>
           <span aria-hidden="true" className="text-[#8A8580]">
             →
           </span>
@@ -122,7 +122,7 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
       ) : (
         <span className="text-[11px] font-bold uppercase text-[#8A8580]">new</span>
       )}
-      <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{p.after}</span>
+      <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{niceValue(p.after)}</span>
     </div>
   );
 }
@@ -137,7 +137,7 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetr
   const [open, setOpen] = useState(false);
   const high = r.tier === "high";
   const waitingRow = r.state === "waiting";
-  const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : (r.pairs ?? []);
+  const pairs = r.plain ? r.plain.changes.map((c) => ({ doc: "", field: c.label, before: c.before, after: c.after })) : shownPairs(r.pairs ?? []);
   const bulkRows = r.bulkRows ?? 0;
   const first = headlinePair(pairs);
   const by = requestedByText(r.requestedBy);
@@ -156,15 +156,15 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetr
             {r.title}
           </span>
           {first && (
-            <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">
+            <span className="ml-auto hidden max-w-[45%] shrink-0 truncate whitespace-nowrap text-xs text-[#5A5550] md:inline-block">
               {hasBefore(first.before) ? (
                 <>
-                  <span className="line-through">{first.before}</span> →{" "}
+                  <span className="line-through">{niceValue(first.before, true)}</span> →{" "}
                 </>
               ) : (
                 `${niceField(first.field)}: `
               )}
-              <b className="text-[#4D4224]">{first.after}</b>
+              <b className="text-[#4D4224]">{niceValue(first.after, true)}</b>
               {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
             </span>
           )}
@@ -206,7 +206,7 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetr
       {open && (
         <div className="flex flex-col gap-1.5 bg-[#FCFBF8] px-4 pb-3 pl-10 pt-1 text-[13px] text-[#3D3B36]">
           <div className="text-xs text-[#5A5550]">{[r.module ? niceModule(r.module) : "", ago(r.waitingSince), waitingRow ? `Expires ${expiresClock(r.expiresAt)}` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : "", by].filter(Boolean).join(" · ")}</div>
-          {bulkRows > 0 && <AiConnectorBulkPreview title={r.title} rows={bulkRows} pairs={r.pairs ?? []} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} onContinue={r.reproposable && onContinue && !busy ? () => onContinue(r.id) : undefined} />}
+          {bulkRows > 0 && <AiConnectorBulkPreview title={r.title} rows={bulkRows} pairs={pairs} results={r.rowResults} running={r.state === "running"} progress={r.state === "running" || r.state === "interrupted" ? r.bulkProgress : undefined} onRepropose={r.reproposable && onRepropose && !busy ? () => onRepropose(r.id) : undefined} onContinue={r.reproposable && onContinue && !busy ? () => onContinue(r.id) : undefined} />}
           {r.plain && <PlainChange plain={r.plain} />}
           {!r.plain && !bulkRows && pairs.map((p, i) => <PairLine key={i} p={p} title={r.title} />)}
           {fullLines.map((l, i) => (
@@ -235,7 +235,8 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
   const [open, setOpen] = useState(false);
   const st = everyoneStatus(r);
   const by = raisedByParts(r.ownerName, r.ownerLogin);
-  const first = headlinePair(r.pairs);
+  const pairs = shownPairs(r.pairs);
+  const first = headlinePair(pairs);
   return (
     <div className="border-t border-[#EFEBE2]">
       <div className="flex items-center gap-2.5 px-4 py-1.5">
@@ -251,16 +252,16 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
             {r.title}
           </span>
           {first && (
-            <span className="ml-auto hidden shrink-0 whitespace-nowrap text-xs text-[#5A5550] md:inline">
+            <span className="ml-auto hidden max-w-[45%] shrink-0 truncate whitespace-nowrap text-xs text-[#5A5550] md:inline-block">
               {hasBefore(first.before) ? (
                 <>
-                  <span className="line-through">{first.before}</span> →{" "}
+                  <span className="line-through">{niceValue(first.before, true)}</span> →{" "}
                 </>
               ) : (
                 `${niceField(first.field)}: `
               )}
-              <b className="text-[#4D4224]">{first.after}</b>
-              {r.pairs.length > 1 ? ` +${r.pairs.length - 1} more` : ""}
+              <b className="text-[#4D4224]">{niceValue(first.after, true)}</b>
+              {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
             </span>
           )}
         </button>
@@ -282,7 +283,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
           <div className="text-xs text-[#5A5550]">
             {[by.name ? `Raised by ${by.name}${by.login ? ` (${by.login})` : ""}` : "Raised by: not recorded", r.module ? niceModule(r.module) : "", ago(r.waitingSince), r.state === "waiting" ? `Expires ${expiresClock(r.expiresAt)}` : r.state === "expired" ? `Expired ${expiresClock(r.expiresAt)}` : ""].filter(Boolean).join(" · ")}
           </div>
-          {r.pairs.map((p, i) => (
+          {pairs.map((p, i) => (
             <PairLine key={i} p={p} title={r.title} />
           ))}
           {!by.name && <div className="text-xs text-[#5A5550]">The account was not saved with this change (raised before 18 Dec 2026), so it cannot be traced.</div>}

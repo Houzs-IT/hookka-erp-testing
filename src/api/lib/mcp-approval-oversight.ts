@@ -21,6 +21,7 @@ import { ensureActionTables } from "./mcp-actions";
 import { ensureDelegationTables } from "./mcp-delegation";
 import { changePairs, type ChangePayload } from "./mcp-change";
 import { neverShownPairs } from "./mcp-delegation";
+import { BULK_CLOSED_STATUS, bulkResultsFor, bulkRunState } from "./mcp-bulk";
 import { plainJobCard } from "./mcp-job-card-plain";
 
 type Db = D1Database;
@@ -46,7 +47,10 @@ export type EveryoneRow = {
   ownerLogin: string;
   /** The Super Admin's own change: approved in Mine, never stopped here. */
   mine: boolean;
-  state: "waiting" | "approved" | "failed" | "rejected" | "expired";
+  state: "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
+  /** A bulk change with no result yet: how many rows, and how many are done. */
+  bulkRows?: number;
+  rowsDone?: number;
   tier: "high" | "normal";
   module: string;
   title: string;
@@ -64,6 +68,9 @@ function refuse(o: Overseer): { status: number; error: string } | null {
   if (o.role !== "SUPER_ADMIN") return { status: 403, error: SUPER_ADMIN_ONLY };
   return null;
 }
+
+/** The module of a decided change whose details are gone, from its summary ("Change in x: …", "… in x (40 rows)"). */
+export const moduleOfSummary = (t: string): string => /^(?:Change|Create) in ([a-z][a-z-]*):/m.exec(t)?.[1] ?? /^Bulk change: .* in ([a-z][a-z-]*) \(\d+ rows\)/m.exec(t)?.[1] ?? "";
 
 /** Every person's high-risk AI changes of the last 7 days. Super Admin only. */
 export async function everyoneApprovals(
@@ -112,7 +119,15 @@ export async function everyoneApprovals(
     const cancelled = str(r, "cancelled_at", "cancelledAt");
     const rs = Number(str(r, "result_status", "resultStatus"));
     const note = str(r, "result_note", "resultNote");
-    const state: EveryoneRow["state"] = cancelled ? "rejected" : used ? (rs >= 200 && rs < 300 ? "approved" : "failed") : Date.parse(str(r, "expires_at", "expiresAt")) <= now ? "expired" : "waiting";
+    // Approved with no result yet: a bulk change still running, or stopped part way (worked out from its rows below).
+    const open = !!used && !str(r, "result_status", "resultStatus") && Array.isArray(p.bulkRows);
+    let state: EveryoneRow["state"] = cancelled ? "rejected" : used ? (open ? "running" : rs >= 200 && rs < 300 ? "approved" : rs === BULK_CLOSED_STATUS ? "interrupted" : "failed") : Date.parse(str(r, "expires_at", "expiresAt")) <= now ? "expired" : "waiting";
+    let rowsDone: number | undefined;
+    if (open) {
+      const done = (await bulkResultsFor(deps.db, owner, [id]).catch(() => ({}) as Awaited<ReturnType<typeof bulkResultsFor>>))[id] ?? [];
+      state = bulkRunState(used, done, now);
+      rowsDone = done.filter((x) => x.ok).length;
+    }
     let decidedBy = "";
     let decidedAs = "";
     if (state !== "waiting" && state !== "expired") {
@@ -130,8 +145,9 @@ export async function everyoneApprovals(
       mine: owner === o.userId,
       state,
       tier: p.tier === "high" ? "high" : "normal",
-      module: typeof p.module === "string" ? p.module : "",
-      title: plainJobCard(p as Partial<ChangePayload>)?.sentence ?? (typeof p.title === "string" && p.title ? p.title : (str(r, "summary").split("\n").find((l) => l && !l.startsWith("HIGH-RISK change")) ?? "")),
+      module: typeof p.module === "string" ? p.module : moduleOfSummary(str(r, "summary")),
+      ...(open ? { bulkRows: p.bulkRows!.length, rowsDone } : {}),
+      title: plainJobCard(p as Partial<ChangePayload>)?.sentence ?? (typeof p.title === "string" && p.title ? p.title : (str(r, "summary").split("\n").find((l) => l && !/^HIGH-RISK (bulk )?change/.test(l)) ?? "")),
       // The payload is blanked once decided; before → after is shown while it waits.
       // Never bank account / IC / passport numbers or secrets (audit-modules NEVER_SHOWN_KEY).
       pairs: Array.isArray(p.docs) ? neverShownPairs(changePairs(p as ChangePayload)) : [],

@@ -46,7 +46,7 @@ test("tabs: Approvals · AI permissions (Super Admin only) · Connect · Activit
 test("approvals: tag, meta, title, before → after, collapsed 'Exactly what runs', Reject / Approve", () => {
   assert.match(approvals, /\{high && <span[^>]*>HIGH<\/span>\}/);
   assert.match(approvals, /pairs\.map\(\(p, i\) => <PairLine/);
-  assert.match(approvals, /line-through">\{p\.before\}/);
+  assert.match(approvals, /line-through">\{niceValue\(p\.before\)\}/);
   assert.match(approvals, /<summary[^>]*>\{r\.plain \? "Technical details" : "Exactly what runs"\}<\/summary>/);
   assert.match(approvals, /onDecide\(r\.id, "reject"\)/);
   assert.match(approvals, /onDecide\(r\.id, "approve"\)/);
@@ -155,12 +155,12 @@ test("Activity › AI changes: Undo with an inline confirm, and the row states (
 
 test("bulk change card: every row before -> after, Excel download, per-row results (PR E)", async () => {
   const preview = read("src/pages/settings/AiConnectorBulkPreview.tsx");
-  assert.match(approvals, /\{bulkRows > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{bulkRows\} pairs=\{r\.pairs \?\? \[\]\} results=\{r\.rowResults\}/);
+  assert.match(approvals, /\{bulkRows > 0 && <AiConnectorBulkPreview title=\{r\.title\} rows=\{bulkRows\} pairs=\{pairs\} results=\{r\.rowResults\}/);
   assert.match(preview, /data-testid="ai-bulk-running"/, "a bulk still running or stopped part way says how many rows have run");
   assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running" \|\| state === "interrupted"/);
   assert.match(preview, /Download Excel/);
   assert.match(preview, /downloadBulkExcel\(title, pairs, res\)/);
-  assert.match(preview, /line-through">\{p\.before\}/);
+  assert.match(preview, /line-through">\{hasBefore\(p\.before\) \? niceValue\(p\.before\) : ""\}/);
   const xl = await import("../src/lib/ai-approvals-excel.ts");
   const pairs = [
     { doc: "SO-1", field: "customerDeliveryDate", before: "2026-12-20", after: "2026-12-30" },

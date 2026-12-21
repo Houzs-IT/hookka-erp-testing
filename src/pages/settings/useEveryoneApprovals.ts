@@ -12,7 +12,10 @@ export type EveryoneRow = {
   ownerLogin?: string;
   /** The Super Admin's own change: approve it in Mine (Stop is for other people's). */
   mine?: boolean;
-  state: "waiting" | "approved" | "failed" | "rejected" | "expired";
+  state: "waiting" | "approved" | "failed" | "rejected" | "expired" | "running" | "interrupted";
+  /** A bulk change: how many rows, and how many are done. */
+  bulkRows?: number;
+  rowsDone?: number;
   tier: "high" | "normal";
   module: string;
   title: string;
@@ -66,6 +69,9 @@ export function everyoneStatus(r: EveryoneRow): { text: string; cls: string } {
   if (r.state === "expired") return { text: "Expired", cls: "text-[#5A5550]" };
   const by = r.decidedBy ? ` by ${r.decidedBy}${r.decidedAs === "stand-in" ? " (stand-in)" : ""}` : "";
   if (r.state === "approved") return { text: `✓ Approved${by}`, cls: "text-[#15803D]" };
+  const of = r.bulkRows ? ` — ${r.rowsDone ?? 0} of ${r.bulkRows} rows` : "";
+  if (r.state === "running") return { text: `Running for ${r.ownerName}${of}`, cls: "text-[#8A6A1F]" };
+  if (r.state === "interrupted") return { text: `Stopped part way${of}; ${r.ownerName} can continue it`, cls: "text-[#B42318]" };
   if (r.state === "failed") return { text: `Approved${by} — the ERP refused it`, cls: "text-[#B42318]" };
   return { text: r.decidedAs === "super-admin" ? `Stopped by Super Admin ${r.decidedBy}` : `Rejected${by}`, cls: "text-[#5A5550]" };
 }
