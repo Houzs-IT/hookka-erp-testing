@@ -7,7 +7,7 @@ import { fmtDate, drawLetterhead } from "@/lib/pdf-utils";
 // Shared DO line ordering (customer PO ascending, blanks last, then SO).
 // Lives in its own dependency-free module so the page can import the same
 // comparator without pulling jsPDF into the page bundle.
-import { compareDoLinesByCustomerPO } from "@/lib/do-item-order";
+import { orderDoLineKeys } from "@/lib/doc-line-format";
 import { todayYmdMY } from "./utils";
 import { deliverJsPdf, pdfFileName } from "./pdf-preview";
 import { isCancelledStatus, stampCancelledJsPdf } from "./pdf-cancelled-stamp";
@@ -216,16 +216,6 @@ function formatComponents(map: Map<string, number>): string {
   );
 }
 
-// Print order: bedframes first, then the sofa block, then accessories
-// (always travel WITH the sofas), then service items grouped at the end.
-const catRank = (cat?: string | null): number => {
-  const c = (cat || "").toUpperCase();
-  if (c === "BEDFRAME") return 0;
-  if (c === "SOFA") return 1;
-  if (c === "ACCESSORY") return 2;
-  if (c === "SERVICE") return 3;
-  return 4;
-};
 const catLabel = (cat?: string | null): string => {
   const c = (cat || "").toUpperCase();
   if (c === "BEDFRAME") return "BEDFRAME";
@@ -234,27 +224,9 @@ const catLabel = (cat?: string | null): string => {
   if (c === "SERVICE") return "SERVICE";
   return "ITEMS";
 };
-/**
- * The one print order of a DO's lines, used by the DO and by the packing list (owner 2026-12-21: "packing
- * list 没有跟着DO 和跟着category... 很难上货"): category first (BEDFRAME / SOFA / ACCESSORY / SERVICE, the
- * loader's stacking order), then customer PO (blanks last), then our SO, so one PO's lines sit together
- * inside its category. Display order only; the source array is untouched.
- */
-export function orderDoLines<T extends { id?: string }>(items: readonly T[], extras?: DOPrintExtras): T[] {
-  return items
-    .map((it, i) => ({ it, i }))
-    .sort((a, b) => {
-      const exA = extras?.items?.[a.it.id ?? ""];
-      const exB = extras?.items?.[b.it.id ?? ""];
-      const cr = catRank(exA?.itemCategory) - catRank(exB?.itemCategory);
-      if (cr !== 0) return cr;
-      const pc = compareDoLinesByCustomerPO(
-        { customerPOId: exA?.customerPOId, salesOrderNo: exA?.salesOrderNo },
-        { customerPOId: exB?.customerPOId, salesOrderNo: exB?.salesOrderNo },
-      );
-      return pc !== 0 ? pc : a.i - b.i;
-    })
-    .map((x) => x.it);
+/** A DO's lines in print order with the section each prints in (doc-line-format orderDoLineKeys). Display order only. */
+export function orderDoLines<T extends { id?: string }>(items: readonly T[], extras?: DOPrintExtras): { it: T; category: string }[] {
+  return orderDoLineKeys(items.map((it) => extras?.items?.[it.id ?? ""])).map(({ i, category }) => ({ it: items[i], category }));
 }
 
 const uomOf = (cat?: string | null) =>
@@ -493,9 +465,8 @@ export function renderDoInto(
 
   const body: RowInput[] = [];
   let lastCat: string | null = null;
-  for (const it of ordered) {
+  for (const { it, category: cat } of ordered) {
     const ex = extras?.items?.[it.id];
-    const cat = (ex?.itemCategory || "").toUpperCase();
     if (cat !== lastCat && extras?.items) {
       body.push([
         {
@@ -1018,13 +989,13 @@ export function renderPackingSummary(
     g.dos.forEach((o) => {
       const exDo = extrasById?.[o.id];
       // Same order as the printed DO: category, then customer PO.
-      const items = orderDoLines(o.items || [], exDo);
+      const ordered = orderDoLines(o.items || [], exDo);
+      const items = ordered.map((x) => x.it);
       // Table rows: a category band where the category changes, then its lines. Parallel to `items` by
       // `rowItem` (null = a band row), so the rack sub-line below still finds its line.
       const rowItem: (number | null)[] = [];
       let lastCat: string | null = null;
-      items.forEach((it, k) => {
-        const cat = (exDo?.items?.[it.id ?? ""]?.itemCategory || "").toUpperCase();
+      ordered.forEach(({ category: cat }, k) => {
         if (exDo?.items && cat !== lastCat) {
           rowItem.push(null);
           lastCat = cat;
@@ -1098,10 +1069,9 @@ export function renderPackingSummary(
         ],
         body: rowItem.map((k, r) => {
           if (k === null) {
-            const next = items[rowItem[r + 1] as number];
             return [
               {
-                content: catLabel(exDo?.items?.[next?.id ?? ""]?.itemCategory),
+                content: catLabel(ordered[rowItem[r + 1] as number]?.category),
                 colSpan: 6,
                 styles: { fontStyle: "bold", fontSize: 8, fillColor: BAND, textColor: INK, halign: "left" },
               },

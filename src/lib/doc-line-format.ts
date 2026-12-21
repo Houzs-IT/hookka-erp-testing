@@ -8,6 +8,7 @@
 // code/name/spec Description can never drift between download and auto-email.
 // ---------------------------------------------------------------------------
 
+import { compareDoLinesByCustomerPO } from "./do-item-order";
 const num = (v: unknown): string | null =>
   v == null || Number(v) === 0 ? null : `${v}"`;
 
@@ -48,6 +49,38 @@ export const catRank = (cat?: string | null): number => {
   if (c === "SERVICE") return 3;
   return 4;
 };
+
+/**
+ * The one order of a DO's lines, for every paper that lists them (the printed DO, the downloaded DO and the
+ * packing list). Category first (BEDFRAME / SOFA / ACCESSORY / SERVICE, the loader's stacking order), then
+ * customer PO (blanks last), then our SO. A SOFA's accessory travels with it (owner 2026-12-21: "sofa
+ * accessory 要跟着sofa 下面 同一个PO"): an ACCESSORY line whose order (customer PO, or our SO when there is no
+ * PO) also has a sofa line is placed under that PO's sofas, inside the SOFA section. Returns each line's
+ * original index and the section it prints in.
+ */
+export function orderDoLineKeys(
+  lines: readonly ({ itemCategory?: string | null; customerPOId?: string | null; salesOrderNo?: string | null } | undefined)[],
+): { i: number; category: string }[] {
+  const trim = (v?: string | null) => (v || "").trim();
+  const catOf = (i: number) => trim(lines[i]?.itemCategory).toUpperCase();
+  const orderOf = (i: number) => (trim(lines[i]?.customerPOId) ? `P:${trim(lines[i]?.customerPOId)}` : trim(lines[i]?.salesOrderNo) ? `S:${trim(lines[i]?.salesOrderNo)}` : "");
+  const sofaOrders = new Set(lines.map((_, i) => (catOf(i) === "SOFA" ? orderOf(i) : "")).filter(Boolean));
+  const rows = lines.map((_, i) => {
+    const follows = catOf(i) === "ACCESSORY" && sofaOrders.has(orderOf(i));
+    return { i, category: follows ? "SOFA" : catOf(i), follows: follows ? 1 : 0 };
+  });
+  rows.sort((a, b) => {
+    const x = lines[a.i];
+    const y = lines[b.i];
+    const byPo = (soToo: boolean) =>
+      compareDoLinesByCustomerPO(
+        { customerPOId: x?.customerPOId, salesOrderNo: soToo || !trim(x?.customerPOId) ? x?.salesOrderNo : "" },
+        { customerPOId: y?.customerPOId, salesOrderNo: soToo || !trim(y?.customerPOId) ? y?.salesOrderNo : "" },
+      );
+    return catRank(a.category) - catRank(b.category) || byPo(false) || a.follows - b.follows || byPo(true) || a.i - b.i;
+  });
+  return rows.map(({ i, category }) => ({ i, category }));
+}
 
 export const catLabel = (cat?: string | null): string => {
   const c = (cat || "").toUpperCase();

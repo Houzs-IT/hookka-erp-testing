@@ -54,7 +54,7 @@ test("the scan + print + PDF all import the ONE shared comparator (no fork)", ()
   const files = [
     "src/pages/do-scan.tsx", // mobile scan list (this change)
     "src/components/delivery/print-do.tsx", // on-screen / print DO
-    "src/lib/generate-do-pdf.ts", // emailed DO PDF
+    "src/lib/doc-line-format.ts", // orderDoLineKeys: the printed / downloaded DO and the packing list
   ];
   for (const f of files) {
     const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
@@ -63,6 +63,12 @@ test("the scan + print + PDF all import the ONE shared comparator (no fork)", ()
       /compareDoLinesByCustomerPO/,
       `${f} must use the shared compareDoLinesByCustomerPO so the scan, screen and PDF orders stay identical`,
     );
+  }
+});
+
+test("every DO paper and the packing list order their lines through orderDoLineKeys", () => {
+  for (const f of ["src/lib/generate-do-pdf.ts", "src/lib/build-unified-doc-data.ts"]) {
+    assert.match(readFileSync(new URL(`../${f}`, import.meta.url), "utf8"), /orderDoLineKeys\(/, f);
   }
 });
 

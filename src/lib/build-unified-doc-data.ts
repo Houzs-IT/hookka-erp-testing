@@ -5,7 +5,7 @@
 // download and the backend auto-email produce byte-for-byte the same document.
 // The row/grouping/ref logic mirrors renderDoInto in generate-do-pdf.ts.
 // ---------------------------------------------------------------------------
-import { catRank, catLabel, fmtPieces, buildSpec, uomOf, type BuildSpecExtra } from "./doc-line-format";
+import { catRank, catLabel, fmtPieces, buildSpec, uomOf, orderDoLineKeys, type BuildSpecExtra } from "./doc-line-format";
 import { amountInWords } from "./amount-in-words";
 import { invoicePriceBuildUp, type InvoicePriceRow } from "./invoice-line-price";
 import { invoiceBalanceDueSen, type InvoicePrintPayment } from "./invoice-payments-print";
@@ -91,13 +91,8 @@ const rankPiece = (lab: string): number => {
 };
 
 export function buildUnifiedDoData(input: UnifiedDoInput, logoPngBase64?: string): UnifiedDocData {
-  const ordered = input.items
-    .map((it, i) => ({ it, i }))
-    .sort((a, b) => {
-      const cr = catRank(a.it.extra?.itemCategory) - catRank(b.it.extra?.itemCategory);
-      return cr !== 0 ? cr : a.i - b.i;
-    })
-    .map((x) => x.it);
+  // The same order as the printed DO and the packing list.
+  const ordered = orderDoLineKeys(input.items.map((it) => it.extra)).map(({ i, category }) => ({ it: input.items[i], category }));
 
   const groups: UnifiedDocGroup[] = [];
   let cur: UnifiedDocGroup | null = null;
@@ -106,9 +101,9 @@ export function buildUnifiedDoData(input: UnifiedDoInput, logoPngBase64?: string
   const grand = new Map<string, number>();
   const grandSeen = new Map<string, number>();
 
-  for (const it of ordered) {
+  for (const { it, category } of ordered) {
     const ex = it.extra;
-    const catL = catLabel(ex?.itemCategory);
+    const catL = catLabel(category);
     if (!cur || cur.category !== catL) {
       cur = { category: catL, items: [] };
       groups.push(cur);
