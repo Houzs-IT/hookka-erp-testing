@@ -28,8 +28,7 @@ import {
   AlertTriangle,
   Box,
   QrCode,
-  FileText,
-} from "lucide-react";
+  FileText, Pencil } from "lucide-react";
 // PDF generators are dynamic-imported in the click handlers so the 1MB
 // jspdf vendor chunk only ships when the user actually downloads a PDF.
 import PODDialog from "@/components/delivery/POD-dialog";
@@ -587,6 +586,12 @@ export default function DeliveryDetailPage() {
             >
               <ClipboardList className="h-4 w-4" /> Print Packing List
             </Button>
+            {order.status === "DRAFT" && (
+              // The line editor (add / remove, tick several) lives on the Delivery page; open this DO in it.
+              <Button variant="outline" size="sm" onClick={() => navigate(`/delivery?editDO=${encodeURIComponent(order.id)}`)}>
+                <Pencil className="h-4 w-4" /> Edit DO
+              </Button>
+            )}
             {flow && (
               <Button variant="primary" size="sm" onClick={() => advanceStatus()} disabled={updating}>
                 {flow.icon} {updating ? "Updating..." : flow.label}

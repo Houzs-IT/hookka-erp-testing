@@ -788,6 +788,87 @@ app.post("/", async (c) => {
   }
 });
 
+// PUT /:id — change which delivery orders are on a packing list (owner
+// 2026-12-21: "我要 edit packing list 里面的 listing"). Body: { doIds }, the full
+// new list. Same rules as create (every DO exists, is in this company, and is on
+// no OTHER list), plus: only a DO that has not left yet (DRAFT) can be added or
+// taken off. The stored stop / unit / m3 totals are recomputed. An empty list is
+// refused: delete the packing list instead.
+app.put("/:id", async (c) => {
+  const denied = await requirePermission(c, "delivery-orders", "update");
+  if (denied) return denied;
+  const orgId = getOrgId(c);
+  const id = c.req.param("id");
+  let body: { doIds?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, error: "Invalid request body" }, 400);
+  }
+  const doIds = Array.isArray(body.doIds)
+    ? [...new Set(body.doIds.filter((x): x is string => typeof x === "string" && !!x))]
+    : [];
+  if (doIds.length === 0) {
+    return c.json({ success: false, error: "A packing list needs at least one delivery order. To remove them all, delete the list." }, 400);
+  }
+  const existing = await c.var.DB.prepare("SELECT id, packing_no, do_ids FROM packing_lists WHERE id = ? AND org_id = ?")
+    .bind(id, orgId)
+    .first<{ id: string; packingNo?: string; packing_no?: string; doIds?: string | null; do_ids?: string | null }>();
+  if (!existing) return c.json({ success: false, error: "Packing list not found." }, 404);
+  const before = parseIds(existing.doIds ?? existing.do_ids ?? null);
+  if ((await foreignPackingListMask(c, "delivery_orders", orgId, [before]))[0])
+    return c.json({ success: false, error: "Packing list not found." }, 404);
+  if ((await foreignPackingListMask(c, "delivery_orders", orgId, [doIds]))[0])
+    return c.json({ success: false, error: "Not found" }, 404);
+  const all = [...new Set([...before, ...doIds])];
+  const ph = all.map(() => "?").join(",");
+  const doRes = await c.var.DB.prepare(
+    `SELECT id, doNo, status, totalItems, totalM3 FROM delivery_orders WHERE id IN (${ph}) AND orgId = ?`,
+  )
+    .bind(...all, orgId)
+    .all<{ id: string; doNo: string; status: string; totalItems: number; totalM3: number | string }>();
+  const byId = new Map((doRes.results ?? []).map((d) => [d.id, d]));
+  if (doIds.some((d) => !byId.has(d))) {
+    return c.json({ success: false, error: "Some selected delivery orders no longer exist." }, 400);
+  }
+  const moved = [...doIds.filter((d) => !before.includes(d)), ...before.filter((d) => !doIds.includes(d))];
+  const gone = moved.filter((d) => byId.has(d) && String(byId.get(d)!.status).toUpperCase() !== "DRAFT");
+  if (gone.length) {
+    return c.json(
+      { success: false, error: `Only delivery orders that have not left yet can be added or removed: ${gone.map((d) => `${byId.get(d)!.doNo} (${byId.get(d)!.status})`).join(", ")}.` },
+      409,
+    );
+  }
+  const others = await c.var.DB.prepare("SELECT id, packing_no, do_ids FROM packing_lists WHERE org_id = ?")
+    .bind(orgId)
+    .all<{ id: string; packingNo?: string; packing_no?: string; doIds?: string | null; do_ids?: string | null }>();
+  const clash: string[] = [];
+  for (const row of others.results ?? []) {
+    if (row.id === id) continue;
+    for (const did of parseIds(row.doIds ?? row.do_ids ?? null)) {
+      if (doIds.includes(did)) clash.push(`${byId.get(did)?.doNo ?? did} (already in ${row.packingNo ?? row.packing_no})`);
+    }
+  }
+  if (clash.length) {
+    return c.json({ success: false, error: `These delivery orders are on another packing list: ${clash.join(", ")}. Take them off that list first.` }, 409);
+  }
+  const rows = doIds.map((d) => byId.get(d)!);
+  const stopCount = doIds.length;
+  const totalUnits = rows.reduce((n, f) => n + (Number(f.totalItems) || 0), 0);
+  const totalM3 = rows.reduce((n, f) => n + (Number(f.totalM3) || 0), 0);
+  await c.var.DB.prepare("UPDATE packing_lists SET do_ids = ?, stop_count = ?, total_units = ?, total_m3 = ? WHERE id = ? AND org_id = ?")
+    .bind(JSON.stringify(doIds), stopCount, totalUnits, totalM3, id, orgId)
+    .run();
+  await emitAudit(c, {
+    resource: "packing-lists",
+    resourceId: id,
+    action: "update",
+    before: { doIds: before },
+    after: { doIds, stopCount, totalUnits, totalM3 },
+  });
+  return c.json({ success: true, data: { id, doIds, stopCount, totalUnits, totalM3 } });
+});
+
 // DELETE /:id — remove a packing list (frees its DOs to be re-grouped).
 app.delete("/:id", async (c) => {
   const denied = await requirePermission(c, "delivery-orders", "delete");

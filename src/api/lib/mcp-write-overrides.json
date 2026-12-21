@@ -84,6 +84,11 @@
     }
    }
   },
+  "PUT /api/packing-lists/:id": {
+   "body": {
+    "doIds": "string[]"
+   }
+  },
   "POST /api/attendance/punch": {
    "tier": "high",
    "allowDelete": {

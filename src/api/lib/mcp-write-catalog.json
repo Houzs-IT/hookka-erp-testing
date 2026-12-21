@@ -1,8 +1,8 @@
 {
  "generatedBy": "scripts/gen-mcp-write-catalog.mjs",
  "totals": {
-  "routes": 796,
-  "normal": 215,
+  "routes": 797,
+  "normal": 216,
   "high": 252,
   "never": 329,
   "neverDelete": 124,
@@ -11286,7 +11286,7 @@
    "method": "DELETE",
    "path": "/api/packing-lists/:id",
    "module": "packing-lists",
-   "file": "src/api/routes/packing-lists.ts:792",
+   "file": "src/api/routes/packing-lists.ts:873",
    "permissions": [
     "delivery-orders:delete"
    ],
@@ -11297,6 +11297,28 @@
    "audit": "route (after only)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
+  },
+  {
+   "method": "PUT",
+   "path": "/api/packing-lists/:id",
+   "module": "packing-lists",
+   "file": "src/api/routes/packing-lists.ts:797",
+   "permissions": [
+    "delivery-orders:update"
+   ],
+   "bodyKeys": [
+    "doIds"
+   ],
+   "readsBody": true,
+   "bodyPassedOn": true,
+   "beforePath": "/api/packing-lists/:id",
+   "audit": "route (before+after)",
+   "tier": "normal",
+   "reason": "",
+   "bodyTypes": {
+    "doIds": "string[]"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
