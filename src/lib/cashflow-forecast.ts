@@ -12,6 +12,7 @@ import {
   splitByLargestRemainder,
   type CfSection,
   type ForecastColumn,
+  type ForecastEstimate,
   type ForecastItem,
   type ForecastLeg,
 } from "./cashflow-engine";
@@ -47,6 +48,8 @@ export function addMonthsYm(ym: string, n: number): string {
 
 /** The forecast column key of a month. */
 export const fcCol = (ym: string): string => `fc:${ym}`;
+/** The current month's Upcoming column: what is still to come in or go out. */
+export const upCol = (ym: string): string => `up:${ym}`;
 
 export type DocKind = "invoice" | "pi" | "ocb" | "odb" | "tf";
 
@@ -305,7 +308,9 @@ export const TF_PLAN_LABEL = "Drawdown — planned";
 export const TF_PLAN_MONTHS_AHEAD = 15;
 
 /** One facility's plan: month → the principal the lender is to pay for us. */
-export type TfPlanFacility = { accountCode: string; lender: string; tenorDays: number; rateBp: number; months: Record<string, number> };
+export type TfPlanFacility = { accountCode: string; lender: string; tenorDays: number; rateBp: number; months: Record<string, number>;
+  /** Month → what a ticked plan is to pay, in words ("MEDITEX 49,415.40, …"). */
+  pays?: Record<string, string> };
 /** Per-month ticks (owner 2026-11-10 「这个月哪里有个supplier 要用trade
  *  finance」): month → the suppliers whose Forecast P&L amount that month the
  *  lender is to pay. */
@@ -406,7 +411,7 @@ export function tfPlanLegs(
       if (sen <= 0) continue;
       const it = (note: string, expectedYm = ym): ForecastItem => ({ kind: "tfplan", party: f.lender, ref: ym, expectedYm, note });
       const interest = tfInterestSen(sen, f.rateBp);
-      legs.push({ col: key(ym), sen, accountCode: f.accountCode, label: TF_PLAN_LABEL, item: it("planned, forecast only") });
+      legs.push({ col: key(ym), sen, accountCode: f.accountCode, label: TF_PLAN_LABEL, item: it(f.pays?.[ym] ? `planned, forecast only · to pay ${f.pays[ym]}` : "planned, forecast only") });
       if (interest) {
         legs.push({ col: key(ym), sen: -interest, accountCode: o.interestAccount, item: it("estimated interest on the planned drawdown") });
         legs.push({ col: key(ym), sen: interest, accountCode: f.accountCode, label: `Interest charged by ${f.lender}`, item: it("estimated interest, owed with the drawdown") });
@@ -761,7 +766,11 @@ const monthLabel = (ym: string): string => `${MONTH_NAMES[parseInt(ym.slice(5, 7
 const isReceipt = (l: ForecastLeg) => l.item.kind === "invoice" || l.item.kind === "odb";
 
 /** Every forecast leg and column for one statement. */
-export function buildForecastLegs(input: ForecastInput): { columns: ForecastColumn[]; legs: ForecastLeg[]; termFlagged: string[] } {
+export function buildForecastLegs(input: ForecastInput): {
+  columns: ForecastColumn[]; legs: ForecastLeg[]; termFlagged: string[];
+  /** The current month's Upcoming (upcomingFor); absent on another month's statement. */
+  upcoming?: { ym: string; legs: ForecastLeg[]; estimates: ForecastEstimate[] };
+} {
   const { today, period, months, openingYm, baselines, live, pnl, plans, isCreditorControl, inputs = {} } = input;
   const currentYm = today.slice(0, 7);
   const isBlank = (ym: string) => !!openingYm && ym <= openingYm;
@@ -815,6 +824,8 @@ export function buildForecastLegs(input: ForecastInput): { columns: ForecastColu
     for (const l of ls) if (l.item.kind === "ocb" && l.accountCode) billed.set(`${ym}|${l.accountCode}`, (billed.get(`${ym}|${l.accountCode}`) ?? 0) - l.sen);
 
   const legs: ForecastLeg[] = [...docLegs.values()].flat();
+  // The current month's estimates in full: Upcoming takes off what is really paid.
+  const estimates: ForecastEstimate[] = [];
   const pct = (r: { num: number; den: number }) => ((r.num / r.den) * 100).toFixed(2);
   for (const [ym, p] of [...pnl.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (isBlank(ym)) continue;
@@ -838,6 +849,12 @@ export function buildForecastLegs(input: ForecastInput): { columns: ForecastColu
         }
         if (line.timing === "salary") note += " · paid the month after";
       }
+      if (target === currentYm && sen > 0)
+        estimates.push({
+          sen: -sen, accountCode: line.accountCode, ...(line.label ? { label: line.label } : {}),
+          ...(line.timing === "salary" ? { salary: true } : {}),
+          item: { kind: "pnl", party: line.name, ref: line.code, expectedYm: target, note },
+        });
       if (!line.label) {
         const k = `${target}|${line.accountCode}`;
         const b = billed.get(k) ?? 0;
@@ -890,7 +907,41 @@ export function buildForecastLegs(input: ForecastInput): { columns: ForecastColu
 
   const flagged = new Set<string>();
   for (const docs of [...baselines.values(), live ?? []]) for (const d of docs) if (d.termFlagged && d.dueSen > 0) flagged.add(d.partyName);
-  return { columns, legs, termFlagged: [...flagged].sort() };
+  const upcoming = period === currentYm && live && !isBlank(currentYm) ? { ym: currentYm, ...upcomingFor(input, live, estimates) } : undefined;
+  return { columns, legs, termFlagged: [...flagged].sort(), ...(upcoming ? { upcoming } : {}) };
+}
+
+/** What the current month still has to come in or go out, as at TODAY (owner
+ *  2026-12-21 「我当月应该还多少，我实际付多少，还有多少」): the documents still
+ *  open and due by this month's end (past term included), the planned payments
+ *  not paid yet and the planned trade finance not drawn yet, as legs; and
+ *  「加预估」 — money with no document (the Forecast P&L's salaries and
+ *  expenses, keyed capex / financing) as estimates, which the statement engine
+ *  lowers by what each line has really paid. */
+function upcomingFor(input: ForecastInput, live: readonly ScheduledDoc[], pnlEstimates: readonly ForecastEstimate[]): { legs: ForecastLeg[]; estimates: ForecastEstimate[] } {
+  const ym = input.today.slice(0, 7);
+  const col = upCol(ym);
+  const legs: ForecastLeg[] = docLegsForColumn(live, ym, "baseline", input.isCreditorControl).map((l) => ({ ...l, col }));
+  for (const p of input.plans) {
+    const exp = p.expectedDate.slice(0, 7);
+    if (p.doneAt || exp > ym) continue;
+    legs.push({
+      col, sen: -p.amountSen, section: "PLANNED", label: PLANNED_LABEL,
+      item: { kind: "planned", party: p.party, ref: p.ref ?? "", date: p.expectedDate, expectedYm: exp, ...(exp < ym ? { note: "past its date, not paid" } : {}) },
+    });
+  }
+  // A plan's month is its whole use: only what is not drawn yet is to come.
+  const left = (input.tfPlans ?? []).map((f) => ({
+    ...f, months: { [ym]: Math.max(0, Math.round(Number(f.months[ym]) || 0) - (input.tfDrawnThisMonth?.[f.accountCode] ?? 0)) },
+  }));
+  for (const l of tfPlanLegs(left, { kind: "docs", currentYm: ym, drawnThisMonth: () => 0, interestAccount: input.tfInterestAccount ?? "" }))
+    if (l.col === fcCol(ym)) legs.push({ ...l, col });
+  const estimates = [...pnlEstimates];
+  for (const [code, v] of Object.entries(input.inputs?.[ym] ?? {})) {
+    const sen = Math.round(Number(v) || 0);
+    if (sen) estimates.push({ sen, accountCode: code, item: { kind: "input", party: KEYED_PARTY, ref: code, expectedYm: ym, note: "forecast only, nothing posted" } });
+  }
+  return { legs, estimates };
 }
 
 // ---- The P&L forecast column (spec 2026-11-09-forecast-three-columns-design.md 3) ----

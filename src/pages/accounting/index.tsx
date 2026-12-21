@@ -17,7 +17,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { DataGrid, type Column, type ContextMenuItem } from "@/components/ui/data-grid";
 import { MoneyInput } from "@/components/ui/money-input";
 import { KEYED_MONTHS, addMonthsYm, clearKeyedCode, keyedInputGroups, planTfFill, tfAutoTicks, tfDefaultTicks, tfToggleOffRow, tfPlanSchedule, tfSupplierLabel, tfTickRows, tfTickedPlan, tfToggleRow, tfToggleTick, type TfForecastSupplier, type TfTicks } from "@/lib/cashflow-forecast";
-import { NO_STALE_RUN, planStaleRetry } from "@/lib/stale-refresh";
+import { NO_STALE_RUN, planStaleRetry, staleCopyOf } from "@/lib/stale-refresh";
 import { plPastForecastCol } from "@/lib/pl-forecast-edit";
 import { MonthlyPlForecastEditor } from "./monthly-pl-forecast-editor";
 import { MonthlyBalanceSheet } from "./monthly-balance-sheet";
@@ -25,7 +25,7 @@ import { PettyCashScanButton, PettyScanSummary, ReceiptMark, type PettyScanResul
 import type { OpeningCredits } from "@/lib/aging-opening-credits";
 import { useVirtualRows } from "@/components/ui/virtual-rows";
 import { DeferredBlock } from "@/components/ui/deferred-block";
-import { formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
+import { formatDateTime, formatCurrency, formatDateDMY, formatRM, roundSen, todayYmdMY } from "@/lib/utils";
 import { docNoFromDescription, monthLabel as drillMonthLabel, shortBankName } from "@/lib/ledger-drill";
 import { comboCandidates, pickAction, pickCandidates, pickState, suggestionFor, PICK_MAX } from "@/lib/bank-pick";
 import { COA_SECTIONS, COA_SECTION_BAND, codeCheck, coaSectionOf, defaultCashFlowFor, groupParentsIn, isPnlType, nextFreeCode, normalBalanceOf } from "@/lib/coa-form";
@@ -19186,7 +19186,7 @@ function CfMonthlyDrillRows({ period, lineKey, cols, depth, accountCode }: {
 // per customer / supplier document, Forecast P&L line or planned payment, its
 // amount under the forecast column it fell in.
 type CfForecastSource = {
-  kind: "invoice" | "pi" | "ocb" | "odb" | "tf" | "pnl" | "planned" | "input";
+  kind: "invoice" | "pi" | "ocb" | "odb" | "tf" | "pnl" | "planned" | "input" | "tfplan";
   party: string; ref: string; date?: string; expectedYm?: string; note?: string;
   sen: number; ofSen?: number;
 };
@@ -19213,23 +19213,25 @@ function CfForecastDrillRows({ sources, cols, depth }: {
   depth: number;
 }) {
   const pad = { paddingLeft: `${34 + depth * 18}px` };
+  // In Upcoming, money with no document says so (owner 2026-12-21 「加预估」).
+  const estimate = (c: CfApiCol, it: CfForecastSource) => c.forecastKind === "upcoming" && (it.kind === "pnl" || it.kind === "input" || it.kind === "tfplan");
   const rows = cols.filter((c) => c.forecast).flatMap((c) => (sources?.[c.key] ?? []).map((it, i) => ({
-    col: c.key, word: cfColWord(c), wordCls: c.forecastKind === "pnl" ? "text-[#6B4FA0]" : "text-[#2F5F9E]", it, i,
+    col: c.key, word: cfColWord(c), est: estimate(c, it), wordCls: c.forecastKind === "pnl" ? "text-[#6B4FA0]" : "text-[#2F5F9E]", it, i,
   })));
   if (!rows.length) return null;
   const amt = (sen: number) => (sen < 0 ? `(${plDrillAmt(-sen)})` : plDrillAmt(sen));
   const dmy = (d?: string) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "");
   return (
     <>
-      {rows.map(({ col, word, wordCls, it, i }) => {
-        const parts = it.kind === "pnl" || it.kind === "input"
+      {rows.map(({ col, word, wordCls, est, it, i }) => {
+        const parts = it.kind === "pnl" || it.kind === "input" || it.kind === "tfplan"
           ? [it.party, it.note]
           : [it.party, it.ref, dmy(it.date), it.expectedYm ? `due ${cfYmLabel(it.expectedYm)}` : "", it.note];
         const text = parts.filter(Boolean).join(" · ");
         return (
           <tr key={`${col}|${i}`} data-row="det" title={it.ofSen ? `This line's share of RM ${plDrillAmt(Math.abs(it.ofSen))}` : undefined}>
             <td data-cell="stick" style={pad}>
-              <div className="truncate max-w-[34rem]"><span className={wordCls}>{word}</span> · {text}{it.ofSen ? <span className="text-[#9CA3AF]"> · share</span> : null}</div>
+              <div className="truncate max-w-[34rem]"><span className={wordCls}>{word}</span>{est ? <span className="text-[#9A3412]"> · Estimate</span> : null} · {text}{it.ofSen ? <span className="text-[#9CA3AF]"> · share</span> : null}</div>
             </td>
             {cols.map((c) => (
               <td key={c.key} data-cell={`num split${c.accum ? " acc" : ""}${cfColTok(c)}`} data-neg={c.key === col && it.sen < 0 ? "" : undefined}>
@@ -19722,16 +19724,26 @@ function CfForecastInputsDialog({ onClose, onSaved }: { onClose: () => void; onS
 
 // `ym` / `forecast` / `future` / `blank` come only with the Forecast toggle
 // (GET /cashflow-forecast): each month's Actual column, then its Forecast one.
-type CfApiCol = { key: string; label: string; accum?: boolean; ym?: string; forecast?: boolean; forecastKind?: "docs" | "pnl"; future?: boolean; blank?: boolean };
+type CfApiCol = { key: string; label: string; accum?: boolean; ym?: string; forecast?: boolean; forecastKind?: "docs" | "pnl" | "upcoming"; total?: boolean; future?: boolean; blank?: boolean };
 // A month's column, in words (owner 2026-11-09 「每个月要有三个 column」).
-const cfColWord = (c: CfApiCol): string => (!c.forecast ? "Actual" : c.forecastKind === "pnl" ? "P&L forecast" : "Docs forecast");
+// The current month reads Actual / Upcoming / Total (owner 2026-12-21).
+const cfColWord = (c: CfApiCol): string => (!c.forecast ? "Actual" : c.total ? "Total" : c.forecastKind === "upcoming" ? "Upcoming" : c.forecastKind === "pnl" ? "P&L forecast" : "Docs forecast");
 // Its cell token (finance-v2.css): fc = Docs forecast (blue), fc fp = P&L
 // forecast (lavender) — never red (owner 2026-11-09 「红色对我来说是 negative」).
-const cfColTok = (c: { forecast?: boolean; forecastKind?: string } | undefined): string => (!c?.forecast ? "" : c.forecastKind === "pnl" ? " fc fp" : " fc");
+const cfColTok = (c: { forecast?: boolean; forecastKind?: string; total?: boolean } | undefined): string => (!c?.forecast || c.total ? "" : c.forecastKind === "pnl" ? " fc fp" : " fc");
 // What Hide past months takes away (owner 2026-11-10 「是把 docs forecast 和
 // P&L forecast hide 起来，actual 要 remain」): a forecast column of a month
 // before the statement's own. Never an Actual column, never Accumulated.
 const pastForecastCol = (c: CfApiCol, period: string): boolean => !c.accum && !!c.forecast && !!c.ym && c.ym < period;
+// Which columns each view leaves out (owner 2026-12-21, two views). Actual
+// Cash Flow: the past months' Actual and this month's Actual / Upcoming /
+// Total, nothing ahead. Forecast: a past month keeps Actual and P&L forecast,
+// its Docs forecast goes; Hide past months takes the P&L one too.
+const cfColHidden = (c: CfApiCol, period: string, view: "actual" | "forecast", hidePast: boolean): boolean => {
+  if (c.accum || !c.forecast) return false;
+  if (view === "actual") return !(c.forecastKind === "upcoming" || c.total);
+  return pastForecastCol(c, period) && (hidePast || c.forecastKind !== "pnl");
+};
 type CfApiData = { period: string; columns: CfApiCol[]; rows: CfApiRow[] };
 type CfForecastData = CfApiData & {
   today?: string;
@@ -19783,13 +19795,20 @@ function CashFlowTab() {
   // stay on screen while it loads or if it fails.
   const [forecast, setForecast] = useState(false);
   const fcOn = forecast && !edit;
+  // This month's Actual Cash Flow view needs it too, for Upcoming.
+  const fcWanted = fcOn || (!edit && period === today.slice(0, 7));
   // The Capex & financing input table (spec 6.4), opened from the toolbar.
   const [inputsOpen, setInputsOpen] = useState(false);
   const { data: fcResp, loading: fcLoading, error: fcErr, refresh: fcRefresh } = useCachedJson<{ success?: boolean; data?: CfForecastData; error?: string }>(
-    fcOn ? `/api/accounting/cashflow-forecast?period=${period}` : null,
+    fcWanted ? `/api/accounting/cashflow-forecast?period=${period}` : null,
   );
-  const fcData = fcOn && fcResp?.success ? fcResp.data : undefined;
-  const fcFailed = fcOn && !fcLoading && !fcData && (!!fcErr || (!!fcResp && !fcResp.success));
+  // The statement with this month's Upcoming and Total beside its Actual (and,
+  // in the Forecast view, the forecasts). The Actual Cash Flow view waits for
+  // a copy that has them and shows the plain statement until then.
+  const fcGot = fcWanted && fcResp?.success ? fcResp.data : undefined;
+  const fcData = fcOn || fcGot?.columns.some((c) => c.total) ? fcGot : undefined;
+  const fcStale = fcData ? staleCopyOf(fcResp) : null;
+  const fcFailed = fcWanted && !fcLoading && !fcData && (!!fcErr || (!!fcResp && !fcResp.success));
   // The forecast is kept as a stored copy on the server (reportSnapshot, owner
   // 2026-11-23 「看没有forecast了？」): one served while it rebuilds carries
   // `stale`; ask again on the shared schedule until the new copy lands.
@@ -19811,15 +19830,16 @@ function CashFlowTab() {
   // Accumulated, the statement's month and the months ahead. Off on every
   // load, and again with any press of Forecast.
   const [hidePast, setHidePast] = useState(false);
-  const pastMonths = !!fcData && fcData.columns.some((c) => pastForecastCol(c, period));
+  const pastMonths = fcOn && !!fcData && fcData.columns.some((c) => pastForecastCol(c, period));
   const hiddenIdx = useMemo(() => {
-    if (!hidePast || !fcData) return null;
+    if (!fcData) return null;
     const s = new Set<number>();
     fcData.columns.forEach((c, i) => {
-      if (pastForecastCol(c, period)) s.add(i);
+      if (cfColHidden(c, period, fcOn ? "forecast" : "actual", hidePast)) s.add(i);
     });
     return s.size ? s : null;
-  }, [hidePast, fcData, period]);
+  }, [hidePast, fcData, fcOn, period]);
+  const pastHidden = fcOn && hidePast && pastMonths;
   const cols: CfApiCol[] = hiddenIdx ? allCols.filter((_, i) => !hiddenIdx.has(i)) : allCols;
 
   // DEV-ONLY preview of the raw-material split (owner 2026-08-27: 「本地那边给
@@ -20423,7 +20443,7 @@ function CashFlowTab() {
   const fileBase = `CashFlow-${period}`;
   const downloads = [
     { label: "Export to Excel", onSelect: () => { void exportReportXlsx(`${fileBase}.xlsx`, "Statement of Cash Flow", buildExport()); } },
-    { label: "Print / PDF", onSelect: () => { void exportReportPdf(`${fileBase}.pdf`, "Statement of Cash Flow", `Period: ${period}${hiddenIdx ? " · past months' forecasts hidden" : ""}`, buildExport(), { print: true }); } },
+    { label: "Print / PDF", onSelect: () => { void exportReportPdf(`${fileBase}.pdf`, "Statement of Cash Flow", `Period: ${period}${pastHidden ? " · past months' forecasts hidden" : ""}`, buildExport(), { print: true }); } },
   ];
 
   return (
@@ -20453,10 +20473,11 @@ function CashFlowTab() {
           </Button>
         )}
         {inputsOpen && <CfForecastInputsDialog onClose={() => setInputsOpen(false)} onSaved={() => invalidateCachePrefix("/api/accounting/cashflow-forecast")} />}
-        {fcOn && fcLoading && !fcData && <span className="text-[11px] text-[#9CA3AF]">Loading forecast…</span>}
+        {fcWanted && fcLoading && !fcData && <span className="text-[11px] text-[#9CA3AF]">{fcOn ? "Loading forecast…" : "Loading Upcoming…"}</span>}
+        {fcStale && <span className="text-[11px] text-[#9CA3AF]">{fcStale.builtFrom ? `Figures as of ${formatDateTime(fcStale.builtFrom)} · updating…` : "Updating…"}</span>}
         {fcFailed && (
           <span className="text-[11px] text-[#9A3412]">
-            Could not load the forecast ·{" "}
+            {fcOn ? "Could not load the forecast" : "Could not load Upcoming"} ·{" "}
             <button type="button" onClick={() => fcRefresh()} className="underline decoration-dotted cursor-pointer">Retry</button>
           </span>
         )}
@@ -20506,7 +20527,7 @@ function CashFlowTab() {
       <ReportFrame
         company={COMPANY.HOOKKA.name}
         title="Statement Of Cash Flow"
-        note={`Prepared on cash basis · all figures RM · ${fcData ? `Actual and Forecast per month${hiddenIdx ? " · past months' forecasts hidden" : ""}` : "Accumulated + trailing 12 months"} · view ${periodLabel(period, "")}`}
+        note={`Prepared on cash basis · all figures RM · ${fcOn && fcData ? `Actual and Forecast per month${pastHidden ? " · past months' forecasts hidden" : ""}` : "Accumulated + trailing 12 months"} · view ${periodLabel(period, "")}`}
         maxHeight="calc(100vh - 280px)"
       >
         {!data ? (
@@ -20602,7 +20623,7 @@ function CashFlowTab() {
                       // no forecast at all: "-" in every row.
                       const blank = !!cols[j]?.blank;
                       return (
-                        <td key={j} data-cell={`num split${cols[j]?.accum ? " acc" : ""}${cfColTok(cols[j])}`} data-neg={!blank && typeof v === "number" && v < 0 ? "" : undefined} data-zero={blank || v === 0 ? "" : undefined}>{blank ? "-" : fmt(v)}</td>
+                        <td key={j} data-cell={`num split${cols[j]?.accum ? " acc" : ""}${cfColTok(cols[j])}`} className={cols[j]?.total ? "font-semibold" : undefined} data-neg={!blank && typeof v === "number" && v < 0 ? "" : undefined} data-zero={blank || v === 0 ? "" : undefined}>{blank ? "-" : fmt(v)}</td>
                       );
                     })}
                   </tr>
@@ -20619,22 +20640,28 @@ function CashFlowTab() {
       </ReportFrame>
       <p className="text-[11px] text-[#9CA3AF]">Cash basis · classified from bank/cash ledger movements · Raw Materials traced to PI stock groups · Bank c/f = b/f + Cash Surplus.</p>
       <p className="text-[11px] text-[#9CA3AF]">Signs: every line reads the bank's way — amount = money in, (amount) = money out.</p>
-      {fcData && (
+      {fcData?.columns.some((c) => c.total) && (
+        <p className="text-[11px] text-[#9CA3AF]">
+          <span className="text-[#2F5F9E]">Upcoming</span>: what this month still has to come in or go out, as of today — documents still open and due by month end (past term included), planned payments not paid yet,
+          and estimates where there is no document: salaries and expenses from Forecast P&amp;L less what is paid, and trade finance planned but not drawn. Total = Actual + Upcoming. Open a line to see what makes it up.
+        </p>
+      )}
+      {fcOn && fcData && (
         <div className="space-y-1 text-[11px] text-[#9CA3AF]">
           {!rows.some((r) => r.kind === "line" && cols.some((c, j) => c.forecast && !c.blank && !!r.values[j])) && (
             <p className="text-[#9A3412]">No forecast for this period.</p>
           )}
           <p>
-            <span className="text-[#2F5F9E]">Docs forecast (blue)</span>: open documents by customer / supplier term as at the 1st of each month (amounts past their term count in that month);
+            <span className="text-[#2F5F9E]">Docs forecast (blue)</span>: open documents by customer / supplier term, as of today;
             salaries and expenses from Forecast P&amp;L × that month's forecast receipts (salaries paid the month after, factory overhead as keyed); planned payments;
             capex and financing keyed under Capex &amp; financing (forecast only, nothing posted).
-            Future months run as far as documents or keyed amounts reach. A month's forecast c/f starts from its actual b/f.
+            Future months run as far as documents or keyed amounts reach.
           </p>
           <p>
             <span className="text-[#6B4FA0]">P&amp;L forecast (purple)</span>: your Forecast P&amp;L as cash. Sales arrive after each customer&apos;s term
             (a month keyed as one total: by the terms of the last three months&apos; invoices); materials are paid after their suppliers&apos; terms;
             salaries the month after; carriage, SST, overhead and expenses in their month. Trade finance, planned payments and capex &amp; financing as in the Docs forecast.
-            Each forecast runs on from its own previous month.
+            Next month starts from this month&apos;s Total in both forecasts; after that each runs on from its own previous month.
           </p>
           {(fcData.termFlagged?.length ?? 0) > 0 && <p>Term blank or unreadable, taken as 1 month: {(fcData.termFlagged ?? []).join(", ")}.</p>}
           {(fcData.excluded?.length ?? 0) > 0 && <p>Not forecast (no cash moves): {[...new Set((fcData.excluded ?? []).map((e) => e.name))].join(", ")}.</p>}

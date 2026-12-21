@@ -42,7 +42,7 @@ import { bsSectionFor, bsSectionClass } from "../../lib/bs-section";
 import type { BsSection } from "../../lib/bs-section";
 import { ADVANCE_DOC_SUFFIX, isOpeningCredit, splitArOpeningCredits } from "../../lib/aging-opening-credits";
 import { buildStatement, defaultSectionFor, fyMonths, splitByLargestRemainder, rawMaterialLineFor, RM_LINES, SUPPLIER_SECTION_TARGETS, payrollAccrualSections, displaySign, payrollMonthFrom, rawStockAccountSections } from "../../lib/cashflow-engine";
-import type { CfMap, ClassifiedLeg, BankLeg, RmSplit, CoaLite, CfSection, ForecastColumn, ForecastLeg } from "../../lib/cashflow-engine";
+import type { CfMap, ClassifiedLeg, BankLeg, RmSplit, CoaLite, CfSection, ForecastColumn, ForecastCurrent, ForecastLeg } from "../../lib/cashflow-engine";
 import {
   addMonthsYm,
   buildForecastLegs,
@@ -62,6 +62,7 @@ import {
   splitOpeningCredits,
   termMixOf,
   tfForecastDueBySupplier,
+  tfSupplierLabel,
   tfTickedPlan,
   tfActualDueBySupplier,
   tfAutoTicks,
@@ -11131,7 +11132,7 @@ async function loadCashflowForecast(
     sgOverride: Record<string, string>;
     capture?: CfForecastCapture;
   },
-): Promise<{ forecast: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit: RmSplit }; meta: CashflowForecastMeta }> {
+): Promise<{ forecast: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit: RmSplit; current?: ForecastCurrent }; meta: CashflowForecastMeta }> {
   const { today, period, months, openingYm, coa, resolveAcct, sgOverride } = o;
   const blank = (ym: string) => !!openingYm && ym <= openingYm;
   const baseYms = months.filter((m) => !blank(m));
@@ -11359,12 +11360,14 @@ async function loadCashflowForecast(
         curYm,
       })).map(([id, dueBy]) => ({ id, dueBy }))
     : [];
+  const supNameOf = new Map((supRes.results ?? []).map((r) => [String(r.id), String(r.name ?? "").trim()] as const));
   for (const sec of tfSecs) {
     const st = tfStore[sec.accountCode] ?? (tfEligible.length ? { months: {} } : undefined);
     if (!st) continue;
     const tenor = st.tenorDays ?? sec.tenorDays ?? 90;
     const rateBp = st.rateBp ?? defaultTfRateBp(sec.draws, tenor);
     let planMonths = st.months;
+    const pays: Record<string, string> = {};
     const ticks = tfEligible.length ? tfAutoTicks(tfDues, tfEligible, tfYms, st.off ?? {}) : st.ticks;
     if (ticks) {
       const tfSrc = tfSources.find((x) => x.accountCode === sec.accountCode);
@@ -11373,10 +11376,15 @@ async function loadCashflowForecast(
         ...tfTickedPlan({ yms: tfYms, currentYm: curYm, rateBp, tenorDays: tenor, ...tfFacilityNow(sec, curYm), limitSen: tfSrc?.limitSen ?? null }, tfDues, ticks).months,
       };
     }
+    // Whose dues the plan is to pay, named on the forecast's own line.
+    for (const [ym, ids] of Object.entries(ticks ?? {})) {
+      const who = ids.map((id) => ({ name: tfSupplierLabel(supNameOf.get(id) ?? id), sen: tfDues.find((x) => x.id === id)?.dueBy[ym] ?? 0 })).filter((x) => x.sen > 0);
+      if (who.length) pays[ym] = who.map((x) => `${x.name} ${(x.sen / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).join(", ");
+    }
     const yms = Object.keys(planMonths).sort();
     if (!yms.length) continue;
     const acct = resolveAcct(sec.accountCode);
-    tfPlans.push({ accountCode: acct, lender: sec.lender || "lender", tenorDays: tenor, rateBp, months: planMonths });
+    tfPlans.push({ accountCode: acct, lender: sec.lender || "lender", tenorDays: tenor, rateBp, months: planMonths, ...(Object.keys(pays).length ? { pays } : {}) });
     tfDrawnThisMonth[acct] = sec.draws
       .filter((d) => String(d.drawDate ?? "").slice(0, 7) === curYm)
       .reduce((t, d) => t + d.amountSen - d.interestSen - (d.bankChargeSen ?? 0), 0);
@@ -11438,6 +11446,7 @@ async function loadCashflowForecast(
       columns: [...built.columns, ...pnlBuilt.columns],
       legs: [...built.legs, ...pnlBuilt.legs, ...sharedForecastLegs(built.legs, pnlBuilt.columns, firstPlanYm)],
       rmSplit,
+      ...(built.upcoming ? { current: built.upcoming } : {}),
     },
     meta: {
       today, openingYm, termFlagged: built.termFlagged, excluded: excluded.filter((e) => shown.has(e.ym)),
@@ -11807,7 +11816,7 @@ async function computeCashflowStatement(
     if (cat) supplierCategory[sup] = cat; else delete supplierCategory[sup];
   }
   let forecastMeta: CashflowForecastMeta | undefined;
-  let forecast: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit: RmSplit } | undefined;
+  let forecast: { columns: ForecastColumn[]; legs: ForecastLeg[]; rmSplit: RmSplit; current?: ForecastCurrent } | undefined;
   if (opts?.forecast) {
     const fc = await loadCashflowForecast(c.var.DB, orgId, {
       today: opts.forecast.today,
