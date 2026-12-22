@@ -1085,9 +1085,12 @@ export async function missingRoutePermission(deps: Pick<ChangeDeps, "can" | "rol
 
 /** Read a document's fields NOW, as the person. */
 export async function readFields(deps: ChangeDeps, d: DocWatch): Promise<{ ok: true; values: unknown[] } | { ok: false; status: number; error: string }> {
-  if (!d.readPath || !d.id) return { ok: true, values: d.fields.map(() => undefined) };
+  // A setting read by month / item / person has no id in its path (2026-12-22: valuation, board notes showed "(not shown to you)").
+  if (!d.readPath) return { ok: true, values: d.fields.map(() => undefined) };
   const [rp, qs] = d.readPath.split("?");
   const r = qs ? await deps.read(rp, Object.fromEntries(new URLSearchParams(qs))) : await deps.read(rp);
+  // A setting (no record id) whose read fails is shown without its before value, as before 2026-12-22, never refused for that alone.
+  if (r.status !== 200 && !d.id && !d.pick) return { ok: true, values: d.fields.map(() => undefined) };
   if (r.status !== 200) return { ok: false, status: r.status, error: r.status === 403 ? "you cannot read it" : r.status === 404 ? "it was not found" : `HTTP ${r.status}` };
   let doc = docOf(r.body);
   if (d.pick) {
@@ -1365,7 +1368,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
   const revocable = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.revokes?.keys ?? []));
   const valueLists = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.valueLists ?? []));
   for (const d of payload.docs) {
-    if (d.createdBy || !d.readPath || !d.id) continue;
+    if (d.createdBy || !d.readPath) continue;
     const r = await readFields(deps, d);
     if (!r.ok) return { ok: false, status: r.status, text: `Not done — ${d.number || d.id} could not be read now (${r.error}).` };
     const moved = d.fields.filter((f, i) => !!f.get && f.before !== undefined && !same(r.values[i], f.before));
@@ -1443,7 +1446,7 @@ async function finish(deps: ChangeDeps, cid: string, p: ChangePayload, done: { r
       d.number = s(getPath(docOf(made.reply.body), d.createdBy.numberAt)) || d.id;
       d.readPath = d.id && d.createdBy.readPath ? d.createdBy.readPath.replace("{id}", d.id) : "";
     }
-    const after = d.readPath && d.id ? await readFields(deps, d) : null;
+    const after = d.readPath ? await readFields(deps, d) : null;
     const before: Obj = {};
     const now: Obj = {};
     d.fields.forEach((f, i) => {

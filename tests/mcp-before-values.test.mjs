@@ -94,3 +94,26 @@ test("the last edits read their record first: fixed assets, CRM contacts, valuat
   has("src/api/routes/reports.ts", /app\.get\("\/board\/notes"/);
   has("src/api/routes/stock-count.ts", /app\.get\("\/uom-factor"/);
 });
+
+test("a setting with no id in its path is read too (valuation, board notes by month): no more '(not shown to you)'", async () => {
+  const reads = [];
+  const deps = { read: async (p, q) => { reads.push([p, q]); return { status: 200, body: { success: true, data: { month: "2026-11", text: "old note" } } }; } };
+  const r = await ch.readFields(deps, { resource: "reports", id: "", number: "", readPath: "/api/reports/board/notes?month=2026-11", fields: [{ label: "text", get: "text", intended: "new", before: undefined }] });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.values, ["old note"]);
+  assert.deepEqual(reads, [["/api/reports/board/notes", { month: "2026-11" }]]);
+  const src = readFileSync("src/api/lib/mcp-change.ts", "utf8");
+  assert.doesNotMatch(src, /!d\.readPath \|\| !d\.id/, "the check before an approved change runs reads it too");
+});
+
+test("a setting whose read fails is still offered, without its before value (never refused for that alone)", async () => {
+  const r = await ch.readFields({ read: async () => ({ status: 500, body: {} }) }, { resource: "x", id: "", number: "", readPath: "/api/x", fields: [{ label: "a", get: "a", intended: 1, before: undefined }] });
+  assert.deepEqual(r, { ok: true, values: [undefined] });
+  const rec = await ch.readFields({ read: async () => ({ status: 404, body: {} }) }, { resource: "x", id: "r1", number: "", readPath: "/api/x/r1", fields: [{ label: "a", get: "a", intended: 1, before: undefined }] });
+  assert.equal(rec.ok, false, "a record that cannot be read is still refused");
+});
+
+test("the stock-take read takes ?ym, so a month's before value is that month's, not another's", () => {
+  const src = readFileSync("src/api/routes/accounting.ts", "utf8");
+  assert.match(src, /WHERE org_id = \?\$\{ym \? " AND ym = \?" : ""\}/);
+});

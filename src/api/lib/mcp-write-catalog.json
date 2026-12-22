@@ -659,7 +659,7 @@
    "method": "PUT",
    "path": "/api/accounting/fg-valuation-mode",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21712",
+   "file": "src/api/routes/accounting.ts:21714",
    "permissions": [
     "accounting:update"
    ],
@@ -1157,7 +1157,7 @@
    "method": "PUT",
    "path": "/api/accounting/material-opening-stock",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:22216",
+   "file": "src/api/routes/accounting.ts:22218",
    "permissions": [
     "accounting:update"
    ],
@@ -2313,7 +2313,7 @@
    "method": "PUT",
    "path": "/api/accounting/rm-valuation-mode",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21749",
+   "file": "src/api/routes/accounting.ts:21751",
    "permissions": [
     "accounting:update"
    ],
@@ -2335,7 +2335,7 @@
    "method": "PUT",
    "path": "/api/accounting/stock-take",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:21954",
+   "file": "src/api/routes/accounting.ts:21956",
    "permissions": [
     "accounting:update"
    ],
@@ -2403,7 +2403,7 @@
    "method": "POST",
    "path": "/api/accounting/stock-take-item-alias-seed",
    "module": "accounting",
-   "file": "src/api/routes/accounting.ts:22067",
+   "file": "src/api/routes/accounting.ts:22069",
    "permissions": [
     "accounting:update"
    ],
