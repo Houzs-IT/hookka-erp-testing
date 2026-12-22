@@ -473,9 +473,11 @@ export const KPI_CATALOG: KpiDef[] = [
     unit: "%",
     scoring: "AUTO",
     curve: "EFFICIENCY_BANDS",
-    efficiencyFloorPct: 80,
-    efficiencyFloorScore: 60,
-    efficiencyZeroPct: 75,
+    // HK-0226, Violet 2026-12-22: 1% = 1 point, capped at 100. All three at 0
+    // makes the bands one straight line (same numbers as department_efficiency).
+    efficiencyFloorPct: 0,
+    efficiencyFloorScore: 0,
+    efficiencyZeroPct: 0,
     purpose:
       "Every hour a production worker is paid for is an hour we quoted against a standard time. When the floor runs below its standard, the difference is not a number in a report — it is work we sold at one price and paid for at another.",
     definition:
@@ -484,12 +486,12 @@ export const KPI_CATALOG: KpiDef[] = [
       "Earned minutes: every job card completed or transferred in the month, valued at its BOM standard time. A card with two people on it splits the credit.",
       "Worked hours: hours logged against production departments only. Office and admin hours are not in the denominator. Helpers count on both sides — the Overall figure (owner 2026-12-09).",
       "Efficiency % = earned minutes ÷ (worked hours × 60) × 100.",
-      "100% or better scores the full 100 points. There is no bonus above 100 — beating the standard usually means the standard is wrong, not that the month was twice as good.",
-      "80% is the FLOOR and scores 60. Between 80% and 100% the score rises 2 points for every 1% of efficiency: 85% → 70, 90% → 80, 95% → 90.",
-      "Below the floor it falls away fast: 78% → 36, 76% → 12, and 75% or under scores 0. Work costed at 75% of its standard time is not work we can price.",
+      "1% = 1 point. The score is the efficiency itself: 50% scores 50, 80% scores 80, 90% scores 90, 96.7% scores 96.7.",
+      "100% or better scores the full 100 points, and that is the cap. There is no bonus above 100 — beating the standard usually means the standard is wrong, not that the month was twice as good.",
+      "There is no floor and no zero line: a month at 76% scores 76, not 12. Every point of efficiency counts the same from 0% to 100%.",
     ],
     formula:
-      "100% → 100 pts · 90% → 80 · 80% → 60 (the floor) · 78% → 36 · 75% or below → 0",
+      "1% = 1 pt · 50% → 50 · 80% → 80 · 90% → 90 · 100% or above → 100",
     defaultTarget: 100,
     defaultWeight: 30,
     available: true,
@@ -516,7 +518,7 @@ export const KPI_CATALOG: KpiDef[] = [
     scoring: "AUTO",
     curve: "EFFICIENCY_BANDS",
     // HK-0131, Violet 2026-11-04: 1% = 1 score. All three at 0 makes the bands
-    // one straight line; production_efficiency keeps the owner's floor.
+    // one straight line.
     efficiencyFloorPct: 0,
     efficiencyFloorScore: 0,
     efficiencyZeroPct: 0,
