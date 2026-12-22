@@ -951,7 +951,7 @@
   },
   "PUT /api/accounting/stock-take": {
    "beforePath": "/api/accounting/stock-take?ym={ym}",
-   "beforeFields": {"rows": "@data"},
+   "beforeFields": {"ym": "data[ym={ym}].ym", "rows": "@data"},
    "tier": "high",
    "reason": "money: the month's closing stock value per item group; a group not sent keeps its value",
    "allowDelete": {
