@@ -413,24 +413,22 @@ test("the survey scores five 1–5 answers out of 100", async () => {
   assert.equal(Math.round((attainment(q, 90, 96) / 100) * 20 * 10) / 10, 19.2);
 });
 
-test("production efficiency: 100% is full marks, 80% is the floor, 75% is nothing", () => {
+test("production efficiency: 1% = 1 point, capped at 100 (HK-0226)", () => {
+  // HK-0226, Violet 2026-12-22: "1% = 1 point, 50% = 50 point, 80% = 80 point,
+  // 90% = 90 point, 100% = 100 point, max will be 100 point".
   // Owner 2026-08-07: "达到 80%：基本上还能拿得到 60 分 … 低于 80%（可能在 75%
   // 之下）：直接 0 分 … 最低要求最少都要达到 80%，最好是 90% 以上，通常都是 100%."
   const d = kpiByKey("production_efficiency");
   assert.equal(d.curve, "EFFICIENCY_BANDS");
-  assert.equal(d.efficiencyFloorPct, 80);
-  assert.equal(d.efficiencyFloorScore, 60);
-  assert.equal(d.efficiencyZeroPct, 75);
-
+  assert.equal(attainment(d, 100, 1), 1, "1% is 1 point");
+  assert.equal(attainment(d, 100, 50), 50);
+  assert.equal(attainment(d, 100, 80), 80, "no floor: 80% is 80 points");
+  assert.equal(attainment(d, 100, 90), 90);
+  assert.equal(attainment(d, 100, 96.7), 96.7, "the figure on the card");
   assert.equal(attainment(d, 100, 100), 100, "the normal month scores full marks");
-  assert.equal(attainment(d, 100, 120), 100, "no bonus above standard — that means the standard is wrong");
-  assert.equal(attainment(d, 100, 90), 80, "the ideal target");
-  assert.equal(attainment(d, 100, 85), 70);
-  assert.equal(attainment(d, 100, 80), 60, "the floor");
-  assert.equal(attainment(d, 100, 78), 36, "below the floor it falls away fast");
-  assert.equal(attainment(d, 100, 76), 12);
-  assert.equal(attainment(d, 100, 75), 0);
-  assert.equal(attainment(d, 100, 50), 0);
+  assert.equal(attainment(d, 100, 120), 100, "capped at 100, no bonus above standard");
+  assert.equal(attainment(d, 100, 75), 75, "below 80% there is no cliff either");
+  assert.equal(attainment(d, 100, 0), 0);
 
   // Monotonic: more efficiency can never score less.
   let prev = -1;
