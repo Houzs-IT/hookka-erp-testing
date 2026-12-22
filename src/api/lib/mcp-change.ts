@@ -519,7 +519,8 @@ export type ChangeRequest = {
   upload?: UploadSpec;
 };
 /** watch = not changed by the call, only checked again before it runs (a decision's status). */
-export type DocField = { label: string; get: string; intended: unknown; before: unknown; watch?: boolean };
+/** upsertKey: a list the ERP only adds to or updates; its rows are matched on this field and a row not sent is not shown removed. */
+export type DocField = { label: string; get: string; intended: unknown; before: unknown; watch?: boolean; upsertKey?: string };
 export type DocWatch = {
   resource: string;
   id: string;
@@ -939,7 +940,7 @@ export function changeLines(p: ChangePayload, full = false): string[] {
     }
     for (const f of d.fields) {
       const label = escCtl(f.label);
-      const inside = f.watch ? null : listChanges(f.label, f.before, f.intended);
+      const inside = f.watch ? null : listChanges(f.label, f.before, f.intended, f.upsertKey);
       if (inside?.length) {
         for (const c of inside) out.push(`${head} · ${escCtl(c.field)}: ${show(c.key, c.before, full)} -> ${show(c.key, c.after, full)}`);
         continue;
@@ -963,7 +964,7 @@ export function changePairs(p: ChangePayload): { doc: string; field: string; bef
     const doc = escCtl(d.createdBy ? `New ${d.resource.replace(/-/g, " ").replace(/s$/, "")}` : `${d.number || d.id || d.resource}`);
     for (const f of d.fields ?? []) {
       if (f.watch) continue;
-      const inside = listChanges(f.label, f.before, f.intended);
+      const inside = listChanges(f.label, f.before, f.intended, f.upsertKey);
       if (inside?.length) {
         for (const c of inside) out.push({ doc, field: escCtl(c.field), before: show(c.key, c.before, true), after: show(c.key, c.after, true) });
         continue;
@@ -1288,7 +1289,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     ...(card ? { part: card.card } : {}),
     readPath,
     ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPick(v, hit.params, body)])) } : {}),
-    fields: card ? card.fields : shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: route.beforeFields?.[k] ? fillPick(route.beforeFields[k], hit.params, body) : k, intended: v, before: undefined })),
+    fields: card ? card.fields : shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: route.beforeFields?.[k] ? fillPick(route.beforeFields[k], hit.params, body) : k, intended: v, before: undefined, ...(route.upsertLists?.[k]?.required?.[0] ? { upsertKey: route.upsertLists[k].required[0] } : {}) })),
   };
   if (method === "POST" && !route.path.includes(":")) {
     doc.createdBy = { request: 0, idAt: "id", numberAt: "id", readPath: "" };

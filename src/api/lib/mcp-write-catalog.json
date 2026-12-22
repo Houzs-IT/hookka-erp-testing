@@ -2395,6 +2395,7 @@
     }
    },
    "beforeFields": {
+    "ym": "data[ym={ym}].ym",
     "rows": "@data"
    },
    "reviewed": true

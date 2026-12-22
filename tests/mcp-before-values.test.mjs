@@ -117,3 +117,13 @@ test("the stock-take read takes ?ym, so a month's before value is that month's, 
   const src = readFileSync("src/api/routes/accounting.ts", "utf8");
   assert.match(src, /WHERE org_id = \?\$\{ym \? " AND ym = \?" : ""\}/);
 });
+
+test("a month's stock-take value: only the group sent is listed, matched by group, the others are not shown removed", async () => {
+  const { listChanges } = await import("../src/api/lib/mcp-list-diff.ts");
+  const before = [{ itemGroup: "B.ACCE", ym: "2026-11", valueSen: 273000 }, { itemGroup: "PACKING", ym: "2026-11", valueSen: 235452 }];
+  const out = listChanges("rows", before, [{ itemGroup: "PACKING", valueSen: 235453 }], "itemGroup");
+  assert.deepEqual(out, [{ field: "rows › PACKING › valueSen", key: "valueSen", before: 235452, after: 235453 }]);
+  assert.deepEqual(listChanges("rows", before, [{ itemGroup: "FOAM", valueSen: 1 }], "itemGroup").map((c) => c.before), ["(none)"]);
+  const r = ch.matchRoute("PUT", "/api/accounting/stock-take").route;
+  assert.equal(r.beforeFields.ym, "data[ym={ym}].ym");
+});

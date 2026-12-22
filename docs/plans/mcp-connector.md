@@ -833,6 +833,9 @@ A setting with no record id in its path (valuation, board notes by month, unit f
 If such a read fails the change is offered without its before value, never refused for that alone; a record that
 cannot be read is still refused. `GET /api/accounting/stock-take` takes `?ym` (it returned every month).
 
+An upsert list (stock-take rows, outsource rates) is compared on its key (`required[0]`: itemGroup, itemCode), only
+the rows sent: a production preview listed the other 13 groups as "(removed)" though the ERP keeps them.
+
 23 more read their record: `beforePath` may carry `{key}` from the body (`?ym={ym}`, `?providerId={providerId}`),
 and `beforeFields` names where a body field sits in the read (`sources[accountCode={accountCode}].limitSen`).
 Still none (12): fixed assets, BOM templates bulk, CRM contacts, company valuation, KPI assignees / ratings / rules,

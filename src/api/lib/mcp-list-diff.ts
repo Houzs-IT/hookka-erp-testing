@@ -34,9 +34,20 @@ function keyFor(a: Obj[], b: Obj[]): string | null {
 }
 
 /** null = not two lists of lines (or a value that was never read): show the value itself. */
-export function listChanges(label: string, before: unknown, after: unknown): ListChange[] | null {
+export function listChanges(label: string, before: unknown, after: unknown, upsertKey?: string): ListChange[] | null {
   if (!isLines(before) || !isLines(after)) return null;
   const out: ListChange[] = [];
+  // A list the ERP only adds to or updates (a month's stock-take values, outsource rates): only the rows sent change,
+  // matched on their key; the rows not sent stay as they are and are not listed (2026-12-22: shown as "removed").
+  if (upsertKey) {
+    for (const [i, r] of after.entries()) {
+      const was = before.find((x) => s(x[upsertKey]) === s(r[upsertKey]));
+      const here = `${label} › ${s(r[upsertKey]) || nameOf(r, i)}`;
+      if (!was) out.push({ field: here, key: label, before: "(none)", after: r });
+      else for (const k of Object.keys(r)) if (k !== upsertKey && !eq(was[k], r[k])) out.push({ field: `${here} › ${k}`, key: k, before: was[k], after: r[k] });
+    }
+    return out;
+  }
   const notSent = new Set<string>();
   const walk = (b: unknown, a: unknown, path: string, key: string, depth: number): void => {
     if (eq(b, a)) return;
