@@ -44,6 +44,17 @@ export function fakeDb() {
             rows.set(id, { id, token_id, user_id, kind, payload_json, summary, created_at, expires_at, used_at: null, cancelled_at: null, awaiting_since });
             return {};
           }
+          if (q.startsWith("UPDATE mcp_bulk_row_results SET done_at") && q.includes("row_json IS NULL")) {
+            const [done_at, row_json, id, row_no] = args;
+            const r = bulk.get(`${id}|${row_no}`);
+            if (r && !r.row_json) Object.assign(r, { done_at, row_json });
+            return {};
+          }
+          if (q.startsWith("UPDATE mcp_pending_actions SET result_status = 200")) {
+            const r = rows.get(args[1]);
+            if (r && r.user_id === args[2]) Object.assign(r, { result_status: 200, result_note: args[0], payload_json: "{}" });
+            return {};
+          }
           if (q.startsWith("UPDATE mcp_bulk_row_results SET done_at")) {
             const [done_at, row_json, id, row_no] = args;
             if (db.failBulkFinishAt && row_no >= db.failBulkFinishAt) throw new Error("db write failed (test)");

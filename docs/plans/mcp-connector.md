@@ -773,6 +773,9 @@ Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
     Approve. Its body is kept 7 days for this (rejected and done ones are blanked
     at once). Refused for an Undo, for a multi-step change that partly ran, and
     when a whole list changed in the ERP meanwhile.
+    A row that started with no result saved (its request was cut off) is read
+    again by Retry: already holding the new values = marked done; otherwise it
+    goes into the new change, its before read fresh (owner 2026-12-22).
   - A row gets a
     "started" mark BEFORE it runs and its result right after; if either cannot
     be written the batch stops there (500, nothing after it runs). A row with a

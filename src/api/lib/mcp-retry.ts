@@ -13,7 +13,7 @@
 import { approvalOutcomeKept, createAwaitingChange } from "./mcp-actions";
 import { BULK_TOOL, buildBulkChange, bulkProgress, bulkResultsFor, bulkSummary, bulkWeight } from "./mcp-bulk";
 import { hasArray } from "./keep-lines";
-import { changeLines, changeSummary, matchRoute, same, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
+import { changeLines, changeSummary, matchRoute, readBefore, same, type ChangeDeps, type ChangePayload, type DocWatch } from "./mcp-change";
 import { checkProposal } from "./mcp-propose-checks";
 
 type Obj = Record<string, unknown>;
@@ -68,6 +68,7 @@ export async function retryChange(deps: RetryDeps, id: string): Promise<RetryOut
 
   const made = old.bulkRows?.length ? await rebuiltBulk(deps, id, old) : await rebuiltOne(deps, old, status);
   if (!made.ok) return made;
+  if (!made.payload) return { ok: true, id, text: made.text };
   const p = made.payload;
 
   // Taken once: two presses, or two open tabs, never make two changes.
@@ -83,30 +84,81 @@ export async function retryChange(deps: RetryDeps, id: string): Promise<RetryOut
   return { ok: true, id: fresh.id, text: `${what} Look under Waiting and press Approve.${made.left ? ` ${made.left}` : ""}` };
 }
 
-type Rebuilt = { ok: true; payload: ChangePayload; left?: string } | Refused;
+type Rebuilt = { ok: true; payload: ChangePayload; left?: string } | { ok: true; payload: null; text: string } | Refused;
+
+/** Does the record, read now, already hold what this row was to write? A merge list: every entry sent is there. */
+function alreadyDone(now: DocWatch, method: string, path: string): boolean {
+  const merged = new Set(Object.keys(matchRoute(method, path)?.route.mergeLists ?? {}));
+  const has = (list: unknown, want: unknown) =>
+    Array.isArray(list) && Array.isArray(want) && want.every((w) => list.some((x) => Object.entries(w as Obj).every(([k, v]) => same((x as Obj)?.[k], v))));
+  const fields = now.fields.filter((f) => !!f.get && !f.watch);
+  return fields.length > 0 && fields.every((f) => (merged.has(f.label) ? has(f.before, f.intended) : same(f.before, f.intended)));
+}
+
+/** A row that started but has no saved result, found already done: saved as done, so the change shows all its rows. */
+async function markDone(deps: RetryDeps, id: string, rowNo: number, record: string): Promise<void> {
+  const row = { row: rowNo, record, ok: true, status: 200, text: "Checked again: the record already holds the new values.", state: "ran" };
+  await deps.db
+    .prepare("UPDATE mcp_bulk_row_results SET done_at = ?, row_json = ? WHERE id = ? AND row_no = ? AND row_json IS NULL")
+    .bind(new Date(deps.now?.() ?? Date.now()).toISOString(), JSON.stringify(row), id, rowNo)
+    .run();
+}
+
+/** Every row done after all: the change reads as done (and has nothing to retry). */
+async function closeAsDone(deps: RetryDeps, id: string): Promise<void> {
+  await deps.db
+    .prepare("UPDATE mcp_pending_actions SET result_status = 200, result_note = ?, payload_json = '{}' WHERE id = ? AND user_id = ?")
+    .bind("Done: every row ran (a row cut off mid-run was checked again).", id, deps.userId)
+    .run();
+}
 
 async function rebuiltBulk(deps: RetryDeps, id: string, old: ChangePayload): Promise<Rebuilt> {
   const n = old.bulkRows!.length;
   const res = (await bulkResultsFor(deps.db, deps.userId, [id]))[id] ?? [];
   const failed = res.filter((r) => (r.state ?? "ran") === "ran" && !r.ok).map((r) => r.row);
-  const want = [...failed, ...bulkProgress(n, res).notRun].sort((a, b) => a - b);
-  if (!want.length) return refuse("No row is left to retry.");
+  const prog = bulkProgress(n, res);
+  // A row that started with no result saved (its request was cut off) may or may not have run: it is read again now.
+  // Already holding the new values = done; otherwise it goes in the new change like a failed row, its before -> after
+  // read fresh, waiting for Approve (owner 2026-12-22: "少一个 可是点了显示 No row is left to retry").
+  const unclear = prog.uncertain;
+  let want = [...failed, ...prog.notRun, ...unclear].sort((a, b) => a - b);
+  if (!want.length) return refuse("Every row of this change has run. There is nothing to retry.");
   const build = async (rowNos: number[]) => {
     const title = `${rowNos.length} rows, sent again`;
     return buildBulkChange(deps, { title, changes: rowNos.map((r) => ({ method: old.requests[r - 1].method, path: old.requests[r - 1].path, body: old.requests[r - 1].body })) });
   };
-  const b = await build(want);
+  let b = await build(want);
   if (!b.ok) return refuse(`Cannot send it again: ${b.error}`, b.status);
+  let doneNow = 0;
+  if (unclear.length) {
+    const built = b.payload;
+    // The values there now (the same read propose_change does), before anything is decided.
+    const unreadable = await readBefore(deps, built);
+    if (unreadable) return refuse(`Cannot check it again: ${unreadable}`, 403);
+    const done = want.filter((r, i) => unclear.includes(r) && alreadyDone(built.docs[i], old.requests[r - 1].method, old.requests[r - 1].path));
+    for (const r of done) await markDone(deps, id, r, old.docs[r - 1]?.number || old.docs[r - 1]?.id || old.requests[r - 1].path);
+    doneNow = done.length;
+    if (done.length) {
+      want = want.filter((r) => !done.includes(r));
+      if (!want.length) {
+        if (!failed.length && !prog.notRun.length) await closeAsDone(deps, id);
+        return { ok: true, payload: null, text: `Checked again: ${done.length === 1 ? "that row already holds" : `those ${done.length} rows already hold`} the new values. Nothing is left to do.` };
+      }
+      b = await build(want);
+      if (!b.ok) return refuse(`Cannot send it again: ${b.error}`, b.status);
+    }
+  }
+  const doneNote = doneNow ? `${doneNow} row${doneNow === 1 ? " already holds" : "s already hold"} the new values.` : undefined;
   const pre = await checkProposal(deps, b.payload, BULK_TOOL);
   if (!pre.ok) return refuse(`Cannot send it again: ${pre.text}`, pre.status);
   const keep = want.filter((r, i) => !staleList(old.docs[r - 1], b.payload.docs[i], old.requests[r - 1].method, old.requests[r - 1].path));
-  if (keep.length === want.length) return { ok: true, payload: b.payload };
+  if (keep.length === want.length) return { ok: true, payload: b.payload, left: doneNote };
   if (!keep.length) return refuse("The lists in these records changed in the ERP since. Ask the AI to prepare it again from what they hold now.");
   const b2 = await build(keep);
   if (!b2.ok) return refuse(`Cannot send it again: ${b2.error}`, b2.status);
   const pre2 = await checkProposal(deps, b2.payload, BULK_TOOL);
   if (!pre2.ok) return refuse(`Cannot send it again: ${pre2.text}`, pre2.status);
-  return { ok: true, payload: b2.payload, left: `${want.length - keep.length} rows are left out: their lists changed in the ERP since.` };
+  return { ok: true, payload: b2.payload, left: [`${want.length - keep.length} rows are left out: their lists changed in the ERP since.`, doneNote].filter(Boolean).join(" ") };
 }
 
 async function rebuiltOne(deps: RetryDeps, old: ChangePayload, status: number | null): Promise<Rebuilt> {
