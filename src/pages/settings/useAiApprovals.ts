@@ -3,7 +3,7 @@
 // (Approvals tab) and the phone screen /m/ai-approvals (owner 2026-12-16).
 // Every decision goes through the server: claim, the same stale re-read, run
 // and audit, one row at a time (routes/mcp-admin.ts).
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AI_APPROVALS_CHANGED } from "@/lib/ai-approvals";
 import { batches } from "@/lib/ai-approval-select";
 
@@ -62,10 +62,11 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * (owner 2026-12-22). `onPart` re-reads the list so the count goes up on screen. When no row moves for
  * a while, another request still holds one: stop asking and say so.
  */
-async function runToEnd(id: string, first: Ran, onPart: () => Promise<void>): Promise<string> {
+async function runToEnd(id: string, first: Ran, onPart: () => Promise<void>, say: (m: string) => void = () => {}): Promise<string> {
   let d = first;
   let still = 0;
   while (d.more) {
+    say(d.message.split("\n")[0]);
     await onPart();
     const last = d.message;
     d = await call<Ran>(continueUrl(id), { method: "POST", body: "{}" });
@@ -79,7 +80,16 @@ async function runToEnd(id: string, first: Ran, onPart: () => Promise<void>): Pr
 
 export function useAiApprovals() {
   const [rows, setRows] = useState<Approval[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusyState] = useState<string | null>(null);
+  // What is happening right now, for the "working" bar (owner 2026-12-22: "没有loading的东西让我知道 ... 我以为卡着了").
+  const [working, setWorking] = useState<string | null>(null);
+  // One decision at a time: a second click while one runs is ignored, never sent twice (owner: "approve要点好几次").
+  const inFlight = useRef(false);
+  const setBusy = useCallback((v: string | null) => {
+    inFlight.current = v !== null;
+    setBusyState(v);
+    if (v === null) setWorking(null);
+  }, []);
   const [bulk, setBulk] = useState<BulkResult[] | null>(null);
 
   const load = useCallback(async () => {
@@ -120,12 +130,14 @@ export function useAiApprovals() {
   /** One row. Returns the server's message (throws with the refusal). A colleague's row goes to the delegated route. */
   const decide = useCallback(
     async (id: string, what: "approve" | "reject"): Promise<string> => {
+      if (inFlight.current) return "Still working on the last one.";
       setBusy(id);
+      setWorking(what === "approve" ? "Approving… large changes take a while. Keep this page open." : "Rejecting…");
       try {
         const forOther = (rows ?? []).some((r) => r.id === id && r.forOwner);
         const base = forOther ? "/api/mcp-admin/me/delegated" : "/api/mcp-admin/me/approvals";
         const d = await call<Ran>(`${base}/${encodeURIComponent(id)}/${what}`, { method: "POST", body: "{}" });
-        return await runToEnd(id, d, load);
+        return await runToEnd(id, d, load, (m) => setWorking(`Approving… ${m} Keep this page open.`));
       } finally {
         await after();
       }
@@ -136,17 +148,21 @@ export function useAiApprovals() {
   /** Approve / Reject the ticked rows (or all): the caller's own waiting rows, decided one by one on the server. */
   const decideAll = useCallback(
     async (ids: string[], what: "approve" | "reject"): Promise<BulkResult[]> => {
+      if (inFlight.current) return [];
       setBusy("*");
       try {
         // One change per request, one after another (owner 2026-12-22): a change can carry hundreds of rows,
         // and 50 of them in one request ran past what the server and browser allow. One that fails is
         // reported on its own line and the rest still run.
         const results: BulkResult[] = [];
+        let n = 0;
         for (const part of batches(ids, 1)) {
+          n++;
+          setWorking(`${what === "approve" ? "Approving" : "Rejecting"} ${n} of ${ids.length}… Keep this page open.`);
           try {
             const d = await call<{ results: BulkResult[] }>("/api/mcp-admin/me/approvals/bulk", { method: "POST", body: JSON.stringify({ action: what, ids: part }) });
             const r = d.results[0];
-            results.push(r?.more ? { ...r, more: false, message: await runToEnd(r.id, r, load) } : r);
+            results.push(r?.more ? { ...r, more: false, message: await runToEnd(r.id, r, load, (m) => setWorking(`Approving ${n} of ${ids.length}: ${m} Keep this page open.`)) } : r);
           } catch (e) {
             results.push({ id: part[0], ok: false, status: 0, message: `${e instanceof Error ? e.message : String(e)} Look at it under Done before you try again.` });
           }
@@ -179,7 +195,8 @@ export function useAiApprovals() {
     async (id: string): Promise<string> => {
       setBusy(id);
       try {
-        return await runToEnd(id, await call<Ran>(continueUrl(id), { method: "POST", body: "{}" }), load);
+        setWorking("Continuing… Keep this page open.");
+        return await runToEnd(id, await call<Ran>(continueUrl(id), { method: "POST", body: "{}" }), load, (m) => setWorking(`Continuing… ${m} Keep this page open.`));
       } finally {
         await after();
       }
@@ -191,6 +208,7 @@ export function useAiApprovals() {
   const retry = useCallback(
     async (ids: string[]): Promise<{ done: number; message: string; errors: string[] }> => {
       setBusy(ids.length === 1 ? ids[0] : "*");
+      setWorking("Checking again…");
       const errors: string[] = [];
       let message = "";
       try {
@@ -213,5 +231,5 @@ export function useAiApprovals() {
   const waiting = (rows ?? []).filter((r) => r.state === "waiting");
   /** Only the person's own: "Approve all" / "Reject all" never include a colleague's change (PR C). */
   const ownWaiting = waiting.filter((r) => !r.forOwner);
-  return { rows, waiting, ownWaiting, busy, bulk, clearBulk: () => setBulk(null), load, decide, decideAll, repropose, resume, retry };
+  return { rows, waiting, ownWaiting, busy, working, bulk, clearBulk: () => setBulk(null), load, decide, decideAll, repropose, resume, retry };
 }

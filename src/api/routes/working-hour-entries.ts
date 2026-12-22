@@ -1654,4 +1654,14 @@ app.post("/nonprod-requests/:id/remove", async (c) => {
   return c.json({ success: true, data: { id, status: "REMOVED" } });
 });
 
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT * FROM working_hour_entries WHERE id = ?").bind(c.req.param("id")).first<EntryRow>();
+  if (!row) return c.json({ success: false, error: "Entry not found" }, 404);
+  return c.json({ success: true, data: rowToEntry(row) });
+});
+
 export default app;

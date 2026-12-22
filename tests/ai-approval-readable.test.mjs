@@ -74,3 +74,19 @@ test("a sofa combo's price per seat height reads as prices, and only on a price 
   assert.equal(v.niceValue(j, true, "pricesByHeight"), '24" RM 2,100.00, 26" RM 2,200.00 +1');
   assert.equal(v.niceValue(j, false, "minutesByHeight"), j, "not a price: shown as it is");
 });
+
+test("while a decision runs the page says so, and a second click is not sent", () => {
+  const hook = readFileSync("src/pages/settings/useAiApprovals.ts", "utf8");
+  assert.match(hook, /if \(inFlight\.current\) return "Still working on the last one\.";/);
+  assert.match(hook, /setWorking\(`\$\{what === "approve" \? "Approving" : "Rejecting"\} \$\{n\} of \$\{ids\.length\}/);
+  for (const f of ["src/pages/settings/AiConnectorApprovals.tsx", "src/pages/m/screens/AiApprovalsScreen.tsx"]) assert.match(readFileSync(f, "utf8"), /role="status" aria-live="polite"/, f);
+  assert.match(readFileSync("src/pages/settings/AiConnectorApprovals.tsx", "utf8"), /\{mine \? "Approving…" : "Approve"\}/);
+});
+
+test("field names read as words, never as code", async () => {
+  const v = await import("../src/lib/ai-approval-view.ts");
+  assert.equal(v.niceField("basePriceSen"), "unit price");
+  assert.equal(v.niceField("effectiveFrom"), "starts from");
+  assert.equal(v.niceField("someOtherFieldSen"), "some other field");
+  assert.match(readFileSync("src/pages/settings/AiConnectorBulkPreview.tsx", "utf8"), /\{niceField\(p\.field\)\}/);
+});

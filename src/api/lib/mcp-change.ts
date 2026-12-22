@@ -1163,7 +1163,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const req: ChangeRequest = { method, path: path.split("?")[0], body };
   const kvKey = route.via ? req.path.slice("/api/kv-config/".length) : "";
   // An invite token is never shown or logged as the record's id.
-  const id = route.path.includes(":token") ? "[invite token]" : kvKey || (Object.values(hit.params)[0] ?? "");
+  const id = route.path.includes(":token") ? "[invite token]" : kvKey || (Object.values(hit.params)[0] ?? (route.beforePick && isPlain(body) ? Object.values(route.beforePick).map((v) => fillPick(v, hit.params, body)).join(" ") : ""));
   const readPath = route.beforePath ? fillPath(route.beforePath, hit.params) : "";
   const warnings: string[] = [];
   let current: unknown = undefined;
@@ -1183,7 +1183,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       current = obj(cur.body).data;
       currentDoc = docOf(cur.body);
       if (route.beforePick) {
-        const want = Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)] as const);
+        const want = Object.entries(route.beforePick).map(([k, v]) => [k, fillPick(v, hit.params, body)] as const);
         const rows = Array.isArray(current) ? current : [];
         currentDoc = (rows.find((x) => isPlain(x) && want.every(([k, v]) => s(x[k]) === v)) as Obj | undefined) ?? null;
         // Not on the list the person can read = not theirs to change: refused, never guessed.
@@ -1245,7 +1245,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     number: card ? card.number : shaped || kvKey ? route.label ?? id : id,
     ...(card ? { part: card.card } : {}),
     readPath,
-    ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPath(v, hit.params)])) } : {}),
+    ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPick(v, hit.params, body)])) } : {}),
     fields: card ? card.fields : shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
   };
   if (method === "POST" && !route.path.includes(":")) {
@@ -1266,6 +1266,15 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
       : {}),
   };
   return { ok: true, payload, warnings };
+}
+
+/**
+ * A beforePick value: ":id" from the path, "{code}" from the body (an edit that names its record in the body, such as
+ * PUT /api/accounting/coa {code}). A body value that is not plain text picks nothing, so the change is refused.
+ */
+export function fillPick(pattern: string, params: Record<string, string>, body: unknown): string {
+  const b = isPlain(body) ? body : {};
+  return fillPath(pattern, params).replace(/\{(\w+)\}/g, (_m, k: string) => (typeof b[k] === "string" || typeof b[k] === "number" ? String(b[k]) : "\u0000"));
 }
 
 export function fillPath(pattern: string, params: Record<string, string>): string {

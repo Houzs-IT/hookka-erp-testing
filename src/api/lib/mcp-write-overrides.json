@@ -134,6 +134,8 @@
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a new mailbox is opened to the person or department it is assigned to"
   },
   "PATCH /api/mail-center/addresses/:id": {
+   "beforePath": "/api/mail-center/addresses",
+   "beforePick": {"id": ":id"},
    "tier": "high",
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); reassigning or reopening a mailbox opens it to another person or department"
   },
@@ -900,6 +902,8 @@
    }
   },
   "PUT /api/accounting/payment-vouchers/:id": {
+   "beforePath": "/api/accounting/payment-vouchers",
+   "beforePick": {"id": ":id"},
    "tier": "high",
    "reason": "money / payroll: edits a draft payment voucher; its header and lines are written again, so send every header field and every line there now (one left out is cleared)",
    "noClear": [
@@ -1005,6 +1009,23 @@
     }
    }
   },
+  "PUT /api/accounting/other-parties/:id": {"beforePath": "/api/accounting/other-parties", "beforePick": {"id": ":id"}},
+  "PUT /api/rd-team-members/:id": {"beforePath": "/api/rd-team-members", "beforePick": {"id": ":id"}},
+  "PUT /api/fabrics/:id": {"beforePath": "/api/fabrics", "beforePick": {"id": ":id"}},
+  "PUT /api/accounting/labor/map": {"beforePath": "/api/accounting/labor/map"},
+  "PUT /api/accounting/cashflow/map": {"beforePath": "/api/accounting/cashflow/map"},
+  "PUT /api/accounting/doc-number-prefixes": {"beforePath": "/api/accounting/doc-number-prefixes"},
+  "PUT /api/fx/accounts": {"beforePath": "/api/fx"},
+  "PUT /api/service-cases/stage-targets": {"beforePath": "/api/service-cases/stage-targets"},
+  "PUT /api/sofa-combos/:id": {"beforePath": "/api/sofa-combos", "beforePick": {"id": ":id"}},
+  "PUT /api/accounting/purchase-credit-notes/:id": {"beforePath": "/api/accounting/purchase-credit-notes", "beforePick": {"id": ":id"}},
+  "PUT /api/accounting/other-party-bills/:billNo": {"beforePath": "/api/accounting/other-party-bills", "beforePick": {"billNo": ":billNo"}},
+  "PATCH /api/mail-center/labels/:id": {"beforePath": "/api/mail-center/labels", "beforePick": {"id": ":id"}},
+  "PUT /api/accounting/bank-reco/strict-lock": {"beforePath": "/api/accounting/bank-reco/strict-lock"},
+  "PUT /api/accounting/coa": {"beforePath": "/api/accounting/coa", "beforePick": {"code": "{code}"}},
+  "PUT /api/leaves": {"beforePath": "/api/leaves", "beforePick": {"id": "{id}"}},
+  "PUT /api/lorries": {"beforePath": "/api/lorries", "beforePick": {"id": "{id}"}},
+  "PATCH /api/consignment-notes": {"beforePath": "/api/consignment-notes", "beforePick": {"id": "{id}"}},
   "PATCH /api/production-orders/:id": {
    "allowDelete": {
     "tables": [
@@ -1212,6 +1233,8 @@
    }
   },
   "PUT /api/departments/:id": {
+   "beforePath": "/api/departments",
+   "beforePick": {"id": ":id"},
    "allowDelete": {
     "tables": [
      "(dynamic)"
@@ -1569,6 +1592,8 @@
    }
   },
   "PUT /api/wip-times": {
+   "beforePath": "/api/wip-times",
+   "beforePick": {"deptCode": "{deptCode}", "wipLabel": "{wipLabel}"},
    "body": {
     "wipLabel": "string",
     "deptCode": "string",

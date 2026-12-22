@@ -8,7 +8,22 @@
 export const PAGE = 50;
 
 /** Raw stored field names, as a person reads them. Unknown camelCase is split and a trailing "Sen" (money in sen) dropped. */
-const FIELD_WORDS: Record<string, string> = { basePriceSen: "unit price", price1Sen: "price" };
+const FIELD_WORDS: Record<string, string> = {
+  basePriceSen: "unit price",
+  price1Sen: "price 1",
+  effectiveFrom: "starts from",
+  seatHeightPrices: "seat-height prices",
+  seatHeightPricesMode: "how the prices are saved",
+  pricesByHeight: "prices by seat height",
+  wipComponents: "WIP parts",
+  l1Processes: "processes",
+  l1Materials: "materials",
+  distributedAt: "sent to production",
+  pic1Id: "PIC 1",
+  pic2Id: "PIC 2",
+  customerDeliveryDate: "customer delivery date",
+  hookkaExpectedDD: "Hookka delivery date",
+};
 export function niceField(label: string): string {
   return label.replace(/\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+\b/g, (w) => FIELD_WORDS[w] ?? w.replace(/Sen$/, "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase());
 }

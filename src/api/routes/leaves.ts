@@ -366,4 +366,14 @@ app.delete("/:id", async (c) => {
   return c.json({ success: true, data: rowToLeave(existing) });
 });
 
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "leaves", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT * FROM leaves WHERE id = ? AND orgId = ?").bind(c.req.param("id"), getOrgId(c)).first<LeaveRow>();
+  if (!row) return c.json({ success: false, error: "Leave not found" }, 404);
+  return c.json({ success: true, data: rowToLeave(row) });
+});
+
 export default app;

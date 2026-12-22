@@ -813,6 +813,15 @@ without the part that deletes (`tests/mcp-top-used-actions.test.mjs`):
 Still closed: every delete, sign-in and PINs, customer notices, uploads other
 than `propose_attachment`.
 
+### Before values (2026-12-22)
+
+Every edit should show what the record holds now. 27 edits that had no read-back now have one:
+new one-record reads (`GET /:id`: customer products, attendance, working hours, leaves, sales leads),
+a list read picked by id (departments, sofa combos, vouchers, bills, mail addresses and labels, ...),
+or by a field the body names (`beforePick` `{code}`: chart of accounts, lorries, leaves, wip times).
+A sales lead edit no longer clears the fields it does not send. The approvals list names fields in words
+and shows a working bar while a decision runs; a second click is not sent.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

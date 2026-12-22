@@ -763,4 +763,19 @@ app.post("/", async (c) => {
   }
 });
 
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "attendance", "read");
+  if (denied) return denied;
+  // Never the punch selfies (see GET /): only the fields an edit can change, and what names the record.
+  const row = await c.var.DB.prepare(
+    "SELECT id, employeeId, employeeName, departmentCode, date, clockIn, clockOut, status, notes FROM attendance_records WHERE id = ? AND orgId = ?",
+  )
+    .bind(c.req.param("id"), getOrgId(c))
+    .first<Record<string, unknown>>();
+  if (!row) return c.json({ success: false, error: "Attendance record not found" }, 404);
+  return c.json({ success: true, data: row });
+});
+
 export default app;

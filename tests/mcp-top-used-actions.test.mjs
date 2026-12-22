@@ -183,7 +183,9 @@ test("an empty list never clears stored lines, whether or not they can be read b
   assert.match((await w.propose("PUT", "/api/bom/templates/t1", { wipComponents: [] })).text, /would drop w1/);
   assert.match((await w.propose("PUT", "/api/bom/templates/t1", { l1Processes: [] })).text, /sent empty/);
   assert.equal((await w.propose("PUT", "/api/bom/templates/t1", { l1Materials: [] })).ok, true, "empty already: nothing to lose");
-  assert.match((await w.propose("PUT", "/api/accounting/other-party-bills/B1", { billDate: "2026-12-22", items: [] })).text, /sent empty/);
+  // a bill now has a read-back: one that cannot be read is refused before any line check
+  assert.equal((await w.propose("PUT", "/api/accounting/other-party-bills/B1", { billDate: "2026-12-22", items: [] })).ok, false);
+  assert.match(ch.childDropError(null, { items: [] }) ?? "", /sent empty/, "no read at all: an empty list is refused");
 });
 
 test("a list edit shows what changed inside it, one line per value, and never hides a difference", async () => {
