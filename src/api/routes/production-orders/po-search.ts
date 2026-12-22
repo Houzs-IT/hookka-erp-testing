@@ -38,3 +38,12 @@ export function buildPoSearchClause(rawTerm: string): { sql: string; binds: stri
   // Binds: 9 direct fields, 2 sales-order columns, 1 consignment-order column.
   return { sql: `(${sql})`, binds: Array.from({ length: 12 }, () => pattern) };
 }
+
+// Rows a search may return. A broad term such as "SO" matches almost every
+// order, so the server stops at this many (newest first) and says it cut.
+export const SEARCH_ROW_CAP = 200;
+
+// The SQL asks for one row more than the cap; that extra row proves a cut.
+export function splitSearchPage<T>(rows: T[], cap: number): { rows: T[]; truncated: boolean } {
+  return rows.length > cap ? { rows: rows.slice(0, cap), truncated: true } : { rows, truncated: false };
+}

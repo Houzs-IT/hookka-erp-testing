@@ -1180,7 +1180,7 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[] }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
@@ -5420,6 +5420,7 @@ export default function ProductionPage({
       // companySOId pulls all its compartments); visible grid → the visible po
       // ids. The free-text Search path matches any field, so it can't be
       // pre-scoped — it keeps the full fetch.
+      const searchFrag = q ? `&q=${encodeURIComponent(q)}` : "";
       const FETCH_BASE =
         "/api/production-orders?fields=minimal&include=jobCards";
       let scopeTokens: string[] = [];
@@ -5431,26 +5432,26 @@ export default function ProductionPage({
       if (hasSelectionScope) scopeTokens = Array.from(selSoIds);
       else if (!q && hasGridScope)
         scopeTokens = [...visibleRows.map((r) => r.poId || "").filter(Boolean), ...visibleSoIds];
+      // A typed search is matched on the server and never widens to the whole
+      // org. If the server had to cut the matches, stop: a short packing run
+      // is worse than asking the user to narrow the search.
       const url =
         scopeTokens.length > 0
-          ? `${FETCH_BASE}&scope=${encodeURIComponent(scopeTokens.join(","))}`
-          : FETCH_BASE;
+          ? `${FETCH_BASE}${searchFrag}&scope=${encodeURIComponent(scopeTokens.join(","))}`
+          : `${FETCH_BASE}${searchFrag}`;
       const res = await fetch(url, { credentials: "include" });
       const json = (await res.json().catch(() => null)) as
-        | { success?: boolean; data?: ProductionOrder[] }
+        | { success?: boolean; data?: ProductionOrder[]; truncated?: boolean }
         | null;
-      let all: ProductionOrder[] = json?.success && Array.isArray(json.data) ? json.data : [];
-      // Safety net: a scoped fetch that returned nothing falls back to the full
-      // fetch so packing is never silently short.
-      if (all.length === 0 && url !== FETCH_BASE) {
-        const r2 = await fetch(FETCH_BASE, { credentials: "include" });
-        const j2 = (await r2.json().catch(() => null)) as
-          | { success?: boolean; data?: ProductionOrder[] }
-          | null;
-        all = j2?.success && Array.isArray(j2.data) ? j2.data : [];
+      const all: ProductionOrder[] = json?.success && Array.isArray(json.data) ? json.data : [];
+      if (json?.truncated === true) {
+        toast.warning("Too many matches. Narrow the search so every packing sticker is included.");
+        return [];
       }
       if (all.length === 0) {
-        toast.warning("Could not load production orders.");
+        if (!json?.success) toast.warning("Could not load production orders.");
+        else if (q) toast.warning("Nothing found for that search.");
+        else toast.warning("Nothing found for the selected orders.");
         return [];
       }
       let scoped: ProductionOrder[];
@@ -7217,6 +7218,11 @@ export default function ProductionPage({
       {/* Filter bar — applies to Overview matrix AND all dept sub-tabs.
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
+      {ordersResp?.truncated === true && (
+        <div className="text-xs text-amber-700">
+          {`Showing the newest ${ordersResp?.limit ?? ""} matches. Type more to narrow the search.`}
+        </div>
+      )}
       <div className="rounded-lg border border-[#E6E0D9] bg-white p-3 flex flex-wrap gap-2 items-center">
         <input
           type="text"

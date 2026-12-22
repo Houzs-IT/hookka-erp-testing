@@ -57,3 +57,45 @@ test("the Production page sends the term as q and drops excludeCompleted while s
   assert.match(page, /clearAllActive \|\| serverSearch \? "" : "&excludeCompleted=true"/);
   assert.match(page, /serverSearch \? `&q=\$\{encodeURIComponent\(fltSearch\.trim\(\)\)\}` : ""/);
 });
+
+// HK-0225 review: a broad term ("SO", matched by every companySOId) must not load
+// the whole org. The server returns the newest SEARCH_ROW_CAP matches and says so.
+import { SEARCH_ROW_CAP, splitSearchPage } from "../src/api/routes/production-orders/po-search.ts";
+
+test("search cap is a positive row count and the SQL uses it, for the orders and their job cards", () => {
+  assert.ok(Number.isInteger(SEARCH_ROW_CAP) && SEARCH_ROW_CAP > 0);
+  const helpers = read("src/api/routes/production-orders/_helpers.ts");
+  assert.match(helpers, /const searchLimitSql = search \? ` LIMIT \$\{SEARCH_ROW_CAP \+ 1\}` : ""/);
+  assert.match(helpers, /const poSql = `SELECT \* FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}`/);
+  assert.match(helpers, /IN \(SELECT id FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}\)/);
+});
+
+test("splitSearchPage keeps the cap and flags a cut; exactly the cap is not a cut", () => {
+  const rows = (n) => Array.from({ length: n }, (_, i) => ({ id: String(i) }));
+  const over = splitSearchPage(rows(SEARCH_ROW_CAP + 1), SEARCH_ROW_CAP);
+  assert.equal(over.rows.length, SEARCH_ROW_CAP);
+  assert.equal(over.truncated, true);
+  const exact = splitSearchPage(rows(SEARCH_ROW_CAP), SEARCH_ROW_CAP);
+  assert.equal(exact.rows.length, SEARCH_ROW_CAP);
+  assert.equal(exact.truncated, false);
+  assert.deepEqual(splitSearchPage([], SEARCH_ROW_CAP), { rows: [], truncated: false });
+});
+
+test("the route returns the truncated flag and the cap, and the page shows the newest-N notice", () => {
+  const api = read("src/api/routes/production-orders.ts");
+  assert.match(api, /splitSearchPage<\(typeof data\)\[number\]>\(data, SEARCH_ROW_CAP\)/);
+  assert.match(api, /return c\.json\(\{ success: true, data: page\.rows, total: page\.rows\.length, truncated: page\.truncated, limit: SEARCH_ROW_CAP \}\)/);
+  const page = read("src/pages/production/index.tsx");
+  assert.match(page, /ordersResp\?\.truncated === true/);
+  assert.match(page, /Showing the newest \$\{ordersResp\?\.limit \?\? ""\} matches\. Type more to narrow the search\./);
+});
+
+test("Foam Packing: a typed search sends q, never falls back to the full list, and stops at the cap", () => {
+  const page = read("src/pages/production/index.tsx");
+  const foam = page.slice(page.indexOf("const searchFrag = q"), page.indexOf("const searchFrag = q") + 4000);
+  assert.match(foam, /if \(q\) scopeTokens = \[\];|const searchFrag = q \? `&q=\$\{encodeURIComponent\(q\)\}` : ""/);
+  assert.match(foam, /\$\{FETCH_BASE\}\$\{searchFrag\}/);
+  assert.doesNotMatch(foam, /if \(all\.length === 0 && url !== FETCH_BASE\) \{\s*const r2 = await fetch\(FETCH_BASE/);
+  assert.match(foam, /Nothing found for that search\./);
+  assert.match(foam, /Too many matches\. Narrow the search so every packing sticker is included\./);
+});

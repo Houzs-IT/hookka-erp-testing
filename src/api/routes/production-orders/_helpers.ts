@@ -5,7 +5,7 @@
 // handlers remain in production-orders.ts, which imports/re-exports from here.
 // ---------------------------------------------------------------------------
 import { combineSofaGroupSpecials, sofaGroupKey } from "../../../lib/sofa-group-specials";
-import { buildPoSearchClause } from "./po-search";
+import { buildPoSearchClause, SEARCH_ROW_CAP } from "./po-search";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
@@ -1817,7 +1817,10 @@ export async function fetchFilteredPOs(
   const poWhereBinds: unknown[] = hasFilter
     ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds]
     : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds];
-  const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC`;
+  // A search keeps only the newest SEARCH_ROW_CAP + 1 matches (the extra row
+  // proves a cut). Same ORDER BY in the job-card sub-select, so both name the same orders.
+  const searchLimitSql = search ? ` LIMIT ${SEARCH_ROW_CAP + 1}` : "";
+  const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
   const poStmt = db.prepare(poSql).bind(...poWhereBinds);
   // Scope the full-org job-card fetch to the POs this request actually returns.
   //
@@ -1832,7 +1835,7 @@ export async function fetchFilteredPOs(
   // Rows dropped here are exactly the rows rowToMinimalPO already discarded —
   // a job card whose productionOrderId matches no returned PO can never be
   // attached to one — so the response is unchanged, not merely similar.
-  const jcNarrowWhere = ` WHERE orgId = ? AND productionOrderId IN (SELECT id FROM ${poSource} WHERE ${poWhereSql})`;
+  const jcNarrowWhere = ` WHERE orgId = ? AND productionOrderId IN (SELECT id FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql})`;
   const jcNarrowBinds: unknown[] = [orgId, ...poWhereBinds];
 
   // Dept-narrowing: when caller passes ?dept=FOAM (etc.), return JCs

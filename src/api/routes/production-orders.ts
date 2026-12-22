@@ -1,3 +1,4 @@
+import { SEARCH_ROW_CAP, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -1038,15 +1039,16 @@ app.get("/", async (c) => {
       poCustomerScope,
       searchTerm,
     );
+    const page = splitSearchPage<(typeof data)[number]>(data, SEARCH_ROW_CAP);
     await attachCustomerSO(
       c.var.DB,
-      data as Array<{
+      page.rows as Array<{
         salesOrderId: string;
         consignmentOrderId: string;
         customerSO: string;
       }>,
     );
-    return c.json({ success: true, data, total: data.length });
+    return c.json({ success: true, data: page.rows, total: page.rows.length, truncated: page.truncated, limit: SEARCH_ROW_CAP });
   }
   if (scopeTokens && scopeTokens.length > 0) {
     const data = await fetchFilteredPOs(
