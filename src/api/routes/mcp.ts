@@ -1016,7 +1016,7 @@ export const TOOLS = [
     name: "propose_bulk_change",
     title: "Propose the same kind of change on many records (needs the person's yes and their Approve in Hookka)",
     description:
-      "Prepare up to 200 changes at once — one {method, path, body} per existing record, each exactly as propose_change would take it (read the records first; no creates, each record once). Nothing is changed yet: it reads every record as the person and returns before -> after and a confirmationId. A bulk change is ALWAYS high-risk: after the person's explicit yes, confirm_action does NOT run it — it waits for the person's own Approve in Hookka (Settings → AI Connector), where every row is listed and can be downloaded as Excel. On Approve each row is checked again on its own (a row changed since is skipped), logged on its own, and its result shown. Nothing can ever be deleted through the connector.",
+      "Prepare up to 500 changes at once — one {method, path, body} per existing record, each exactly as propose_change would take it (read the records first; no creates, each record once). Nothing is changed yet: it reads every record as the person and returns before -> after and a confirmationId. A bulk change is ALWAYS high-risk: after the person's explicit yes, confirm_action does NOT run it — it waits for the person's own Approve in Hookka (Settings → AI Connector), where every row is listed and can be downloaded as Excel. On Approve each row is checked again on its own (a row changed since is skipped), logged on its own, and its result shown. Nothing can ever be deleted through the connector.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1024,7 +1024,7 @@ export const TOOLS = [
         changes: {
           type: "array",
           minItems: 1,
-          maxItems: 200,
+          maxItems: 500,
           items: {
             type: "object",
             properties: {

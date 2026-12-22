@@ -788,16 +788,16 @@ test("bulk: each row still needs its module switch — at propose and again at A
   assert.equal((await bulk.bulkResultsFor(db2, "u1", [w.confirmationId]))[w.confirmationId][1].status, 403);
 });
 
-test("bulk: at most 200 rows, one row per record, existing records only, never a delete", async () => {
+test("bulk: at most 500 rows, one row per record, existing records only, never a delete", async () => {
   const db = fakeDb();
   const erp = fakeErp();
   await switchOn(db, "sales-orders", "service-cases", "fabrics");
-  const many = Array.from({ length: 201 }, () => TWO[0]);
-  assert.match((await propose(erp, db, "propose_bulk_change", { changes: many })).text, /At most 200 rows/);
+  const many = Array.from({ length: 501 }, () => TWO[0]);
+  assert.match((await propose(erp, db, "propose_bulk_change", { changes: many })).text, /At most 500 rows/);
   assert.match((await propose(erp, db, "propose_bulk_change", { changes: [TWO[0], TWO[0]] })).text, /already in this bulk change/);
   assert.match((await propose(erp, db, "propose_bulk_change", { changes: [{ method: "DELETE", path: "/api/fabrics/fab-1" }] })).text, /never do this|never deletes|delete/i);
   assert.match((await propose(erp, db, "propose_bulk_change", { changes: [] })).text, /changes must be a list/);
-  assert.equal(bulk.BULK_MAX, 200);
+  assert.equal(bulk.BULK_MAX, 500);
   assert.equal(erp.writes.length, 0);
 });
 
@@ -825,20 +825,20 @@ test("#1782 review 2: a bulk change counts one action per 10 rows against the da
   const p = await bulkWaiting(erp, db);
   // the stored weight is what the cap reads (2 rows → 1); a 200-row one would be 20
   db.rows.get(p.confirmationId).weight = 20;
-  // used today: 181 (one of them a 180-weight bulk): 181 + 20 > 200
-  db.rows.set("mcpa_used1", { id: "mcpa_used1", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:00:00.000Z", weight: 180 });
+  // used today: 481 (one of them a 480-weight bulk): 481 + 20 > 500
+  db.rows.set("mcpa_used1", { id: "mcpa_used1", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:00:00.000Z", weight: 480 });
   db.rows.set("mcpa_used2", { id: "mcpa_used2", token_id: "t1", user_id: "u1", kind: "change", payload_json: "{}", used_at: "2026-12-13T01:05:00.000Z" });
-  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 181, "a used bulk counts its weight");
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 481, "a used bulk counts its weight");
   const a = await approveInApp(erp, db, p.confirmationId);
   assert.equal(a.status, 429);
-  assert.match(a.text, /counts as 20 of your 200 AI actions a day \(one per 10 rows\)/);
+  assert.match(a.text, /counts as 20 of your 500 AI actions a day \(one per 10 rows\)/);
   assert.equal(erp.writes.length, 0);
   assert.equal(db.rows.get(p.confirmationId).used_at, null, "not used up: it can still be approved another day");
   // under the cap it runs, and then counts its weight
   db.rows.get(p.confirmationId).weight = 5;
   const ok = await approveInApp(erp, db, p.confirmationId);
   assert.equal(ok.ok, true, ok.text);
-  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 186);
+  assert.equal(await actions.confirmedSince(db, "u1", "2026-12-12T16:00:00.000Z"), 486);
   // the weight is set when the proposal is made
   const made = await actions.createPendingAction(db, { tokenId: "t1", userId: "u1", kind: "change", payload: {}, summary: "x", weight: 7 });
   assert.equal(db.rows.get(made.id).weight, 7);
@@ -999,7 +999,7 @@ test("#1782 delta: re-propose runs the same pre-checks as propose (main switch, 
 test("bulk: the tool is offered like propose_change, and the AI is told it waits for Approve", () => {
   const mcp = readFileSync("src/api/routes/mcp.ts", "utf8");
   assert.match(mcp, /name: "propose_bulk_change"/);
-  assert.match(mcp, /maxItems: 200/);
+  assert.match(mcp, /maxItems: 500/);
   assert.match(mcp, /if \(name === "propose_change" \|\| name === "propose_bulk_change"\) return main && anyModule;/);
   assert.match(mcp, /const CHANGE_TOOLS = new Set\(\["propose_change", "propose_bulk_change"/);
 });

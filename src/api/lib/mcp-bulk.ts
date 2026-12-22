@@ -3,7 +3,7 @@
 // Connector PR E: "bulk changes with preview").
 //
 //   propose_bulk_change {changes: [{method, path, body}], title?}
-//            up to BULK_MAX (200) rows. Each row is built and checked exactly
+//            up to BULK_MAX (500) rows. Each row is built and checked exactly
 //            like propose_change (lib/mcp-change.ts buildGenericChange: the
 //            catalog, never-delete, fence, list / lines rules), one existing
 //            record per row (no creates), no record twice. The whole proposal
@@ -33,7 +33,8 @@ import { createAwaitingChange, finishPendingAction } from "./mcp-actions";
 type Db = D1Database;
 type Obj = Record<string, unknown>;
 
-export const BULK_MAX = 200;
+// 500 rows in one change (owner 2026-12-22, was 200): it runs in parts, so a large one finishes.
+export const BULK_MAX = 500;
 export const BULK_TOOL = "propose_bulk_change";
 /** One row of a bulk run. state: ran (has a result), uncertain (started, no result), reproposed (not run; in a new proposal). */
 export type BulkRowState = "ran" | "uncertain" | "reproposed";

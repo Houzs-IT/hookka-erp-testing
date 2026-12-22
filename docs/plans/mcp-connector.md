@@ -758,7 +758,7 @@ Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
   - One row per **document**, not per path (the record's read-back path and
     module + id: `/x/so-1/dates` and `/x/so-1` are the same record).
   - **Daily cap:** a bulk counts `ceil(rows / 10)` actions against
-    `ACTIONS_PER_DAY` (200 since 2026-12-22, was 30): a 200-row bulk is 20. Stored as
+    `ACTIONS_PER_DAY` (500 for everyone since 2026-12-22, was 200, before that 30; a bulk change holds up to 500 rows): a 200-row bulk is 20. Stored as
     `mcp_pending_actions.weight` (set at propose; `confirmedSince` counts each
     used row `weight` times); an Approve over the cap is refused (429) and the
     change keeps waiting.
