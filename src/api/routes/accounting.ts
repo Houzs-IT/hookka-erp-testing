@@ -21682,9 +21682,11 @@ app.get("/stock-take", async (c) => {
   if (denied) return denied;
   const orgId = getOrgId(c);
   await ensureStockTake(c.var.DB);
+  // ?ym=YYYY-MM: that month only (the AI connector reads a month before changing it; the screen reads every month).
+  const ym = /^\d{4}-(0[1-9]|1[0-2])$/.test(c.req.query("ym") ?? "") ? String(c.req.query("ym")) : null;
   const res = await c.var.DB
-    .prepare("SELECT item_group, ym, value_sen FROM stock_take WHERE org_id = ? ORDER BY ym DESC, item_group ASC")
-    .bind(orgId)
+    .prepare(`SELECT item_group, ym, value_sen FROM stock_take WHERE org_id = ?${ym ? " AND ym = ?" : ""} ORDER BY ym DESC, item_group ASC`)
+    .bind(...(ym ? [orgId, ym] : [orgId]))
     .all<{ item_group?: string | null; itemGroup?: string | null; ym: string | null; value_sen?: number | null; valueSen?: number | null }>();
   const data = (res.results ?? []).map((r) => ({
     itemGroup: String(r.itemGroup ?? r.item_group ?? ""),

@@ -828,6 +828,11 @@ routes were added where none existed. KPI assignees are a valueList. Still none 
 (a whole-list import), `PATCH /api/meetings/links/:id` (the booking hub is outside the ERP), `PUT /api/notifications`
 (marks your own notifications read).
 
+A setting with no record id in its path (valuation, board notes by month, unit factors, by-month settings) is read too:
+`readFields` skipped every doc with an empty id, so these showed "(not shown to you)" (seen on production 2026-12-22).
+If such a read fails the change is offered without its before value, never refused for that alone; a record that
+cannot be read is still refused. `GET /api/accounting/stock-take` takes `?ym` (it returned every month).
+
 23 more read their record: `beforePath` may carry `{key}` from the body (`?ym={ym}`, `?providerId={providerId}`),
 and `beforeFields` names where a body field sits in the read (`sources[accountCode={accountCode}].limitSen`).
 Still none (12): fixed assets, BOM templates bulk, CRM contacts, company valuation, KPI assignees / ratings / rules,

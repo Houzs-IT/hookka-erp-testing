@@ -34,6 +34,9 @@ async function world() {
       if (path === "/api/delivery-orders/do-1") return { status: 200, body: { success: true, data: { id: "do-1", remarks: "", items: [{ id: "i1", productionOrderId: "pr-1" }] } } };
       if (path === "/api/raw-materials/rm-1") return { status: 200, body: { success: true, data: { id: "rm-1", itemCode: "A", minStock: 1 } } };
       if (path === "/api/supplier-payments") return { status: 200, body: { success: true, data: pays } };
+      // settings read by a body key (month / worker): read before the change too
+      if (path === "/api/accounting/stock-take") return { status: 200, body: { success: true, data: [{ itemGroup: "FOAM", valueSen: 50 }] } };
+      if (path === "/api/outsource-piece/rates") return { status: 200, body: { success: true, data: [{ itemCode: "A", rateSen: 90 }] } };
       return { status: 404, body: {} };
     },
     write: async (id, req) => {
