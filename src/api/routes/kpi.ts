@@ -1066,6 +1066,23 @@ app.post("/survey/:kpiKey/link", async (c) => {
 // 问题，事后却又有问题发生" — a specific accusation, and one the employee has to
 // be able to see and answer. An unexplained number would be argued with instead
 // of learned from.
+// One person's rating for a month (default: this month), so an AI edit can show it before the change.
+app.get("/rating/:kpiKey", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  await ensureKpiTables(c.var.DB);
+  const kpiKey = c.req.param("kpiKey");
+  const userId = String(c.req.query("userId") ?? "");
+  const p = String(c.req.query("period") ?? "");
+  const period = /^\d{4}-\d{2}$/.test(p) ? p : periodOf(c);
+  const row = await c.var.DB.prepare(
+    `SELECT score, note FROM kpi_manual_ratings WHERE userId = ? AND period = ? AND kpiKey = ? AND orgId = ?`,
+  )
+    .bind(userId, period, kpiKey, getOrgId(c))
+    .first<{ score: number | null; note: string | null }>();
+  return c.json({ success: true, data: { userId, period, score: row?.score ?? null, note: row?.note ?? null } });
+});
+
 app.put("/rating/:kpiKey", async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;
@@ -1267,6 +1284,19 @@ app.get("/library", async (c) => {
 // bonus) are set from the Library tab instead of in code. Only the fields in
 // EDITABLE_RULES are accepted. A settled month keeps the score it was settled
 // with; every month not yet settled is recomputed with the new numbers.
+// The scoring numbers in force for one KPI (saved, else the defaults), so an AI edit can show them before the change.
+app.get("/rules/:kpiKey", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  await ensureKpiTables(c.var.DB);
+  const kpiKey = c.req.param("kpiKey");
+  const def = kpiByKey(kpiKey);
+  const fields = editableRules(kpiKey);
+  if (!def || !fields.length) return c.json({ success: false, error: `${kpiKey} has no editable rules` }, 400);
+  const d = withRules(def, (await loadRules(c)).get(kpiKey)) as unknown as Record<string, unknown>;
+  return c.json({ success: true, data: Object.fromEntries(fields.map((f) => [f, d[f] ?? null])) });
+});
+
 app.put("/rules/:kpiKey", async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;
@@ -1520,6 +1550,19 @@ app.put("/assignments/:id", async (c) => {
  * through the per-person endpoint would mean one request per person and a
  * half-applied state if one failed.
  */
+// Who has this KPI now, so an AI edit can show the list before the change.
+app.get("/kpi/:kpiKey/assignees", async (c) => {
+  const denied = requireSuperAdmin(c);
+  if (denied) return denied;
+  await ensureKpiTables(c.var.DB);
+  const res = await c.var.DB.prepare(
+    `SELECT userId, target, weight, isActive, scope FROM kpi_assignments WHERE kpiKey = ? AND orgId = ? ORDER BY userId`,
+  )
+    .bind(c.req.param("kpiKey"), getOrgId(c))
+    .all<{ userId: string; target: number; weight: number | null; isActive: unknown; scope: string | null }>();
+  return c.json({ success: true, data: { assignees: res.results ?? [] } });
+});
+
 app.put("/kpi/:kpiKey/assignees", async (c) => {
   const denied = requireSuperAdmin(c);
   if (denied) return denied;

@@ -158,7 +158,8 @@ test("body: a status that deletes or hides the record is refused on any route", 
 });
 
 test("body: a subject key (KPI rating's userId) is allowed on that route only; actor keys stay refused", async () => {
-  const ok = await attempt({ method: "PUT", path: "/api/kpi/rating/zz-kpi", body: { userId: "zz-u9", score: 4, period: "2026-12" } });
+  // the rating is read first (its score before the change)
+  const ok = await attempt({ method: "PUT", path: "/api/kpi/rating/zz-kpi", body: { userId: "zz-u9", score: 4, period: "2026-12" } }, { "/api/kpi/rating/zz-kpi?userId=zz-u9&period=2026-12": { userId: "zz-u9", period: "2026-12", score: 3, note: null } });
   assert.equal(ok.p.ok, true, ok.p.text);
   const actor = await attempt({ method: "PUT", path: "/api/kpi/rating/zz-kpi", body: { userId: "zz-u9", score: 4, createdBy: "zz-u1" } });
   assert.equal(actor.p.ok, false);

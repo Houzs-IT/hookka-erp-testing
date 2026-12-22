@@ -482,6 +482,16 @@ app.get("/board", async (c) => {
   }
 });
 
+// Finance's note for one month, without building the report, so an AI edit can show it before the change.
+app.get("/board/notes", async (c) => {
+  const denied = await requirePermission(c, "accounting", "read");
+  if (denied) return denied;
+  const { resolveBoardMonth, notesKey, parseNotes } = await import("../../lib/board-report");
+  const month = resolveBoardMonth(c.req.query("month"), todayYmdSgt());
+  const row = await c.var.DB.prepare("SELECT value FROM kv_config WHERE key = ?").bind(notesKey(month)).first<{ value: string }>().catch(() => null);
+  return c.json({ success: true, data: { month, ...parseNotes(row?.value) } });
+});
+
 app.put("/board/notes", async (c) => {
   const denied = await requirePermission(c, "accounting", "update");
   if (denied) return denied;

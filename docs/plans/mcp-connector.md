@@ -822,6 +822,12 @@ or by a field the body names (`beforePick` `{code}`: chart of accounts, lorries,
 A sales lead edit no longer clears the fields it does not send. The approvals list names fields in words
 and shows a working bar while a decision runs; a second click is not sent.
 
+The last edits read their record too (2026-12-22): fixed assets (list pick), CRM contacts, company valuation,
+KPI rules / ratings / assignees, organisations (active org), board notes, stock-count unit factors; small GET
+routes were added where none existed. KPI assignees are a valueList. Still none (3, by design): `PUT /api/bom/templates`
+(a whole-list import), `PATCH /api/meetings/links/:id` (the booking hub is outside the ERP), `PUT /api/notifications`
+(marks your own notifications read).
+
 23 more read their record: `beforePath` may carry `{key}` from the body (`?ym={ym}`, `?providerId={providerId}`),
 and `beforeFields` names where a body field sits in the read (`sources[accountCode={accountCode}].limitSen`).
 Still none (12): fixed assets, BOM templates bulk, CRM contacts, company valuation, KPI assignees / ratings / rules,

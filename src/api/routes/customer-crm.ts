@@ -227,6 +227,18 @@ app.post("/contacts", async (c) => {
 });
 
 // PUT /api/customer-crm/contacts/:id
+// GET /api/customer-crm/contacts/:id — one contact, so an AI edit can show it before the change.
+app.get("/contacts/:id", async (c) => {
+  const denied = await requirePermission(c, "customers", "read");
+  if (denied) return denied;
+  await ensureTables(c.var.DB);
+  const row = await c.var.DB.prepare("SELECT * FROM customer_contacts WHERE id = ? AND org_id = ?")
+    .bind(c.req.param("id"), getOrgId(c))
+    .first<ContactRow>();
+  if (!row) return c.json({ success: false, error: "Contact not found" }, 404);
+  return c.json({ success: true, data: row });
+});
+
 app.put("/contacts/:id", async (c) => {
   const denied = await requirePermission(c, "customers", "update");
   if (denied) return denied;
