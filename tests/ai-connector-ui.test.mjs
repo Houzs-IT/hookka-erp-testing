@@ -46,7 +46,7 @@ test("tabs: Approvals · AI permissions (Super Admin only) · Connect · Activit
 test("approvals: tag, meta, title, before → after, collapsed 'Exactly what runs', Reject / Approve", () => {
   assert.match(approvals, /\{high && <span[^>]*>HIGH<\/span>\}/);
   assert.match(approvals, /pairs\.map\(\(p, i\) => <PairLine/);
-  assert.match(approvals, /line-through">\{niceValue\(p\.before\)\}/);
+  assert.match(approvals, /line-through">\{niceValue\(p\.before, false, p\.field\)\}/);
   assert.match(approvals, /<summary[^>]*>\{r\.plain \? "Technical details" : "Exactly what runs"\}<\/summary>/);
   assert.match(approvals, /onDecide\(r\.id, "reject"\)/);
   assert.match(approvals, /onDecide\(r\.id, "approve"\)/);
@@ -160,7 +160,7 @@ test("bulk change card: every row before -> after, Excel download, per-row resul
   assert.match(read("src/lib/ai-approvals.ts"), /state === "approved" \|\| state === "failed" \|\| state === "running" \|\| state === "interrupted"/);
   assert.match(preview, /Download Excel/);
   assert.match(preview, /downloadBulkExcel\(title, pairs, res\)/);
-  assert.match(preview, /line-through">\{hasBefore\(p\.before\) \? niceValue\(p\.before\) : ""\}/);
+  assert.match(preview, /line-through">\{hasBefore\(p\.before\) \? niceValue\(p\.before, false, p\.field\) : ""\}/);
   const xl = await import("../src/lib/ai-approvals-excel.ts");
   const pairs = [
     { doc: "SO-1", field: "customerDeliveryDate", before: "2026-12-20", after: "2026-12-30" },

@@ -42,8 +42,15 @@ const rm = (sen: number) => `RM ${(sen / 100).toLocaleString("en-MY", { minimumF
  * A stored value as a person reads it (owner 2026-12-22: "乱码？"): seat-height prices as 24" RM 1,050.00, any
  * other list as how many entries. `short` = the collapsed line: the first two prices and how many more.
  */
-export function niceValue(v: string, short = false): string {
+export function niceValue(v: string, short = false, field = ""): string {
   const t = v.trim();
+  // A price per seat height stored as {"24": 210000, ...} in sen (sofa combos): only for a price field.
+  if (/price/i.test(field) && /^\{"\d{2,3}":\d+/.test(t)) {
+    const cells = [...t.matchAll(/"(\d{2,3})":(\d+)/g)].map((m) => `${m[1]}" ${rm(Number(m[2]))}`);
+    const more = /\+(\d+) more$/.exec(t);
+    const list = short && cells.length > 2 ? `${cells.slice(0, 2).join(", ")} +${cells.length - 2}` : cells.join(", ");
+    return /…|\.\.\./.test(t) && !short ? `${list}, …` : list + (more && !short ? ` +${more[1]} more` : "");
+  }
   if (!t.startsWith("[") && !t.startsWith("{")) return v;
   const cells = [...t.matchAll(/\{[^{}]*\}/g)].flatMap((m) => {
     const h = /"height":"([^"]*)"/.exec(m[0]);

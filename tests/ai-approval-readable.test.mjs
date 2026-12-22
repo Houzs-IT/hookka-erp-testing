@@ -66,3 +66,11 @@ test("a stopped bulk is called stopped for the Super Admin too, not refused; tit
   assert.equal(late[1].title, "Bulk change: 改价 in customer-products (2 rows).");
   assert.equal(late[1].module, "customer-products");
 });
+
+test("a sofa combo's price per seat height reads as prices, and only on a price field", async () => {
+  const v = await import("../src/lib/ai-approval-view.ts");
+  const j = '{"24":210000,"26":220000,"28":220000}';
+  assert.equal(v.niceValue(j, false, "pricesByHeight"), '24" RM 2,100.00, 26" RM 2,200.00, 28" RM 2,200.00');
+  assert.equal(v.niceValue(j, true, "pricesByHeight"), '24" RM 2,100.00, 26" RM 2,200.00 +1');
+  assert.equal(v.niceValue(j, false, "minutesByHeight"), j, "not a price: shown as it is");
+});
