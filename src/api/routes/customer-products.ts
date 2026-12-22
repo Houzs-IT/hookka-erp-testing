@@ -1418,14 +1418,19 @@ app.get("/:id", async (c) => {
   if (denied) return denied;
   const row = await c.var.DB.prepare("SELECT * FROM customer_products WHERE id = ?").bind(c.req.param("id")).first<CustomerProductRow>();
   if (!row) return c.json({ success: false, error: "Assignment not found" }, 404);
+  // The prices in force today, as the customer's price list shows them: a dated price row wins over the
+  // assignment's own columns (2026-12-22: the raw columns are empty for prices kept as dated rows).
+  const now = await activeCustomerOverrideAsOf(c.var.DB, row.id, todayIso());
   const parsed = (() => {
     try {
-      return row.seatHeightPrices ? JSON.parse(String(row.seatHeightPrices)) : null;
+      const v = now.seatHeightPrices ?? row.seatHeightPrices;
+      return v ? (typeof v === "string" ? JSON.parse(v) : v) : null;
     } catch {
       return null;
     }
   })();
-  return c.json({ success: true, data: { ...row, seatHeightPrices: parsed } });
+  const out = { ...row, basePriceSen: now.basePriceSen ?? row.basePriceSen, price1Sen: now.price1Sen ?? row.price1Sen, seatHeightPrices: parsed };
+  return c.json({ success: true, data: (await stripCustomerSellingPrice(c, [out]))[0] });
 });
 
 export default app;

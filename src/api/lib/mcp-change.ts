@@ -78,6 +78,17 @@ export type CatalogRoute = {
   subjectKeys?: string[];
   /** The before-reader is a list: the record is the row whose fields equal these (":param" from the path). */
   beforePick?: Record<string, string>;
+  /**
+   * Where a body field's value is in the read-back, when it is not the field of the same name (2026-12-22): a path as
+   * getPath reads it, ":param" from the path and "{key}" from the body filled in, e.g. "sources[accountCode={accountCode}].limitSen".
+   */
+  beforeFields?: Record<string, string>;
+  /**
+   * List fields that are one value the screen replaces whole, never a set of records (a sofa combo's size groups):
+   * a change to them is shown before -> after and not checked for "dropped" entries (2026-12-22: regrouping the sizes
+   * was refused as a delete).
+   */
+  valueLists?: string[];
   /** Allowed only while the record, read now, has one of these values: see beforeStateError. */
   onlyWhen?: OnlyWhenSpec;
   /**
@@ -1109,22 +1120,48 @@ export async function readBefore(deps: ChangeDeps, p: ChangePayload): Promise<st
  * document it changes read as the person, every body key shown before -> after.
  */
 /** The job-card fields the production page writes one card at a time (PATCH /api/production-orders/:id with jobCardId). */
-const JOB_CARD_KEYS = new Set(["distributedAt", "dueDate", "rackingNumber", "actualMinutes", "pic1Id", "pic2Id"]);
+const JOB_CARD_KEYS = new Set(["distributedAt", "dueDate", "rackingNumber", "actualMinutes", "pic1Id", "pic2Id", "completedDate", "status"]);
+/** The completion of a card: what the production page sends (folder-detail.tsx) — a date with COMPLETED, or no date with WAITING. */
+const CARD_STATUS = new Set(["COMPLETED", "WAITING"]);
 
 /**
  * A job-card edit (Sent tick, due date, rack, people, minutes; owner 2026-12-22: the most used change of all, and
  * propose_change refused it): the card is found on the order, its own fields are shown before -> after and checked
- * again when it runs. A completion has effects on stock and cost: it goes through propose_job_card_complete.
+ * again when it runs. A completion (or taking one off) moves WIP stock: it is high and its effects are listed
+ * (owner 2026-12-22: "remove ... completiondate和PIC ... 补上completion").
  */
-function jobCardEdit(order: Obj | null, body: Obj): { ok: true; keys: string[]; card: string; number: string; fields: DocField[] } | { ok: false; error: string; status: number } {
+function jobCardEdit(order: Obj | null, body: Obj): { ok: true; keys: string[]; card: string; number: string; fields: DocField[]; completion?: "set" | "clear" } | { ok: false; error: string; status: number } {
   const id = s(body.jobCardId);
   const keys = Object.keys(body).filter((k) => k !== "jobCardId");
   const no = (error: string, status = 400) => ({ ok: false as const, error, status });
-  if (keys.some((k) => k === "status" || k === "completedDate")) return no("Completing a job card (status, completedDate) goes through propose_job_card_complete: it shows what the ERP does to stock and cost.");
+  // A completion goes as the production page sends it: a date with COMPLETED, or no date (null) with WAITING.
+  let completion: "set" | "clear" | undefined;
+  if ("completedDate" in body || "status" in body) {
+    const date = body.completedDate;
+    const st = body.status;
+    if (st !== undefined && !CARD_STATUS.has(String(st))) return no('status can be "COMPLETED" (with completedDate) or "WAITING" (to take the completion off).');
+    if (date === null || date === "") {
+      if (st === "COMPLETED") return no("A completed card needs its completedDate.");
+      body.completedDate = null;
+      body.status = "WAITING";
+      completion = "clear";
+    } else if (date !== undefined) {
+      if (typeof date !== "string" || !YMD_RE.test(date)) return no("completedDate must be a date YYYY-MM-DD, or null to take the completion off.");
+      if (date > new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)) return no("A completion date cannot be in the future.");
+      if (st === "WAITING") return no("A card with a completedDate is COMPLETED: send null to take the completion off.");
+      body.status = "COMPLETED";
+      completion = "set";
+    } else if (st === "WAITING") {
+      body.completedDate = null;
+      completion = "clear";
+    } else return no("To complete a card send completedDate (YYYY-MM-DD).");
+  }
+  keys.splice(0, keys.length, ...Object.keys(body).filter((k) => k !== "jobCardId"));
   const other = keys.filter((k) => !JOB_CARD_KEYS.has(k));
   if (other.length) return no(`With jobCardId only the card's own fields can be sent (${[...JOB_CARD_KEYS].join(", ")}), not "${other[0]}". Send the order's fields in another change.`);
   if (!keys.length) return no("Nothing to change: send the job card's field with jobCardId.");
   for (const [k, v] of Object.entries(body)) {
+    if (k === "completedDate" || k === "status") continue;
     if (k === "actualMinutes" ? !(v === null || (typeof v === "number" && v >= 0)) : !(typeof v === "string" || (v === null && k !== "jobCardId"))) return no(`"${k}" has the wrong type.`);
   }
   const sent = body.distributedAt;
@@ -1134,8 +1171,8 @@ function jobCardEdit(order: Obj | null, body: Obj): { ok: true; keys: string[]; 
   const cards = (Array.isArray(order.jobCards) ? order.jobCards : []).map(obj);
   const card = cards.find((x) => s(x.id) === id);
   if (!card) return no(`This production order has no job card ${id}. Its cards: ${cards.map((x) => `${s(x.departmentCode)} ${s(x.id)}`).join(", ") || "none"}.`, 404);
-  const name: Record<string, string> = { distributedAt: "sent", dueDate: "due date", rackingNumber: "rack", actualMinutes: "actual minutes", pic1Id: "PIC 1", pic2Id: "PIC 2" };
-  return { ok: true, keys: ["jobCardId", ...keys], card: id, number: `${s(order.poNo) || s(order.id)} ${s(card.departmentCode)}`, fields: keys.map((k) => ({ label: `${s(card.departmentCode)} ${name[k]}`, get: `jobCards[id=${id}].${k}`, intended: body[k], before: undefined })) };
+  const name: Record<string, string> = { distributedAt: "sent", dueDate: "due date", rackingNumber: "rack", actualMinutes: "actual minutes", pic1Id: "PIC 1", pic2Id: "PIC 2", completedDate: "completion date", status: "status" };
+  return { ok: true, ...(completion ? { completion } : {}), keys: ["jobCardId", ...keys], card: id, number: `${s(order.poNo) || s(order.id)} ${s(card.departmentCode)}`, fields: keys.map((k) => ({ label: `${s(card.departmentCode)} ${name[k]}`, get: `jobCards[id=${id}].${k}`, intended: body[k], before: undefined })) };
 }
 
 export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{ ok: true; payload: ChangePayload; warnings: string[] } | { ok: false; error: string; status: number }> {
@@ -1164,7 +1201,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const kvKey = route.via ? req.path.slice("/api/kv-config/".length) : "";
   // An invite token is never shown or logged as the record's id.
   const id = route.path.includes(":token") ? "[invite token]" : kvKey || (Object.values(hit.params)[0] ?? (route.beforePick && isPlain(body) ? Object.values(route.beforePick).map((v) => fillPick(v, hit.params, body)).join(" ") : ""));
-  const readPath = route.beforePath ? fillPath(route.beforePath, hit.params) : "";
+  // ":id" from the path and "{key}" from the body (a month, a worker, a provider the edit names).
+  const readPath = route.beforePath ? fillPick(route.beforePath, hit.params, body) : "";
   const warnings: string[] = [];
   let current: unknown = undefined;
   let currentDoc: Obj | null = null;
@@ -1178,7 +1216,8 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   // User management: the record before the change is what the access check and the summary compare against.
   const userAdmin = !!route.revokes || !!roleGranted(route, body) || reenablesUser(route, body, null);
   if (readPath && (shaped || kvKey || keysUnknown || hasLines || userAdmin || route.beforePick)) {
-    const cur = await deps.read(readPath);
+    const [rp0, qs0] = readPath.split("?");
+    const cur = qs0 ? await deps.read(rp0, Object.fromEntries(new URLSearchParams(qs0))) : await deps.read(rp0);
     if (cur.status === 200) {
       current = obj(cur.body).data;
       currentDoc = docOf(cur.body);
@@ -1212,7 +1251,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const state = await beforeStateError(deps, route, hit.params);
   if (state) return { ok: false, status: 403, error: state };
   if (hasLines) {
-    const revocableKeys = new Set(route.revokes?.keys ?? []);
+    const revocableKeys = new Set([...(route.revokes?.keys ?? []), ...(route.valueLists ?? [])]);
     const dropped = childDropError(currentDoc, isPlain(linesBody) ? Object.fromEntries(Object.entries(linesBody).filter(([k]) => !revocableKeys.has(k))) : linesBody);
     if (dropped) return { ok: false, status: 403, error: dropped };
   }
@@ -1246,7 +1285,7 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
     ...(card ? { part: card.card } : {}),
     readPath,
     ...(route.beforePick ? { pick: Object.fromEntries(Object.entries(route.beforePick).map(([k, v]) => [k, fillPick(v, hit.params, body)])) } : {}),
-    fields: card ? card.fields : shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: k, intended: v, before: undefined })),
+    fields: card ? card.fields : shaped ? [{ label: route.label ?? "value", get: "@data", intended: body, before: undefined }] : Object.entries(obj(body)).map(([k, v]) => ({ label: k, get: route.beforeFields?.[k] ? fillPick(route.beforeFields[k], hit.params, body) : k, intended: v, before: undefined })),
   };
   if (method === "POST" && !route.path.includes(":")) {
     doc.createdBy = { request: 0, idAt: "id", numberAt: "id", readPath: "" };
@@ -1257,10 +1296,13 @@ export async function buildGenericChange(deps: ChangeDeps, args: Obj): Promise<{
   const payload: ChangePayload = {
     name: "propose_change",
     module: route.module,
-    tier: t.tier,
+    tier: card?.completion ? "high" : t.tier,
     requests: [req],
     docs: [doc],
     title: `${method === "POST" && doc.createdBy ? "Create" : "Change"} in ${route.module}: ${route.label ? `${route.label} — ` : ""}${method} ${shownPath(req.path)}${route.tier === "high" ? ` (${route.reason})` : t.why.length ? ` (high risk: ${t.why.slice(0, 4).join(", ")})` : ""}.`,
+    ...(card?.completion
+      ? { notes: [card.completion === "set" ? "Completing a card moves WIP stock: the ERP adds it to this stage and takes it from the stage before, and may complete the order." : "Taking a completion off gives the WIP stock back: the ERP removes it from this stage and returns it to the stage before."] }
+      : {}),
     ...(added.length || notes.length
       ? { notes: [...(added.length ? [`Adds: ${added.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).join(", ").slice(0, 400)}`] : []), ...notes] }
       : {}),
@@ -1321,6 +1363,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
   if (off) return { ok: false, status: 403, text: off };
 
   const revocable = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.revokes?.keys ?? []));
+  const valueLists = new Set((payload.requests ?? []).flatMap((q) => matchRoute(q.method, q.path)?.route.valueLists ?? []));
   for (const d of payload.docs) {
     if (d.createdBy || !d.readPath || !d.id) continue;
     const r = await readFields(deps, d);
@@ -1334,6 +1377,7 @@ export async function runChange(deps: ChangeDeps, cid: string, payload: ChangePa
       const f = d.fields[i];
       if (!f.get || f.watch || !hasArray(f.intended) || f.get.includes(".") || f.get.includes("[") || f.get === "@data") continue;
       if (revocable.has(f.get)) continue; // an access list (permissions): taking one away is listed, not a deleted record
+      if (valueLists.has(f.get)) continue; // one value replaced whole (a sofa combo's size groups), not records
       const dropped = childDropError({ [f.get]: r.values[i] }, { [f.get]: f.intended });
       if (dropped) return { ok: false, status: 403, text: `Not done — ${dropped}` };
     }

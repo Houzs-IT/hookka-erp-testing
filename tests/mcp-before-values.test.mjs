@@ -54,3 +54,18 @@ test("a sales lead edit keeps every field it does not send (it used to clear the
   assert.match(put, /SELECT \* FROM sales_leads WHERE id = \? AND org_id = \?/);
   assert.match(put, /\.\.\.Object\.fromEntries\(Object\.entries\(sent\)\.filter\(\(\[, v\]\) => v !== undefined\)\)/);
 });
+
+test("a sofa combo's size groups can be regrouped: one value replaced whole, not a deleted line", () => {
+  const r = ch.matchRoute("PUT", "/api/sofa-combos/scr-1").route;
+  assert.deepEqual(r.valueLists, ["componentSizes"]);
+  assert.match(ch.childDropError({ componentSizes: [["2A(LHF)", "2A(RHF)", "L(LHF)", "L(RHF)"]] }, { componentSizes: [["2A(LHF)", "2A(RHF)"], ["L(LHF)", "L(RHF)"]] }) ?? "", /would drop/, "the plain check alone still flags it");
+  const src = readFileSync("src/api/lib/mcp-change.ts", "utf8");
+  assert.match(src, /if \(valueLists\.has\(f\.get\)\) continue;/, "skipped when the change runs");
+  assert.match(src, /\.\.\.\(route\.valueLists \?\? \[\]\)/, "and when it is proposed");
+});
+
+test("other lists that are one value: a worker's departments, an announcement's audience, a meeting's people, a packing list's DOs", () => {
+  for (const [m, p, k] of [["PUT", "/api/workers/w1", "departmentCodes"], ["PATCH", "/api/announcements/a1", "targetWorkerIds"], ["PATCH", "/api/meetings/meetings/m1", "attendees"], ["PUT", "/api/packing-lists/pl1", "doIds"]]) {
+    assert.ok(ch.matchRoute(m, p).route.valueLists?.includes(k), `${p} ${k}`);
+  }
+});

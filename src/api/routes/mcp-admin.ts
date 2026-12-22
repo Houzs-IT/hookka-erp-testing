@@ -324,13 +324,15 @@ function approvalView(r: ApprovalRow, now: number, technical = false): Record<st
 async function nameCustomers(c: Context<Env>, views: object[]): Promise<void> {
   type Pair = { before: string; after: string };
   const pairs = (views as { pairs?: Pair[] }[]).flatMap((v) => v.pairs ?? []);
-  const ids = [...new Set(pairs.flatMap((p) => [p.before, p.after]).filter((x) => /^cust-[\w-]+$/.test(x)))].slice(0, 500);
-  if (!ids.length) return;
+  const all = [...new Set(pairs.flatMap((p) => [p.before, p.after]))];
+  // Customers and workers (a job card's PIC) by name, never by their internal id.
+  const ids = all.filter((x) => /^cust-[\w-]+$/.test(x)).slice(0, 500);
+  const workerIds = all.filter((x) => /^worker-[\w-]+$/.test(x)).slice(0, 500);
+  if (!ids.length && !workerIds.length) return;
   try {
-    const res = await c.var.DB.prepare(`SELECT id, name FROM customers WHERE id IN (${ids.map(() => "?").join(",")})`)
-      .bind(...ids)
-      .all<{ id: string; name: string | null }>();
-    const names = new Map((res.results ?? []).map((r) => [r.id, r.name ?? ""]));
+    const q = async (table: string, list: string[]) =>
+      list.length ? ((await c.var.DB.prepare(`SELECT id, name FROM ${table} WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all<{ id: string; name: string | null }>()).results ?? []) : [];
+    const names = new Map([...(await q("customers", ids)), ...(await q("workers", workerIds))].map((r) => [r.id, r.name ?? ""]));
     for (const p of pairs) {
       p.before = names.get(p.before) || p.before;
       p.after = names.get(p.after) || p.after;

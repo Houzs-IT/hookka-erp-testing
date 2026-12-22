@@ -85,6 +85,7 @@
    }
   },
   "PUT /api/packing-lists/:id": {
+   "valueLists": ["doIds"],
    "body": {
     "doIds": "string[]"
    }
@@ -126,6 +127,8 @@
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up)"
   },
   "PUT /api/mail-center/scope-level": {
+   "beforePath": "/api/mail-center/scope-levels",
+   "beforePick": {"userId": "{userId}"},
    "tier": "high",
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a wider level opens every mailbox of the department or the company"
   },
@@ -172,6 +175,7 @@
    "reason": "person-scoped: Meetings checks organiser / attendee itself"
   },
   "PATCH /api/meetings/meetings/:id": {
+   "valueLists": ["attendees", "reminders"],
    "tier": "normal",
    "reason": "person-scoped: Meetings checks organiser / attendee itself",
    "body": {
@@ -420,6 +424,7 @@
    }
   },
   "PUT /api/workers/:id": {
+   "valueLists": ["departmentCodes", "categories"],
    "tier": "high",
    "reason": "worker details, salary and bank (money): the ERP rebuilds the unlocked month's DRAFT payslip and piece records, and signs a deactivated worker's phone out",
    "allowDelete": {
@@ -945,6 +950,8 @@
    ]
   },
   "PUT /api/accounting/stock-take": {
+   "beforePath": "/api/accounting/stock-take?ym={ym}",
+   "beforeFields": {"rows": "@data"},
    "tier": "high",
    "reason": "money: the month's closing stock value per item group; a group not sent keeps its value",
    "allowDelete": {
@@ -978,6 +985,8 @@
    }
   },
   "PUT /api/outsource-piece/rates": {
+   "beforePath": "/api/outsource-piece/rates?workerId={workerId}",
+   "beforeFields": {"rates": "@data"},
    "tier": "high",
    "reason": "money / payroll: piece rates of an outsourced worker; an item not sent keeps its rate",
    "upsertLists": {
@@ -995,6 +1004,8 @@
    }
   },
   "PUT /api/stock-count/count": {
+   "beforePath": "/api/stock-count/count?ym={ym}",
+   "beforeFields": {"lines": "count.lines", "file": "count.file"},
    "allowDelete": {
     "tables": [],
     "why": "own lines: the month's counted lines (one saved record, replaced by the list sent)",
@@ -1017,7 +1028,7 @@
   "PUT /api/accounting/doc-number-prefixes": {"beforePath": "/api/accounting/doc-number-prefixes"},
   "PUT /api/fx/accounts": {"beforePath": "/api/fx"},
   "PUT /api/service-cases/stage-targets": {"beforePath": "/api/service-cases/stage-targets"},
-  "PUT /api/sofa-combos/:id": {"beforePath": "/api/sofa-combos", "beforePick": {"id": ":id"}},
+  "PUT /api/sofa-combos/:id": {"beforePath": "/api/sofa-combos", "beforePick": {"id": ":id"}, "valueLists": ["componentSizes"]},
   "PUT /api/accounting/purchase-credit-notes/:id": {"beforePath": "/api/accounting/purchase-credit-notes", "beforePick": {"id": ":id"}},
   "PUT /api/accounting/other-party-bills/:billNo": {"beforePath": "/api/accounting/other-party-bills", "beforePick": {"billNo": ":billNo"}},
   "PATCH /api/mail-center/labels/:id": {"beforePath": "/api/mail-center/labels", "beforePick": {"id": ":id"}},
@@ -1026,6 +1037,23 @@
   "PUT /api/leaves": {"beforePath": "/api/leaves", "beforePick": {"id": "{id}"}},
   "PUT /api/lorries": {"beforePath": "/api/lorries", "beforePick": {"id": "{id}"}},
   "PATCH /api/consignment-notes": {"beforePath": "/api/consignment-notes", "beforePick": {"id": "{id}"}},
+  "PUT /api/accounting/forecast": {"beforePath": "/api/accounting/forecast"},
+  "PUT /api/accounting/opening-date": {"beforePath": "/api/accounting/opening-balance"},
+  "PUT /api/accounting/opening-balance/pnl-prior-cum": {"beforePath": "/api/accounting/opening-balance", "beforeFields": {"rows": "pnlPriorCum"}},
+  "PUT /api/accounting/fg-valuation-mode": {"beforePath": "/api/accounting/stock-take", "beforeFields": {"mode": "fgValuationMode"}},
+  "PUT /api/accounting/rm-valuation-mode": {"beforePath": "/api/accounting/stock-take", "beforeFields": {"mode": "rmValuationMode"}},
+  "PUT /api/accounting/material-opening-stock": {"beforePath": "/api/accounting/material-opening-stock", "beforeFields": {"rows": "@data"}},
+  "PUT /api/accounting/trade-finance/line": {"beforePath": "/api/accounting/trade-finance", "beforeFields": {"accountCode": "sources[accountCode={accountCode}].accountCode", "limitSen": "sources[accountCode={accountCode}].limitSen", "tenorDays": "sources[accountCode={accountCode}].tenorDays"}},
+  "PUT /api/accounting/trade-finance/draw-due": {"beforePath": "/api/accounting/trade-finance", "beforeFields": {"drawSourceId": "sources.0.draws[drawSourceId={drawSourceId}].drawSourceId", "dueDate": "sources.0.draws[drawSourceId={drawSourceId}].dueDate"}},
+  "PUT /api/accounting/trade-finance/draw-interest": {"beforePath": "/api/accounting/trade-finance", "beforeFields": {"drawSourceId": "sources.0.draws[drawSourceId={drawSourceId}].drawSourceId", "interestSen": "sources.0.draws[drawSourceId={drawSourceId}].interestSen", "date": "sources.0.draws[drawSourceId={drawSourceId}].drawDate"}},
+  "PUT /api/accounting/trade-finance/draw-bank-charge": {"beforePath": "/api/accounting/trade-finance", "beforeFields": {"drawSourceId": "sources.0.draws[drawSourceId={drawSourceId}].drawSourceId", "bankChargeSen": "sources.0.draws[drawSourceId={drawSourceId}].bankChargeSen", "date": "sources.0.draws[drawSourceId={drawSourceId}].drawDate"}},
+  "PUT /api/accounting/fiscal-years/year-end": {"beforePath": "/api/accounting/fiscal-years", "beforeFields": {"to": "fyeMonth", "from": "currentFyeMonth"}},
+  "PUT /api/fx/rate": {"beforePath": "/api/fx", "beforeFields": {"rate": "rates.{currency}.{month}", "currency": "rates.{currency}.{month}"}},
+  "PUT /api/three-pl-state-rates/bulk": {"beforePath": "/api/three-pl-state-rates?providerId={providerId}", "beforeFields": {"rates": "@data"}},
+  "PUT /api/customer-crm/onboarding": {"beforePath": "/api/customer-crm/onboarding?customerId={customerId}"},
+  "PUT /api/payslips": {"beforePath": "/api/payslips?period={period}", "beforeFields": {"status": "data[period={period}].status"}},
+  "PUT /api/payroll": {"beforePath": "/api/payroll?period={period}", "beforeFields": {"status": "data[period={period}].status"}},
+  "PATCH /api/cnc-cut-list/markers/:id": {"beforePath": "/api/cnc-cut-list/layouts", "beforeFields": {"metres": "markers[id=:id].metres"}},
   "PATCH /api/production-orders/:id": {
    "allowDelete": {
     "tables": [
@@ -1270,6 +1298,8 @@
    }
   },
   "PUT /api/fabric-tracking/:id": {
+   "beforePath": "/api/fabric-tracking",
+   "beforePick": {"id": ":id"},
    "allowDelete": {
     "tables": [
      "(dynamic)"
@@ -1489,6 +1519,7 @@
    "reason": "replaces the whole room and its closure dates from the body: a closure left out is deleted, and the hub has no read-back the connector can check (the AI connector never deletes)"
   },
   "PATCH /api/announcements/:id": {
+   "valueLists": ["targetDeptCodes", "targetWorkerIds"],
    "body": {
     "isActive": "boolean",
     "title": "string",
@@ -1737,6 +1768,8 @@
    "reason": "working hours (payroll)"
   },
   "PUT /api/org-chart/reporting": {
+   "beforePath": "/api/org-chart",
+   "beforeFields": {"managerKey": "data[key={personKey}].managerKey", "personKey": "data[key={personKey}].key"},
    "body": {
     "personKey": "string",
     "managerKey": "string"

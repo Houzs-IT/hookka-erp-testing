@@ -427,6 +427,8 @@ for (const e of entries) {
     if (o.onlyWhen) e.onlyWhen = o.onlyWhen;
     if (o.mergeLists) e.mergeLists = o.mergeLists;
     if (o.upsertLists) e.upsertLists = o.upsertLists;
+    if (o.beforeFields) e.beforeFields = o.beforeFields;
+    if (Array.isArray(o.valueLists)) e.valueLists = o.valueLists;
     e.reviewed = true;
   }
 }

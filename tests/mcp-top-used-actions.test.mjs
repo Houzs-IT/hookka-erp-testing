@@ -16,8 +16,8 @@ const wa = await import("../src/api/lib/mcp-write-actions.ts");
 import { fakeDb } from "./_mcp-fake-db.mjs";
 
 const PO = () => ({ id: "pr-1", poNo: "SO-1-01", status: "PENDING", targetEndDate: "2026-12-30", jobCards: [
-  { id: "jc-1", departmentCode: "UPHOLSTERY", status: "WAITING", dueDate: "2026-12-20", distributedAt: null },
-  { id: "jc-2", departmentCode: "PACKING", status: "WAITING", dueDate: "2026-12-21", distributedAt: null },
+  { id: "jc-1", departmentCode: "UPHOLSTERY", status: "WAITING", dueDate: "2026-12-20", distributedAt: null, completedDate: null, pic1Id: null },
+  { id: "jc-2", departmentCode: "PACKING", status: "WAITING", dueDate: "2026-12-21", distributedAt: null, completedDate: null, pic1Id: null },
 ] });
 
 async function world() {
@@ -67,8 +67,9 @@ test("job card: changed meanwhile = refused; a completion, an unknown card or a 
   assert.equal((await wa.confirmPending(w.deps, p.confirmationId)).status, 409);
   assert.equal(w.writes.length, 0);
   const no = async (body) => (await w.propose("PATCH", "/api/production-orders/pr-1", body)).text;
-  assert.match(await no({ jobCardId: "jc-1", status: "COMPLETED" }), /propose_job_card_complete/);
-  assert.match(await no({ jobCardId: "jc-1", completedDate: "2026-12-22" }), /propose_job_card_complete/);
+  assert.match(await no({ jobCardId: "jc-1", status: "COMPLETED" }), /needs its completedDate|send completedDate/);
+  assert.match(await no({ jobCardId: "jc-1", status: "DONE" }), /status can be/);
+  assert.match(await no({ jobCardId: "jc-1", completedDate: "2099-01-01" }), /future/);
   assert.match(await no({ jobCardId: "jc-9", dueDate: "2026-12-24" }), /no job card jc-9/);
   assert.match(await no({ jobCardId: "jc-1", targetEndDate: "2026-12-24" }), /only the card's own fields/);
   assert.match(await no({ jobCardId: "jc-1", distributedAt: "yes" }), /ISO time/);
@@ -150,7 +151,8 @@ test("lists the ERP only adds to or updates: an entry left out stays, 0 (a delet
   const st = (rows) => w.propose("PUT", "/api/accounting/stock-take", { ym: "2026-11", rows });
   assert.equal((await st([{ itemGroup: "FOAM", valueSen: 100 }])).ok, true);
   assert.match((await st([{ itemGroup: "FOAM", valueSen: 0 }])).text, /more than 0/);
-  assert.match((await w.propose("PUT", "/api/accounting/stock-take", { ym: "2026-11", rows: [], lines: [{ code: "a" }] })).text, /cannot read back/);
+  // the whole priced count (lines) is never sent without a read that shows it: refused
+  assert.equal((await w.propose("PUT", "/api/accounting/stock-take", { ym: "2026-11", rows: [], lines: [{ code: "a" }] })).ok, false);
   const rate = (rates) => w.propose("PUT", "/api/outsource-piece/rates", { workerId: "w1", rates });
   const okRate = await rate([{ itemCode: "A", rateSen: 100 }]);
   assert.equal(okRate.ok, true, okRate.text);
@@ -200,4 +202,22 @@ test("a list edit shows what changed inside it, one line per value, and never hi
   assert.equal(listChanges("items", undefined, [{ a: 1 }]), null, "never read: the value itself is shown");
   const p = { docs: [{ resource: "bom", id: "t1", number: "t1", readPath: "/x", fields: [{ label: "wipComponents", get: "wipComponents", before: WIP(), intended: WIP().map((x) => ({ ...x, quantity: 2 })) }] }], requests: [] };
   assert.deepEqual(ch.changePairs(p).map((x) => [x.field, x.after]), [["wipComponents › w1 › quantity", "2"]]);
+});
+
+test("job card completion: set with a date and PIC, or take it off — high, as the production page sends it, many at once", async () => {
+  const w = await world();
+  const set = await w.propose("PATCH", "/api/production-orders/pr-1", { jobCardId: "jc-1", completedDate: "2026-12-21", pic1Id: "worker-1" });
+  assert.equal(set.ok, true, set.text);
+  assert.equal(set.tier, "high");
+  assert.match(set.summary, /completion date: \(empty\) -> 2026-12-21/);
+  assert.match(set.summary, /moves WIP stock/);
+  w.po.jobCards[0] = { ...w.po.jobCards[0], status: "COMPLETED", completedDate: "2026-12-20", pic1Id: "worker-1" };
+  const off = await w.propose("PATCH", "/api/production-orders/pr-1", { jobCardId: "jc-1", completedDate: null, pic1Id: null });
+  assert.equal(off.ok, true, off.text);
+  assert.match(off.summary, /completion date: 2026-12-20 -> \(empty\)/);
+  assert.match(off.summary, /status: COMPLETED -> WAITING/);
+  assert.match(off.summary, /gives the WIP stock back/);
+  const row = (id) => ({ method: "PATCH", path: "/api/production-orders/pr-1", body: { jobCardId: id, completedDate: "2026-12-21" } });
+  const many = await wa.proposeChange(w.deps, "propose_bulk_change", { title: "complete", changes: [row("jc-1"), row("jc-2")] });
+  assert.equal(many.ok, true, many.text);
 });

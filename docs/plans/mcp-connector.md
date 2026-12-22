@@ -822,6 +822,18 @@ or by a field the body names (`beforePick` `{code}`: chart of accounts, lorries,
 A sales lead edit no longer clears the fields it does not send. The approvals list names fields in words
 and shows a working bar while a decision runs; a second click is not sent.
 
+23 more read their record: `beforePath` may carry `{key}` from the body (`?ym={ym}`, `?providerId={providerId}`),
+and `beforeFields` names where a body field sits in the read (`sources[accountCode={accountCode}].limitSen`).
+Still none (12): fixed assets, BOM templates bulk, CRM contacts, company valuation, KPI assignees / ratings / rules,
+meeting links, notifications, organisations, board notes, stock-count unit factors.
+
+`valueLists`: list fields that are one value replaced whole (a sofa combo's size groups, a worker's departments,
+an announcement's audience, a meeting's people, a packing list's DOs). Regrouping or removing an entry was refused
+as a "dropped line" once these edits had a read-back (owner 2026-12-22, 17 sofa combos).
+
+Job cards: the AI may set a completion (date + PIC, COMPLETED) or take it off (null + WAITING), as the production page
+does, in bulk too; high, with the WIP stock effect in the summary. A customer price shows the price in force today.
+
 ## 6. Phases
 
 1. **v1 (this branch):** server, OAuth, tools, logging, admin page, how-to. Verify end to end

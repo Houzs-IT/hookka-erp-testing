@@ -9,7 +9,7 @@
   "neverDeletesRows": 7,
   "noOwnAudit": 482,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 35
+  "noBeforeReader": 12
  },
  "routes": [
   {
@@ -668,10 +668,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/stock-take",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "mode": "fgValuationMode"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -723,10 +727,15 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/fiscal-years",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "to": "fyeMonth",
+    "from": "currentFyeMonth"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -853,10 +862,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/forecast",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1152,10 +1162,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/material-opening-stock",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "rows": "@data"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1414,10 +1428,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/opening-balance",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "rows": "pnlPriorCum"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1451,10 +1469,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/opening-balance",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2299,10 +2318,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/stock-take",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "mode": "rmValuationMode"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -2322,7 +2345,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/stock-take?ym={ym}",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -2366,6 +2389,9 @@
       "itemGroup"
      ]
     }
+   },
+   "beforeFields": {
+    "rows": "@data"
    },
    "reviewed": true
   },
@@ -2418,10 +2444,16 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/trade-finance",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "drawSourceId": "sources.0.draws[drawSourceId={drawSourceId}].drawSourceId",
+    "bankChargeSen": "sources.0.draws[drawSourceId={drawSourceId}].bankChargeSen",
+    "date": "sources.0.draws[drawSourceId={drawSourceId}].drawDate"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -2437,10 +2469,15 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/trade-finance",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "drawSourceId": "sources.0.draws[drawSourceId={drawSourceId}].drawSourceId",
+    "dueDate": "sources.0.draws[drawSourceId={drawSourceId}].dueDate"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -2457,10 +2494,16 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/trade-finance",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "drawSourceId": "sources.0.draws[drawSourceId={drawSourceId}].drawSourceId",
+    "interestSen": "sources.0.draws[drawSourceId={drawSourceId}].interestSen",
+    "date": "sources.0.draws[drawSourceId={drawSourceId}].drawDate"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -2493,10 +2536,16 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/trade-finance",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "accountCode": "sources[accountCode={accountCode}].accountCode",
+    "limitSen": "sources[accountCode={accountCode}].limitSen",
+    "tenorDays": "sources[accountCode={accountCode}].tenorDays"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3017,6 +3066,10 @@
    "beforePick": {
     "id": ":id"
    },
+   "valueLists": [
+    "targetDeptCodes",
+    "targetWorkerIds"
+   ],
    "reviewed": true
   },
   {
@@ -3954,10 +4007,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/cnc-cut-list/layouts",
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforeFields": {
+    "metres": "markers[id=:id].metres"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4863,10 +4920,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/customer-crm/onboarding?customerId={customerId}",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -6371,7 +6429,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/fabric-tracking",
    "audit": "none",
    "deletesRows": {
     "tables": [
@@ -6392,6 +6450,9 @@
      "(dynamic)"
     ],
     "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "beforePick": {
+    "id": ":id"
    },
    "reviewed": true
   },
@@ -6715,10 +6776,15 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/fx",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "rate": "rates.{currency}.{month}",
+    "currency": "rates.{currency}.{month}"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -9995,10 +10061,13 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/mail-center/scope-levels",
    "audit": "none",
    "tier": "high",
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); a wider level opens every mailbox of the department or the company",
+   "beforePick": {
+    "userId": "{userId}"
+   },
    "reviewed": true
   },
   {
@@ -10219,7 +10288,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/access",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:856",
+   "file": "src/api/routes/mcp-admin.ts:858",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10237,7 +10306,7 @@
    "method": "DELETE",
    "path": "/api/mcp-admin/admin/access/:userId",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:871",
+   "file": "src/api/routes/mcp-admin.ts:873",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10253,7 +10322,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:896",
+   "file": "src/api/routes/mcp-admin.ts:898",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10271,7 +10340,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/leak-check",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:971",
+   "file": "src/api/routes/mcp-admin.ts:973",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10290,7 +10359,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/module-switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:921",
+   "file": "src/api/routes/mcp-admin.ts:923",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10310,7 +10379,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/requests/:id/:decision",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:832",
+   "file": "src/api/routes/mcp-admin.ts:834",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10326,7 +10395,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/revoke",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:882",
+   "file": "src/api/routes/mcp-admin.ts:884",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10345,7 +10414,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/switches",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:942",
+   "file": "src/api/routes/mcp-admin.ts:944",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10364,7 +10433,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/admin/write-actions",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:908",
+   "file": "src/api/routes/mcp-admin.ts:910",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -10413,7 +10482,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/ai-changes/:id/undo",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:518",
+   "file": "src/api/routes/mcp-admin.ts:520",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10427,7 +10496,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/approve",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:422",
+   "file": "src/api/routes/mcp-admin.ts:424",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10441,7 +10510,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/continue",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:431",
+   "file": "src/api/routes/mcp-admin.ts:433",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10455,7 +10524,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/reject",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:453",
+   "file": "src/api/routes/mcp-admin.ts:455",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10469,7 +10538,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/repropose-remaining",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:463",
+   "file": "src/api/routes/mcp-admin.ts:465",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10483,7 +10552,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/retry",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:440",
+   "file": "src/api/routes/mcp-admin.ts:442",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10497,7 +10566,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/:id/stop",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:626",
+   "file": "src/api/routes/mcp-admin.ts:628",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10511,7 +10580,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/approvals/bulk",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:536",
+   "file": "src/api/routes/mcp-admin.ts:538",
    "permissions": [],
    "bodyKeys": [
     "action",
@@ -10528,7 +10597,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegated/:id/:decision{approve|reject}",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:655",
+   "file": "src/api/routes/mcp-admin.ts:657",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10542,7 +10611,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegation",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:593",
+   "file": "src/api/routes/mcp-admin.ts:595",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": true,
@@ -10556,7 +10625,7 @@
    "method": "POST",
    "path": "/api/mcp-admin/me/delegation/:id/stop",
    "module": "mcp-admin",
-   "file": "src/api/routes/mcp-admin.ts:650",
+   "file": "src/api/routes/mcp-admin.ts:652",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -10920,6 +10989,10 @@
      "following"
     ]
    },
+   "valueLists": [
+    "attendees",
+    "reminders"
+   ],
    "reviewed": true
   },
   {
@@ -11179,7 +11252,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/org-chart",
    "audit": "none",
    "deletesRows": {
     "tables": [
@@ -11198,6 +11271,10 @@
    "bodyTypes": {
     "personKey": "string",
     "managerKey": "string"
+   },
+   "beforeFields": {
+    "managerKey": "data[key={personKey}].managerKey",
+    "personKey": "data[key={personKey}].key"
    },
    "reviewed": true
   },
@@ -11421,7 +11498,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/outsource-piece/rates?workerId={workerId}",
    "audit": "route (after only)",
    "tier": "high",
    "reason": "money / payroll: piece rates of an outsourced worker; an item not sent keeps its rate",
@@ -11437,6 +11514,9 @@
      ],
      "positive": "rateSen"
     }
+   },
+   "beforeFields": {
+    "rates": "@data"
    },
    "reviewed": true
   },
@@ -11526,6 +11606,9 @@
    "bodyTypes": {
     "doIds": "string[]"
    },
+   "valueLists": [
+    "doIds"
+   ],
    "reviewed": true
   },
   {
@@ -11772,10 +11855,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/payroll?period={period}",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "status": "data[period={period}].status"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -11986,7 +12073,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/payslips?period={period}",
    "audit": "watched (before+after)",
    "deletesRows": {
     "tables": [
@@ -12001,7 +12088,11 @@
     "replacesOwnLines": true
    },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforeFields": {
+    "status": "data[period={period}].status"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -16109,6 +16200,9 @@
    "beforePick": {
     "id": ":id"
    },
+   "valueLists": [
+    "componentSizes"
+   ],
    "reviewed": true
   },
   {
@@ -16216,7 +16310,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/stock-count/count?ym={ym}",
    "audit": "route (before+after)",
    "tier": "normal",
    "reason": "",
@@ -16232,6 +16326,10 @@
      ],
      "mayBeNone": true
     }
+   },
+   "beforeFields": {
+    "lines": "count.lines",
+    "file": "count.file"
    },
    "reviewed": true
   },
@@ -16848,10 +16946,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/three-pl-state-rates?providerId={providerId}",
    "audit": "none",
    "tier": "high",
-   "reason": "action: bulk"
+   "reason": "action: bulk",
+   "beforeFields": {
+    "rates": "@data"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -17964,6 +18066,10 @@
     ],
     "why": "internal recompute"
    },
+   "valueLists": [
+    "departmentCodes",
+    "categories"
+   ],
    "reviewed": true
   },
   {
