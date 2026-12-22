@@ -32,7 +32,8 @@ type Db = D1Database;
 export const ACTION_TTL_MS = 10 * 60 * 1000;
 /** How long a high-risk change waits for the person's Approve in Hookka (Settings › AI Connector). */
 export const APPROVAL_TTL_MS = 60 * 60 * 1000;
-export const ACTIONS_PER_DAY = 200;
+// Raised for everyone 2026-12-22 (owner: "全部人调高"): 500 actions, about 5,000 bulk rows a day (was 200, before that 30).
+export const ACTIONS_PER_DAY = 500;
 export const ACTIONS_SWITCH_KEY = "mcp_actions_enabled";
 export const ACTIONS_OFF_MESSAGE = "AI actions are switched off by your admin.";
 /**
