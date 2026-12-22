@@ -69,3 +69,28 @@ test("other lists that are one value: a worker's departments, an announcement's 
     assert.ok(ch.matchRoute(m, p).route.valueLists?.includes(k), `${p} ${k}`);
   }
 });
+
+test("the last edits read their record first: fixed assets, CRM contacts, valuation, KPI rules / ratings / assignees, organisations, board notes, unit factors", () => {
+  for (const [m, p, read] of [
+    ["PUT", "/api/accounting/fixed-assets/fa1", "/api/accounting/fixed-assets"],
+    ["PUT", "/api/customer-crm/contacts/c1", "/api/customer-crm/contacts/:id"],
+    ["PUT", "/api/dashboard/finance/valuation", "/api/dashboard/finance/valuation"],
+    ["PUT", "/api/kpi/rules/k1", "/api/kpi/rules/:kpiKey"],
+    ["PUT", "/api/kpi/rating/k1", "/api/kpi/rating/:kpiKey?userId={userId}&period={period}"],
+    ["PUT", "/api/kpi/kpi/k1/assignees", "/api/kpi/kpi/:kpiKey/assignees"],
+    ["PUT", "/api/organisations", "/api/organisations"],
+    ["PUT", "/api/reports/board/notes", "/api/reports/board/notes?month={month}"],
+    ["PUT", "/api/stock-count/uom-factor", "/api/stock-count/uom-factor?code={code}"],
+  ]) assert.equal(ch.matchRoute(m, p).route.beforePath, read, p);
+  assert.equal(ch.fillPick("/api/kpi/rating/:kpiKey?userId={userId}&period={period}", { kpiKey: "k1" }, { userId: "u1", period: "2026-12" }), "/api/kpi/rating/k1?userId=u1&period=2026-12");
+  assert.deepEqual(ch.matchRoute("PUT", "/api/kpi/kpi/k1/assignees").route.valueLists, ["assignees"], "taking a person off a KPI is listed, not refused");
+  // each read exists in the ERP
+  const has = (f, re) => assert.match(readFileSync(f, "utf8"), re, f);
+  has("src/api/routes/customer-crm.ts", /app\.get\("\/contacts\/:id"/);
+  has("src/api/routes/dashboard-finance.ts", /app\.get\("\/valuation"/);
+  has("src/api/routes/kpi.ts", /app\.get\("\/rating\/:kpiKey"/);
+  has("src/api/routes/kpi.ts", /app\.get\("\/rules\/:kpiKey"/);
+  has("src/api/routes/kpi.ts", /app\.get\("\/kpi\/:kpiKey\/assignees"/);
+  has("src/api/routes/reports.ts", /app\.get\("\/board\/notes"/);
+  has("src/api/routes/stock-count.ts", /app\.get\("\/uom-factor"/);
+});

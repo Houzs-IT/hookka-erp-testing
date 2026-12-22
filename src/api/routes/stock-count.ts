@@ -302,6 +302,15 @@ app.get("/usage", async (c) => {
 
 // PUT /api/stock-count/uom-factor {code, factor} — "1 purchase unit = N count
 // units" for one item (a roll bought, metres counted); factor null clears it.
+// One item's unit factor (null = none), so an AI edit can show it before the change.
+app.get("/uom-factor", async (c) => {
+  const denied = await requirePermission(c, "inventory", "read");
+  if (denied) return denied;
+  const key = itemCodeKey(c.req.query("code"));
+  const factors = cleanFactors(await readKv(c.var.DB, factorsKey(getOrgId(c))));
+  return c.json({ success: true, data: { code: key, factor: key ? (factors[key] ?? null) : null } });
+});
+
 app.put("/uom-factor", async (c) => {
   const denied = await requirePermission(c, "inventory", "create");
   if (denied) return denied;

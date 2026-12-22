@@ -1054,6 +1054,10 @@
   "PUT /api/payslips": {"beforePath": "/api/payslips?period={period}", "beforeFields": {"status": "data[period={period}].status"}},
   "PUT /api/payroll": {"beforePath": "/api/payroll?period={period}", "beforeFields": {"status": "data[period={period}].status"}},
   "PATCH /api/cnc-cut-list/markers/:id": {"beforePath": "/api/cnc-cut-list/layouts", "beforeFields": {"metres": "markers[id=:id].metres"}},
+  "PUT /api/accounting/fixed-assets/:id": {"beforePath": "/api/accounting/fixed-assets", "beforePick": {"id": ":id"}},
+  "PUT /api/customer-crm/contacts/:id": {"beforePath": "/api/customer-crm/contacts/:id", "beforeFields": {"is_primary": "isPrimary"}},
+  "PUT /api/organisations": {"beforePath": "/api/organisations", "beforeFields": {"orgId": "activeOrgId"}},
+  "PUT /api/stock-count/uom-factor": {"beforePath": "/api/stock-count/uom-factor?code={code}"},
   "PATCH /api/production-orders/:id": {
    "allowDelete": {
     "tables": [
@@ -1101,6 +1105,7 @@
    "reason": "runs an agent now, and that is not only suggestions: brief emails the report to its recipients, delivery sends ERP data to an outside AI service, proposals with auto-approve writes and deletes schedule_proposals"
   },
   "PUT /api/dashboard/finance/valuation": {
+   "beforePath": "/api/dashboard/finance/valuation",
    "tier": "high",
    "reason": "the finance dashboard's stock valuation (money); clearing it (null / 0) is refused",
    "noClear": [
@@ -1776,6 +1781,7 @@
    }
   },
   "PUT /api/kpi/rules/:kpiKey": {
+   "beforePath": "/api/kpi/rules/:kpiKey",
    "body": {
     "penaltyPerPct": "number",
     "earlyStepPct": "number",
@@ -1786,10 +1792,10 @@
     "urgentStepPct": "number",
     "urgentPointsPerStep": "number",
     "urgentFullPoints": "number"
-   },
-   "beforePath": null
+   }
   },
   "PUT /api/kpi/rating/:kpiKey": {
+   "beforePath": "/api/kpi/rating/:kpiKey?userId={userId}&period={period}",
    "body": {
     "userId": "string",
     "score": "number",
@@ -1826,6 +1832,8 @@
    ]
   },
   "PUT /api/kpi/kpi/:kpiKey/assignees": {
+   "beforePath": "/api/kpi/kpi/:kpiKey/assignees",
+   "valueLists": ["assignees"],
    "body": {
     "assignees": "array"
    },
@@ -1932,6 +1940,7 @@
    }
   },
   "PUT /api/reports/board/notes": {
+   "beforePath": "/api/reports/board/notes?month={month}",
    "body": {
     "month": "ym",
     "text": "string"

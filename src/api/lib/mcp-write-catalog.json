@@ -9,7 +9,7 @@
   "neverDeletesRows": 7,
   "noOwnAudit": 482,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 12
+  "noBeforeReader": 3
  },
  "routes": [
   {
@@ -798,10 +798,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/fixed-assets",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4779,7 +4783,7 @@
    "method": "POST",
    "path": "/api/customer-crm/activities",
    "module": "customer-crm",
-   "file": "src/api/routes/customer-crm.ts:291",
+   "file": "src/api/routes/customer-crm.ts:303",
    "permissions": [
     "customers:update"
    ],
@@ -4813,7 +4817,7 @@
    "method": "DELETE",
    "path": "/api/customer-crm/activities/:id",
    "module": "customer-crm",
-   "file": "src/api/routes/customer-crm.ts:328",
+   "file": "src/api/routes/customer-crm.ts:340",
    "permissions": [
     "customers:delete"
    ],
@@ -4856,14 +4860,14 @@
    "method": "DELETE",
    "path": "/api/customer-crm/contacts/:id",
    "module": "customer-crm",
-   "file": "src/api/routes/customer-crm.ts:258",
+   "file": "src/api/routes/customer-crm.ts:270",
    "permissions": [
     "customers:delete"
    ],
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/customer-crm/contacts/:id",
    "audit": "none",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
@@ -4872,7 +4876,7 @@
    "method": "PUT",
    "path": "/api/customer-crm/contacts/:id",
    "module": "customer-crm",
-   "file": "src/api/routes/customer-crm.ts:230",
+   "file": "src/api/routes/customer-crm.ts:242",
    "permissions": [
     "customers:update"
    ],
@@ -4888,16 +4892,20 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/customer-crm/contacts/:id",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforeFields": {
+    "is_primary": "isPrimary"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
    "path": "/api/customer-crm/onboarding",
    "module": "customer-crm",
-   "file": "src/api/routes/customer-crm.ts:380",
+   "file": "src/api/routes/customer-crm.ts:392",
    "permissions": [
     "customers:update"
    ],
@@ -4930,7 +4938,7 @@
    "method": "POST",
    "path": "/api/customer-crm/send-quote",
    "module": "customer-crm",
-   "file": "src/api/routes/customer-crm.ts:433",
+   "file": "src/api/routes/customer-crm.ts:445",
    "permissions": [
     "customers:update"
    ],
@@ -5247,7 +5255,7 @@
    "method": "PUT",
    "path": "/api/dashboard/finance/valuation",
    "module": "dashboard",
-   "file": "src/api/routes/dashboard-finance.ts:110",
+   "file": "src/api/routes/dashboard-finance.ts:119",
    "permissions": [
     "accounting:update"
    ],
@@ -5256,7 +5264,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/dashboard/finance/valuation",
    "audit": "route (after only)",
    "deletesRows": {
     "tables": [
@@ -8646,7 +8654,7 @@
    "method": "POST",
    "path": "/api/internal/reports/brief-trigger",
    "module": "internal",
-   "file": "src/api/routes/reports.ts:999",
+   "file": "src/api/routes/reports.ts:1009",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8660,7 +8668,7 @@
    "method": "POST",
    "path": "/api/internal/reports/due-trigger",
    "module": "internal",
-   "file": "src/api/routes/reports.ts:1027",
+   "file": "src/api/routes/reports.ts:1037",
    "permissions": [
     "production-orders:read",
     "gate:requireSuperAdmin"
@@ -8677,7 +8685,7 @@
    "method": "POST",
    "path": "/api/internal/reports/efficiency-trigger",
    "module": "internal",
-   "file": "src/api/routes/reports.ts:981",
+   "file": "src/api/routes/reports.ts:991",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8691,7 +8699,7 @@
    "method": "POST",
    "path": "/api/internal/reports/overdue-trigger",
    "module": "internal",
-   "file": "src/api/routes/reports.ts:993",
+   "file": "src/api/routes/reports.ts:1003",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -8705,7 +8713,7 @@
    "method": "POST",
    "path": "/api/internal/reports/schedule-trigger",
    "module": "internal",
-   "file": "src/api/routes/reports.ts:987",
+   "file": "src/api/routes/reports.ts:997",
    "permissions": [],
    "bodyKeys": [],
    "readsBody": false,
@@ -9029,7 +9037,7 @@
    "method": "PUT",
    "path": "/api/kpi/assignments/:id",
    "module": "kpi",
-   "file": "src/api/routes/kpi.ts:1450",
+   "file": "src/api/routes/kpi.ts:1480",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9079,7 +9087,7 @@
    "method": "PUT",
    "path": "/api/kpi/kpi/:kpiKey/assignees",
    "module": "kpi",
-   "file": "src/api/routes/kpi.ts:1523",
+   "file": "src/api/routes/kpi.ts:1566",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9088,7 +9096,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": true,
-   "beforePath": null,
+   "beforePath": "/api/kpi/kpi/:kpiKey/assignees",
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll",
@@ -9097,6 +9105,9 @@
    },
    "subjectKeys": [
     "userId"
+   ],
+   "valueLists": [
+    "assignees"
    ],
    "reviewed": true
   },
@@ -9138,7 +9149,7 @@
    "method": "PUT",
    "path": "/api/kpi/rating/:kpiKey",
    "module": "kpi",
-   "file": "src/api/routes/kpi.ts:1069",
+   "file": "src/api/routes/kpi.ts:1086",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9150,7 +9161,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": true,
-   "beforePath": null,
+   "beforePath": "/api/kpi/rating/:kpiKey?userId={userId}&period={period}",
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll",
@@ -9169,7 +9180,7 @@
    "method": "PUT",
    "path": "/api/kpi/rules/:kpiKey",
    "module": "kpi",
-   "file": "src/api/routes/kpi.ts:1270",
+   "file": "src/api/routes/kpi.ts:1300",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -9186,7 +9197,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": true,
-   "beforePath": null,
+   "beforePath": "/api/kpi/rules/:kpiKey",
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll",
@@ -11341,10 +11352,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/organisations",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforeFields": {
+    "orgId": "activeOrgId"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -14771,7 +14786,7 @@
    "method": "PUT",
    "path": "/api/reports/board/notes",
    "module": "reports",
-   "file": "src/api/routes/reports.ts:485",
+   "file": "src/api/routes/reports.ts:495",
    "permissions": [
     "accounting:update"
    ],
@@ -14781,7 +14796,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/reports/board/notes?month={month}",
    "audit": "route (before+after)",
    "tier": "normal",
    "reason": "",
@@ -14795,7 +14810,7 @@
    "method": "POST",
    "path": "/api/reports/brief/send",
    "module": "reports",
-   "file": "src/api/routes/reports.ts:671",
+   "file": "src/api/routes/reports.ts:681",
    "permissions": [
     "production-orders:read"
    ],
@@ -14811,7 +14826,7 @@
    "method": "POST",
    "path": "/api/reports/efficiency/send",
    "module": "reports",
-   "file": "src/api/routes/reports.ts:513",
+   "file": "src/api/routes/reports.ts:523",
    "permissions": [
     "workers:read"
    ],
@@ -14827,7 +14842,7 @@
    "method": "POST",
    "path": "/api/reports/overdue/send",
    "module": "reports",
-   "file": "src/api/routes/reports.ts:1098",
+   "file": "src/api/routes/reports.ts:1108",
    "permissions": [
     "production-orders:read"
    ],
@@ -14843,7 +14858,7 @@
    "method": "POST",
    "path": "/api/reports/schedule/send",
    "module": "reports",
-   "file": "src/api/routes/reports.ts:1093",
+   "file": "src/api/routes/reports.ts:1103",
    "permissions": [
     "production-orders:read"
    ],
@@ -14859,7 +14874,7 @@
    "method": "PUT",
    "path": "/api/reports/settings",
    "module": "reports",
-   "file": "src/api/routes/reports.ts:1075",
+   "file": "src/api/routes/reports.ts:1085",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
@@ -16337,7 +16352,7 @@
    "method": "PUT",
    "path": "/api/stock-count/uom-factor",
    "module": "stock-count",
-   "file": "src/api/routes/stock-count.ts:305",
+   "file": "src/api/routes/stock-count.ts:314",
    "permissions": [
     "inventory:create"
    ],
@@ -16347,10 +16362,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/stock-count/uom-factor?code={code}",
    "audit": "route (before+after)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "reviewed": true
   },
   {
    "method": "POST",
