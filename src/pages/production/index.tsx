@@ -1156,18 +1156,23 @@ export default function ProductionPage({
   // the per-dept grid the deptForceShowKeys search exemption for gate 3, which
   // re-surfaces a matched COMPLETED row past the grid's seeded Status hide).
   // 2026-06-23.
+  // HK-0225: a 2+ character search is matched on the server (GET ?q=), which
+  // reads the order however old or completed it is. The unfiltered call is
+  // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
+  const serverSearch = fltSearch.trim().length >= 2;
+  const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
   const excludeCompletedFrag =
-    clearAllActive || searchActive ? "" : "&excludeCompleted=true";
+    clearAllActive || serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
   // start seeds from=to=today, which would drop a non-today order the operator
   // is searching for. Send NO date window while a search is active so the
   // match survives the server's dueFrom/dueTo filter (gate 2 of 3).
-  const dueFrag = searchActive ? "" : dueQueryFrag;
+  const dueFrag = serverSearch ? "" : dueQueryFrag;
   const baseUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}`
+      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}`;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop

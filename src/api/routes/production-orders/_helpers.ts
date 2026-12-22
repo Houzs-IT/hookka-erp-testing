@@ -5,6 +5,7 @@
 // handlers remain in production-orders.ts, which imports/re-exports from here.
 // ---------------------------------------------------------------------------
 import { combineSofaGroupSpecials, sofaGroupKey } from "../../../lib/sofa-group-specials";
+import { buildPoSearchClause } from "./po-search";
 import type { Context } from "hono";
 import { canAdvanceToReadyToShip, READY_TO_SHIP_FROM_SQL } from "../../lib/ready-to-ship-guard";
 import { cardsBeforePackingDone, isPillow } from "../../../lib/delivery-pipeline";
@@ -1625,6 +1626,8 @@ export async function fetchFilteredPOs(
   // customers' production orders). Passed in rather than resolved here because
   // this helper takes a db handle, not a request context. Null = unscoped.
   customerScope: { clause: string; binds: string[] } | null = null,
+  // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
+  searchTerm: string | null = null,
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
@@ -1799,16 +1802,21 @@ export async function fetchFilteredPOs(
   // sit at the end of every bind list below.
   const custWhere = customerScope?.clause ? ` AND ${customerScope.clause}` : "";
   const custBinds = customerScope?.binds ?? [];
+  // Search is ANDed before the customer scope and carries no status test, so a
+  // COMPLETED order is found by its customer name (HK-0225).
+  const search = searchTerm !== null ? buildPoSearchClause(searchTerm) : null;
+  const searchWhere = search ? ` AND ${search.sql}` : "";
+  const searchBinds = search?.binds ?? [];
   // The PO row-selection predicate, factored out so the job-card fetch can
   // reuse it verbatim as a sub-select (see jcNarrowWhere below). Keeping ONE
   // definition is what guarantees the two stay in lockstep — a JC fetch scoped
   // to a DIFFERENT PO set than the PO fetch would silently drop job cards.
   const poWhereSql = hasFilter
-    ? `orgId = ? AND status IN (${placeholders})${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${custWhere}`
-    : `orgId = ?${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${custWhere}`;
+    ? `orgId = ? AND status IN (${placeholders})${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${searchWhere}${custWhere}`
+    : `orgId = ?${excludeCompletedWhere}${deptScopeWhere}${dueWhere}${catWhere}${scopeWhere}${searchWhere}${custWhere}`;
   const poWhereBinds: unknown[] = hasFilter
-    ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...custBinds]
-    : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...custBinds];
+    ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds]
+    : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds];
   const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC`;
   const poStmt = db.prepare(poSql).bind(...poWhereBinds);
   // Scope the full-org job-card fetch to the POs this request actually returns.
