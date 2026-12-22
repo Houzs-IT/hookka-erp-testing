@@ -133,7 +133,7 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
  * Approve. Click the line to open everything else (all changes, notes, who
  * asked, exactly what runs). Nothing is shown twice.
  */
-export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetry, selected, onSelect }: { r: Approval; busy: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; onContinue?: (id: string) => void; onRetry?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
+export function ApprovalRow({ r, busy, mine = false, onDecide, onRepropose, onContinue, onRetry, selected, onSelect }: { r: Approval; busy: boolean; mine?: boolean; onDecide: (id: string, what: "approve" | "reject") => void; onRepropose?: (id: string) => void; onContinue?: (id: string) => void; onRetry?: (id: string) => void; selected?: boolean; onSelect?: () => void }) {
   const [open, setOpen] = useState(false);
   const high = r.tier === "high";
   const waitingRow = r.state === "waiting";
@@ -179,7 +179,7 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetr
               Reject
             </button>
             <button type="button" disabled={busy || !!r.blocked} className={PRIMARY_SM} onClick={() => onDecide(r.id, "approve")}>
-              Approve
+              {mine ? "Approving…" : "Approve"}
             </button>
           </>
         ) : (
@@ -296,7 +296,7 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
 export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n: number) => void; admin?: boolean }) {
   const { toast } = useToast();
   // "Approve all" / "Reject all" and their counts cover only the person's own changes, never a colleague's (PR C).
-  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, bulk, clearBulk, decide, decideAll, repropose, resume, retry } = useAiApprovals();
+  const { rows, waiting: allWaiting, ownWaiting: waiting, busy, working, bulk, clearBulk, decide, decideAll, repropose, resume, retry } = useAiApprovals();
   const [filter, setFilter] = useState<ApprovalFilter>("waiting");
   // Super Admin only (owner 2026-12-17): Mine | Everyone. The server refuses anyone else.
   const [who, setWho] = useState<"mine" | "all">("mine");
@@ -464,6 +464,13 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
         </div>
       )}
 
+      {working && (
+        <div role="status" aria-live="polite" className="sticky top-0 z-10 mx-5 mt-3.5 flex items-center gap-2.5 rounded-lg border border-[#E9D9A6] bg-[#FFF8E1] px-4 py-2.5 text-[13px] font-semibold text-[#7A5410]">
+          <span aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#C9A227] border-t-transparent" />
+          {working}
+        </div>
+      )}
+
       <AiDelegationPanel />
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 pt-3.5">
@@ -617,6 +624,7 @@ export function AiConnectorApprovals({ onCount, admin = false }: { onCount?: (n:
               key={r.id}
               r={r}
               busy={busy !== null}
+              mine={busy === r.id}
               onDecide={one}
               onRepropose={again}
               onContinue={goOn}

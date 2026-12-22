@@ -9,7 +9,7 @@
   "neverDeletesRows": 7,
   "noOwnAudit": 482,
   "afterOnlyAudit": 150,
-  "noBeforeReader": 62
+  "noBeforeReader": 35
  },
  "routes": [
   {
@@ -315,10 +315,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/bank-reco/strict-lock",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -517,10 +518,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/cashflow/map",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -568,10 +570,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/coa",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforePick": {
+    "code": "{code}"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -643,10 +649,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/doc-number-prefixes",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -1069,10 +1076,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/labor/map",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1516,10 +1524,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/other-parties",
    "audit": "route (before+after)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1579,7 +1591,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/other-party-bills",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -1594,7 +1606,11 @@
     "replacesOwnLines": true
    },
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforePick": {
+    "billNo": ":billNo"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -1838,7 +1854,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/payment-vouchers",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -1879,6 +1895,9 @@
     "date",
     "payee"
    ],
+   "beforePick": {
+    "id": ":id"
+   },
    "reviewed": true
   },
   {
@@ -2186,10 +2205,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/accounting/purchase-credit-notes",
    "audit": "none",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -3118,7 +3141,7 @@
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/attendance/:id",
    "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
@@ -3137,7 +3160,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": true,
-   "beforePath": null,
+   "beforePath": "/api/attendance/:id",
    "audit": "none",
    "deletesRows": {
     "tables": [
@@ -4115,7 +4138,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/consignment-notes",
    "audit": "route (before+after)",
    "deletesRows": {
     "tables": [
@@ -4130,7 +4153,11 @@
     "replacesOwnLines": true
    },
    "tier": "high",
-   "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line"
+   "reason": "a whole-record edit that rewrites its own lines (consignment_items): high, and a call may never drop a line",
+   "beforePick": {
+    "id": "{id}"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -4957,7 +4984,7 @@
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/customer-products/:id",
    "audit": "none",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
@@ -4978,7 +5005,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/customer-products/:id",
    "audit": "none",
    "tier": "high",
    "reason": "money / payroll"
@@ -5928,7 +5955,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/departments",
    "audit": "none",
    "deletesRows": {
     "tables": [
@@ -5949,6 +5976,9 @@
      "(dynamic)"
     ],
     "why": "internal recompute: invalidateSnapshot (lib/snapshot.ts) clears a *_snapshot cache by a table name passed at run time"
+   },
+   "beforePick": {
+    "id": ":id"
    },
    "reviewed": true
   },
@@ -6402,10 +6432,14 @@
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/fabrics",
    "audit": "none",
    "tier": "high",
-   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)"
+   "reason": "no permission check found in the route (any signed-in user can call it in the ERP)",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -6625,10 +6659,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/fx",
    "audit": "route (after only)",
    "tier": "high",
-   "reason": "money / payroll"
+   "reason": "money / payroll",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -9620,10 +9655,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/leaves",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforePick": {
+    "id": "{id}"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -9636,7 +9675,7 @@
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/leaves/:id",
    "audit": "none",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
@@ -9660,7 +9699,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/leaves/:id",
    "audit": "none",
    "tier": "normal",
    "reason": ""
@@ -9704,10 +9743,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/lorries",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforePick": {
+    "id": "{id}"
+   },
+   "reviewed": true
   },
   {
    "method": "DELETE",
@@ -9829,10 +9872,13 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/mail-center/addresses",
    "audit": "none",
    "tier": "high",
    "reason": "grants mailbox access: a mailbox can receive a password-reset link, so who can read which mailbox is high risk (account takeover, #1764 follow-up); reassigning or reopening a mailbox opens it to another person or department",
+   "beforePick": {
+    "id": ":id"
+   },
    "reviewed": true
   },
   {
@@ -9926,10 +9972,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/mail-center/labels",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -14617,10 +14667,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/rd-team-members",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "PUT",
@@ -14761,14 +14815,14 @@
    "method": "DELETE",
    "path": "/api/sales-leads/:id",
    "module": "sales-leads",
-   "file": "src/api/routes/sales-leads.ts:715",
+   "file": "src/api/routes/sales-leads.ts:725",
    "permissions": [
     "customers:delete"
    ],
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/sales-leads/:id",
    "audit": "none",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
@@ -14782,20 +14836,14 @@
     "customers:update"
    ],
    "bodyKeys": [
-    "company",
-    "email",
     "estValueSen",
     "est_value_sen",
-    "name",
     "nextFollowUp",
-    "next_follow_up",
-    "notes",
-    "phone",
-    "source"
+    "next_follow_up"
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/sales-leads/:id",
    "audit": "none",
    "tier": "normal",
    "reason": ""
@@ -14804,7 +14852,7 @@
    "method": "POST",
    "path": "/api/sales-leads/:id/convert",
    "module": "sales-leads",
-   "file": "src/api/routes/sales-leads.ts:651",
+   "file": "src/api/routes/sales-leads.ts:661",
    "permissions": [
     "customers:update"
    ],
@@ -14814,7 +14862,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/sales-leads/:id",
    "audit": "none",
    "tier": "normal",
    "reason": ""
@@ -14823,7 +14871,7 @@
    "method": "PUT",
    "path": "/api/sales-leads/:id/stage",
    "module": "sales-leads",
-   "file": "src/api/routes/sales-leads.ts:614",
+   "file": "src/api/routes/sales-leads.ts:624",
    "permissions": [
     "customers:update"
    ],
@@ -14836,7 +14884,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/sales-leads/:id",
    "audit": "none",
    "tier": "normal",
    "reason": ""
@@ -14882,7 +14930,7 @@
    "method": "POST",
    "path": "/api/sales-leads/lead-products",
    "module": "sales-leads",
-   "file": "src/api/routes/sales-leads.ts:745",
+   "file": "src/api/routes/sales-leads.ts:755",
    "permissions": [
     "customers:update"
    ],
@@ -14910,7 +14958,7 @@
    "method": "DELETE",
    "path": "/api/sales-leads/lead-products/:id",
    "module": "sales-leads",
-   "file": "src/api/routes/sales-leads.ts:783",
+   "file": "src/api/routes/sales-leads.ts:793",
    "permissions": [
     "customers:delete"
    ],
@@ -15787,10 +15835,11 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/service-cases/stage-targets",
    "audit": "route (after only)",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -16053,10 +16102,14 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/sofa-combos",
    "audit": "none",
    "tier": "normal",
-   "reason": ""
+   "reason": "",
+   "beforePick": {
+    "id": ":id"
+   },
+   "reviewed": true
   },
   {
    "method": "POST",
@@ -17305,7 +17358,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": true,
-   "beforePath": null,
+   "beforePath": "/api/wip-times",
    "audit": "none",
    "tier": "normal",
    "reason": "",
@@ -17313,6 +17366,10 @@
     "wipLabel": "string",
     "deptCode": "string",
     "minutes": "number"
+   },
+   "beforePick": {
+    "deptCode": "{deptCode}",
+    "wipLabel": "{wipLabel}"
    },
    "reviewed": true
   },
@@ -18070,7 +18127,7 @@
    "bodyKeys": [],
    "readsBody": false,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "never",
    "reason": "delete / remove: the AI connector never deletes anything (owner rule, no switch turns it on)"
@@ -18091,7 +18148,7 @@
    ],
    "readsBody": true,
    "bodyPassedOn": false,
-   "beforePath": null,
+   "beforePath": "/api/working-hour-entries/:id",
    "audit": "watched (before+after)",
    "tier": "high",
    "reason": "working hours (payroll)",

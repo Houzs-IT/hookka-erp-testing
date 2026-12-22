@@ -586,7 +586,17 @@ app.put("/:id", async (c) => {
   if (denied) return denied;
   await ensureTable(c.var.DB);
   const id = c.req.param("id");
-  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const sent = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  // A field the body does not carry keeps its stored value (2026-12-22: an edit of one field used to clear the
+  // others — the screen always sends every field, a smaller edit did not).
+  const was = ((await c.var.DB.prepare("SELECT * FROM sales_leads WHERE id = ? AND org_id = ?").bind(id, getOrgId(c)).first<Record<string, unknown>>()) ?? {}) as Record<string, unknown>;
+  const b: Record<string, unknown> = {
+    name: was.name, company: was.company, phone: was.phone, email: was.email, source: was.source, notes: was.notes,
+    estValueSen: was.estValueSen ?? was.est_value_sen, nextFollowUp: was.nextFollowUp ?? was.next_follow_up,
+    ...Object.fromEntries(Object.entries(sent).filter(([, v]) => v !== undefined)),
+  };
+  if (sent.est_value_sen !== undefined && sent.estValueSen === undefined) b.estValueSen = sent.est_value_sen;
+  if (sent.next_follow_up !== undefined && sent.nextFollowUp === undefined) b.nextFollowUp = sent.next_follow_up;
   await c.var.DB.prepare(
     `UPDATE sales_leads
         SET name = ?, company = ?, phone = ?, email = ?, source = ?,
@@ -599,9 +609,9 @@ app.put("/:id", async (c) => {
       (b.phone as string) ?? null,
       (b.email as string) ?? null,
       (b.source as string) ?? null,
-      Number(b.estValueSen ?? b.est_value_sen ?? 0) || 0,
+      Number(b.estValueSen ?? 0) || 0,
       (b.notes as string) ?? null,
-      (b.nextFollowUp as string) ?? (b.next_follow_up as string) ?? null,
+      (b.nextFollowUp as string) ?? null,
       new Date().toISOString(),
       id,
       getOrgId(c),
@@ -788,6 +798,17 @@ app.delete("/lead-products/:id", async (c) => {
     .bind(c.req.param("id"), getOrgId(c))
     .run();
   return c.json({ success: true });
+});
+
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "customers", "read");
+  if (denied) return denied;
+  await ensureTable(c.var.DB);
+  const row = await c.var.DB.prepare("SELECT * FROM sales_leads WHERE id = ? AND org_id = ?").bind(c.req.param("id"), getOrgId(c)).first<LeadRow>();
+  if (!row) return c.json({ success: false, error: "Lead not found" }, 404);
+  return c.json({ success: true, data: row });
 });
 
 export default app;

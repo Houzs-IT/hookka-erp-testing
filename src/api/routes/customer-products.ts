@@ -1411,5 +1411,22 @@ app.get("/price-for/:productId/:customerId", async (c) => {
   return c.json({ success: true, data: shown });
 });
 
+// GET /:id — one record as it is stored now: the AI connector shows it as "before" and checks it again
+// just before the change runs (owner 2026-12-22: every change shows its before value).
+app.get("/:id", async (c) => {
+  const denied = await requirePermission(c, "customer-products", "read");
+  if (denied) return denied;
+  const row = await c.var.DB.prepare("SELECT * FROM customer_products WHERE id = ?").bind(c.req.param("id")).first<CustomerProductRow>();
+  if (!row) return c.json({ success: false, error: "Assignment not found" }, 404);
+  const parsed = (() => {
+    try {
+      return row.seatHeightPrices ? JSON.parse(String(row.seatHeightPrices)) : null;
+    } catch {
+      return null;
+    }
+  })();
+  return c.json({ success: true, data: { ...row, seatHeightPrices: parsed } });
+});
+
 export default app;
 export { resolveCustomerPrice, resolveCustomerPriceAsOf };

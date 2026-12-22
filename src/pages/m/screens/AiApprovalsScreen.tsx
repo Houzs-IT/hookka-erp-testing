@@ -21,7 +21,7 @@ const HIGH = { bg: "#FBF1EF", fg: "#7A2E24" };
 export function AiApprovalsScreen() {
   const goBack = useBack("/m");
   const { toast } = useToast();
-  const { rows, waiting, ownWaiting, busy, decide, decideAll, resume, retry } = useAiApprovals();
+  const { rows, waiting, ownWaiting, busy, working, decide, decideAll, resume, retry } = useAiApprovals();
   // Stopped, expired or failed, and still possible to finish (owner 2026-12-22).
   const unfinished = (rows ?? []).filter((r) => r.reproposable || r.retryable);
   const go = (id: string, what: "approve" | "reject") =>
@@ -59,6 +59,11 @@ export function AiApprovalsScreen() {
           <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: M.raisin }}>Waiting for your approval</h1>
           <p style={{ margin: "2px 0 0", fontSize: 13, color: M.ink }}>You said yes in Claude. Nothing changes until you press Approve.</p>
         </div>
+        {working && (
+          <div role="status" aria-live="polite" style={{ position: "sticky", top: 0, zIndex: 6, background: "#FFF8E1", border: "1px solid #E9D9A6", borderRadius: 10, padding: "10px 12px", fontSize: 14, fontWeight: 600, color: "#7A5410" }}>
+            {working}
+          </div>
+        )}
         {!rows && (
           <div role="status" style={{ fontSize: 14, color: M.ink }}>
             Loading…
