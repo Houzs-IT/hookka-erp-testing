@@ -1127,3 +1127,32 @@ test("Continue / Retry routes: never an AI token; the screens offer them", () =>
   }
   assert.ok(bulk.BULK_SLICE_MS < 30_000, "shorter than the browser's own limit");
 });
+
+test("Retry on a row that was cut off mid-run: already holding the new value = done; otherwise proposed again", async () => {
+  const setup = async () => {
+    const db = fakeDb();
+    const erp = fakeErp();
+    const p = await bulkWaiting(erp, db);
+    const stored = claimBulk(db, p.confirmationId);
+    db.failBulkFinishAt = 1; // row 1 runs, its result is not saved: unclear
+    await bulk.runBulkChange(bulkRunDeps(erp, db), p.confirmationId, stored);
+    db.failBulkFinishAt = 0;
+    const c = await wa.continueBulk(noToken(erp, db, { now: () => Date.parse("2026-12-13T02:10:00Z") }), p.confirmationId);
+    assert.equal(c.status, 207, c.text);
+    return { db, erp, id: p.confirmationId };
+  };
+  // row 1 did run: it holds 2026-12-30 now
+  const a = await setup();
+  const r = await retry.retryChange(retryDeps(a.erp, a.db, "2026-12-13T02:20:00Z"), a.id);
+  assert.equal(r.ok, true, r.text);
+  assert.match(r.text, /already holds the new values/);
+  assert.equal(a.db.rows.get(a.id).result_status, 200, "every row done: the change reads as done");
+  assert.deepEqual((await bulk.bulkResultsFor(a.db, "u1", [a.id]))[a.id].map((x) => [x.row, x.ok]), [[1, true], [2, true]]);
+  assert.equal(a.erp.writes.length, 2, "nothing written by the retry");
+  // row 1 did not land: it is proposed again, waiting for Approve
+  const b = await setup();
+  b.erp.st.so.customerDeliveryDate = "2026-12-20";
+  const r2 = await retry.retryChange(retryDeps(b.erp, b.db, "2026-12-13T02:20:00Z"), b.id);
+  assert.equal(r2.ok, true, r2.text);
+  assert.deepEqual(JSON.parse(b.db.rows.get(r2.id).payload_json).requests.map((q) => q.path), ["/api/sales-orders/so-1/dates"]);
+});

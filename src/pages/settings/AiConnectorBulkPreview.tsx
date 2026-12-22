@@ -65,7 +65,7 @@ export function AiConnectorBulkPreview({
         <div className="flex flex-col gap-1 rounded-lg border border-[#F1D3CF] bg-[#FDF6F5] px-3 py-2 text-[13px] text-[#3D3B36]" data-testid="ai-bulk-interrupted">
           <p className="font-semibold text-[#B42318]">The run stopped part way. {onContinue ? "Nothing more runs until you press Continue." : "Nothing more will run for this change."}</p>
           <p>Ran: {progress.ran.length ? `rows ${listRows(progress.ran)}` : "none"}.</p>
-          {progress.uncertain.length > 0 && <p>Uncertain (started, no result saved — check these in the ERP; they are never run again): rows {listRows(progress.uncertain)}.</p>}
+          {progress.uncertain.length > 0 && <p>Unclear (started, no result saved — they are never run again as they were; Retry reads them again: done, or a new change to approve): rows {listRows(progress.uncertain)}.</p>}
           {progress.notRun.length > 0 && <p>Did not run: rows {listRows(progress.notRun)}.</p>}
           {progress.reproposed.length > 0 && <p>Proposed again as a new change: rows {listRows(progress.reproposed)}.</p>}
           {onRepropose && progress.notRun.length > 0 && (
