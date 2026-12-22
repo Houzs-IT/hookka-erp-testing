@@ -122,7 +122,7 @@ test("efficiency: the worker's own allowance figure, helpers get none", () => {
   const r = workerEfficiencyResult({ prodMinutes: 9000, prodHours: 180, daysWithEntries: 22, pct: 83.33 });
   assert.equal(r.actual, 83.3);
   assert.match(r.detail, /9,000 standard minutes earned on 180 production hours over 22 days/);
-  // Scored on the same floor as production efficiency: 80% → 60, 2 pts per 1%.
+  // worker_efficiency keeps its own floor (80% → 60, 2 pts per 1%), not the straight line production efficiency now uses.
   assert.equal(attainment(kpiByKey("worker_efficiency"), 100, r.actual), 66.6);
   assert.equal(workerEfficiencyResult(undefined).actual, null);
   assert.equal(workerEfficiencyResult({ prodMinutes: 0, prodHours: 0, daysWithEntries: 0, pct: null }).actual, null);

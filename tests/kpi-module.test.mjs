@@ -416,8 +416,6 @@ test("the survey scores five 1–5 answers out of 100", async () => {
 test("production efficiency: 1% = 1 point, capped at 100 (HK-0226)", () => {
   // HK-0226, Violet 2026-12-22: "1% = 1 point, 50% = 50 point, 80% = 80 point,
   // 90% = 90 point, 100% = 100 point, max will be 100 point".
-  // Owner 2026-08-07: "达到 80%：基本上还能拿得到 60 分 … 低于 80%（可能在 75%
-  // 之下）：直接 0 分 … 最低要求最少都要达到 80%，最好是 90% 以上，通常都是 100%."
   const d = kpiByKey("production_efficiency");
   assert.equal(d.curve, "EFFICIENCY_BANDS");
   assert.equal(attainment(d, 100, 1), 1, "1% is 1 point");

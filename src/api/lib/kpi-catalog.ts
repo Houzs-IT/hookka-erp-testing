@@ -518,7 +518,7 @@ export const KPI_CATALOG: KpiDef[] = [
     scoring: "AUTO",
     curve: "EFFICIENCY_BANDS",
     // HK-0131, Violet 2026-11-04: 1% = 1 score. All three at 0 makes the bands
-    // one straight line; production_efficiency keeps the owner's floor.
+    // one straight line.
     efficiencyFloorPct: 0,
     efficiencyFloorScore: 0,
     efficiencyZeroPct: 0,
