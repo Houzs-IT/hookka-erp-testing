@@ -776,6 +776,7 @@ Bulk changes with preview (owner 2026-12-16, PR E; `lib/mcp-bulk.ts`):
     A row that started with no result saved (its request was cut off) is read
     again by Retry: already holding the new values = marked done; otherwise it
     goes into the new change, its before read fresh (owner 2026-12-22).
+  - The approvals list shows a price per seat height (`{"24": 210000}` in sen) as `24" RM 2,100.00` on price fields.
   - A row gets a
     "started" mark BEFORE it runs and its result right after; if either cannot
     be written the batch stops there (500, nothing after it runs). A row with a

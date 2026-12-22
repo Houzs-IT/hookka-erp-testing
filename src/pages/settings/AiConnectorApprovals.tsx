@@ -113,7 +113,7 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
       </span>
       {hasBefore(p.before) ? (
         <>
-          <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{niceValue(p.before)}</span>
+          <span className="rounded-md bg-[#F7F5F0] px-2 py-0.5 text-[#5A5550] line-through">{niceValue(p.before, false, p.field)}</span>
           <span aria-hidden="true" className="text-[#8A8580]">
             →
           </span>
@@ -122,7 +122,7 @@ function PairLine({ p, title }: { p: { doc: string; field: string; before: strin
       ) : (
         <span className="text-[11px] font-bold uppercase text-[#8A8580]">new</span>
       )}
-      <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{niceValue(p.after)}</span>
+      <span className="rounded-md bg-[#6B5C32]/10 px-2 py-0.5 font-semibold text-[#4D4224]">{niceValue(p.after, false, p.field)}</span>
     </div>
   );
 }
@@ -159,12 +159,12 @@ export function ApprovalRow({ r, busy, onDecide, onRepropose, onContinue, onRetr
             <span className="ml-auto hidden max-w-[45%] shrink-0 truncate whitespace-nowrap text-xs text-[#5A5550] md:inline-block">
               {hasBefore(first.before) ? (
                 <>
-                  <span className="line-through">{niceValue(first.before, true)}</span> →{" "}
+                  <span className="line-through">{niceValue(first.before, true, first.field)}</span> →{" "}
                 </>
               ) : (
                 `${niceField(first.field)}: `
               )}
-              <b className="text-[#4D4224]">{niceValue(first.after, true)}</b>
+              <b className="text-[#4D4224]">{niceValue(first.after, true, first.field)}</b>
               {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
             </span>
           )}
@@ -255,12 +255,12 @@ function EveryoneRowView({ r, busy, onStop, onMine }: { r: EveryoneRow; busy: bo
             <span className="ml-auto hidden max-w-[45%] shrink-0 truncate whitespace-nowrap text-xs text-[#5A5550] md:inline-block">
               {hasBefore(first.before) ? (
                 <>
-                  <span className="line-through">{niceValue(first.before, true)}</span> →{" "}
+                  <span className="line-through">{niceValue(first.before, true, first.field)}</span> →{" "}
                 </>
               ) : (
                 `${niceField(first.field)}: `
               )}
-              <b className="text-[#4D4224]">{niceValue(first.after, true)}</b>
+              <b className="text-[#4D4224]">{niceValue(first.after, true, first.field)}</b>
               {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
             </span>
           )}

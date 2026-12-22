@@ -200,7 +200,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
       </div>
       {first && (
         <div style={{ ...small, wordBreak: "break-word" }}>
-          {niceField(first.field)}: {hasBefore(first.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(first.before, true)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(first.after, true)}</b>
+          {niceField(first.field)}: {hasBefore(first.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(first.before, true, first.field)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(first.after, true, first.field)}</b>
           {pairs.length > 1 ? ` +${pairs.length - 1} more` : ""}
         </div>
       )}
@@ -210,7 +210,7 @@ function PhoneRow({ r, busy, selected, onSelect, onDecide }: { r: Approval; busy
           <div style={small}>{[r.module ? niceModule(r.module) : "", `Expires ${expiresClock(r.expiresAt)}`, requestedByText(r.requestedBy)].filter(Boolean).join(" · ")}</div>
           {pairs.map((p, i) => (
             <div key={i}>
-              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(p.before)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(p.after)}</b>
+              {[pairDoc(p.doc, r.title), niceField(p.field)].filter(Boolean).join(" · ")}: {hasBefore(p.before) && (<><span style={{ textDecoration: "line-through" }}>{niceValue(p.before, false, p.field)}</span> → </>)}<b style={{ color: "#4D4224" }}>{niceValue(p.after, false, p.field)}</b>
             </div>
           ))}
           {!pairs.length && r.lines.map((l, i) => <div key={i}>{l}</div>)}
