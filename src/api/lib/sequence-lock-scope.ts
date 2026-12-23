@@ -32,7 +32,19 @@ export const SEQUENCE_LOCK_ENFORCED_UPSTREAM: ReadonlySet<string> = new Set([
 // WAITING card is a bedframe (wipType DIVAN or HEADBOARD). Edge chosen: the step
 // after Framing waits for it (WEBBING <- FRAMING, bom-wip-breakdown.ts:275-277);
 // Framing's own upstream, WOOD_CUT, was already enforced by the set above.
-export const SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM: ReadonlySet<string> = new Set(["FRAMING"]);
+//
+// Owner 2026-12-23: 「bedframe 也lock」 — the rest of the bedframe line too, now
+// that every open bedframe order's skipped steps are back-filled. Edges added:
+//   UPHOLSTERY <- WEBBING (divan and headboard) and FOAM (headboard)
+//   FOAM       <- FOAM_CUTTING, on headboard BOMs that have that step
+// The divan and the headboard are separate wipKeys, so neither waits for the
+// other. UPHOLSTERY is not in the set, so Packing is not held by it.
+export const SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM: ReadonlySet<string> = new Set([
+  "FRAMING",
+  "WEBBING",
+  "FOAM_CUTTING",
+  "FOAM",
+]);
 const BEDFRAME_WIP_TYPES: ReadonlySet<string> = new Set(["DIVAN", "HEADBOARD"]);
 
 // Owner 2026-12-23: the whole sofa line is locked, now that every sofa order's
