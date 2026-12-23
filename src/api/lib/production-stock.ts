@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 import type { Env } from "../worker";
 import { timedFn } from "./step-timing";
+import { loadPartStockOrderIds } from "./work-order-tables";
 import { prepareProduction, type PreparedProduction, type PsJobCard, type PsLine, type PsOrder } from "../../lib/production-stock";
 
 const num = (v: unknown) => Number(v) || 0;
@@ -56,7 +57,10 @@ async function loadPreparedProductionUntimed(
       .catch(() => ({ results: [] as Record<string, unknown>[] })),
   ]);
 
-  const orders: PsOrder[] = (poRes.results ?? []).map((r) => ({
+  // An extra part made for stock (a webbed frame) is never a finished product,
+  // so it takes no part in this valuation.
+  const partStock = await loadPartStockOrderIds(db);
+  const orders: PsOrder[] = (poRes.results ?? []).filter((r) => !partStock.has(String(r.id ?? ""))).map((r) => ({
     id: String(r.id ?? ""),
     poNo: str(pick(r, "poNo", "po_no")),
     status: String(r.status ?? ""),

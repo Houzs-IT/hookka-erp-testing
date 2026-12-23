@@ -70,8 +70,8 @@ import { isRecordingGap, type UnlockReasonCode } from "../lib/sequence-unlock-re
 import { salesOrderScopeSql, isCustomerScoped } from "../lib/customer-scope";
 import {
   ensureStockOrderSchema,
-  STOCK_CUSTOMER_ID,
-  STOCK_CUSTOMER_NAME,
+  stockPieceStatements,
+  stockSalesOrderStatements,
 } from "../lib/stock-orders";
 import { ensureJobCardQrTokenColumn } from "../lib/jobcard-qr-token";
 import { packingRackWanted, resolvePackingRackTokens } from "../lib/packing-rack-tokens";
@@ -1533,30 +1533,7 @@ app.post("/stock", async (c) => {
   const sohNo = await nextSOHNumber(db);
   const soId = genSoId();
 
-  const newItem = {
-    id: genItemId(),
-    lineNo: 1,
-    lineSuffix: "-01",
-    productId: sourcePO.productId,
-    productCode: sourcePO.productCode,
-    productName: sourcePO.productName,
-    itemCategory: sourcePO.itemCategory,
-    sizeCode: sourcePO.sizeCode,
-    sizeLabel: sourcePO.sizeLabel,
-    fabricCode: sourcePO.fabricCode,
-    quantity,
-    gapInches: sourcePO.gapInches,
-    divanHeightInches: sourcePO.divanHeightInches,
-    divanPriceSen: 0,
-    legHeightInches: sourcePO.legHeightInches,
-    legPriceSen: 0,
-    specialOrder: sourcePO.specialOrder || "",
-    specialOrderPriceSen: 0,
-    basePriceSen: 0,
-    unitPriceSen: 0,
-    lineTotalSen: 0,
-    notes: type === "WIP" ? `Stock WIP: ${selectedWipLabel}` : "Stock FG",
-  };
+  const reference = type === "WIP" ? `Stock WIP (${selectedWipLabel})` : "Stock FG";
 
   // Clone job cards — reset worker state; adjust wipQty proportional to new qty.
   const sourceQty = Math.max(1, sourcePO.quantity || 1);
@@ -1583,90 +1560,20 @@ app.post("/stock", async (c) => {
 
   const statements: D1PreparedStatement[] = [];
 
-  // Insert stock SO.
+  // The stock SO and its one line (stock-orders.ts, shared with work orders).
   statements.push(
-    db
-      .prepare(
-        `INSERT INTO sales_orders (id, customerPO, customerPOId, customerPODate,
-            customerSO, customerSOId, reference, customerId, customerName,
-            customerState, hubId, hubName, companySO, companySOId, companySODate,
-            customerDeliveryDate, hookkaExpectedDD, hookkaDeliveryOrder,
-            subtotalSen, totalSen, status, overdue, isStock, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        soId,
-        "",
-        "",
-        "",
-        "",
-        "",
-        type === "WIP" ? `Stock WIP (${selectedWipLabel})` : "Stock FG",
-        // customer_id is NOT NULL REFERENCES customers(id). The empty string this
-        // used to bind only survived because D1 did not enforce foreign keys;
-        // Postgres does. cust-factory-stock is created by the self-apply above.
-        STOCK_CUSTOMER_ID,
-        STOCK_CUSTOMER_NAME,
-        "",
-        null,
-        null,
-        sohNo,
-        sohNo,
-        today,
-        targetEndDate,
-        targetEndDate,
-        "",
-        0,
-        0,
-        "DRAFT",
-        "PENDING",
-        true,
-        // The old note promised this row would be "renamed to the customer SO
-        // when a real order lands". That renaming was never written, and is not
-        // the design: the goods are handed over by an allocation record, and
-        // this order stays what it is.
-        "Make-to-stock order. Goods are handed to a customer order by allocation.",
-        nowIso,
-        nowIso,
-      ),
-  );
-
-  // Insert minimal SO item so downstream readers don't crash.
-  statements.push(
-    db
-      .prepare(
-        `INSERT INTO sales_order_items (id, salesOrderId, lineNo, lineSuffix,
-           productId, productCode, productName, itemCategory, sizeCode, sizeLabel,
-           fabricCode, quantity, gapInches, divanHeightInches,
-           divanPriceSen, legHeightInches, legPriceSen, specialOrder,
-           specialOrderPriceSen, basePriceSen, unitPriceSen, lineTotalSen, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        newItem.id,
-        soId,
-        newItem.lineNo,
-        newItem.lineSuffix,
-        newItem.productId,
-        newItem.productCode,
-        newItem.productName,
-        newItem.itemCategory,
-        newItem.sizeCode,
-        newItem.sizeLabel,
-        newItem.fabricCode,
-        newItem.quantity,
-        newItem.gapInches,
-        newItem.divanHeightInches,
-        newItem.divanPriceSen,
-        newItem.legHeightInches,
-        newItem.legPriceSen,
-        newItem.specialOrder,
-        newItem.specialOrderPriceSen,
-        newItem.basePriceSen,
-        newItem.unitPriceSen,
-        newItem.lineTotalSen,
-        newItem.notes,
-      ),
+    ...stockSalesOrderStatements(db, {
+      soId,
+      itemId: genItemId(),
+      sohNo,
+      today,
+      nowIso,
+      dueDate: targetEndDate,
+      quantity,
+      piece: sourcePO,
+      reference,
+      itemNotes: type === "WIP" ? `Stock WIP: ${selectedWipLabel}` : "Stock FG",
+    }),
   );
 
   // Find first dept — for PO.currentDepartment.
@@ -1676,111 +1583,34 @@ app.post("/stock", async (c) => {
   for (let pieceIdx = 0; pieceIdx < pieceCount; pieceIdx++) {
   const newPoId = poIds[pieceIdx];
   const newPoNo = `${sohNo}-${String(pieceIdx + 1).padStart(2, "0")}`;
-  const newJcIds = jcsToCopy.map(() => genJcId());
-
-  // Insert PO.
   statements.push(
-    db
-      .prepare(
-        `INSERT INTO production_orders (id, poNo, salesOrderId, salesOrderNo, lineNo,
-           customerPOId, customerReference, customerName, customerState, companySOId,
-           productId, productCode, productName, itemCategory, sizeCode, sizeLabel,
-           fabricCode, quantity, gapInches, divanHeightInches, legHeightInches,
-           specialOrder, notes, status, currentDepartment, progress, startDate,
-           targetEndDate, completedDate, rackingNumber, stockedIn, isStock,
-           stockOriginSoId, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        newPoId,
-        newPoNo,
-        soId,
-        sohNo,
-        pieceIdx + 1,
-        "",
-        type === "WIP" ? `Stock WIP (${selectedWipLabel})` : "Stock FG",
-        STOCK_CUSTOMER_NAME,
-        "",
-        sohNo,
-        sourcePO.productId,
-        sourcePO.productCode,
-        sourcePO.productName,
-        sourcePO.itemCategory,
-        sourcePO.sizeCode,
-        sourcePO.sizeLabel,
-        sourcePO.fabricCode,
-        perPoQty,
-        sourcePO.gapInches,
-        sourcePO.divanHeightInches,
-        sourcePO.legHeightInches,
-        sourcePO.specialOrder || "",
+    ...stockPieceStatements(db, {
+      poId: newPoId,
+      poNo: newPoNo,
+      soId,
+      sohNo,
+      lineNo: pieceIdx + 1,
+      quantity: perPoQty,
+      piece: sourcePO,
+      reference,
+      notes:
         type === "WIP"
           ? `Stock PO — WIP only (${selectedWipLabel}). Cloned from ${sourcePO.poNo}.`
           : `Stock PO — FG. Cloned from ${sourcePO.poNo}.`,
-        "PENDING",
-        firstDept,
-        0,
-        today,
-        targetEndDate,
-        null,
-        "",
-        0,
-        true,
-        soId,
-        nowIso,
-        nowIso,
-      ),
+      firstDept,
+      today,
+      nowIso,
+      targetEndDate,
+      cards: jcsToCopy.map((jc) => ({
+        ...jc,
+        id: genJcId(),
+        wipQty: Math.max(1, Math.round(((jc.wipQty ?? sourceQty) / sourceQty) * perPoQty)),
+        prerequisiteMet: jc.sequence === minSeq ? 1 : 0,
+        // Auto-schedule OFF => blank, same rule as the SO-confirm builder (HK-0147).
+        dueDate: blankDueDates ? "" : targetEndDate,
+      })),
+    }),
   );
-
-  // Insert job cards.
-  for (let i = 0; i < jcsToCopy.length; i++) {
-    const jc = jcsToCopy[i];
-    const newId = newJcIds[i];
-    const perUnit = (jc.wipQty ?? sourceQty) / sourceQty;
-    const newWipQty = Math.max(1, Math.round(perUnit * perPoQty));
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO job_cards (id, productionOrderId, departmentId, departmentCode,
-             departmentName, sequence, status, dueDate, wipKey, wipCode, wipType,
-             wipLabel, wipQty, prerequisiteMet, pic1Id, pic1Name, pic2Id, pic2Name,
-             completedDate, estMinutes, actualMinutes, category,
-             productionTimeMinutes, overdue, rackingNumber, branchKey)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          newId,
-          newPoId,
-          jc.departmentId,
-          jc.departmentCode,
-          jc.departmentName,
-          jc.sequence,
-          "WAITING",
-          // Auto-schedule OFF => blank, same rule as the SO-confirm builder (HK-0147).
-          blankDueDates ? "" : targetEndDate,
-          jc.wipKey,
-          jc.wipCode,
-          jc.wipType,
-          jc.wipLabel,
-          newWipQty,
-          jc.sequence === minSeq ? 1 : 0,
-          null,
-          "",
-          null,
-          "",
-          null,
-          jc.estMinutes,
-          null,
-          jc.category,
-          jc.productionTimeMinutes,
-          "PENDING",
-          null,
-          // Inherit the source JC's branchKey (clone path — same BOM
-          // branch as the row we're copying from).
-          jc.branchKey ?? "",
-        ),
-    );
-  }
   }
 
   await db.batch(statements);

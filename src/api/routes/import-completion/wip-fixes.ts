@@ -1,3 +1,4 @@
+import { ensureWorkOrderTables, notPartStockSql } from "../../lib/work-order-tables";
 import { Hono } from "hono";
 import type { Env } from "../../worker";
 import { requirePermission, requireAdmin } from "../../lib/rbac";
@@ -1882,7 +1883,9 @@ app.post("/backfill-fabcut-rm-issue", async (c) => {
   // Find DISTINCT POs that have at least one done FAB_CUT JC but no
   // PO-level RM_ISSUE row. Bound at `limit` per call so a single Workers
   // invocation finishes before hitting wall-clock budget.
+  // An extra piece of a production order is one part, not the whole product.
   const cursor = c.req.query("cursor") || "";
+  await ensureWorkOrderTables(db);
   const candidates = await db
     .prepare(
       `SELECT DISTINCT po.id, po.poNo, po.productCode, po.fabricCode,
@@ -1892,6 +1895,7 @@ app.post("/backfill-fabcut-rm-issue", async (c) => {
          WHERE jc.departmentCode = 'FAB_CUT'
            AND jc.status IN ('COMPLETED', 'TRANSFERRED')
            AND po.id > ?
+           AND ${notPartStockSql("po.id")}
            AND NOT EXISTS (
              SELECT 1 FROM cost_ledger cl
               WHERE cl.refType = 'PRODUCTION_ORDER'

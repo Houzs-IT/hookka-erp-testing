@@ -59,6 +59,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { runSelfApply, memoizeSelfApply } from "./self-apply";
 import { STOCK_CUSTOMER_NAME } from "./stock-orders";
+import { ensureWorkOrderTables, notPartStockSql } from "./work-order-tables";
 // The department ORDER, shared with the repair-scope and stage-skip code so a
 // stage gate here can never disagree with the floor's own sequence.
 import { REPAIR_DEPT_CODES } from "../../lib/repair-scope";
@@ -72,8 +73,9 @@ export function ensureStockAllocationSchema(db: D1Database): Promise<void> {
     (p) => {
       _mig = p;
     },
-    () =>
-      runSelfApply(db, "stock-allocations", [
+    async () => {
+      await ensureWorkOrderTables(db as unknown as Parameters<typeof ensureWorkOrderTables>[0]);
+      await runSelfApply(db, "stock-allocations", [
         `CREATE TABLE IF NOT EXISTS stock_allocations (
            id              TEXT PRIMARY KEY,
            org_id          TEXT NOT NULL DEFAULT 'hookka',
@@ -97,7 +99,8 @@ export function ensureStockAllocationSchema(db: D1Database): Promise<void> {
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_product ON stock_allocations (org_id, product_code)",
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_so ON stock_allocations (sales_order_id)",
         "CREATE INDEX IF NOT EXISTS idx_stock_allocations_item ON stock_allocations (so_item_id)",
-      ]),
+      ]);
+    },
   );
 }
 
@@ -239,6 +242,7 @@ export async function loadAvailability(
          FROM production_orders
         WHERE is_stock = TRUE
           AND stock_origin_so_id IS NOT NULL
+          AND ${notPartStockSql("production_orders.id")}
           AND status NOT IN ('CANCELLED', 'ON_HOLD')
           AND product_code IS NOT NULL${filter}
         GROUP BY product_code`,
@@ -388,6 +392,7 @@ export async function loadAllocatablePOs(
          FROM production_orders
         WHERE is_stock = TRUE
           AND stock_origin_so_id IS NOT NULL
+          AND ${notPartStockSql("production_orders.id")}
           AND sales_order_id = stock_origin_so_id
           AND status NOT IN ('CANCELLED', 'ON_HOLD')
           AND product_code = ?

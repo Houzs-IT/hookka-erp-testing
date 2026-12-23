@@ -356,6 +356,12 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Production Order module, server side (owner 2026-12-24, feat/production-order-module, not merged)
+- [x] `/api/work-orders`: need per department, open (order cards first, extras as stock pieces), list, detail, send, cancel, bulk, print details, numbers for reprinting. Phone: `/api/worker/work-order` and `/complete`.
+- [x] A finished extra enters spare WIP once and is offered to waiting orders, earliest delivery first; undo takes it back or is refused.
+- [ ] Screens (separate work), then the owner's test on staging. Never run against a real Postgres yet.
+- [ ] Open question: cancelling any production order leaves its finished earlier steps in the WIP balance, so reconcile shows a difference. Existing behaviour, not changed.
+
 ## 🔵 Spare WIP / dead stock (owner 2026-12-23, feat/spare-wip, PR waits for the owner's review)
 - [x] Record, picker data from the BOMs, matching rules, many-line adjustment, automatic use on a new order, return on cancel / edit / undo, reconcile and reset keep spare.
 - [ ] Pages, after the owner approves the design: Stock Adjustments picker (resizable columns, widths remembered, text not cut off), Inventory WIP ("Made for orders" / spare / total, history), order notice, small "Dead stock" mark next to COMPLETED on the Production sheet (own row, department pills, phone, print; no column, no row colour, no filter), phone screens.

@@ -24,6 +24,7 @@ import {
   sliceKey,
   type ProductionOrderRow,
 } from "./po-cost-cascade";
+import { loadPartStockOrderIds } from "./work-order-tables";
 import { netMaterial, statusOf, type MrpCover, type MrpDemand, type MrpStockStatus, type MrpSupply } from "../../lib/mrp-netting";
 import { mrpGroupOf, mrpGroupTabs } from "../../lib/mrp-groups";
 
@@ -261,6 +262,7 @@ export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
     }
   }
   const leadTimes = await loadLeadTimes(db);
+  const partStock = await loadPartStockOrderIds(db);
 
   // Job cards per PO for need-by + the consuming card id.
   const jcsByPo = new Map<string, JcRow[]>();
@@ -295,7 +297,14 @@ export async function buildMrpPlan(db: D1Database): Promise<MrpPlan> {
       noBom++;
       continue;
     }
-    const remaining = lines.filter((l) => !st?.consumed.has(sliceKey(l.wipKey, l.consumeDept)));
+    // An extra piece of a production order is one part up to one department: it
+    // needs the materials of its own steps, not of the whole product.
+    const steps = partStock.has(po.id) ? jcsByPo.get(po.id) ?? [] : null;
+    const remaining = lines.filter(
+      (l) =>
+        !st?.consumed.has(sliceKey(l.wipKey, l.consumeDept)) &&
+        (!steps || steps.some((j) => j.departmentCode === l.consumeDept && (l.wipKey === "" || j.wipKey === l.wipKey))),
+    );
     if (remaining.length === 0) {
       alreadyDeducted++;
       continue;

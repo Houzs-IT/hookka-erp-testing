@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 import { generateFGUnitsForPO } from "../routes/fg-units";
 import { todayYmdMY } from "../../lib/utils";
+import { isPartStockOrder } from "./work-order-tables";
 import { applyPackingRack } from "./packing-rack-write";
 import { buildFgUnitBatchStampStatement } from "./fg-batch-link";
 import {
@@ -85,6 +86,11 @@ export async function postProductionOrderCompletion(
   rmConsumed: boolean;
   fgCostBackfilled: boolean;
 }> {
+  // An extra part made for stock ends at one department. It is no finished
+  // product and used only its own steps' material (work-order-stock.ts).
+  if (await isPartStockOrder(db, poId)) {
+    return { fgUnitsGenerated: false, fgBatchCreated: false, rmConsumed: false, fgCostBackfilled: false };
+  }
   const fgResult = await generateFGUnitsForPO(db, poId);
   if (fgResult.status === "not-found" || !fgResult.po) {
     return {

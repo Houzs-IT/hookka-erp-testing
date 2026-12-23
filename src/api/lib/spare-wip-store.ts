@@ -44,6 +44,8 @@ import { isWipActive, isWipDone, wipCardQty, wipCascadeCards, wipDownstreamCards
 import { wipItemType } from "./wip-reset";
 import { ensureLaborPostMarksTable, ensureRmConsumeMarksTable } from "./po-cost-cascade";
 import { ensureJobCardCompletedAt } from "./job-card-completed-at";
+import { ensureWorkOrderTables, loadHeldCards } from "./work-order-tables";
+import { orderPartOf } from "./order-part";
 import { docNoGuardStatements, withDocNoRetry } from "./doc-no-guard";
 import { mytYymm } from "../../lib/doc-number";
 import { todayYmdMY } from "../../lib/utils";
@@ -360,6 +362,9 @@ export type SpareAdjustmentInput = {
   lines: SpareAdjustmentLine[];
   /** Where the lines came from when it is not the form, e.g. a stock take. */
   source?: { type: string; ref: string } | null;
+  /** Server only, never from a request: the piece behind each line, already
+   *  checked when it was ordered (an extra piece of a production order). */
+  specs?: SpareSpec[];
 };
 export type SpareAdjustmentOutcome =
   | { ok: true; replayed: boolean; saved: SpareAdjustmentSaved[] }
@@ -517,7 +522,7 @@ export async function applySpareAdjustments(
   }
   const [config, catalog, spareRows] = await Promise.all([
     loadSpareVariantConfig(db),
-    loadSpareCatalog(db, orgId),
+    loadSpareCatalog(db, orgId, input.specs ? { productCodes: [] } : undefined),
     loadSpareRows(db, orgId),
   ]);
   const optionCache = new Map<string, SpareModelOptions>();
@@ -544,7 +549,9 @@ export async function applySpareAdjustments(
 
     let spec: SpareSpec | null = null;
     let matchByCode = false;
-    if (l.wipItemId) {
+    if (input.specs) {
+      spec = input.specs[i];
+    } else if (l.wipItemId) {
       const item = items.get(l.wipItemId);
       if (!item) { err("item", "This WIP item no longer exists."); continue; }
       const cacheKey = `${item.id}|${normalizeSpecial((l.specials ?? []).join(";"))}`;
@@ -744,14 +751,18 @@ export type SpareAllocation = { used: SpareUse[]; failures: string[] };
 type Card = {
   id: string; productionOrderId: string; departmentCode: string; sequence: number; status: string;
   wipKey: string; wipLabel: string; wipType: string; wipQty: number; branchKey: string;
+  /** Sent to the floor: somebody is making it. */
+  sent: boolean;
 };
 const toCard = (r: Row): Card => ({
   id: str(r.id), productionOrderId: str(r.productionOrderId), departmentCode: str(r.departmentCode).toUpperCase(),
   sequence: num(r.sequence), status: str(r.status), wipKey: str(r.wipKey), wipLabel: str(r.wipLabel).trim(),
   wipType: str(r.wipType).toUpperCase(), wipQty: num(r.wipQty), branchKey: str(r.branchKey),
+  sent: str(r.distributedAt) !== "",
 });
 const CARD_COLUMNS = `id, productionOrderId AS "productionOrderId", departmentCode AS "departmentCode", sequence, status,
-  wipKey AS "wipKey", wipLabel AS "wipLabel", wipType AS "wipType", wipQty AS "wipQty", branchKey AS "branchKey"`;
+  wipKey AS "wipKey", wipLabel AS "wipLabel", wipType AS "wipType", wipQty AS "wipQty", branchKey AS "branchKey",
+  distributed_at AS "distributedAt"`;
 
 async function loadCards(db: D1Database, poIds: string[]): Promise<Card[]> {
   if (poIds.length === 0) return [];
@@ -764,7 +775,9 @@ async function loadCards(db: D1Database, poIds: string[]): Promise<Card[]> {
 
 /** The merged Fab Cut card to finish together with a fabric-branch piece, null
  *  when none is needed, or "SHARED" when it also cuts for another part. */
-function fabCutFor(covered: Card[], poCards: Card[], setCards: Card[]): Card | null | "SHARED" {
+export function fabCutFor<
+  C extends Pick<Card, "departmentCode">,
+>(covered: C[], poCards: C[], setCards: C[]): C | null | "SHARED" {
   if (!covered.some((c) => c.departmentCode === "FAB_SEW")) return null;
   if (covered.some((c) => c.departmentCode === "FAB_CUT")) return null;
   const cuts = setCards.filter((c) => c.departmentCode === "FAB_CUT");
@@ -795,7 +808,7 @@ export async function allocateSpareToOrder(
       .bind(input.salesOrderId)
       .first<Row>();
     const soFlag = so ? so.isServiceOrder ?? pick(so, "is_service_order") : null;
-    if (!so || str(so.status) === "CANCELLED" || soFlag === true || soFlag === 1) return out;
+    if (!so || ["CANCELLED", "ON_HOLD"].includes(str(so.status)) || soFlag === true || soFlag === 1) return out;
     const soNo = str(so.companySOId ?? pick(so, "company_so_id"));
 
     const poRes = await db
@@ -811,7 +824,11 @@ export async function allocateSpareToOrder(
     if (pos.length === 0) return out;
     const field = (p: Row, camel: string): unknown =>
       p[camel] ?? p[camel.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`)];
+    await ensureWorkOrderTables(db);
     const cards = await loadCards(db, pos.map((p) => str(p.id)));
+    const held = await loadHeldCards(db, pos.map((p) => str(p.id)));
+    /** Sent, or on an open production order: the floor is making it. */
+    const onFloor = (c: Card): boolean => c.sent || held.has(c.id);
     const catalog = await loadSpareCatalog(db, input.orgId, {
       productCodes: [...new Set(pos.map((p) => str(field(p, "productCode"))).filter(Boolean))],
     });
@@ -833,7 +850,6 @@ export async function allocateSpareToOrder(
               return !!other && str(field(other, "fabricCode")) === str(field(po, "fabricCode"));
             })
           : poCards;
-      const divan = num(field(po, "divanHeightInches"));
       let touched = false;
 
       for (const wipKey of new Set(poCards.map((c) => c.wipKey))) {
@@ -850,14 +866,7 @@ export async function allocateSpareToOrder(
         const taken = new Set<string>();
         for (const { card, covered } of targets) {
           if (covered.some((c) => taken.has(c.id))) continue;
-          const want: OrderPart = {
-            category, model, productCode, wipType: part.wipType, partName: part.partName,
-            deptCode: card.departmentCode,
-            sizeCode: str(field(po, "sizeCode")), sizeLabel: str(field(po, "sizeLabel")),
-            specialOrder: str(field(po, "specialOrder")), fabricCode: str(field(po, "fabricCode")),
-            divanHeightInches: divan || null,
-            totalHeightInches: num(field(po, "gapInches")) + divan + num(field(po, "legHeightInches")) || null,
-          };
+          const want: OrderPart = { ...orderPartOf(po, part, model, card.departmentCode), category };
           const qty = wipCardQty(card, { id: poId, quantity: num(po.quantity) });
           const fits = (rows: SpareRow[]) =>
             rows
@@ -870,6 +879,7 @@ export async function allocateSpareToOrder(
           if (cut === "SHARED") continue;
           if (cut && cut.status !== "WAITING") continue;
           const finish = cut ? [...covered, cut] : covered;
+          if (finish.some(onFloor)) continue;
 
           for (let attempt = 0; candidates.length > 0 && attempt < 3; attempt++) {
             const spare = candidates[0].s;
@@ -888,7 +898,8 @@ export async function allocateSpareToOrder(
               if (!isQtyRace(e) && !/unique|duplicate/i.test(e instanceof Error ? e.message : String(e))) throw e;
               spares = (await loadSpareRows(db, input.orgId, { withStockOnly: true })).filter((s) => s.autoMatch);
               const fresh = (await loadCards(db, [poId])).filter((c) => finish.some((f) => f.id === c.id));
-              if (fresh.some((c) => c.status !== "WAITING")) break;
+              for (const id of await loadHeldCards(db, [poId])) held.add(id);
+              if (fresh.some((c) => c.status !== "WAITING" || onFloor(c))) break;
               candidates = fits(spares);
               if (attempt === 2 && candidates.length > 0) {
                 out.failures.push(`Spare ${spare.wipCode} could not be used on ${poNo}: other orders kept taking it.`);
@@ -924,7 +935,8 @@ async function writeUse(
   await db.batch([
     db.prepare("UPDATE spare_wip SET qty = qty - ?, updated_at = ? WHERE id = ?").bind(u.qty, nowIso, u.spare.id),
     // Hold the cards, then record each one's status. The CHECK on prior_status
-    // refuses the whole batch if somebody started one in between.
+    // refuses the whole batch if somebody started one, sent it, or put it on a
+    // production order in between, or the order was held or cancelled.
     db.prepare(`UPDATE job_cards SET sequence = sequence WHERE id IN (${ph})`).bind(...ids),
     db
       .prepare(
@@ -937,7 +949,13 @@ async function writeUse(
     db
       .prepare(
         `INSERT INTO spare_wip_use_cards (use_id, job_card_id, active, prior_status)
-         SELECT ?, id, 1, status FROM job_cards WHERE id IN (${ph})`,
+         SELECT ?, id, 1,
+                CASE WHEN COALESCE(distributed_at, '') <> ''
+                       OR EXISTS (SELECT 1 FROM work_order_cards w WHERE w.active = 1 AND w.job_card_id = job_cards.id)
+                       OR EXISTS (SELECT 1 FROM production_orders p
+                                   WHERE p.id = job_cards.production_order_id AND p.status IN ('ON_HOLD', 'CANCELLED'))
+                     THEN 'HELD' ELSE status END
+           FROM job_cards WHERE id IN (${ph})`,
       )
       .bind(useId, ...ids),
     // No worker name: nobody on the floor did this work for this order.
@@ -1110,7 +1128,7 @@ export function describeReturn(p: SpareReturnPlan): string[] {
 // ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
-export type SpareMark = { jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };
+export type SpareMark = { useId: string; spareId: string; jobCardId: string; poId: string; wipKey: string; wipCode: string; deptCode: string; deptName: string; qty: number };
 
 /** Which cards of these orders were finished from spare, and by which piece. */
 export async function loadSpareMarks(
@@ -1125,7 +1143,7 @@ export async function loadSpareMarks(
     "salesOrderId" in where ? [" AND u.sales_order_id = ?", [where.salesOrderId]] : [" AND u.po_id = ?", [where.poId]];
   const res = await db
     .prepare(
-      `SELECT c.job_card_id, u.po_id, u.wip_key, u.wip_code, u.dept_code, u.qty
+      `SELECT c.job_card_id, u.id AS use_id, u.spare_id, u.po_id, u.wip_key, u.wip_code, u.dept_code, u.qty
          FROM spare_wip_use_cards c JOIN spare_wip_uses u ON u.id = c.use_id
         WHERE c.active = 1${orgId === null ? "" : " AND u.org_id = ?"}${cond}`,
     )
@@ -1135,6 +1153,7 @@ export async function loadSpareMarks(
   for (const r of res.results ?? []) {
     const g = (k: string) => str(pick(r, k));
     out.set(g("job_card_id"), {
+      useId: g("use_id"), spareId: g("spare_id"),
       jobCardId: g("job_card_id"), poId: g("po_id"), wipKey: g("wip_key"), wipCode: g("wip_code"),
       deptCode: g("dept_code"), deptName: spareDeptName(g("dept_code")), qty: num(r.qty),
     });
