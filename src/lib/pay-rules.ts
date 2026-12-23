@@ -204,6 +204,38 @@ export function resolvePayRulesAsOf(
 }
 
 /**
+ * The Sunday multiplier to PRINT on a payslip line, so "18 hrs x RM 8.76 x 1.5"
+ * says what the amount was priced at (2x until 2026-12-10, 1.5x after). Display
+ * only: pay never reads this.
+ *
+ * Takes the rule in force during the month whose multiplier explains the amount
+ * within the rounding of the stored whole hours. When none does (a month that
+ * paid Sundays at two rates, or rules not loaded), the average the amount
+ * works out to.
+ */
+export function sundayOtMultiplierPaid(
+  versions: PayRuleVersion[] | null | undefined,
+  period: string,
+  hours: number,
+  amountSen: number,
+  rateSen: number,
+): number {
+  const lastDay = `${period}-31`;
+  const inForce = [
+    resolvePayRulesAsOf(versions, lastDay),
+    ...(versions ?? [])
+      .filter((v) => v.effectiveFrom > `${period}-01` && v.effectiveFrom <= lastDay)
+      .map((v) => normalizePayRules(v.rules)),
+    resolvePayRulesAsOf(versions, `${period}-01`),
+  ].map((r) => r.sundayOtMultiplier);
+  if (!(hours > 0) || !(amountSen > 0) || !(rateSen > 0)) return inForce[0];
+  const paid = amountSen / (hours * rateSen);
+  const fits = inForce.filter((m) => m > 0 && Math.abs(amountSen / (rateSen * m) - hours) <= 0.51);
+  if (fits.length === 0) return Math.round(paid * 100) / 100;
+  return fits.reduce((a, b) => (Math.abs(b - paid) < Math.abs(a - paid) ? b : a));
+}
+
+/**
  * The payroll DAY rate (sen) for a month under the configured divisor mode.
  * Callers pass the three candidate divisors pre-computed (the worker's
  * nominal working days, the month's calendar days, the month's actual
