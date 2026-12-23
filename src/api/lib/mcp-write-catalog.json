@@ -8779,7 +8779,7 @@
    "method": "POST",
    "path": "/api/inventory/wip/reset",
    "module": "inventory",
-   "file": "src/api/routes/inventory-wip.ts:793",
+   "file": "src/api/routes/inventory-wip.ts:797",
    "permissions": [
     "gate:requireSuperAdmin"
    ],
