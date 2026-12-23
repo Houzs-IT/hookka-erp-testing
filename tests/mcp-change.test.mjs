@@ -335,12 +335,12 @@ test("propose_so_dates: lists the production orders that move", async () => {
   assert.match(p.summary, /hookkaExpectedDD: 2026-12-15 -> 2026-12-18/);
 });
 
-test("propose_production_date: refuses a card already sent; changes an unsent card and the target end, two armed writes", async () => {
+test("propose_production_date: a card already sent can be re-dated too; changes a card and the target end, two armed writes", async () => {
   const db = fakeDb();
   const erp = fakeErp();
   await switchOn(db, "production-orders");
   const sent = await propose(erp, db, "propose_production_date", { production_order: "SO-2612-001-01", department: "PACKING", due_date: "2026-12-09" });
-  assert.equal(sent.status, 409);
+  assert.equal(sent.ok, true, sent.text);
   const p = await propose(erp, db, "propose_production_date", { production_order: "SO-2612-001-01", target_end_date: "2026-12-12", department: "UPHOLSTERY", due_date: "2026-12-07" });
   assert.equal(p.ok, true, p.text);
   assert.match(p.summary, /UPHOLSTERY due date: 2026-12-06 -> 2026-12-07/);

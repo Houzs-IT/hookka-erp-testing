@@ -152,7 +152,6 @@ export async function buildProductionDate(deps: ChangeDeps, args: Obj): Promise<
       if (pick.length > 1) return bad(`${poNo} has ${pick.length} ${dept} job cards (${pick.map((j) => s(j.wipLabel) || s(j.id)).join("; ")}) — give job_card.`);
       const jc = pick[0];
       if (["COMPLETED", "TRANSFERRED"].includes(s(jc.status)) || s(jc.completedDate)) return bad(`${poNo} ${dept} is already completed — its date is not changed.`, 409);
-      if (s(jc.distributedAt)) return bad(`${poNo} ${dept} was already sent to production, so its due date is locked. Untick "Sent" in the ERP first if it really must change.`, 409);
       doc.fields.push(field(`${dept} due date`, `jobCards[id=${s(jc.id)}].dueDate`, d));
       payload.requests.push({ method: "PATCH", path: `/api/production-orders/${f.id}`, body: { jobCardId: s(jc.id), dueDate: d }, extraKeys: ["jobCardId", "dueDate"] });
     }

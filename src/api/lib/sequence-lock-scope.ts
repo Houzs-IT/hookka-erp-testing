@@ -8,7 +8,7 @@ import { sequenceBlockers, type SequenceBlocker, type SequenceCard } from "./seq
 
 // ---------------------------------------------------------------------------
 // Which upstream departments the lock ENFORCES: all of them, on every product,
-// except Fibre.
+// except Fibre, and except a divan's frame at Upholstery (below).
 //
 // Owner 2026-12-23: 「全套系统的WIP 都根据BOM 来lock」, 「upholstery要scan 必须
 // 确保前面除了fibre 全部都是好的」, 「fibre 我也要lock」. Fibre waits for the steps
@@ -19,6 +19,19 @@ import { sequenceBlockers, type SequenceBlocker, type SequenceCard } from "./seq
 // server gate, the write-time guard and the race re-check all read this filter.
 // ---------------------------------------------------------------------------
 export const SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM: ReadonlySet<string> = new Set(["FIBRE"]);
+
+// ---------------------------------------------------------------------------
+// Divan Upholstery does not wait for the divan's frame.
+//
+// Owner 2026-12-23: 「我的divan for upholstery 是通用的 … 那个divan没有做好也ok
+// 就是针对divan upholstery 那边不lock webbing」. A divan frame of one size fits any
+// order, so Upholstery takes whichever is finished. "Not made yet" can stop at
+// any frame step, so all three are let go, not only Webbing. Fab Sew still holds
+// it (the fabric is this order's), and Wood Cut -> Framing -> Webbing keep their
+// own order. Packing follows the same rule and waits for Upholstery.
+// ---------------------------------------------------------------------------
+const DIVAN_FRAME_STEPS: ReadonlySet<string> = new Set(["WOOD_CUT", "FRAMING", "WEBBING"]);
+const TAKES_ANY_DIVAN_FRAME: ReadonlySet<string> = new Set(["UPHOLSTERY", "PACKING"]);
 
 // ---------------------------------------------------------------------------
 // Fabric Cutting -> Fabric Sewing across the Option C merge.
@@ -101,9 +114,14 @@ export function enforcedSequenceBlockers(
   const self = allCards.find((c) => c.id === card.id);
   const wholePart = (card.branchKey ?? self?.branchKey ?? "") === "";
   const graph = wholePart ? inBranchOrder(allCards).map((c) => ({ ...c, branchKey: "" })) : allCards;
-  const out = sequenceBlockers(card, graph).filter(
-    (b) => !SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM.has(b.departmentCode.toUpperCase()),
-  );
+  const anyFrame =
+    String(card.wipType ?? self?.wipType ?? "").toUpperCase() === "DIVAN" &&
+    TAKES_ANY_DIVAN_FRAME.has(String(card.departmentCode ?? self?.departmentCode ?? "").toUpperCase());
+  const out = sequenceBlockers(card, graph).filter((b) => {
+    const dept = b.departmentCode.toUpperCase();
+    if (SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM.has(dept)) return false;
+    return !(anyFrame && DIVAN_FRAME_STEPS.has(dept));
+  });
   if (String(card.departmentCode ?? "").toUpperCase() === FAB_SEW) {
     const seen = new Set(out.map((b) => b.id));
     for (const fc of allCards) {
