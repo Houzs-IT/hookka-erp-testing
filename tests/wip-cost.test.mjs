@@ -1,4 +1,4 @@
-// BUG-2026-12-23-850: the WIP page added up the cost of every past completion
+// BUG-2026-12-23-851: the WIP page added up the cost of every past completion
 // of a code and divided it by today's stock, so a RM 6 divan frame read RM 1,605.
 import test from "node:test";
 import assert from "node:assert/strict";
