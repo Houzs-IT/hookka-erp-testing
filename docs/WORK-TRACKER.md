@@ -356,6 +356,9 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Production Folders removed (owner 2026-12-24, unused feature, chore/remove-production-folders)
+- [ ] Folders pages, `/api/production-folders`, "Save to Folder" on the batch toolbar, sidebar entry, AI Connector actions and guides removed. `/production/folders` and `/production/folders/:id` redirect to `/production`. Tables `production_folders` / `folder_job_cards` and their data are kept. Draft PR, not merged, not deployed.
+
 ## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
 
 ## 🔵 Sequence lock covers the bedframe line (owner 2026-12-23 「bedframe 也lock」, feat/bedframe-sequence-lock)
