@@ -52,6 +52,7 @@ import { applyPackingRack } from "../../lib/packing-rack-write";
 import { getOrgId, tryGetOrgId, DEFAULT_ORG_ID } from "../../lib/tenant";
 import { describeReturn, planSpareReturn } from "../../lib/spare-wip-store";
 import { giveSpareToOrder, spareActor, stampSpareMarks } from "../../lib/spare-wip-hooks";
+import { syncStockPiece, takeStockPieceBack } from "../../lib/work-order-stock";
 import { DEAD_STOCK_LOCKED, isDeadStockOrder } from "../../lib/dead-stock-marks";
 import {
   poListCacheVersion,
@@ -562,6 +563,9 @@ export type MinimalJobCardOut = {
   // WIP code of the spare piece that finished this card; absent when a person
   // did. Stamped by attachCustomerSO at the route boundary.
   fromSpare?: string;
+  /** Who made that piece and when, if a production order made it. */
+  fromSpareBy?: string;
+  fromSpareAt?: string;
   // Predicted fabric usage in meters for this JC. Populated only for
   // FAB_CUT JCs; 0 / undefined for every other dept (they don't consume
   // fabric — they transform WIP). Computed from bom_templates.wipComponents
@@ -1394,7 +1398,7 @@ export async function attachCustomerSO(
     holdReason?: string;
     heldBy?: string;
     heldAt?: string;
-    jobCards?: Array<{ id: string; fromSpare?: string }>;
+    jobCards?: Array<{ id: string; fromSpare?: string; fromSpareBy?: string; fromSpareAt?: string }>;
   }>,
 ): Promise<void> {
   if (pos.length === 0) return;
@@ -2955,6 +2959,23 @@ export async function applyWipInventoryChange(
   allJcRows: JobCardRow[],
   prevStatus: string | null = null,
   options: { orgId?: string; source?: string } = {},
+): Promise<void> {
+  await applyCardWipChange(db, poRow, jcRow, newStatus, allJcRows, prevStatus, options);
+  // Every completion path ends here, so an extra piece of a production order
+  // enters (or leaves) spare WIP here, whichever path finished it.
+  if (poRow.isStock || (poRow as { is_stock?: unknown }).is_stock) {
+    await syncStockPiece(db, options.orgId ?? DEFAULT_ORG_ID, jcRow.id);
+  }
+}
+
+async function applyCardWipChange(
+  db: D1Database,
+  poRow: ProductionOrderRow,
+  jcRow: JobCardRow,
+  newStatus: string,
+  allJcRows: JobCardRow[],
+  prevStatus: string | null,
+  options: { orgId?: string; source?: string },
 ): Promise<void> {
   // BUG-2026-04-27-005: a PATCH that re-sends the same status (e.g. duplicate
   // form submit, refresh + retry, two operators racing the same JC) used to
@@ -4648,6 +4669,12 @@ export async function applyPoUpdate(
       ((body.status && !["COMPLETED", "TRANSFERRED"].includes(body.status)) ||
         (body.completedDate !== undefined && !body.completedDate));
     if (undoes) {
+      // An extra piece that went into stock comes out first, or the undo is
+      // refused because an order already used it.
+      if (body.status && !["COMPLETED", "TRANSFERRED"].includes(body.status)) {
+        const out = await takeStockPieceBack(db, getOrgId(c), jcRow.id, await spareActor(c));
+        if (!out.ok) return c.json({ success: false, code: "STOCK_PIECE_USED", error: out.error }, 409);
+      }
       const back = await planSpareReturn(
         db, getOrgId(c), { jobCardId: jcRow.id }, "Completion undone", await spareActor(c),
       );

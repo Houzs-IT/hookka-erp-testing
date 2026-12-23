@@ -25,6 +25,7 @@ const ALIAS: Record<string, string> = {
   procurement: "purchase-orders",
   production: "production-orders",
   planning: "production-orders",
+  "work-orders": "production-orders",
   "cnc-cut-list": "production-orders",
   "bom-templates": "bom",
   "stock-adjustments": "inventory",

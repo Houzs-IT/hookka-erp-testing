@@ -1545,6 +1545,7 @@ import mailCenter from "./routes/mail-center";
 // across browsers/users via the backend; personal layout stays in localStorage.
 import datagridLayouts from "./routes/datagrid-layouts";
 import { announcementsAdmin, announcementsWorker } from "./routes/announcements";
+import { workOrdersAdmin, workOrdersWorker } from "./routes/work-orders";
 import { registerEntityAudit } from "./lib/entity-audit-routes";
 
 // Audit trail (owner 2026-12-13): who / when / what changed around the watched
@@ -1576,6 +1577,9 @@ app.route("/api/announcements", announcementsAdmin);
 app.route("/api/worker/announcements", announcementsWorker);
 app.route("/api/worker/outsource-issues", outsourceIssuesWorker);
 app.route("/api/outsource-issues", outsourceIssuesAdmin);
+// Production Order documents (PRD-YYMM-NNN). Worker half first, as above.
+app.route("/api/worker/work-order", workOrdersWorker);
+app.route("/api/work-orders", workOrdersAdmin);
 // Worker portal (mobile /worker pages). MUST mount AFTER /api/worker-auth so
 // the more-specific prefix wins matching — `/api/worker-auth/login` would
 // otherwise be a prefix-match for `/api/worker` if order flipped.

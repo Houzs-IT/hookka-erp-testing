@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { translateSql } from "../src/api/lib/supabase-compat.ts";
 import { createProductionOrdersForOrder } from "../src/api/routes/_shared/production-builder.ts";
 import { SPARE_WIP_DDL, resetSpareWipMemoForTests } from "../src/api/lib/spare-wip-store.ts";
+import { WORK_ORDER_DDL, resetWorkOrderMemoForTests } from "../src/api/lib/work-order-tables.ts";
 
 import { DEAD_STOCK_DDL, resetDeadStockMemoForTests } from "../src/api/lib/dead-stock-marks.ts";
 
@@ -42,11 +43,12 @@ CREATE TABLE labor_post_marks (job_card_id TEXT PRIMARY KEY, created_at TEXT);
 export function openDb() {
   if (!DatabaseSync) return null;
   resetSpareWipMemoForTests();
+  resetWorkOrderMemoForTests();
   resetDeadStockMemoForTests();
   const raw = new DatabaseSync(":memory:");
   raw.exec(SCHEMA);
   raw.function("NOW", () => new Date().toISOString());
-  for (const s of [...SPARE_WIP_DDL, ...DEAD_STOCK_DDL]) raw.exec(s);
+  for (const s of [...SPARE_WIP_DDL, ...WORK_ORDER_DDL, ...DEAD_STOCK_DDL]) raw.exec(s);
   const camel = (row) =>
     row && Object.fromEntries(Object.entries(row).flatMap(([k, v]) => [[k, v], [ORIGINAL_NAME[k] ?? k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]]));
   const stmt = (sql, args = []) => {
@@ -206,7 +208,7 @@ const DEPTS = ["FAB_CUT", "FAB_SEW", "FOAM_CUTTING", "FOAM", "FIBRE", "WOOD_CUT"
 /** A sales order whose production orders and job cards come out of the REAL
  *  production builder. `items`: { code, size, label, fabric, divan, gap, leg, special, qty }. */
 export async function confirmOrder(db, id, items, { status = "IN_PRODUCTION", source = "SO", service = false } = {}) {
-  if (source === "SO") db.raw.prepare("INSERT INTO sales_orders VALUES (?,?,?,?)").run(id, `SO-${id}`, status, service ? 1 : 0);
+  if (source === "SO") db.raw.prepare("INSERT INTO sales_orders (id, company_so_id, status, is_service_order) VALUES (?,?,?,?)").run(id, `SO-${id}`, status, service ? 1 : 0);
   const built = await createProductionOrdersForOrder(
     db,
     { id, sourceType: source, companyOrderId: `${source}-${id}`, companyOrderDate: "2026-12-01", customerPOId: "", reference: "", customerName: "C", customerState: "", hookkaExpectedDD: "", customerDeliveryDate: "" },
