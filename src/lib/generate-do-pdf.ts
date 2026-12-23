@@ -949,6 +949,9 @@ export function renderPackingSummary(
 
   // --- Per-DROP (location) sections. One drop = one delivery location; the
   // DOs going there are listed under it, with a single drop total. ---
+  // Line numbers run 1..n through the whole list; a new DO does not restart
+  // them (owner 2026-12-23).
+  let lineNo = 0;
   dropGroups.forEach((g, gi) => {
     // Component total across every DO at this location.
     const gMap = new Map<string, number>();
@@ -1002,6 +1005,8 @@ export function renderPackingSummary(
         }
         rowItem.push(k);
       });
+      const firstLineNo = lineNo + 1;
+      lineNo += items.length;
 
       if (y > pageH - 34) {
         doc.addPage();
@@ -1097,7 +1102,7 @@ export function renderPackingSummary(
             ex,
           );
           return [
-            String(k + 1),
+            String(firstLineNo + k),
             `Our SO: ${ourSO || "-"}\nPO: ${po || "-"}\nSO: ${so || "-"}\nREF: ${ref || "-"}`,
             desc,
             fp.text || String(it.quantity ?? 0),
