@@ -36,10 +36,11 @@ const CONFIG = {
   sourceTables: ["production_orders", "job_cards"],
 };
 
-function makeDb({ snapshotRow = null, currentMax = "2030-01-01T00:00:00.000Z" } = {}) {
+function makeDb({ snapshotRow = null, currentMax = "2030-01-01T00:00:00.000Z", probeDelayMs = 0, probeFails = false } = {}) {
   const writes = [];
-  return {
+  const db = {
     writes,
+    probeDone: false,
     prepare(sql) {
       return {
         bind() {
@@ -69,6 +70,9 @@ function makeDb({ snapshotRow = null, currentMax = "2030-01-01T00:00:00.000Z" } 
           // .all() (was a lexical SQL MAX(t)::first()) — see snapshot-freshness.ts.
           // Hand it the watermark as one per-table row.
           if (sql.includes("AS t")) {
+            if (probeDelayMs) await new Promise((r) => setTimeout(r, probeDelayMs));
+            db.probeDone = true;
+            if (probeFails) throw new Error("probe failed");
             // The probe now also returns COUNT(*) AS n — the only signal that
             // can perceive a DELETE. Echo the snapshot's own count so these
             // SWR cases stay about staleness, not about row counts.
@@ -93,6 +97,7 @@ function makeDb({ snapshotRow = null, currentMax = "2030-01-01T00:00:00.000Z" } 
       };
     },
   };
+  return db;
 }
 
 function staleRow(v = "stale") {
@@ -238,4 +243,114 @@ test("shouldStore true → written back as usual", async () => {
     { shouldStore: (d) => d.ok },
   );
   assert.ok(db.writes.length >= 1);
+});
+
+// HK-0225: the freshness probe reads every source table. When the database
+// stalls, the copy already stored must still be handed back.
+test("SWR: probe slower than its budget → stored copy returned before the probe answers", async () => {
+  const db = makeDb({ snapshotRow: staleRow(), probeDelayMs: 120 });
+  let calls = 0;
+  let revalidated = 0;
+  let served;
+  const bg = [];
+  const fakeC = { env: {}, executionCtx: { waitUntil: (p) => bg.push(p) } };
+  const out = await withSnapshot(
+    db,
+    CONFIG,
+    "org1",
+    async () => {
+      calls++;
+      return { v: "fresh" };
+    },
+    "k-probe-late",
+    fakeC,
+    {
+      staleWhileRevalidate: true,
+      probeBudgetMs: 10,
+      onRevalidated: () => { revalidated++; },
+      onServedStale: (copy) => { served = copy; },
+    },
+  );
+  assert.deepEqual(out, { v: "stale" }, "served the stored copy");
+  assert.equal(db.probeDone, false, "did not wait for the probe");
+  assert.deepEqual(served, { builtFrom: "2020-01-01T00:00:00.000Z", sourceMax: null });
+  await Promise.all(bg);
+  assert.equal(db.probeDone, true, "the probe finished in the background");
+  assert.equal(calls, 1, "the stale copy was rebuilt once the probe answered");
+  assert.equal(revalidated, 1);
+});
+
+test("SWR: late probe finds the copy current → no rebuild, onRevalidated still fires", async () => {
+  const current = {
+    data: { v: "cached" },
+    builtFrom: "2030-06-01T00:00:00.000Z",
+    builtAt: "2030-06-01T00:00:00.000Z",
+    refreshCount: 5,
+  };
+  const db = makeDb({ snapshotRow: current, probeDelayMs: 120 });
+  let calls = 0;
+  let revalidated = 0;
+  const bg = [];
+  const fakeC = { env: {}, executionCtx: { waitUntil: (p) => bg.push(p) } };
+  const out = await withSnapshot(
+    db,
+    CONFIG,
+    "org1",
+    async () => {
+      calls++;
+      return { v: "fresh" };
+    },
+    "k-probe-late-current",
+    fakeC,
+    { staleWhileRevalidate: true, probeBudgetMs: 10, onRevalidated: () => { revalidated++; } },
+  );
+  assert.deepEqual(out, { v: "cached" });
+  await Promise.all(bg);
+  assert.equal(calls, 0, "a current copy is not rebuilt");
+  assert.equal(revalidated, 1, "the caller can drop what it cached as possibly stale");
+});
+
+test("slow probe with no stored copy → waits for the probe and computes", async () => {
+  const db = makeDb({ snapshotRow: null, probeDelayMs: 60 });
+  let calls = 0;
+  const fakeC = { env: {}, executionCtx: { waitUntil: () => {} } };
+  const out = await withSnapshot(
+    db,
+    CONFIG,
+    "org1",
+    async () => {
+      calls++;
+      return { v: "fresh" };
+    },
+    "k-probe-late-cold",
+    fakeC,
+    { staleWhileRevalidate: true, probeBudgetMs: 10 },
+  );
+  assert.equal(db.probeDone, true);
+  assert.equal(calls, 1);
+  assert.deepEqual(out, { v: "fresh" });
+});
+
+test("SWR: late probe fails → no rebuild, onRevalidated still fires", async () => {
+  const db = makeDb({ snapshotRow: staleRow(), probeDelayMs: 60, probeFails: true });
+  let calls = 0;
+  let revalidated = 0;
+  const bg = [];
+  const fakeC = { env: {}, executionCtx: { waitUntil: (p) => bg.push(p) } };
+  const out = await withSnapshot(
+    db,
+    CONFIG,
+    "org1",
+    async () => {
+      calls++;
+      return { v: "fresh" };
+    },
+    "k-probe-late-fails",
+    fakeC,
+    { staleWhileRevalidate: true, probeBudgetMs: 10, onRevalidated: () => { revalidated++; } },
+  );
+  assert.deepEqual(out, { v: "stale" });
+  await Promise.all(bg);
+  assert.equal(calls, 0);
+  assert.equal(revalidated, 1);
 });

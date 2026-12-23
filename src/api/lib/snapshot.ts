@@ -30,6 +30,7 @@
 import {
   getMaxSourceUpdatedAt as probeMaxSourceUpdatedAt,
   getSourceSignature,
+  type SourceSignature,
 } from "./snapshot-freshness";
 
 // Re-exported: four routes (working-hour-entries x2, department-performance,
@@ -373,6 +374,18 @@ async function computeAndStore<T extends Record<string, unknown>>(
   return p;
 }
 
+// HK-0225: the probe reads every source table, so a stalled database held the
+// dashboard feed past the browser's 30 s limit with a stored copy on hand.
+const PROBE_BUDGET_MS = 3_000;
+
+function withinBudget<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 // ---------------------------------------------------------------------------
 // High-level wrapper — the only function endpoint handlers normally need.
 //
@@ -428,14 +441,28 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     // unreadable). Lets a route tell its page to ask again once the
     // rebuild has landed (owner 2026-11-10, src/lib/stale-refresh.ts).
     onServedStale?: (copy: { builtFrom: string | null; sourceMax: string | null }) => void;
+    probeBudgetMs?: number;
   },
 ): Promise<T> {
-  const [snap, signature] = await Promise.all([
-    readSnapshot(db, config, orgId, cacheKey),
-    getSourceSignature(db, config.sourceTables),
+  // The executionCtx getter throws outside a Worker (tests, local node).
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+  if (opts?.staleWhileRevalidate) {
+    try {
+      const ctx = c?.executionCtx;
+      if (ctx?.waitUntil) waitUntil = ctx.waitUntil.bind(ctx);
+    } catch {
+      /* no Worker runtime: recompute synchronously */
+    }
+  }
+
+  // One socket per request: the copy is read first so it never queues behind
+  // the probe.
+  const snapRead = readSnapshot(db, config, orgId, cacheKey);
+  const probe = getSourceSignature(db, config.sourceTables);
+  const [snap, probed] = await Promise.all([
+    snapRead,
+    waitUntil ? withinBudget(probe, opts?.probeBudgetMs ?? PROBE_BUDGET_MS) : probe,
   ]);
-  const currentMax = signature.maxUpdatedAt;
-  const sourceRows = signature.rowCount;
 
   // maxAgeMs: an unreadable build time counts as too old (refresh, never trust).
   const tooOld = (s: SnapshotRow): boolean => {
@@ -443,7 +470,49 @@ export async function withSnapshot<T extends Record<string, unknown>>(
     const builtMs = new Date(s.builtAt as unknown as string).getTime();
     return Number.isNaN(builtMs) || Date.now() - builtMs > opts.maxAgeMs;
   };
-  if (isSnapshotFresh(snap, currentMax, sourceRows) && snap && !tooOld(snap)) {
+  // Judged once, here: a late probe must not find the copy older than it was
+  // when it was served.
+  const snapTooOld = !!snap && tooOld(snap);
+  const isCurrent = ({ maxUpdatedAt: currentMax, rowCount: sourceRows }: SourceSignature): boolean =>
+    isSnapshotFresh(snap, currentMax, sourceRows) && !!snap && !snapTooOld;
+  const warnRevalidate = (e: unknown) =>
+    console.warn(`[${config.tableName}] revalidate failed:`, e);
+  // Only the request that starts the rebuild fires onRevalidated.
+  const startRefreshUnlessRunning = async (sig: SourceSignature): Promise<void> => {
+    if (inFlightComputes.has(flightKey(config.tableName, orgId, cacheKey))) return;
+    await computeAndStore(
+      db,
+      config,
+      orgId,
+      computeFresh,
+      cacheKey,
+      sig.maxUpdatedAt,
+      sig.rowCount,
+      opts?.shouldStore,
+    )
+      .then(() => opts?.onRevalidated?.())
+      .catch(warnRevalidate);
+  };
+
+  // Probe late, copy on hand: answer with the copy and finish the check behind
+  // the response. onRevalidated also fires when the copy was current or the
+  // probe failed, so the caller drops what it cached as possibly stale.
+  if (!probed && snap && waitUntil) {
+    waitUntil(
+      probe
+        .then((sig) => (isCurrent(sig) ? opts?.onRevalidated?.() : startRefreshUnlessRunning(sig)))
+        .catch(async (e) => {
+          warnRevalidate(e);
+          await opts?.onRevalidated?.();
+        }),
+    );
+    opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: null });
+    return snap.data as T;
+  }
+  const signature = probed ?? (await probe);
+  const { maxUpdatedAt: currentMax, rowCount: sourceRows } = signature;
+
+  if (isCurrent(signature) && snap) {
     if (c) {
       try {
         const { emitCounter } = await import("./observability");
@@ -464,41 +533,10 @@ export async function withSnapshot<T extends Record<string, unknown>>(
   // runtime → hand back the old copy now and refresh in the background. The
   // refresh is single-flighted; only the request that actually starts it wires
   // up waitUntil + onRevalidated (concurrent stale reads just serve the copy).
-  if (opts?.staleWhileRevalidate && snap) {
-    // The executionCtx getter throws outside a Worker isolate (tests, local
-    // node); guard so those paths fall through to a synchronous recompute
-    // rather than erroring.
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
-    try {
-      const ctx = c?.executionCtx;
-      if (ctx?.waitUntil) waitUntil = ctx.waitUntil.bind(ctx);
-    } catch {
-      waitUntil = undefined;
-    }
-    if (waitUntil) {
-      const key = flightKey(config.tableName, orgId, cacheKey);
-      if (!inFlightComputes.has(key)) {
-        const refresh = computeAndStore(
-          db,
-          config,
-          orgId,
-          computeFresh,
-          cacheKey,
-          currentMax,
-          sourceRows,
-          opts.shouldStore,
-        );
-        waitUntil(
-          refresh
-            .then(() => opts.onRevalidated?.())
-            .catch((e) =>
-              console.warn(`[${config.tableName}] revalidate failed:`, e),
-            ),
-        );
-      }
-      opts.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: isoOrNull(currentMax) });
-      return snap.data as T;
-    }
+  if (snap && waitUntil) {
+    waitUntil(startRefreshUnlessRunning(signature));
+    opts?.onServedStale?.({ builtFrom: isoOrNull(snap.builtFrom), sourceMax: isoOrNull(currentMax) });
+    return snap.data as T;
   }
 
   // Cold (no prior copy), SWR not enabled, or no Worker runtime → recompute

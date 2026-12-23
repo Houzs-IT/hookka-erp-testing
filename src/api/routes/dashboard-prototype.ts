@@ -1933,6 +1933,10 @@ app.get("/", async (c) => {
   // payload carries "today" figures, and rebuilt each half hour for the live
   // hours. A copy with a failed section is not saved.
   const db = c.var.DB;
+  // Asked before the feed so it never queues behind a slow freshness probe on
+  // the request's one socket (HK-0225).
+  const customerScoped = isCustomerScoped(c);
+  const scopeRead = customerScoped ? foreignCustomerIds(c) : null;
   const rawPayload = await cached(c, kvKey, 60, async () => {
     await ensureFeedSnapshotTable(db);
     // HK-0212: a copy served while the rebuild runs carries `stale`, so the page
@@ -1973,12 +1977,11 @@ app.get("/", async (c) => {
   // reports `live: false` with a reason, same shape a genuine query failure
   // already uses, so the frontend needs no special case for "no permission"
   // vs "query broke."
-  const customerScoped = isCustomerScoped(c);
   // The feed is cached org-wide, so a salesperson's narrowing happens here, on
   // the per-order lists: another salesperson's customer's orders are dropped
   // (owner 2026-08-04: "只能看到自己顾客的单据"). Totals stay whole-book — the
   // documented scope of customer-scope.ts leaves dashboard aggregates out.
-  const scope = customerScoped ? await foreignCustomerIds(c) : null;
+  const scope = await scopeRead;
   const mine = <T,>(rows: T[]): T[] =>
     scope ? (filterPayload(rows, scope, false).value as T[]) : rows;
   const payload = {

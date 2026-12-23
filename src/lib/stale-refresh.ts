@@ -51,7 +51,9 @@ const ms = (iso: string | null): number => (iso ? new Date(iso).getTime() : NaN)
 export function planStaleRetry(run: StaleRun, body: unknown): { run: StaleRun; retryInMs: number | null } {
   const copy = staleCopyOf(body);
   if (!copy) return { run: NO_STALE_RUN, retryInMs: null };
-  const firstMax = run.tries === 0 ? copy.sourceMax : run.firstMax;
+  // A copy served before its freshness check answered has no watermark yet
+  // (HK-0225); the first answer that carries one sets it.
+  const firstMax = run.tries === 0 ? copy.sourceMax : (run.firstMax ?? copy.sourceMax);
   if (run.tries >= STALE_RETRY_DELAYS_MS.length) return { run: NO_STALE_RUN, retryInMs: null };
   // Covered: built from (at least) the watermark of the first stale answer.
   // Unreadable dates never count as covered; the retry cap ends those runs.
