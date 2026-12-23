@@ -1,4 +1,4 @@
-import { SEARCH_ROW_CAP, splitSearchPage } from "./production-orders/po-search";
+import { resolveSearchLimit, SEARCH_ROW_MAX, splitSearchPage } from "./production-orders/po-search";
 // ---------------------------------------------------------------------------
 // D1-backed production-orders route.
 //
@@ -1023,6 +1023,7 @@ app.get("/", async (c) => {
   }
   const searchTerm = qRaw.length >= 2 ? qRaw : null;
   if (searchTerm) {
+    const searchLimit = resolveSearchLimit(c.req.query("searchLimit"));
     const data = await fetchFilteredPOs(
       c.var.DB,
       orgId,
@@ -1038,8 +1039,9 @@ app.get("/", async (c) => {
       null,
       poCustomerScope,
       searchTerm,
+      searchLimit,
     );
-    const page = splitSearchPage<(typeof data)[number]>(data, SEARCH_ROW_CAP);
+    const page = splitSearchPage<(typeof data)[number]>(data, searchLimit);
     await attachCustomerSO(
       c.var.DB,
       page.rows as Array<{
@@ -1048,7 +1050,7 @@ app.get("/", async (c) => {
         customerSO: string;
       }>,
     );
-    return c.json({ success: true, data: page.rows, total: page.rows.length, truncated: page.truncated, limit: SEARCH_ROW_CAP });
+    return c.json({ success: true, data: page.rows, total: page.rows.length, truncated: page.truncated, limit: searchLimit, canLoadMore: page.truncated && searchLimit < SEARCH_ROW_MAX });
   }
   if (scopeTokens && scopeTokens.length > 0) {
     const data = await fetchFilteredPOs(

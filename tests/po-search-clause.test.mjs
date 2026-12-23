@@ -65,7 +65,7 @@ import { SEARCH_ROW_CAP, splitSearchPage } from "../src/api/routes/production-or
 test("search cap is a positive row count and the SQL uses it, for the orders and their job cards", () => {
   assert.ok(Number.isInteger(SEARCH_ROW_CAP) && SEARCH_ROW_CAP > 0);
   const helpers = read("src/api/routes/production-orders/_helpers.ts");
-  assert.match(helpers, /const searchLimitSql = search \? ` LIMIT \$\{SEARCH_ROW_CAP \+ 1\}` : ""/);
+  assert.match(helpers, /const searchLimitSql = search \? ` LIMIT \$\{searchLimit \+ 1\}` : ""/);
   assert.match(helpers, /const poSql = `SELECT \* FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}`/);
   assert.match(helpers, /IN \(SELECT id FROM \$\{poSource\} WHERE \$\{poWhereSql\} ORDER BY created_at DESC, id DESC\$\{searchLimitSql\}\)/);
 });
@@ -83,8 +83,8 @@ test("splitSearchPage keeps the cap and flags a cut; exactly the cap is not a cu
 
 test("the route returns the truncated flag and the cap, and the page shows the newest-N notice", () => {
   const api = read("src/api/routes/production-orders.ts");
-  assert.match(api, /splitSearchPage<\(typeof data\)\[number\]>\(data, SEARCH_ROW_CAP\)/);
-  assert.match(api, /return c\.json\(\{ success: true, data: page\.rows, total: page\.rows\.length, truncated: page\.truncated, limit: SEARCH_ROW_CAP \}\)/);
+  assert.match(api, /splitSearchPage<\(typeof data\)\[number\]>\(data, searchLimit\)/);
+  assert.match(api, /return c\.json\(\{ success: true, data: page\.rows, total: page\.rows\.length, truncated: page\.truncated, limit: searchLimit, canLoadMore: page\.truncated && searchLimit < SEARCH_ROW_MAX \}\)/);
   const page = read("src/pages/production/index.tsx");
   assert.match(page, /ordersResp\?\.truncated === true/);
   assert.match(page, /Showing the newest \$\{ordersResp\?\.limit \?\? ""\} matches\. Type more to narrow the search\./);
@@ -98,4 +98,21 @@ test("Foam Packing: a typed search sends q, never falls back to the full list, a
   assert.doesNotMatch(foam, /if \(all\.length === 0 && url !== FETCH_BASE\) \{\s*const r2 = await fetch\(FETCH_BASE/);
   assert.match(foam, /Nothing found for that search\./);
   assert.match(foam, /Too many matches\. Narrow the search so every packing sticker is included\./);
+});
+
+// Load more (HK-0225): the page asks for a bigger limit; the server clamps it.
+import { resolveSearchLimit, SEARCH_ROW_MAX } from "../src/api/routes/production-orders/po-search.ts";
+
+test("searchLimit falls back to the cap and never passes the maximum", () => {
+  assert.equal(resolveSearchLimit(undefined), SEARCH_ROW_CAP);
+  assert.equal(resolveSearchLimit("abc"), SEARCH_ROW_CAP);
+  assert.equal(resolveSearchLimit("5"), SEARCH_ROW_CAP);
+  assert.equal(resolveSearchLimit("400"), 400);
+  assert.equal(resolveSearchLimit("999999"), SEARCH_ROW_MAX);
+});
+
+test("the page offers Load more only while the server says there is more", () => {
+  const page = readFileSync(new URL("../src/pages/production/index.tsx", import.meta.url), "utf8");
+  assert.match(page, /ordersResp\?\.canLoadMore === true && \(/);
+  assert.match(page, /&searchLimit=\$\{searchRows\}/);
 });

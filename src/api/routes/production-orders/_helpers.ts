@@ -1628,6 +1628,7 @@ export async function fetchFilteredPOs(
   customerScope: { clause: string; binds: string[] } | null = null,
   // Top-bar search (HK-0225): match the nine searchable fields in SQL. Null = no search.
   searchTerm: string | null = null,
+  searchLimit: number = SEARCH_ROW_CAP,
 ): Promise<ProductionOrderOut[] | MinimalPOOut[]> {
   // Load the (category, deptCode) → days map once per request. Drives the
   // derived `expectedDueDate` field on each JC — the FE compares it
@@ -1817,9 +1818,9 @@ export async function fetchFilteredPOs(
   const poWhereBinds: unknown[] = hasFilter
     ? [orgId, ...(statuses as string[]), ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds]
     : [orgId, ...deptScopeBinds, ...dueBindings, ...catBindings, ...scopeBinds, ...searchBinds, ...custBinds];
-  // A search keeps only the newest SEARCH_ROW_CAP + 1 matches (the extra row
+  // A search keeps only the newest searchLimit + 1 matches (the extra row
   // proves a cut). Same ORDER BY in the job-card sub-select, so both name the same orders.
-  const searchLimitSql = search ? ` LIMIT ${SEARCH_ROW_CAP + 1}` : "";
+  const searchLimitSql = search ? ` LIMIT ${searchLimit + 1}` : "";
   const poSql = `SELECT * FROM ${poSource} WHERE ${poWhereSql} ORDER BY created_at DESC, id DESC${searchLimitSql}`;
   const poStmt = db.prepare(poSql).bind(...poWhereBinds);
   // Scope the full-org job-card fetch to the POs this request actually returns.

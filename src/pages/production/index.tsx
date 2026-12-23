@@ -1161,7 +1161,12 @@ export default function ProductionPage({
   // what returned 500 on prod. A 1-character term stays client-side.
   const searchActive = fltSearch.trim().length > 0;
   const serverSearch = fltSearch.trim().length >= 2;
+  // "Load more" raises the row limit for the term it was clicked on; a new
+  // term starts again at the server's default.
+  const [searchMore, setSearchMore] = useState({ q: "", rows: 0 });
+  const searchRows = searchMore.q === fltSearch.trim() ? searchMore.rows : 0;
   const serverSearchFrag = serverSearch ? `&q=${encodeURIComponent(fltSearch.trim())}` : "";
+  const searchLimitFrag = serverSearch && searchRows ? `&searchLimit=${searchRows}` : "";
   const excludeCompletedFrag =
     clearAllActive || serverSearch ? "" : "&excludeCompleted=true";
   // Same reasoning for the date window: on standalone dept routes the cold
@@ -1171,8 +1176,8 @@ export default function ProductionPage({
   const dueFrag = serverSearch ? "" : dueQueryFrag;
   const baseUrl =
     mode === "dept" && deptCode
-      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}`
-      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}`;
+      ? `/api/production-orders?fields=minimal&dept=${encodeURIComponent(deptCode)}${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`
+      : `/api/production-orders?fields=minimal${excludeCompletedFrag}${dueFrag}${serverCatFrag}${serverSearchFrag}${searchLimitFrag}`;
   const ordersUrl: string | null = datesSeeded ? baseUrl : null;
   // Phase 5 was reverted on 2026-05-24: the worker-parse path added
   // structured-clone overhead that ate the JSON.parse savings on desktop
@@ -1180,7 +1185,7 @@ export default function ProductionPage({
   // by Phase 6 — server-side KV snapshot cache — which gives every
   // repeat fetch a <200ms response instead of trying to optimise the
   // first-fetch parse cost.
-  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number }>(
+  const { data: ordersResp, loading, failure: ordersFailure, refresh: refreshOrders, isFetching: ordersFetching } = useCachedJson<{ success?: boolean; data?: ProductionOrder[]; truncated?: boolean; limit?: number; canLoadMore?: boolean }>(
     ordersUrl,
     300,
     // The 8 s poll below usually returns a byte-identical body — reuse the
@@ -7219,8 +7224,18 @@ export default function ProductionPage({
           While the response is in-flight the page shows a spinner below.
           The "Refresh" button forces a re-fetch. */}
       {ordersResp?.truncated === true && (
-        <div className="text-xs text-amber-700">
+        <div className="text-xs text-amber-700 flex items-center gap-2">
           {`Showing the newest ${ordersResp?.limit ?? ""} matches. Type more to narrow the search.`}
+          {ordersResp?.canLoadMore === true && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={ordersFetching()}
+              onClick={() => setSearchMore({ q: fltSearch.trim(), rows: (ordersResp?.limit ?? 0) + 200 })}
+            >
+              Load more
+            </Button>
+          )}
         </div>
       )}
       <div className="rounded-lg border border-[#E6E0D9] bg-white p-3 flex flex-wrap gap-2 items-center">

@@ -43,6 +43,18 @@ export function buildPoSearchClause(rawTerm: string): { sql: string; binds: stri
 // order, so the server stops at this many (newest first) and says it cut.
 export const SEARCH_ROW_CAP = 200;
 
+// "Load more" asks for a bigger limit (?searchLimit=400, 600, ...) up to this.
+// shortcut: each step re-reads the earlier rows; switch to a keyset cursor if
+// SEARCH_ROW_MAX has to grow.
+export const SEARCH_ROW_MAX = 1000;
+
+// Anything missing, non-numeric or out of range falls back inside [CAP, MAX].
+export function resolveSearchLimit(raw: string | undefined): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n)) return SEARCH_ROW_CAP;
+  return Math.min(Math.max(n, SEARCH_ROW_CAP), SEARCH_ROW_MAX);
+}
+
 // The SQL asks for one row more than the cap; that extra row proves a cut.
 export function splitSearchPage<T>(rows: T[], cap: number): { rows: T[]; truncated: boolean } {
   return rows.length > cap ? { rows: rows.slice(0, cap), truncated: true } : { rows, truncated: false };
