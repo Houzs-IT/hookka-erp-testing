@@ -41,6 +41,28 @@ export function isSideStart(card: { departmentCode?: string | null }): boolean {
   return SIDE_START_DEPARTMENTS.has(String(card.departmentCode ?? "").toUpperCase());
 }
 
+/**
+ * `cards` with Foam Cutting and Foam Bonding placed after the Webbing of their
+ * OWN branch, where the BOM tree has them. A wipType without its own chain in
+ * bom-wip-breakdown.ts (Sandback) was numbered foam first, frame after, so its
+ * Framing looked like it needed Foam Bonding (BUG-2026-12-23-849). Every other
+ * card keeps its number: a headboard's foam and frame are separate branches.
+ */
+export function inBranchOrder<T extends Omit<BranchCard, "id">>(cards: T[]): T[] {
+  const key = (c: Omit<BranchCard, "id">) => `${c.wipKey ?? ""}|${c.branchKey ?? ""}`;
+  const dept = (c: Omit<BranchCard, "id">) => String(c.departmentCode ?? "").toUpperCase();
+  const webbing = new Map<string, number>();
+  for (const c of cards) {
+    if (dept(c) === "WEBBING" && c.branchKey) webbing.set(key(c), Math.max(webbing.get(key(c)) ?? 0, seqOf(c)));
+  }
+  if (webbing.size === 0) return cards;
+  return cards.map((c) => {
+    const shift = dept(c) === "FOAM_CUTTING" ? 0.4 : dept(c) === "FOAM" ? 0.5 : 0;
+    const after = webbing.get(key(c));
+    return shift && after !== undefined && seqOf(c) < after ? { ...c, sequence: after + shift } : c;
+  });
+}
+
 /** The last main-line card of `cards`, then every side-start card after it. */
 function feedersOf<T extends BranchCard>(cards: T[]): T[] {
   let main: T | null = null;
@@ -53,8 +75,10 @@ function feedersOf<T extends BranchCard>(cards: T[]): T[] {
 }
 
 /** The cards in `card`'s own (wipKey, branchKey) that it draws from directly. */
-export function directUpstreamInBranch<T extends BranchCard>(card: BranchCard, all: T[]): T[] {
-  if (isSideStart(card)) return [];
+export function directUpstreamInBranch<T extends BranchCard>(self: BranchCard, cards: T[]): T[] {
+  if (isSideStart(self)) return [];
+  const all = inBranchOrder(cards);
+  const card = all.find((c) => c.id === self.id) ?? self;
   return feedersOf(
     all.filter(
       (c) =>
@@ -68,7 +92,8 @@ export function directUpstreamInBranch<T extends BranchCard>(card: BranchCard, a
 
 /** What a convergence step (Upholstery) draws from: the end of every branch
  *  below it in the same wipKey. */
-export function branchEndsBelow<T extends BranchCard>(card: BranchCard, all: T[]): T[] {
+export function branchEndsBelow<T extends BranchCard>(card: BranchCard, cards: T[]): T[] {
+  const all = inBranchOrder(cards);
   const byBranch = new Map<string, T[]>();
   for (const c of all) {
     if (c.id === card.id || c.wipKey !== card.wipKey || seqOf(c) >= seqOf(card)) continue;

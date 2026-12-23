@@ -356,6 +356,8 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Every department locked by the BOM on every product; nothing waits for Fibre (owner 2026-12-23, fix/lock-looks-through-fibre, BUG-2026-12-23-849)
+
 ## 🔵 Sequence lock covers the bedframe line (owner 2026-12-23 「bedframe 也lock」, feat/bedframe-sequence-lock)
 - Bedframe Upholstery waits for Webbing and (headboard) Foam Bonding; Foam Bonding waits for Foam Cutting where the BOM has it. Webbing already waited for Framing. Accessory unchanged. PR open, not deployed.
 

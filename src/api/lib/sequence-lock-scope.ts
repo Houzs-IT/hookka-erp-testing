@@ -3,67 +3,22 @@
 // BOM-derived rule and must never name a department (tests/sequence-lock.test.mjs
 // "no hardcoded department order lives here"). This file names departments, but
 // only to switch edges ON — the order itself still comes from the BOM.
+import { inBranchOrder } from "./branch-upstream";
 import { sequenceBlockers, type SequenceBlocker, type SequenceCard } from "./sequence-lock";
 
 // ---------------------------------------------------------------------------
-// Which upstream departments the lock ENFORCES today (owner 2026-12-15).
+// Which upstream departments the lock ENFORCES: all of them, on every product,
+// except Fibre.
 //
-// 「我已经弄好 fabric cutting、sewing 和 wood cutting 了，这三个部门要 100%
-//   跟着流程」 — the owner cleaned the scan records of these three, so only a
-// step that is waiting on one of them is held back. The step right after Fab
-// Cut, Fab Sew or Wood Cut cannot complete until that step is done; a step that
-// waits only on another department is not held, unless a category set below
-// switches that edge on.
+// Owner 2026-12-23: 「全套系统的WIP 都根据BOM 来lock」, 「upholstery要scan 必须
+// 确保前面除了fibre 全部都是好的」, 「fibre 我也要lock」. Fibre waits for the steps
+// before it like any other step; nothing waits for Fibre. (Departments were
+// switched on one at a time from 2026-12-15 while their records were cleaned.)
 //
-// The DEPENDENCY GRAPH is still the BOM's (sequenceBlockers above, untouched);
-// this only chooses which of its edges are switched on. Adding a department is
-// one line here once its records are clean — the UI padlock, the server gate,
-// the write-time guard and the race re-check all read this same filter.
+// The DEPENDENCY GRAPH is still the BOM's (sequenceBlockers). The UI padlock, the
+// server gate, the write-time guard and the race re-check all read this filter.
 // ---------------------------------------------------------------------------
-export const SEQUENCE_LOCK_ENFORCED_UPSTREAM: ReadonlySet<string> = new Set([
-  "FAB_CUT",
-  "FAB_SEW",
-  "WOOD_CUT",
-]);
-
-// Owner 2026-12-18: bedframe Framing is locked too. FRAMING is NOT in the set
-// above because sofas have a FRAMING step as well (bom-wip-breakdown.ts:281-284),
-// and the owner asked for bedframes only. So FRAMING is enforced only when the
-// WAITING card is a bedframe (wipType DIVAN or HEADBOARD). Edge chosen: the step
-// after Framing waits for it (WEBBING <- FRAMING, bom-wip-breakdown.ts:275-277);
-// Framing's own upstream, WOOD_CUT, was already enforced by the set above.
-//
-// Owner 2026-12-23: 「bedframe 也lock」 — the rest of the bedframe line too, now
-// that every open bedframe order's skipped steps are back-filled. Edges added:
-//   UPHOLSTERY <- WEBBING (divan and headboard) and FOAM (headboard)
-//   FOAM       <- FOAM_CUTTING, on headboard BOMs that have that step
-// The divan and the headboard are separate wipKeys, so neither waits for the
-// other. UPHOLSTERY is not in the set, so Packing is not held by it.
-export const SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM: ReadonlySet<string> = new Set([
-  "FRAMING",
-  "WEBBING",
-  "FOAM_CUTTING",
-  "FOAM",
-]);
-const BEDFRAME_WIP_TYPES: ReadonlySet<string> = new Set(["DIVAN", "HEADBOARD"]);
-
-// Owner 2026-12-23: the whole sofa line is locked, now that every sofa order's
-// skipped steps are back-filled. Edges this switches on (the order is the BOM's):
-//   WEBBING    <- FRAMING
-//   FOAM       <- WEBBING and FOAM_CUTTING (Foam Cutting itself waits for
-//                 nothing, see branch-upstream.ts)
-//   the step after Foam Bonding (FIBRE, else UPHOLSTERY) <- FOAM
-// UPHOLSTERY is not in the set, so Packing is not held by it.
-//
-// Decided by the ORDER's itemCategory, never by the card's wipType: accessory
-// BOMs (pillows) are rooted at SOFA_CUSHION / SOFA_BASE too, and accessories are
-// not part of this.
-export const SEQUENCE_LOCK_SOFA_ONLY_UPSTREAM: ReadonlySet<string> = new Set([
-  "FRAMING",
-  "WEBBING",
-  "FOAM_CUTTING",
-  "FOAM",
-]);
+export const SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM: ReadonlySet<string> = new Set(["FIBRE"]);
 
 // ---------------------------------------------------------------------------
 // Fabric Cutting -> Fabric Sewing across the Option C merge.
@@ -133,28 +88,22 @@ export function coveringFabCut(order: FabCutOrder, candidates: SequenceCard[]): 
   });
 }
 
-/** `sequenceBlockers`, limited to the departments the lock enforces today,
- *  plus the merged Fab Cut card(s) in `allCards` for a Fab Sew card.
- *  `itemCategory` is the production order's (BEDFRAME / SOFA / ACCESSORY). */
+/** `sequenceBlockers`, minus the departments nothing waits for, plus the merged
+ *  Fab Cut card(s) in `allCards` for a Fab Sew card. */
 export function enforcedSequenceBlockers(
   card: SequenceCard,
   allCards: SequenceCard[],
-  itemCategory: string | null | undefined,
 ): SequenceBlocker[] {
-  // The waiting card's wipType decides the bedframe-only edges. Read it from the
-  // card, else from its row in allCards (callers that pass a narrow row).
-  const selfRow = allCards.find((c) => c.id === card.id);
-  const wipType = String(card.wipType ?? selfRow?.wipType ?? "").toUpperCase();
-  const bedframe = BEDFRAME_WIP_TYPES.has(wipType);
-  const sofa = String(itemCategory ?? "").toUpperCase() === "SOFA";
-  const out = sequenceBlockers(card, allCards).filter((b) => {
-    const dept = String(b.departmentCode ?? "").toUpperCase();
-    return (
-      SEQUENCE_LOCK_ENFORCED_UPSTREAM.has(dept) ||
-      (bedframe && SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM.has(dept)) ||
-      (sofa && SEQUENCE_LOCK_SOFA_ONLY_UPSTREAM.has(dept))
-    );
-  });
+  // A step of the whole part (branchKey "": Upholstery, Packing) is told only the
+  // LAST card of each branch. On a back cushion that is Fibre, which holds
+  // nothing, so the rest of the branch was lost with it. Its earlier cards are
+  // read as one line instead, which names every one still open.
+  const self = allCards.find((c) => c.id === card.id);
+  const wholePart = (card.branchKey ?? self?.branchKey ?? "") === "";
+  const graph = wholePart ? inBranchOrder(allCards).map((c) => ({ ...c, branchKey: "" })) : allCards;
+  const out = sequenceBlockers(card, graph).filter(
+    (b) => !SEQUENCE_LOCK_NOT_ENFORCED_UPSTREAM.has(b.departmentCode.toUpperCase()),
+  );
   if (String(card.departmentCode ?? "").toUpperCase() === FAB_SEW) {
     const seen = new Set(out.map((b) => b.id));
     for (const fc of allCards) {

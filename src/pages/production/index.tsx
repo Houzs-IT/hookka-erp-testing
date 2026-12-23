@@ -3532,7 +3532,7 @@ export default function ProductionPage({
         : own;
       for (const jc of cards) {
         if (jc.departmentCode !== activeTab) continue;
-        const blockers = enforcedSequenceBlockers(jc, cards, o.itemCategory);
+        const blockers = enforcedSequenceBlockers(jc, cards);
         if (blockers.length > 0) out.set(jc.id, blockers);
       }
     }

@@ -59,7 +59,7 @@
 // real dependency. The branch dimension is not optional.
 // ---------------------------------------------------------------------------
 
-import { branchEndsBelow, isSideStart } from "./branch-upstream";
+import { branchEndsBelow, inBranchOrder, isSideStart } from "./branch-upstream";
 
 /** A step is finished for its department. Both statuses mean done — the same
  *  pair `compliance-report.ts` and the WIP cascade already use. */
@@ -115,14 +115,15 @@ function seqOf(card: SequenceCard): number {
  */
 export function sequenceBlockers(
   card: SequenceCard,
-  allCards: SequenceCard[],
+  cards: SequenceCard[],
 ): SequenceBlocker[] {
+  const allCards = inBranchOrder(cards);
   // Foam Cutting starts from raw foam: nothing in its branch comes before it.
   if (isSideStart({ departmentCode: card.departmentCode ?? allCards.find((c) => c.id === card.id)?.departmentCode })) return [];
 
   const wipKey = card.wipKey ?? "";
   const branchKey = card.branchKey ?? "";
-  const mySeq = seqOf(card);
+  const mySeq = seqOf(allCards.find((c) => c.id === card.id) ?? card);
   const chain = allCards.filter(
     (c) => c.id !== card.id && (c.wipKey ?? "") === wipKey,
   );
