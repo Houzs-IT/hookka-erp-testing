@@ -356,6 +356,8 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Packing list numbers its lines 1..n across DOs (owner 2026-12-23 「这些顺着123456789 item 不用新的DO 重新跳」, fix/container-list-numbering)
+
 ## 🔵 WIP inventory tallies with the physical count (owner 2026-12-23 「做」, fix/foam-cutting-parallel)
 - Foam Cutting is cut first: it no longer waits for Webbing or uses up its stock; Foam Bonding takes both (BUG-2026-12-23-846).
 - `POST /api/inventory/wip/reset` (SUPER_ADMIN, dry run unless `{"confirm": true}`) sets every WIP balance to what the job cards say; old figures stay in `wip_stock_resets`. Not run yet.
