@@ -32,11 +32,13 @@ INSERT INTO raw_materials (id, item_code, item_group) VALUES ('f1','BF-1','B.M-F
 CREATE TABLE rack_locations (id TEXT, rack TEXT);
 CREATE TABLE rack_items (id INTEGER PRIMARY KEY, rack_location_id TEXT, production_order_id TEXT);
 CREATE TABLE piece_pics (id TEXT, org_id TEXT DEFAULT 'hookka', job_card_id TEXT, piece_no INTEGER, pic1_id TEXT, pic2_id TEXT);
-CREATE TABLE delivery_orders (id TEXT, status TEXT, dispatched_at TEXT, delivered_at TEXT);
-CREATE TABLE delivery_order_items (org_id TEXT DEFAULT 'hookka', production_order_id TEXT, delivery_order_id TEXT);
+CREATE TABLE delivery_orders (id TEXT, do_no TEXT, sales_order_id TEXT, driver_name TEXT, hookka_expected_dd TEXT, status TEXT, dispatched_at TEXT, delivered_at TEXT);
+CREATE TABLE delivery_order_items (org_id TEXT DEFAULT 'hookka', production_order_id TEXT, delivery_order_id TEXT, sales_order_no TEXT);
 CREATE TABLE consignment_notes (id TEXT, status TEXT, dispatched_at TEXT, in_transit_at TEXT, delivered_at TEXT);
 CREATE TABLE consignment_order_items (consignment_order_id TEXT, line_no INTEGER, product_code TEXT, unit_price_sen INTEGER);
 CREATE TABLE consignment_items (org_id TEXT DEFAULT 'hookka', production_order_id TEXT, consignment_note_id TEXT);
+CREATE TABLE price_overrides (id TEXT, so_id TEXT, timestamp TEXT);
+CREATE TABLE invoices (id TEXT, invoice_no TEXT, sales_order_id TEXT, company_so_id TEXT, delivery_order_id TEXT, status TEXT, total_sen INTEGER, paid_amount INTEGER, payment_date TEXT);
 CREATE TABLE delivery_hubs (id TEXT, short_name TEXT, customer_id TEXT, state TEXT);
 CREATE TABLE users (id TEXT, display_name TEXT, email TEXT);
 INSERT INTO users VALUES ('u1', 'Office', NULL);
@@ -158,6 +160,8 @@ t("confirm uses the exact piece by itself: nothing is produced, order is ready, 
   const out = await fetchPO(db, pos[0].id);
   await attachCustomerSO(db, [out]).catch(() => {});
   assert.ok(out.jobCards.length > 5 && out.jobCards.every((j) => j.status === "COMPLETED" && j.fromSpare === "1003-(K)"));
+  const so = (await call("GET", "/so/a")).body;
+  assert.ok(so.linkedPOs[0].jobCards.every((j) => j.status === "COMPLETED" && j.fromSpare === "Finished"), "the order screen says it too");
 });
 
 t("an order for two takes one and produces one", async (db, call) => {

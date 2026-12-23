@@ -15137,7 +15137,7 @@
    "method": "DELETE",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6299",
+   "file": "src/api/routes/sales-orders.ts:6303",
    "permissions": [
     "sales-orders:delete"
    ],
@@ -15153,7 +15153,7 @@
    "method": "PUT",
    "path": "/api/sales-orders/:id",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:3375",
+   "file": "src/api/routes/sales-orders.ts:3379",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15240,7 +15240,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/customer",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5384",
+   "file": "src/api/routes/sales-orders.ts:5388",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15279,7 +15279,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/dates",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:5936",
+   "file": "src/api/routes/sales-orders.ts:5940",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15317,7 +15317,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/fabric",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6059",
+   "file": "src/api/routes/sales-orders.ts:6063",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15355,7 +15355,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/hub",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:4693",
+   "file": "src/api/routes/sales-orders.ts:4697",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15413,7 +15413,7 @@
    "method": "PATCH",
    "path": "/api/sales-orders/:id/prices",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6224",
+   "file": "src/api/routes/sales-orders.ts:6228",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15467,7 +15467,7 @@
    "method": "POST",
    "path": "/api/sales-orders/batch-company",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6787",
+   "file": "src/api/routes/sales-orders.ts:6791",
    "permissions": [
     "sales-orders:update"
    ],
@@ -15509,7 +15509,7 @@
    "method": "POST",
    "path": "/api/sales-orders/copy-for-service-order",
    "module": "sales-orders",
-   "file": "src/api/routes/sales-orders.ts:6405",
+   "file": "src/api/routes/sales-orders.ts:6409",
    "permissions": [
     "sales-orders:create"
    ],

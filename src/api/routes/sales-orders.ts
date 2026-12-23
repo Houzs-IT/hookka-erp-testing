@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 import { cascadePoCompletionToSO } from "./production-orders/_helpers";
 import { parseRepairScope } from "../../lib/repair-scope";
-import { DEAD_STOCK_RACE_ERROR, isDeadStockRace } from "../lib/dead-stock-marks";
+import { DEAD_STOCK_RACE_ERROR, isDeadStockRace, loadDeadStockOrderIds } from "../lib/dead-stock-marks";
 import { selfApplyForRead } from "../lib/self-apply";
 import { Hono } from "hono";
 import type { Env } from "../worker";
@@ -3298,7 +3298,10 @@ app.get("/:id", async (c) => {
   type Stage = { departmentCode: string; done: boolean; dueDate: string | null; completedDate: string | null };
   const stagesByPo = new Map<string, Map<string, Stage>>();
   // Looked up by card id, and these cards are already scoped to this order.
-  const spareMarks = await loadSpareMarks(c.var.DB, null, { salesOrderId: id });
+  const [spareMarks, deadStock] = await Promise.all([
+    loadSpareMarks(c.var.DB, null, { salesOrderId: id }),
+    loadDeadStockOrderIds(c.var.DB),
+  ]);
   for (const jc of stagesRes.results ?? []) {
     // HK-0125: raw per-card state for the timeline, from the SAME rows as `stages`.
     const cards = jobCardsByPo.get(jc.productionOrderId) ?? [];
@@ -3307,8 +3310,9 @@ app.get("/:id", async (c) => {
       status: jc.status ?? "",
       dueDate: jc.dueDate ?? "",
       completedDate: jc.completedDate ?? null,
-      // The spare piece that finished this card, when no worker did.
-      fromSpare: spareMarks.get(jc.id)?.wipCode,
+      // The spare piece that finished this card, when no worker did. On an
+      // order that is itself finished dead stock, every card.
+      fromSpare: spareMarks.get(jc.id)?.wipCode ?? (deadStock.has(jc.productionOrderId) ? "Finished" : undefined),
     });
     jobCardsByPo.set(jc.productionOrderId, cards);
     const dept = jc.departmentCode ?? "";

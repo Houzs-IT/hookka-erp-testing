@@ -50,7 +50,8 @@ export function openDb() {
   const camel = (row) =>
     row && Object.fromEntries(Object.entries(row).flatMap(([k, v]) => [[k, v], [ORIGINAL_NAME[k] ?? k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v]]));
   const stmt = (sql, args = []) => {
-    const text = translateSql(sql).replace(/\$(\d+)/g, "?$1").replace(/DEFAULT NOW\(\)/gi, "DEFAULT CURRENT_TIMESTAMP");
+    const text = translateSql(sql).replace(/\$(\d+)/g, "?$1").replace(/DEFAULT NOW\(\)/gi, "DEFAULT CURRENT_TIMESTAMP")
+      .replace(/STRING_AGG\(DISTINCT ([^,()]+), '[^']*'\)/gi, "GROUP_CONCAT(DISTINCT $1)");
     const skip = /pg_advisory_xact_lock|DISTINCT ON|information_schema|pg_indexes|^\s*ALTER TABLE/i.test(text);
     const vals = args.map((a) => (typeof a === "boolean" ? Number(a) : a === undefined ? null : a));
     return {
