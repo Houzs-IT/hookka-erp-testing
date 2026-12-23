@@ -6245,12 +6245,13 @@ export async function gateJobCardSequence(
     all = res.results ?? [];
   }
   all = await withCoveringFabCut(db, productionOrderId, all);
+  const itemCategory = await orderItemCategory(db, productionOrderId);
 
   const blocked = moving
-    .map((jc) => ({ jc, blockers: enforcedSequenceBlockers(jc, all as SequenceCard[]) }))
+    .map((jc) => ({ jc, blockers: enforcedSequenceBlockers(jc, all as SequenceCard[], itemCategory) }))
     .filter((x) => x.blockers.length > 0);
   if (blocked.length === 0) {
-    return { response: null, guardIds: sequenceGuardIdsFor(moving[0], all) };
+    return { response: null, guardIds: sequenceGuardIdsFor(moving[0], all, itemCategory) };
   }
 
   const canUnlock = canSequenceUnlock(c, actor);
@@ -6330,9 +6331,23 @@ export async function gateJobCardSequence(
  * must re-check — computed by the SAME rule with every status treated as open,
  * so nothing here re-derives the order (R13 without a second rule).
  */
-export function sequenceGuardIdsFor(card: SequenceCard, all: SequenceCard[]): string[] {
+export function sequenceGuardIdsFor(
+  card: SequenceCard,
+  all: SequenceCard[],
+  itemCategory: string | null,
+): string[] {
   const asOpen = all.map((x) => ({ ...x, status: "WAITING" }));
-  return enforcedSequenceBlockers({ ...card, status: "WAITING" }, asOpen).map((b) => b.id);
+  return enforcedSequenceBlockers({ ...card, status: "WAITING" }, asOpen, itemCategory).map((b) => b.id);
+}
+
+/** The order's category. It decides the sofa-only edges; a card's wipType cannot,
+ *  because accessory BOMs use SOFA_* roots too (sequence-lock-scope.ts). */
+async function orderItemCategory(db: D1Database, productionOrderId: string): Promise<string | null> {
+  const po = await db
+    .prepare("SELECT itemCategory FROM production_orders WHERE id = ?")
+    .bind(productionOrderId)
+    .first<{ itemCategory?: string | null; item_category?: string | null }>();
+  return po?.itemCategory ?? po?.item_category ?? null;
 }
 
 /**
@@ -6414,7 +6429,8 @@ export async function sequenceRaceRefusal(
     .bind(jc.productionOrderId ?? "")
     .all<SequenceCard>();
   const all = await withCoveringFabCut(db, jc.productionOrderId ?? "", res.results ?? []);
-  const blockers = enforcedSequenceBlockers(jc, all);
+  const itemCategory = await orderItemCategory(db, jc.productionOrderId ?? "");
+  const blockers = enforcedSequenceBlockers(jc, all, itemCategory);
   return c.json(
     {
       success: false,

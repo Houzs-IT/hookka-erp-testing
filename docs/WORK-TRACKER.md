@@ -356,6 +356,9 @@ reporting "done". See `docs/DEV-OPERATING-FRAMEWORK.md` for the discipline.
 
 Status key: 🔵 in progress · 🟡 parked/needs owner · ✅ shipped to prod · ⚪ queued
 
+## 🔵 Sequence lock covers the sofa line (owner 2026-12-23, feat/sofa-sequence-lock)
+- SOFA orders only: Webbing waits for Framing; Foam Bonding waits for Webbing and Foam Cutting; the step after Foam Bonding waits for it. Foam Cutting waits for nothing. Bedframe and accessory unchanged. PR open, not merged, not deployed.
+
 ## 🔵 Packing list numbers its lines 1..n across DOs (owner 2026-12-23 「这些顺着123456789 item 不用新的DO 重新跳」, fix/container-list-numbering)
 
 ## 🔵 WIP inventory tallies with the physical count (owner 2026-12-23 「做」, fix/foam-cutting-parallel)
