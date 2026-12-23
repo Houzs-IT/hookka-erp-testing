@@ -283,7 +283,7 @@ test("the grid derives the padlock from the SAME rule the server refuses with", 
   // computed from a second implementation would eventually point at a cell the
   // server lets through, or miss one it does not.
   assert.match(GRID, /import \{[^}]*\benforcedSequenceBlockers\b[^}]*\} from "@\/api\/lib\/sequence-lock-scope";/);
-  assert.match(GRID, /const blockers = enforcedSequenceBlockers\(jc, cards\);/);
+  assert.match(GRID, /const blockers = enforcedSequenceBlockers\(jc, cards, o\.itemCategory\);/);
   // Compared against its own PO's cards (plus, for Fab Sew, the merged Fab Cut
   // card that cut its fabric), and only for the dept on screen.
   assert.match(GRID, /const own = o\.jobCards as unknown as SequenceCard\[\];/);

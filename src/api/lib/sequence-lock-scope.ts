@@ -12,8 +12,8 @@ import { sequenceBlockers, type SequenceBlocker, type SequenceCard } from "./seq
 //   跟着流程」 — the owner cleaned the scan records of these three, so only a
 // step that is waiting on one of them is held back. The step right after Fab
 // Cut, Fab Sew or Wood Cut cannot complete until that step is done; a step that
-// waits only on Foam, Webbing, Framing etc. is not held yet, because those
-// departments' records are not trusted yet and the lock would block real work.
+// waits only on another department is not held, unless a category set below
+// switches that edge on.
 //
 // The DEPENDENCY GRAPH is still the BOM's (sequenceBlockers above, untouched);
 // this only chooses which of its edges are switched on. Adding a department is
@@ -34,6 +34,24 @@ export const SEQUENCE_LOCK_ENFORCED_UPSTREAM: ReadonlySet<string> = new Set([
 // Framing's own upstream, WOOD_CUT, was already enforced by the set above.
 export const SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM: ReadonlySet<string> = new Set(["FRAMING"]);
 const BEDFRAME_WIP_TYPES: ReadonlySet<string> = new Set(["DIVAN", "HEADBOARD"]);
+
+// Owner 2026-12-23: the whole sofa line is locked, now that every sofa order's
+// skipped steps are back-filled. Edges this switches on (the order is the BOM's):
+//   WEBBING    <- FRAMING
+//   FOAM       <- WEBBING and FOAM_CUTTING (Foam Cutting itself waits for
+//                 nothing, see branch-upstream.ts)
+//   the step after Foam Bonding (FIBRE, else UPHOLSTERY) <- FOAM
+// UPHOLSTERY is not in the set, so Packing is not held by it.
+//
+// Decided by the ORDER's itemCategory, never by the card's wipType: accessory
+// BOMs (pillows) are rooted at SOFA_CUSHION / SOFA_BASE too, and accessories are
+// not part of this.
+export const SEQUENCE_LOCK_SOFA_ONLY_UPSTREAM: ReadonlySet<string> = new Set([
+  "FRAMING",
+  "WEBBING",
+  "FOAM_CUTTING",
+  "FOAM",
+]);
 
 // ---------------------------------------------------------------------------
 // Fabric Cutting -> Fabric Sewing across the Option C merge.
@@ -104,21 +122,25 @@ export function coveringFabCut(order: FabCutOrder, candidates: SequenceCard[]): 
 }
 
 /** `sequenceBlockers`, limited to the departments the lock enforces today,
- *  plus the merged Fab Cut card(s) in `allCards` for a Fab Sew card. */
+ *  plus the merged Fab Cut card(s) in `allCards` for a Fab Sew card.
+ *  `itemCategory` is the production order's (BEDFRAME / SOFA / ACCESSORY). */
 export function enforcedSequenceBlockers(
   card: SequenceCard,
   allCards: SequenceCard[],
+  itemCategory: string | null | undefined,
 ): SequenceBlocker[] {
   // The waiting card's wipType decides the bedframe-only edges. Read it from the
   // card, else from its row in allCards (callers that pass a narrow row).
   const selfRow = allCards.find((c) => c.id === card.id);
   const wipType = String(card.wipType ?? selfRow?.wipType ?? "").toUpperCase();
   const bedframe = BEDFRAME_WIP_TYPES.has(wipType);
+  const sofa = String(itemCategory ?? "").toUpperCase() === "SOFA";
   const out = sequenceBlockers(card, allCards).filter((b) => {
     const dept = String(b.departmentCode ?? "").toUpperCase();
     return (
       SEQUENCE_LOCK_ENFORCED_UPSTREAM.has(dept) ||
-      (bedframe && SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM.has(dept))
+      (bedframe && SEQUENCE_LOCK_BEDFRAME_ONLY_UPSTREAM.has(dept)) ||
+      (sofa && SEQUENCE_LOCK_SOFA_ONLY_UPSTREAM.has(dept))
     );
   });
   if (String(card.departmentCode ?? "").toUpperCase() === FAB_SEW) {

@@ -375,7 +375,7 @@ export const SCREENS: ScreenEntry[] = [
   {
     path: "/production/sequence-unlocks",
     title: "Sequence Unlock Report",
-    purpose: "Every time someone released the production sequence lock (completed a step while an earlier Fabric Cutting, Fabric Sewing, Wood Cutting or bedframe Framing step was still open): who, when, which step, what it was waiting for, and the reason. Shows whether a department keeps finishing work without scanning it, or keeps skipping.",
+    purpose: "Every time someone released the production sequence lock (completed a step while an earlier Fabric Cutting, Fabric Sewing, Wood Cutting or Framing step, or a sofa Webbing, Foam Cutting or Foam Bonding step, was still open): who, when, which step, what it was waiting for, and the reason. Shows whether a department keeps finishing work without scanning it, or keeps skipping.",
     sidebar: `Production page → "Unlock report" button in the header. Only Super Admin, Admin, Office and Production accounts see it.`,
     sections: ["Sequence unlocks"],
     // Period buttons 7d / 14d / 30d / 90d (GET /api/production-orders/sequence-unlocks?days=N).
